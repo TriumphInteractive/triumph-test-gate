@@ -39,9 +39,15 @@ final class ClassScan extends ClassVisitor {
     record EnumValue(String name) {
     }
 
-    /** @param strings constants and concatenation recipes, see {@link ViewPattern#WILDCARD} */
-    record Method(int access, String name, String descriptor, List<Annotated> annotations, Set<String> strings,
-                  Set<StringFlow.Call> calls) {
+    /**
+     * @param signature    generic signature or {@code null}
+     * @param strings      constants and concatenation recipes, see {@link ViewPattern#WILDCARD}
+     * @param references   methods that a lambda or method reference calls
+     * @param dynamicCalls names of methods that Groovy looks up at run time
+     */
+    record Method(int access, String name, String descriptor, String signature, List<Annotated> annotations,
+                  Set<String> strings, Set<StringFlow.Call> calls, Set<StringFlow.Call> references,
+                  Set<String> dynamicCalls) {
 
         boolean isAnnotated(Set<String> types) {
             return annotations.stream().anyMatch(annotation -> types.contains(annotation.type()));
@@ -104,8 +110,8 @@ final class ClassScan extends ClassVisitor {
     @Override
     public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
                                      String[] exceptions) {
-        Method method = new Method(access, name, descriptor, new ArrayList<>(), new TreeSet<>(),
-                new LinkedHashSet<>());
+        Method method = new Method(access, name, descriptor, signature, new ArrayList<>(), new TreeSet<>(),
+                new LinkedHashSet<>(), new LinkedHashSet<>(), new TreeSet<>());
         methods.add(method);
         return new MethodVisitor(Opcodes.ASM9) {
             @Override
@@ -146,6 +152,16 @@ final class ClassScan extends ClassVisitor {
                 String recipe = StringFlow.concatenation(called, desc, bootstrap, arguments);
                 if (recipe != null) {
                     add(recipe);
+                }
+                for (Object argument : arguments) {
+                    if (argument instanceof Handle handle) {
+                        method.references().add(
+                                new StringFlow.Call(handle.getOwner(), handle.getName(), handle.getDesc()));
+                    }
+                }
+                if (bootstrap.getOwner().startsWith("org/codehaus/groovy/")) {
+                    method.dynamicCalls().add(called.equals("init") || arguments.length == 0
+                            ? called : arguments[0].toString());
                 }
             }
 

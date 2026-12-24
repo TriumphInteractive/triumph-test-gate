@@ -1,5 +1,7 @@
 package com.triumphinteractive.testgate.spring.graph;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -18,11 +20,29 @@ record ViewPattern(String text) implements Comparable<ViewPattern> {
             return null;
         }
         int fragment = value.indexOf("::");
-        String name = (fragment < 0 ? value : value.substring(0, fragment)).strip();
-        while (name.startsWith("/")) {
-            name = name.substring(1);
-        }
+        // Thymeleaf evaluates preprocessing expressions in the names that a controller returns.
+        String name = normalize((fragment < 0 ? value : value.substring(0, fragment)).strip()
+                .replaceAll("__\\$\\{.*?}__", String.valueOf(WILDCARD)));
         return name.isEmpty() ? null : new ViewPattern(name);
+    }
+
+    /** Resolves {@code .}, {@code ..}, and repeated slashes, like the resource loaders do. */
+    static String normalize(String name) {
+        List<String> path = new ArrayList<>();
+        for (String segment : name.split("/")) {
+            if (segment.equals("..")) {
+                if (path.stream().anyMatch(part -> part.indexOf(WILDCARD) >= 0)) {
+                    // The variable part may contain slashes itself.
+                    return ANY.text();
+                }
+                if (!path.isEmpty()) {
+                    path.removeLast();
+                }
+            } else if (!segment.isEmpty() && !segment.equals(".")) {
+                path.add(segment);
+            }
+        }
+        return String.join("/", path);
     }
 
     /** Nothing about the name is known, so it could be any template. */

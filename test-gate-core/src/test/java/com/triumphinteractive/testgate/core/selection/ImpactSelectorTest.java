@@ -542,15 +542,23 @@ class ImpactSelectorTest {
                 scoped("p.ATest", "p.WebTest").testReasons().get("p.WebTest").code());
     }
 
+    /** Same edges as GrailsGraphContributor. */
+    private void page(String name, String file) {
+        base.edge("class:" + name, "file:" + file, "gsp-class").edge("file:" + file, "class:" + name, "gsp-class");
+    }
+
     private void addViews() {
         base.production(CONTROLLER, "<init>()V=1", "show()V=1")
                 .annotate(CONTROLLER, "grails/artefact/Artefact")
-                .put("gsp_order_show", SHOW, false, "run()V=1")
-                .edge("class:gsp_order_show", "file:" + SHOW, "view")
-                .edge("file:" + SHOW, "file:" + ROW, "render")
-                .edge("route:controller-views/order", "file:" + SHOW, "view")
+                .put("gsp_order_show", null, false, "run()V=1").put("gsp_order_show$_run_closure1", null, false)
+                .put("gsp_order_row", null, false, "run()V=1")
+                .edge("file:" + SHOW, "file:" + ROW, "renders")
+                .edge("route:controller-views/order", "file:" + SHOW, "renders")
                 .edge("route:controller-views/order", "class:" + CONTROLLER, "route-owner")
                 .production("p/UrlMappings", "run()V=1").uses("p/UrlMappings", CONTROLLER);
+        page("gsp_order_show", SHOW);
+        page("gsp_order_show$_run_closure1", SHOW);
+        page("gsp_order_row", ROW);
         base.files.addAll(List.of(SHOW, ROW));
         boot.put(CONTROLLER, set("<init>()V", "show()V"));
         boot.put("p/UrlMappings", set("run()V"));
@@ -563,6 +571,42 @@ class ImpactSelectorTest {
         changed(ROW);
         assertEquals(List.of("file:" + ROW, "file:" + SHOW, "route:controller-views/order", "class:" + CONTROLLER,
                 "test:p.WebTest"), scoped("p.WebTest").testReasons().get("p.WebTest").path());
+    }
+
+    @Test
+    void leafPartialSelectsTestsWhoseCoverageHasThePageClass() {
+        addViews();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        coverage.put("p.ATest", set("gsp_order_show"));
+        changed(ROW);
+        Selection selection = scoped("p.ATest", "p.BTest", "p.WebTest");
+        assertEquals(List.of("file:" + ROW, "class:gsp_order_row", "test:p.BTest"),
+                selection.testReasons().get("p.BTest").path());
+    }
+
+    @Test
+    void pageClassIsNeverJudgedByItself() {
+        addViews();
+        coverage.put("p.BTest", set("gsp_order_show"));
+        boot.put("gsp_order_show", set("run()V"));
+        initialized.add("gsp_order_show");
+        head().body("gsp_order_show", "run()V", "2").body("gsp_order_show", "<clinit>()V", "2")
+                .shape("gsp_order_show", "2").remove("gsp_order_show$_run_closure1");
+        head().put("gsp_other", null, false).edge("class:gsp_other", "file:views/other.gsp", "gsp-class");
+        scoped();
+        head().put("gsp_unmodeled", null, false);
+        full("DISCOVERABLE_CLASS");
+    }
+
+    @Test
+    void addedOrDeletedArtefactIsDiscoverableAlthoughItsSpecRefersToIt() {
+        head().production("p/BookService", "find()V=1").test(":test", "p/BookServiceSpec", "p/BookService");
+        scoped("p.BookServiceSpec");
+        head().edge("route:grails-artefacts", "class:p/BookService", "name");
+        full("DISCOVERABLE_CLASS");
+        base.edge("route:grails-artefacts", "class:p/A", "name");
+        head = base.copy().body("p/A", "run()V", "2");
+        scoped("p.ATest");
     }
 
     @Test
