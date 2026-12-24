@@ -36,6 +36,8 @@ final class GspPage {
     final Set<Name> layouts = new LinkedHashSet<>();
     final Set<Name> controllers = new LinkedHashSet<>();
     final Set<Tag> tags = new LinkedHashSet<>();
+    /** The page could not be parsed, so it may refer to anything. */
+    boolean unknown;
     /** The page names its layout, so no layout is chosen by convention. */
     boolean namesLayout;
 
@@ -48,6 +50,12 @@ final class GspPage {
         String text = COMMENT.matcher(source).replaceAll(" ");
         page.readTags(text);
         page.readCalls(text);
+        return page;
+    }
+
+    static GspPage unknown() {
+        GspPage page = new GspPage();
+        page.unknown = true;
         return page;
     }
 

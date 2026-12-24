@@ -11,11 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class TemplateReferencesTest {
 
+    @org.junit.jupiter.api.Test
+    void aTemplateThatTheScanCannotReadMayIncludeAnything() {
+        String nested = "<b " + "a='x' ".repeat(200_000) + "th:replace=\"~{part}\">";
+        var source = new TemplateReferences.Source("id", TemplateSettings.Engine.THYMELEAF, "x.html", Set.of("x"), nested);
+        var result = TemplateReferences.find(List.of(source), names -> false).get("id");
+        assertEquals(result.problem() == null ? "part" : ViewPattern.ANY.text(), result.patterns().iterator().next().text());
+    }
+
     /** In the expected names, {@code *} is a wildcard, {@code -} means nothing, and spaces separate names. */
     private static void check(TemplateSettings.Engine engine, String content, String expected) {
         TreeSet<String> found = new TreeSet<>();
         TemplateReferences.find(List.of(new TemplateReferences.Source("id", engine, "shop/cart.ftlh",
-                        Set.of("shop/cart.ftlh"), content)), names -> false).get("id")
+                        Set.of("shop/cart.ftlh"), content)), names -> false).get("id").patterns()
                 .forEach(pattern -> found.add(pattern.text().replace(ViewPattern.WILDCARD, '*')));
         assertEquals(expected == null || expected.equals("-") ? new TreeSet<>() : new TreeSet<>(List.of(expected.split(" "))), found, content);
     }
@@ -69,6 +77,12 @@ class TemplateReferencesTest {
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p('y', 'z')}"/>         ^ x z
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(':)', ${view})}"/>    ^ x *
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(c=${view}, t='y')}"/> ^ x *
+            <a th:fragment="p(c)"><b th:replace="~{|a/${c}|}"/></a>        ^ a/*
+            <a th:fragment="p(c)"><b th:replace="${x} ? ${c} : _"/></a>    ^ -
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(|a, b|, ${view})}"/> ^ x *
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(|it's|, ${view})}"/> ^ *
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(|:)|, ${view})}"/> ^ x *
+            <script></script<b th:replace="~{a}"/>                     ^ a
             <a th:replace="~{./a/../b//c :: y}">                       ^ b/c
             <a href="x" th:text="${y}">                                ^ -
             """)
