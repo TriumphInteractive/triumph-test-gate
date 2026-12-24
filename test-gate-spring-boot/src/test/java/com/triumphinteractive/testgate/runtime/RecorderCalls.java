@@ -16,9 +16,9 @@ public final class RecorderCalls {
         ContextLoads.current = new ContextLoads(TestGateRecorder.current());
     }
 
-    /** What happens at the creation of a test context if no class of Spring looked like a delegate. */
+    /** What happens at the creation of a test context if it has no delegate that the agent knows. */
     public static void managerCreatedWithoutDelegate() {
-        ContextLoads.current.checkManager(new Object() { }, false);
+        ContextLoads.current.checkManager(new Object() { });
     }
 
     private record LoggingRecorder(boolean enabled, Consumer<String> log) implements BootRecorder {

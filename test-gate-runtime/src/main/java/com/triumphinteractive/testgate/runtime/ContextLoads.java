@@ -1,16 +1,19 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Receives the calls that {@link ContextLoadTransformer} puts into the Spring TestContext framework, and opens a boot
@@ -25,11 +28,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ContextLoads {
 
     private static final String DELEGATE = "org.springframework.test.context.CacheAwareContextLoaderDelegate";
+    private static final String TEST_CONTEXT = "org.springframework.test.context.TestContext";
     private static final String CONFIGURATION = "org.springframework.test.context.MergedContextConfiguration";
     private static final String CONTEXT = "org.springframework.context.ConfigurableApplicationContext";
 
-    private static final Set<String> OBSERVED_RESTARTS = ConcurrentHashMap.newKeySet();
-    private static volatile boolean delegateObserved;
+    private static final ObservedClasses LOADS = new ObservedClasses();
+    private static final ObservedClasses RESTARTS = new ObservedClasses();
 
     static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
 
@@ -54,12 +58,14 @@ public final class ContextLoads {
         this.recorder = recorder;
     }
 
-    static void delegateObserved() {
-        delegateObserved = true;
+    /** The next class of this name and loader has calls in its {@code loadContext}. */
+    static void loadObserved(ClassLoader loader, String className) {
+        LOADS.add(loader, className);
     }
 
-    static void restartObserved(String className) {
-        OBSERVED_RESTARTS.add(className);
+    /** The next class of this name and loader has calls in its {@code restart}. */
+    static void restartObserved(ClassLoader loader, String className) {
+        RESTARTS.add(loader, className);
     }
 
     /** {@code loadContext} of a delegate, or of a context loader, begins. */
@@ -86,21 +92,61 @@ public final class ContextLoads {
 
     /** A {@code TestContextManager} was created, and with it the delegate that will load its context. */
     public static void managerCreated(Object manager) {
-        current.checkManager(manager, delegateObserved);
+        current.checkManager(manager);
     }
 
-    void checkManager(Object manager, boolean observed) {
+    void checkManager(Object manager) {
         if (!recorder.enabled()) {
             return;
         }
-        if (!observed) {
-            recorder.uncertain("A test uses the Spring TestContext framework, but this version of Spring has no known "
-                    + "method that loads its contexts");
-        }
         try {
+            requireObservedDelegate(manager);
             requireNoGeneratedContexts(manager.getClass().getClassLoader());
         } catch (Throwable e) {
             recorder.uncertain("Internal error at the creation of a test context: " + e);
+        }
+    }
+
+    /**
+     * Looks at the delegate that this test uses. That another one was observed, or another class of the same name, says
+     * nothing about it. The fields are read because the getters of a custom test context may do anything.
+     */
+    private void requireObservedDelegate(Object manager) throws ReflectiveOperationException {
+        List<Object> delegates = new ArrayList<>();
+        findDelegates(manager, delegates, Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (delegates.isEmpty()) {
+            recorder.uncertain("A test uses the Spring TestContext framework, but the delegate that loads its context "
+                    + "was not found");
+        }
+        for (Object delegate : delegates) {
+            Class<?> type = delegate.getClass();
+            Class<?> configuration = Class.forName(CONFIGURATION, false, type.getClassLoader());
+            Class<?> declaring = type.getMethod("loadContext", configuration).getDeclaringClass();
+            if (!LOADS.contains(declaring)) {
+                recorder.uncertain("Context loads of the delegate class " + declaring.getName() + " cannot be observed");
+            }
+        }
+    }
+
+    /** The manager has a test context, which has the delegate or, if it is a wrapper, another test context. */
+    private static void findDelegates(Object holder, List<Object> delegates, Set<Object> visited)
+            throws ReflectiveOperationException {
+        if (!visited.add(holder)) {
+            return;
+        }
+        for (Class<?> type = holder.getClass(); type.getClassLoader() != null; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(holder);
+                if (value != null && isInstance(value, DELEGATE)) {
+                    delegates.add(value);
+                } else if (value != null && isInstance(value, TEST_CONTEXT)) {
+                    findDelegates(value, delegates, visited);
+                }
+            }
         }
     }
 
@@ -225,9 +271,10 @@ public final class ContextLoads {
             return;
         }
         try {
-            String declaring = context.getClass().getMethod("restart").getDeclaringClass().getName();
-            if (!OBSERVED_RESTARTS.contains(declaring)) {
-                recorder.uncertain("Restarts of the application context class " + declaring + " cannot be observed");
+            Class<?> declaring = context.getClass().getMethod("restart").getDeclaringClass();
+            if (!RESTARTS.contains(declaring)) {
+                recorder.uncertain("Restarts of the application context class " + declaring.getName()
+                        + " cannot be observed");
             }
         } catch (NoSuchMethodException e) {
             // This version of Spring does not pause contexts.
