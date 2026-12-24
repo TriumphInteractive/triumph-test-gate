@@ -6,8 +6,8 @@ This document describes the parts of Triumph Test Gate, their algorithms, and th
 
 ```text
 test-gate-core/            engine: bytecode graph, diff, selection, policy, test verification, merge, receipts, CLI
-test-gate-runtime/         recorder: Java agent and JUnit Platform listener for the test JVM
-test-gate-spring-boot/     Spring Boot adapter: boot isolation, view and route graph, rules
+test-gate-runtime/         recorder: Java agent and JUnit Platform listener for the test JVM, boot isolation
+test-gate-spring-boot/     Spring Boot adapter: view and route graph, rules
 test-gate-grails/          Grails adapter on top of it: GSP, tag library, and URL mapping graph, rules
 test-gate-gradle-plugin/   the three Gradle plugins, their DSL, and their tasks
 test-gate-fixtures/        standalone applications and the mutation proof
@@ -19,7 +19,7 @@ docs-site/                 Antora documentation
 The Gradle plugin depends on no other module. It resolves them into two configurations of their own:
 
 - `testGateTools` (core, adapters, parsers) is the class path of a separate engine process. Our Groovy parser therefore meets neither Gradle's Groovy nor the user's.
-- `testGateRuntime` (recorder and, for Spring, the adapter) is added to `Test` tasks only while they record. It brings no third-party library that others can see.
+- `testGateRuntime` (only the recorder) is added to `Test` tasks only while they record. It brings no third-party library that others can see.
 
 Production configurations and archives are identical with and without the plugin.
 
@@ -31,7 +31,7 @@ Production configurations and archives are identical with and without the plugin
 | `PolicyRuleContributor` | Adds default escalation rules with stable ids, which a user can disable |
 | `TestSourceVerifier` | Decides for one file extension whether an edit only adds tests |
 
-The engine finds them with `ServiceLoader`. The Spring adapter hooks into the recorder through `TestGateRecorder`.
+The engine finds them with `ServiceLoader`.
 
 ## 3. Static Graph
 
@@ -86,15 +86,14 @@ In a `@SpringBootTest` suite, the first test of a JVM starts the application con
 
 ### 5.2 Boot Windows
 
-The adapter puts the start of a context into a window of its own:
+The recorder puts the start of a context into a window of its own. It observes Spring instead of taking part in the test: the agent brackets the method through which every test gets its context (`loadContext` of the `CacheAwareContextLoaderDelegate`).
 
-- Spring's own cache (`TestContext.hasApplicationContext()`) is the authority on whether a context must be loaded. The `ContextCacheMirror` computes the expected hits, evictions, and reboots, and cross-checks. If the two disagree, the window counts as a boot.
-- On a miss, a listener opens the window, lets Spring load the context, and closes the window. A failed start also goes to the boot set.
-- Hits are wrapped as well, because Spring 7 pauses unused contexts and restarts them on access.
-- `@DirtiesContext` before a test, and the reboot after one, fall into the window of the next load. Cleanup code stays with its test.
-- Constructor injection, or a test with its own `@TestExecutionListeners`, loads the context outside a window. A `ContextCustomizerFactory` detects that and credits the running segment to both the test and the boot set.
+- Spring's own cache is the authority. If it does not have the context when the load begins, everything until the load ends goes to the boot set: evictions, parent contexts, startup runners, and a failed start.
+- An ordinary cache hit opens no window. Spring 7 pauses unused contexts and restarts them on access, and only the pause and the restart are windows then.
+- Closing a context because of `@DirtiesContext` belongs to the test. The reboot is the window of the next load.
+- It does not matter who asks for the context: a listener, constructor injection, a `@BeforeAll` parameter, or the test itself.
 
-The adapter never loads a context earlier than Spring would, because extensions such as Testcontainers start resources first.
+Nothing of the gate is visible to Spring: no listener, no customizer, no change of a cache key. Contexts start when they would start anyway, for example after a Testcontainers extension has started its resource. If the recorder does not find the methods that it has to observe, the recording cannot become a baseline.
 
 ### 5.3 Method-Level Boot Set
 

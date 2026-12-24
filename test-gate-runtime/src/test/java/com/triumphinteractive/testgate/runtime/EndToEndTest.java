@@ -33,6 +33,7 @@ import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 
 /** Runs the classes of the {@code samples} source set in a JVM of their own, with the packaged agent. */
@@ -138,14 +139,12 @@ class EndToEndTest {
 
     @Test
     void bootWindowsAreSeparatedByMethod() throws Exception {
-        run("SecondTest,BootTest,DetectedBootTest");
+        run("SecondTest,BootTest");
 
         Map<String, Object> shard = shard();
         assertComplete(shard);
-        assertEquals(Map.of("sample/InBoot", List.of("hit()V"), "sample/InDetectedBoot", List.of("hit()V"),
-                "sample/DetectedBootTest", List.of("<init>()V", "test()V")), boot(shard));
+        assertEquals(Map.of("sample/InBoot", List.of("hit()V")), boot(shard));
         assertEquals(Set.of("BootTest", "InBootTest"), covered(shard, "BootTest"));
-        assertEquals(Set.of("DetectedBootTest", "InDetectedBoot"), covered(shard, "DetectedBootTest"));
         assertEquals(List.of("sample.BootTest"), shard.get("contextTests"));
     }
 
@@ -237,6 +236,37 @@ class EndToEndTest {
         merge();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"named", "unnamed"})
+    void aProjectClassOfAnotherLoaderIsRecorded(String mode) throws Exception {
+        jvmOptions.add("-Dsample.mode=" + mode);
+        run("LoaderTest");
+
+        assertComplete(shard());
+        assertEquals(Set.of("LoaderTest", "InSecond"), covered(shard(), "LoaderTest"));
+        merge();
+    }
+
+    @Test
+    void aProjectClassWithOtherMethodsIsUncertainAndStillInstrumented() throws Exception {
+        jvmOptions.add("-Dsample.mode=changed");
+        run("LoaderTest");
+
+        assertPassed();
+        assertTrue(covered(shard(), "LoaderTest").contains("InSecond"));
+        assertEquals(List.of("Class sample/InSecond was loaded with other methods than its class file has"),
+                shard().get("uncertain"));
+    }
+
+    @Test
+    void equalLoadersAreNotTheSameLoader() throws Exception {
+        run("EqualLoadersTest");
+
+        assertPassed();
+        assertEquals(List.of("Class sample/InSecond was loaded by a class loader that cannot see the recorder"),
+                shard().get("uncertain"));
+    }
+
     @Test
     void classesFromAJarOfTheProjectAreRecorded() throws Exception {
         Path jar = directory.resolve("app.jar");
@@ -283,11 +313,19 @@ class EndToEndTest {
                 assertThrows(CoverageException.class, this::merge).problems());
     }
 
+    @Test
+    void testPlanWithinATestIsUncertain() throws Exception {
+        run("LaunchTest");
+        assertTrue(shard().get("uncertain").toString().contains("Two test plans"));
+    }
+
     private CoverageBaseline merge() throws Exception {
         TreeMap<String, List<Path>> testClasses = new TreeMap<>(Map.of(":test", paths("sample.classes")));
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(), testClasses, List.of(), List.of(),
                 List.of(), List.of(), new TreeSet<>());
-        return CoverageMerger.merge(layout, directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
+        return CoverageMerger.merge(layout,
+                new DependencyGraph("0".repeat(40), "sources", new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
+                directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
                 "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
     }
 

@@ -238,6 +238,14 @@ final class ScannedClass {
         }
 
         @Override
+        public MethodVisitor visitMethod(int access, String methodName, String descriptor, String signature,
+                String[] exceptions) {
+            MethodVisitor visitor = super.visitMethod(access, methodName, descriptor, signature, exceptions);
+            ((MethodScanner) visitor).callNames = GroovyTables.isNameTable(methodName, descriptor);
+            return visitor;
+        }
+
+        @Override
         protected MethodVisitor createMethodRemapper(MethodVisitor visitor) {
             return new MethodScanner(visitor, references);
         }
@@ -248,6 +256,8 @@ final class ScannedClass {
         private final References references;
         /** Operand of a coercion with {@code as}: the last constant if it is a class, else {@code null}. */
         private Type lastType;
+        /** The strings of this method are names of dynamic calls, never class names. */
+        private boolean callNames;
 
         MethodScanner(MethodVisitor visitor, References references) {
             super(API, visitor, references);
@@ -256,7 +266,11 @@ final class ScannedClass {
 
         @Override
         public void visitLdcInsn(Object value) {
-            super.visitLdcInsn(value);
+            if (callNames) {
+                mv.visitLdcInsn(value);
+            } else {
+                super.visitLdcInsn(value);
+            }
             lastType = value instanceof Type type && type.getSort() == Type.OBJECT ? type : null;
         }
 

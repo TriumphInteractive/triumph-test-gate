@@ -5,6 +5,9 @@ dependencies {
     implementation libs.asm.commons
     implementation libs.javaparser.core
     implementation libs.groovy.parser
+
+    // Lets the tests compile classic call sites, which Grails 8 applications use.
+    testRuntimeOnly libs.groovy.callsite
 }
 
 tasks.named('test') {

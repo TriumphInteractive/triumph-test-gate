@@ -11,7 +11,7 @@ class BootTest {
     @BeforeAll
     static void boot() {
         TestGateRecorder recorder = TestGateRecorder.current();
-        recorder.contextUsed("sample.BootTest");
+        recorder.contextUsed();
         recorder.bootStarted("one");
         InBoot.hit();
         recorder.bootFinished("one");

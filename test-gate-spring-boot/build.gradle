@@ -1,8 +1,8 @@
 apply plugin: 'groovy'
 
-description = 'Spring Boot adapter: context boot isolation plus route and template graph contributors.'
+description = 'Spring Boot adapter: route and template graph contributors, and default rules.'
 
-// The upper lane. The lower one comes from the version catalog, and the published classes are compiled against it.
+// The upper lane. The lower one comes from the version catalog.
 def next = [springFramework: '7.1.0', springBoot: '4.2.0', junit: '6.1.3', groovy: '6.0.1', spock: '2.5-groovy-6.0']
 def lower = [groovy: '5.1.4', spock: '2.4-groovy-5.0']
 
@@ -31,17 +31,16 @@ def laneClasspath = { conf, spock ->
 configurations {
     springRuntimeClasspath { laneClasspath(it, spockFixturesImplementation) }
     springNextRuntimeClasspath { laneClasspath(it, spockNextFixturesImplementation) }
+    agentJar { transitive = false }
 }
 
 dependencies {
-    // One jar, two hosts. Engine-side classes need core; test-JVM classes need runtime and Spring.
-    // All are compileOnly so that core (Groovy parser, JavaParser) never reaches a user test classpath.
+    agentJar project(':test-gate-runtime')
+    // The engine process supplies core and its libraries.
     compileOnly project(':test-gate-core')
-    compileOnly project(':test-gate-runtime')
     compileOnly libs.asm
-    compileOnly libs.spring.test
-    compileOnly libs.spring.context
     testImplementation project(':test-gate-core')
+    // Boot isolation is a part of the recorder. It is tested here, where both lanes of Spring are at hand.
     testImplementation project(':test-gate-runtime')
     testImplementation libs.asm
     testImplementation libs.spring.test
@@ -73,9 +72,19 @@ dependencies {
     spockNextFixturesImplementation "org.spockframework:spock-spring:${next.spock}"
 }
 
+abstract class RecordingAgent implements CommandLineArgumentProvider {
+    @Classpath
+    abstract ConfigurableFileCollection getAgent()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-javaagent:$agent.asPath".toString()]
+    }
+}
 
 def bootTests = '**/spring/boot/**'
 
+def agentJar = configurations.agentJar
 def laneTest = { String name, String text, Configuration libraries, SourceSet spock, String spring ->
     tasks.register(name, Test) {
         description = text
@@ -86,6 +95,12 @@ def laneTest = { String name, String text, Configuration libraries, SourceSet sp
         testClassesDirs = sourceSets.test.output.classesDirs
         classpath = files(sourceSets.main.output, sourceSets.test.output, spock.output, libraries)
         systemProperty 'testgate.expected.spring', spring
+        def recording = objects.newInstance(RecordingAgent)
+        recording.agent.from(agentJar)
+        jvmArgumentProviders.add(recording)
+        // The recorder is only attached, its shard is not wanted.
+        systemProperty 'testgate.record', 'true'
+        systemProperty 'testgate.classes', 'src/test/agent/no-project-classes.txt'
     }
 }
 

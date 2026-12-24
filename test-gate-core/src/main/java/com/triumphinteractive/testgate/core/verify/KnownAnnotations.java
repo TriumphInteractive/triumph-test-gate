@@ -51,17 +51,32 @@ final class KnownAnnotations {
             "org.junit.jupiter.params.converter",
             "org.junit.jupiter.params.provider");
 
-    /** Affect only the class they are on and what it contains. */
+    /**
+     * Affect only the class they are on and what it contains. JUnit creates orderers and display name generators during
+     * discovery, before any test, so their annotations are not here.
+     */
     private static final Set<String> TYPE_SCOPED = Set.of(
             NESTED,
-            "org.junit.jupiter.api.DisplayNameGeneration",
-            "org.junit.jupiter.api.TestClassOrder",
             "org.junit.jupiter.api.TestInstance",
-            "org.junit.jupiter.api.TestMethodOrder",
             "spock.lang.Narrative",
             "spock.lang.Stepwise",
             "spock.lang.Subject",
             "spock.lang.Title");
+
+    /** Harmless on the members of a new nested test class. */
+    private static final Set<String> INSIDE_NEW_TYPE = Set.of(
+            "groovy.transform.RecordType",
+            "java.lang.FunctionalInterface",
+            "java.lang.Override",
+            "org.junit.jupiter.api.AfterAll",
+            "org.junit.jupiter.api.AfterEach",
+            "org.junit.jupiter.api.BeforeAll",
+            "org.junit.jupiter.api.BeforeEach",
+            "org.junit.jupiter.api.Order",
+            "org.junit.jupiter.api.io.TempDir",
+            "spock.lang.AutoCleanup",
+            "spock.lang.Shared",
+            "spock.lang.TempDir");
 
     /** The verdict of a data-driven feature with one of these stays the same for existing rows. */
     private static final Set<String> ROW_NEUTRAL = Set.of(
@@ -89,6 +104,11 @@ final class KnownAnnotations {
         return isTestScoped(name) || TYPE_SCOPED.contains(name);
     }
 
+    /** For annotations at any depth of an addition: a compiler plugin or an extension could be behind an unknown one. */
+    static boolean isAllowedInside(String name) {
+        return isAllowedOnTest(name) || isAllowedOnType(name) || INSIDE_NEW_TYPE.contains(name);
+    }
+
     static boolean isRowNeutral(String name) {
         return ROW_NEUTRAL.contains(name);
     }
@@ -103,7 +123,7 @@ final class KnownAnnotations {
     }
 
     static boolean isKnown(String name) {
-        return isAllowedOnTest(name) || isAllowedOnType(name) || name.equals(SPECIFICATION);
+        return isAllowedInside(name) || name.equals(SPECIFICATION);
     }
 
     /** Resolves a simple name that no single-type import and no declaration of the file explains. */

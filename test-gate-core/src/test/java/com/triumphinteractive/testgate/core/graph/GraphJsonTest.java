@@ -20,6 +20,7 @@ class GraphJsonTest {
 
     private static final DependencyGraph GRAPH = new DependencyGraph(
             null,
+            "d",
             new TreeMap<>(Map.of("p/A", new ClassInfo("p/A", null, "s", new TreeMap<>(Map.of("f()V", "m")),
                     new TreeSet<>(List.of("java/lang/Object")), new TreeSet<>(List.of("p/X", "p/Y")), false, true))),
             new TreeSet<>(List.of(new Edge("test:p.A", "class:p/A", "test"), new Edge("class:p/A", "file:a", "k"))),
@@ -43,6 +44,7 @@ class GraphJsonTest {
         "\"schemaVersion\": 1 | \"schemaVersion\": \"1\"",
         "\"commitSha\": null, | ",
         "\"commitSha\": null | \"commitSha\": null, \"extra\": 1",
+        "\"sourcesDigest\": \"d\" | \"sourcesDigest\": null",
         "\"interfaceType\": false, | ",
         "\"testClass\": true | \"testClass\": \"true\"",
         "\"shapeDigest\": \"s\" | \"shapeDigest\": null",

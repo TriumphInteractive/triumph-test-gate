@@ -10,11 +10,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 
 /**
@@ -27,7 +27,6 @@ final class ProjectClassTransformer implements ClassFileTransformer {
     private final ProjectClasses project;
     private final HitStore store;
     private final Consumer<String> uncertain;
-    private final Map<ClassLoader, Boolean> loaders = Collections.synchronizedMap(new WeakHashMap<>());
 
     ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain) {
         this.project = project;
@@ -36,18 +35,23 @@ final class ProjectClassTransformer implements ClassFileTransformer {
     }
 
     @Override
-    public byte[] transform(ClassLoader loader, String className, Class<?> redefined, ProtectionDomain domain,
+    public byte[] transform(ClassLoader loader, String givenName, Class<?> redefined, ProtectionDomain domain,
             byte[] classFile) {
-        if (loader == null || className == null) {
+        if (loader == null) {
             return null;
         }
+        String className = givenName;
         try {
-            boolean page = project.isRuntimePage(className);
+            if (className == null) {
+                // The caller of defineClass may leave the name out.
+                className = EntryInstrumenter.className(classFile);
+            }
+            boolean page = project.isRuntimePage(className, domain);
             List<Path> files = project.files(className);
             if (!page && files.isEmpty()) {
                 return null;
             }
-            if (!loaders.computeIfAbsent(loader, ProjectClassTransformer::seesRecorder)) {
+            if (!seesRecorder(loader)) {
                 uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
                 return null;
             }
@@ -56,8 +60,14 @@ final class ProjectClassTransformer implements ClassFileTransformer {
                 uncertain.accept("Class " + className + " was not loaded from the class files of the project");
                 return null;
             }
-            Map<String, Integer> ids =
-                    store.register(className, sha256(original), EntryInstrumenter.methods(original), page);
+            Set<String> methods = new TreeSet<>(EntryInstrumenter.methods(classFile));
+            if (!page) {
+                methods.removeAll(EntryInstrumenter.addedByJacoco(classFile, original));
+                if (!methods.equals(new TreeSet<>(EntryInstrumenter.methods(original)))) {
+                    uncertain.accept("Class " + className + " was loaded with other methods than its class file has");
+                }
+            }
+            Map<String, Integer> ids = store.register(className, sha256(original), methods, page);
             return ids.isEmpty() ? null : EntryInstrumenter.instrument(classFile, ids);
         } catch (Throwable e) {
             uncertain.accept("Class " + className + " could not be instrumented: " + e);
@@ -109,7 +119,8 @@ final class ProjectClassTransformer implements ClassFileTransformer {
         }
     }
 
-    private static boolean seesRecorder(ClassLoader loader) {
+    /** Not cached by loader: a loader can define its own equality. */
+    static boolean seesRecorder(ClassLoader loader) {
         try {
             return loader == MethodEntry.class.getClassLoader()
                     || Class.forName(MethodEntry.class.getName(), false, loader) == MethodEntry.class;

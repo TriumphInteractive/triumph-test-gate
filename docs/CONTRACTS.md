@@ -24,10 +24,11 @@ Three separate worlds:
 2. **Engine process** (`testGateTools` = core + enabled adapters + libraries): started with `ExecOperations.javaexec`,
    main class `com.triumphinteractive.testgate.core.cli.Main`. This keeps our Groovy parser away from Gradle's Groovy
    and from the user's Groovy, and keeps task actions free of `Project`.
-3. **Test JVM** (`testGateRuntime` = runtime + spring-boot adapter jar if enabled): appended to the class path of `Test`
-   tasks only while recording. It must bring in no third-party library. Core is never here.
+3. **Test JVM** (`testGateRuntime` = `test-gate-runtime` only, **Changed**): appended to the class path of `Test` tasks and
+   attached as their agent, only while recording. It must bring in no third-party library. Neither core nor an adapter is
+   ever here.
 
-Adapter jars serve worlds 2 and 3, so they declare core, runtime, and Spring as `compileOnly`.
+Adapter jars serve world 2 only. They declare core and its libraries as `compileOnly`.
 
 ## 3. Edge direction
 
@@ -110,19 +111,24 @@ For changed non-class nodes (templates), walk backwards; reaching a class with b
 static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access) do not count as
 boot methods for this walk: injection runs them on every bean. A precompiled view class with any boot method escalates.
 
-Context detection: `TestContext.hasApplicationContext()` asks Spring's own cache and does not touch LRU order. It is the
-authority. `ContextCacheMirror` tracks expected hits, LRU evictions, and reboots for reporting, and cross-checks; if the two
-disagree the window counts as a boot. On a miss, our listener opens the boot window, loads the context itself through
-`getApplicationContext()`, and closes the window, so nothing else falls into it. Hooks: `prepareTestInstance` before
-`ServletTestExecutionListener` (order 1000), and `beforeTestMethod` between
-`DirtiesContextBeforeModesTestExecutionListener` (1500) and `ApplicationEventsTestExecutionListener` (1800). Spring 7 pauses
-unused contexts and restarts them on access: probes of a restart belong to the boot set. A test with custom
-`@TestExecutionListeners` bypasses our listener, so a `ContextCustomizerFactory` (one equal customizer for all contexts, to
-keep cache keys shared) detects context loads outside a boot window (also constructor injection, which loads the context before
-`prepareTestInstance`) and routes them to the boot set too. It fires after the load began, so it calls `bootDetected`, which
-credits the running segment to its owner **and** to the boot set. Never load a context earlier than Spring would: extensions
-such as Testcontainers start resources between `beforeTestClass` and the first use. Wrap hits as well: a hit can restart
-a paused context and its parents.
+**Context detection (Changed).** The agent observes Spring itself; there are no listeners, customizers, or `spring.factories` of
+ours, because tests can replace and reorder those. `ContextLoadTransformer` brackets, by signature and not by class name:
+
+- `loadContext(MergedContextConfiguration)ApplicationContext`. At run time only objects that implement
+  `CacheAwareContextLoaderDelegate` count, since context loaders have the same signature. On entry, the delegate's own
+  `isContextLoaded` says hit or miss, which does not touch the LRU order. A miss is a boot window from entry to exit, also by
+  exception. It contains evictions, pauses, parent contexts (nested windows), Spring Boot runners, and failed starts.
+- `restart()` and `pause()`. Spring 7.0 and 7.1 run application code during a hit only through these two, called by the context
+  cache. Inside a hit they are windows; an ordinary hit has none, so background threads of a test stay out of the boot set.
+  Outside of a load (pause mode `always` after a class, `@DirtiesContext`) pausing and closing belong to the running test.
+- The constructors of `TestContextManager`, only for the checks below.
+
+The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
+
+`uncertain` is called if a `TestContextManager` was created but no delegate was observed, if a context class has a `restart()`
+that was not observed, if a context booted during a load that began as a hit, and in Spring AOT mode.
+
+While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
 
 ### Pages (GSP)
 
@@ -159,6 +165,9 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   (`gsp_*`). A project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
   written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
+- `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts (section 6). They use reflection and names, so
+  that the jar has no Spring dependency. Statistics are observed facts: contexts returned by a load, returned again for an
+  equal configuration, and closed during a load.
 
 ```java
 public final class TestGateRecorder {
@@ -168,12 +177,10 @@ public final class TestGateRecorder {
     public void testFinished(String testClass);
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
-    public void bootDetected(String contextId);    // a boot is already running: credit the current segment to both
-    public void endSegment();                      // ends the running segment, for example after a detected boot
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
     public void contextRebooted();                 // stats only: that boot was not the first of its configuration
     public void contextEvicted();                  // stats only
-    public void contextUsed(String testClass);     // marks a context test, and the running test class as well
+    public void contextUsed();                     // marks the running test class, or both neighbors of a gap
     public void uncertain(String reason);          // the recording cannot become a baseline
 }
 ```
@@ -211,8 +218,8 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
 `SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. Names are kept as they are, except `@<hex>` (identity hash codes) and digit runs inside a trailing `[...]` (invocation
-indexes), which become `#`. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+form. Names are kept as they are, except `@<hex>` (identity hash codes) and an invocation index
+at the end (`[3]`, or `#3` in `[x: 1, #3]`), which become `#`. Values in the brackets stay. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
 old one. Test names with other volatile parts, such as a time, fail the check.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the

@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
@@ -51,19 +52,21 @@ import org.objectweb.asm.tree.VarInsnNode;
  * their names. Compilers number lambda methods through the whole class: with the name in the digest, a new lambda
  * would change every method after it; without any trace of the target, two lambdas could trade their numbers unnoticed.
  * Closures and anonymous classes are classes of their own with their own digests; there the name stays in the body of
- * the creator.
+ * the creator. {@link GroovyTables} covers what Groovy numbers through the class.
  */
 final class ClassDigests {
 
-    private static final String BUILD_TIME_FIELD = "LAST_MODIFIED";
-    private static final String GROOVY_CONSTANT_PREFIX = "$const$";
-    private static final String GROOVY_CONSTANT_INIT = "__$swapInit()V";
+    /** Precompiled pages: modification time and digest of the template. Changes of a page start at its file. */
+    private static final Set<String> TEMPLATE_FIELDS = Set.of("LAST_MODIFIED", "SOURCE_CHECKSUM");
+    private static final Set<String> PAGE_SUPERCLASSES = Set.of("org/grails/gsp/GroovyPage",
+            "org/grails/gsp/CompileStaticGroovyPage", "org/grails/gsp/ModelRecordingGroovyPage");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
     private final Map<String, String> bodies = new HashMap<>();
     private final Set<String> inProgress = new HashSet<>();
-    private final Long buildTime;
+    private final boolean page;
+    private final GroovyTables tables;
 
     ClassDigests(ClassNode node) {
         this.node = node;
@@ -72,7 +75,8 @@ final class ClassDigests {
                 syntheticMethods.put(method.name + method.desc, method);
             }
         }
-        this.buildTime = buildTime(node);
+        this.page = isPage(node);
+        this.tables = new GroovyTables(node);
     }
 
     SortedMap<String, String> methods() {
@@ -115,7 +119,11 @@ final class ClassDigests {
         for (FieldNode field : node.fields) {
             if ((field.access & Opcodes.ACC_SYNTHETIC) == 0) {
                 text.add("field", field.access, field.name, field.desc, field.signature);
-                constant(text, field.value);
+                if (page && TEMPLATE_FIELDS.contains(field.name)) {
+                    text.add("template");
+                } else {
+                    constant(text, field.value);
+                }
                 annotations(text, field.visibleAnnotations, field.invisibleAnnotations,
                         field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
             }
@@ -216,14 +224,30 @@ final class ClassDigests {
         if (known != null) {
             return known;
         }
+        if (tables.contains(key)) {
+            // The recorder sees these methods run, so they need a digest. Their users contain what they hold.
+            String table = new Text().add("table").digest();
+            bodies.put(key, table);
+            return table;
+        }
         inProgress.add(key);
         Text text = new Text();
+        Map<AbstractInsnNode, String> callSites = tables.callSites(method);
+        if (callSites == null) {
+            text.add("all call sites", tables.names());
+            callSites = Map.of();
+        }
+        Set<AbstractInsnNode> templateValues = templateValues(method);
         Map<LabelNode, Integer> labels = referencedLabels(method);
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof LabelNode label) {
                 if (labels.containsKey(label)) {
                     text.add("label", labels.get(label));
                 }
+            } else if (templateValues.contains(instruction)) {
+                text.add("template");
+            } else if (callSites.containsKey(instruction)) {
+                text.add("call site", callSites.get(instruction));
             } else if (instruction.getOpcode() >= 0) {
                 instruction(text, instruction, labels);
                 annotations(text, instruction.visibleTypeAnnotations, instruction.invisibleTypeAnnotations);
@@ -275,11 +299,16 @@ final class ClassDigests {
             case VarInsnNode variable -> text.add(variable.var);
             case TypeInsnNode type -> text.add(type.desc);
             case FieldInsnNode field -> {
-                text.add(field.owner, field.name, field.desc);
-                // Groovy numbers literals through the class and assigns them in one synthetic method.
-                if (field.owner.equals(node.name) && field.name.startsWith(GROOVY_CONSTANT_PREFIX)
-                        && syntheticMethods.containsKey(GROOVY_CONSTANT_INIT)) {
-                    synthetic(text, GROOVY_CONSTANT_INIT);
+                List<AbstractInsnNode> literal = field.owner.equals(node.name) ? tables.literal(field.name) : null;
+                if (literal == null) {
+                    text.add(field.owner, field.name, field.desc);
+                    if (field.owner.equals(node.name) && GroovyTables.isLiteral(field.name)) {
+                        syntheticMethods.keySet().stream().filter(GroovyTables::isLiteralTable)
+                                .forEach(table -> synthetic(text, table));
+                    }
+                } else {
+                    text.add("literal", field.desc);
+                    literal.forEach(part -> instruction(text, part, labels));
                 }
             }
             case MethodInsnNode method -> {
@@ -340,7 +369,6 @@ final class ClassDigests {
                     constant(text, dynamic.getBootstrapMethodArgument(i));
                 }
             }
-            case Long number when number.equals(buildTime) -> text.add("build time");
             case Type type -> text.add("type", type.getDescriptor());
             default -> {
                 text.add(value.getClass().getSimpleName());
@@ -357,30 +385,44 @@ final class ClassDigests {
         }
     }
 
-    /** Precompiled GSPs contain the modification time of the template, so every checkout compiles to other bytes. */
-    private static Long buildTime(ClassNode node) {
-        if (!node.name.substring(node.name.lastIndexOf('/') + 1).startsWith("gsp_")) {
-            return null;
+    /** By superclass and generated members: anybody can name a class like a page. */
+    private static boolean isPage(ClassNode node) {
+        return PAGE_SUPERCLASSES.contains(node.superName)
+                && node.methods.stream().anyMatch(method -> method.name.equals("getGroovyPageFileName")
+                        && method.desc.equals("()Ljava/lang/String;"))
+                && Stream.of("JSP_TAGS", "CONTENT_TYPE").allMatch(name -> node.fields.stream()
+                        .anyMatch(field -> field.name.equals(name) && (field.access & Opcodes.ACC_STATIC) != 0));
+    }
+
+    /** The instructions in the static initializer of a page that push the values of its template fields. */
+    private Set<AbstractInsnNode> templateValues(MethodNode method) {
+        Set<AbstractInsnNode> result = new HashSet<>();
+        if (!page || !method.name.equals("<clinit>")) {
+            return result;
         }
-        for (FieldNode field : node.fields) {
-            if (field.name.equals(BUILD_TIME_FIELD) && field.value instanceof Long time) {
-                return time;
-            }
-        }
-        for (MethodNode method : node.methods) {
-            Long last = null;
-            for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof LdcInsnNode constant && constant.cst instanceof Long time) {
-                    last = time;
-                } else if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC) {
-                    if (field.name.equals(BUILD_TIME_FIELD)) {
-                        return last;
-                    }
-                    last = null;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC
+                    && field.owner.equals(node.name) && TEMPLATE_FIELDS.contains(field.name)) {
+                AbstractInsnNode value = field.getPrevious();
+                while (value != null && isConversion(value)) {
+                    value = value.getPrevious();
+                }
+                if (value instanceof LdcInsnNode
+                        || value instanceof FieldInsnNode read && tables.literal(read.name) != null) {
+                    result.add(value);
                 }
             }
         }
-        return null;
+        return result;
+    }
+
+    /** Groovy converts even a constant: a call or cast, and the class constant that is the operand of some of them. */
+    private static boolean isConversion(AbstractInsnNode instruction) {
+        return switch (instruction.getOpcode()) {
+            case -1, Opcodes.INVOKEDYNAMIC, Opcodes.INVOKEINTERFACE, Opcodes.INVOKESTATIC, Opcodes.CHECKCAST -> true;
+            case Opcodes.LDC -> ((LdcInsnNode) instruction).cst instanceof Type;
+            default -> false;
+        };
     }
 
     /** Hashes a sequence of values. Each one carries its length, so that no two sequences give the same bytes. */

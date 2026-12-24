@@ -13,6 +13,7 @@ import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The documents have the form that Gradle 9 writes for Jupiter 6 and Spock 2.4. */
@@ -40,12 +41,12 @@ class JunitXmlReportsTest {
                 """);
         Files.writeString(directory.resolve("other.xml"), "not a report");
 
-        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of("[#] #", 2, "test()", 2, "shows p.Row#", 1))),
+        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of("[1] 1", 1, "[2] 22", 1, "test()", 2, "shows p.Row#", 1), Map.of())),
                 JunitXmlReports.read(directory));
     }
 
     @Test
-    void spockIterationsShareAName() throws IOException {
+    void numbersInNamesTellTestsApart() throws IOException {
         report("p.FirstSpec", """
                 <testsuite name="p.FirstSpec" tests="3" skipped="0" failures="0" errors="0" time="0.356">
                   <testcase name="a feature" classname="p.FirstSpec" time="0.058"/>
@@ -53,8 +54,24 @@ class JunitXmlReportsTest {
                   <testcase name="iteration 22" classname="p.FirstSpec" time="0.001"/>
                 </testsuite>
                 """);
-        assertEquals(Map.of("p.FirstSpec", counts(3, 0, 0, Map.of("a feature", 1, "iteration #", 2))),
+        assertEquals(Map.of("p.FirstSpec", counts(3, 0, 0, Map.of("a feature", 1, "iteration 1", 1, "iteration 22", 1), Map.of())),
                 JunitXmlReports.read(directory));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "case1(), case1()",
+        "a feature [x: 1; #12], a feature [x: 1; ##]",
+        "test(int)[3], test(int)[#]",
+        "[3] value, [3] value",
+        "[I@1fa3c, [I#",
+        "p.Row@1fa3c and p.Row@2, p.Row# and p.Row#",
+        "[Lp.Row;@1fa3c, [Lp.Row;#",
+        "me@example.org, me@example.org",
+        "a [1] b, a [1] b"
+    })
+    void onlyIndexesAndIdentityHashCodesAreReplaced(String name, String expected) {
+        assertEquals(expected, JunitXmlReports.normalize(name));
     }
 
     @Test
@@ -68,7 +85,7 @@ class JunitXmlReportsTest {
                 </testsuite>
                 """);
         assertEquals(Map.of("p.CrashTest", counts(4, 1, 3,
-                Map.of("aborted()", 1, "bad()", 1, "error()", 1, "initializationError", 1))),
+                Map.of("bad()", 1, "error()", 1, "initializationError", 1), Map.of("aborted()", 1))),
                 JunitXmlReports.read(directory));
     }
 
@@ -80,7 +97,7 @@ class JunitXmlReportsTest {
                   <testsuite name="p.TwoTest" tests="0" errors="1"><error message="x"/></testsuite>
                 </testsuites>
                 """);
-        assertEquals(Map.of("p.OneTest", counts(0, 0, 1, Map.of()), "p.TwoTest", counts(0, 0, 1, Map.of())),
+        assertEquals(Map.of("p.OneTest", counts(0, 0, 1, Map.of(), Map.of()), "p.TwoTest", counts(0, 0, 1, Map.of(), Map.of())),
                 JunitXmlReports.read(directory));
     }
 
@@ -106,7 +123,8 @@ class JunitXmlReportsTest {
         Files.writeString(directory.resolve("TEST-" + name + ".xml"), content);
     }
 
-    private static TestCounts counts(int tests, int skipped, int failed, Map<String, Integer> methods) {
-        return new TestCounts(tests, skipped, failed, new TreeMap<>(methods));
+    private static TestCounts counts(int tests, int skipped, int failed, Map<String, Integer> methods,
+            Map<String, Integer> skippedMethods) {
+        return new TestCounts(tests, skipped, failed, new TreeMap<>(methods), new TreeMap<>(skippedMethods));
     }
 }

@@ -15,24 +15,21 @@ import org.objectweb.asm.Opcodes;
 /**
  * Finds the classes that JUnit Platform would run, from class files alone.
  *
- * <p>Libraries are not scanned, so some questions have no certain answer. Then a class counts as a test, because a
- * needless entry is visible (the run check misses its report) and an omitted one is not:
+ * <p>The scanner cannot read libraries, so some questions have no certain answer. Then a concrete class of a test source
+ * set counts as a test, because a needless entry is visible (the run check misses its report) and an omitted one is not:
  * <ul>
- *   <li>A superclass from an unknown library could declare tests.
- *   <li>An unknown library annotation on a method that JUnit could run could be a composed test annotation.
- *   <li>An unknown library interface could declare tests as default methods. Test helpers implement library interfaces
- *       all the time, so this counts only if the class or a supertype has some JUnit annotation.
+ *   <li>A superclass or interface from a library could declare tests. Only the JDK and the language runtimes in
+ *       {@link #RUNTIMES}, which compilers add to every class, are known to declare none.
+ *   <li>An unknown library annotation on a method that JUnit could run could be a composed test annotation. Libraries
+ *       below {@link #WITHOUT_TEST_ANNOTATIONS} are known to have none.
  * </ul>
- * Libraries below {@link #WITHOUT_TESTS} are known to declare neither. An unknown annotation on a class or a field is
- * not taken as a sign of a test.
+ * An unknown annotation on a class or a field is not taken as a sign of a test.
  */
 final class TestDiscovery {
 
-    private static final String SPECIFICATION = "spock/lang/Specification";
     /** Spock's compiler puts it on every specification, also if the base class comes from a library. */
     private static final String SPEC_METADATA = "org/spockframework/runtime/model/SpecMetadata";
     private static final String NESTED = "org/junit/jupiter/api/Nested";
-    private static final Set<String> TEST_SUPERTYPES = Set.of(SPECIFICATION, "junit/framework/TestCase");
     private static final Set<String> TEST_ANNOTATIONS = Set.of(
             "org/junit/platform/commons/annotation/Testable",
             "org/junit/platform/suite/api/Suite",
@@ -46,7 +43,9 @@ final class TestDiscovery {
             "net/jqwik/api/Property",
             "net/jqwik/api/Example",
             "com/tngtech/archunit/junit/ArchTest");
-    private static final List<String> WITHOUT_TESTS = List.of(
+    private static final List<String> RUNTIMES = List.of(
+            "groovy/lang/", "org/codehaus/groovy/", "kotlin/");
+    private static final List<String> WITHOUT_TEST_ANNOTATIONS = List.of(
             "java/", "javax/", "jakarta/", "groovy/", "kotlin/", "org/codehaus/groovy/", "org/apache/groovy/",
             "org/junit/", "org/spockframework/", "spock/", "org/springframework/", "grails/", "org/grails/",
             "org/mockito/", "org/hibernate/", "org/aspectj/", "org/jetbrains/", "org/jspecify/", "org/slf4j/",
@@ -92,18 +91,11 @@ final class TestDiscovery {
         // Subclasses first, so that an override without an annotation hides the test method that it overrides.
         Set<String> supertypes = new LinkedHashSet<>();
         collectSupertypes(candidate.name, supertypes);
-        boolean jupiter = supertypes.stream().map(classes::get).anyMatch(type -> type != null
-                && type.annotations.stream().anyMatch(name -> name.startsWith("org/junit/")));
         Set<String> overridden = new HashSet<>();
         for (String name : supertypes) {
             ScannedClass type = classes.get(name);
             if (type == null) {
-                if (TEST_SUPERTYPES.contains(name)) {
-                    return true;
-                }
-                boolean superclass = supertypes.stream().map(classes::get)
-                        .anyMatch(user -> user != null && name.equals(user.superName));
-                if (!knownWithoutTests(name) && (superclass || jupiter)) {
+                if (!harmlessSupertype(name)) {
                     return true;
                 }
             } else if (type.classAnnotations.contains(SPEC_METADATA)
@@ -178,10 +170,11 @@ final class TestDiscovery {
     }
 
     private boolean unknownAnnotation(String name) {
-        return !classes.containsKey(name) && !knownWithoutTests(name);
+        return !classes.containsKey(name) && WITHOUT_TEST_ANNOTATIONS.stream().noneMatch(name::startsWith);
     }
 
-    private static boolean knownWithoutTests(String name) {
-        return WITHOUT_TESTS.stream().anyMatch(name::startsWith);
+    private static boolean harmlessSupertype(String name) {
+        return RUNTIMES.stream().anyMatch(name::startsWith)
+                || ClassLoader.getPlatformClassLoader().getResource(name + ".class") != null;
     }
 }

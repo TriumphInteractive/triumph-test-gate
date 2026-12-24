@@ -6,15 +6,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
 /** Converts between the absolute paths of a request and repository-relative ones. */
 final class RepositoryPaths {
-
-    private static final Set<String> LOG_TYPES = Set.of("json", "jsonl", "log", "txt");
 
     private final ProjectLayout layout;
 
@@ -47,20 +44,7 @@ final class RepositoryPaths {
                 () -> new IllegalArgumentException("projectDir is not inside of repoRoot"));
     }
 
-    /** Matches the kill-switch and its audit log: a text file next to it whose name starts the same way. */
-    Predicate<String> killSwitch(Path killSwitch) {
-        String file = relative(killSwitch).orElse(null);
-        if (file == null) {
-            return path -> false;
-        }
-        String name = file.substring(file.lastIndexOf('/') + 1);
-        String dir = file.substring(0, file.length() - name.length());
-        String stem = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
-        return path -> path.equals(file) || !stem.isEmpty() && path.startsWith(dir + stem)
-                && path.indexOf('/', dir.length()) < 0
-                && LOG_TYPES.contains(path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT));
-    }
-
+    /** Matches exactly the given files; a similar name is not enough. */
     Predicate<String> files(Collection<Path> files) {
         return new HashSet<>(relative(files))::contains;
     }
@@ -68,7 +52,7 @@ final class RepositoryPaths {
     /** Default locations, for commands whose request does not name the files of the gate. */
     Predicate<String> defaultGateFiles() {
         String dir = project().isEmpty() ? ".test-gate/" : project() + "/.test-gate/";
-        return killSwitch(layout.repoRoot().resolve(dir + "killswitch.json"))
-                .or(path -> path.startsWith(dir + "baseline/"));
+        return Set.of(dir + "killswitch.json", dir + "killswitch-audit.log", dir + "baseline/coverage.json",
+                dir + "baseline/graph.json", dir + "baseline/receipt.json")::contains;
     }
 }
