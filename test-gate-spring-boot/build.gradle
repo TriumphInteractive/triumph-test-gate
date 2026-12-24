@@ -1,0 +1,16 @@
+description = 'Spring Boot adapter: context boot isolation plus route and template graph contributors.'
+
+dependencies {
+    // One jar, two hosts. Engine-side classes need core; test-JVM classes need runtime and Spring.
+    // All are compileOnly so that core (Groovy parser, JavaParser) never reaches a user test classpath.
+    compileOnly project(':test-gate-core')
+    compileOnly project(':test-gate-runtime')
+    compileOnly libs.asm
+    compileOnly libs.spring.test
+    compileOnly libs.spring.context
+    testImplementation project(':test-gate-core')
+    testImplementation project(':test-gate-runtime')
+    testImplementation libs.asm
+    testImplementation libs.spring.test
+    testImplementation libs.spring.context
+}

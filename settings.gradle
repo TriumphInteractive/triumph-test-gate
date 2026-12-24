@@ -1,0 +1,22 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+    plugins {
+        id 'com.gradle.plugin-publish' version providers.gradleProperty('gradlePluginPublishVersion').get()
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'triumph-test-gate'
+
+include 'test-gate-core'
+include 'test-gate-runtime'
+include 'test-gate-spring-boot'
+include 'test-gate-grails'
+include 'test-gate-gradle-plugin'
+include 'test-gate-fixtures'

@@ -1,0 +1,8 @@
+description = 'Per-test coverage recorder for test JVMs. No Gradle, Groovy, or third-party runtime dependency.'
+
+dependencies {
+    // Everything here is supplied by the test JVM. This module must not put a library on a user test classpath.
+    compileOnly platform(libs.junit.bom)
+    compileOnly libs.junit.platform.launcher
+    testImplementation libs.junit.platform.launcher
+}

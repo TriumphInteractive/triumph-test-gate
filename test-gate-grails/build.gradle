@@ -1,0 +1,8 @@
+description = 'Grails adapter: GSP, layout, TagLib, and URL mapping graph contributors.'
+
+dependencies {
+    compileOnly project(':test-gate-core')
+    compileOnly libs.asm
+    testImplementation project(':test-gate-core')
+    testImplementation libs.asm
+}

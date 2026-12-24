@@ -1,0 +1,221 @@
+# Module contracts and design decisions
+
+This file refines `ARCHITECTURE.md`. Where the two differ, this file wins; each difference is marked **Changed**.
+Java types in `test-gate-core` (`core.graph`, `core.coverage`, `core.selection`, `core.policy`, `core.verify`) are the
+other half of the contract.
+
+## 1. Targets (**Changed**)
+
+One release line supports both lanes. Published modules compile for Java 21 and against the lower lane.
+
+| Lane | Grails | Spring Boot | Groovy | Spock | JUnit |
+|---|---|---|---|---|---|
+| `grails8` | 8.0.2, 8.1.1 | 4.1.3 (Boot-only: 4.1.4) | 5.1.4 | 2.4-groovy-5.0 | 6.0.3 |
+| `grails9` | 9.0.0-M1 | 4.2.0 (Boot-only: 4.2.1) | 6.0.1 | 2.5-groovy-6.0 | 6.1.3 |
+
+Grails 7 and Spring Boot 3.x are out of scope. Gradle 9.x, Java 21 and 25.
+
+## 2. Processes and class paths
+
+Three separate worlds:
+
+1. **Gradle plugin** (`test-gate-gradle-plugin`): no dependency on any other module. Resolves the others by coordinates
+   into `testGateTools` and `testGateRuntime`.
+2. **Engine process** (`testGateTools` = core + enabled adapters + libraries): started with `ExecOperations.javaexec`,
+   main class `com.triumphinteractive.testgate.core.cli.Main`. This keeps our Groovy parser away from Gradle's Groovy
+   and from the user's Groovy, and keeps task actions free of `Project`.
+3. **Test JVM** (`testGateRuntime` = runtime + spring-boot adapter jar if enabled): appended to the class path of `Test`
+   tasks only while recording. It must bring in no third-party library. Core is never here.
+
+Adapter jars serve worlds 2 and 3, so they declare core, runtime, and Spring as `compileOnly`.
+
+## 3. Edge direction
+
+`Edge(source, target)` means **source depends on target**. Impact walks backwards from changed targets. Example:
+`file:orders/show.gsp -> file:orders/_row.gsp`, `route:controller-views/orders -> file:orders/show.gsp`,
+`class:gsp_orders_show -> file:orders/show.gsp`, `test:a.b.OrderSpec -> class:a/b/OrderSpec`.
+
+Controllers never get an edge to their views. They would drag boot classes into every view edit. Tests reach a view
+through dynamic coverage of the controller and an explicit link: a test whose coverage contains controller `X`
+depends on `route:controller-views/X`. Contributors express this as the edge
+`route:controller-views/orders -> class:<controller>` of kind `route-owner`. The selector treats `route-owner` edges in a
+special way: they are ignored in the backwards walk, but if the walk reaches a `route:controller-views/*` node, the tests
+that depend on its owner class (dynamically or statically) are selected **without** applying the boot check to the owner.
+
+## 4. Static graph
+
+- Typed references only (ASM). Never join Groovy call names with class members.
+- `dispatch:<T>`: if class `A` uses project type `T` (owner of a call, field type, parameter, and so on, but not merely as
+  its own supertype), add `A -> class:T` and `A -> dispatch:T`; add `dispatch:T -> class:S` for each direct project
+  subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
+  dragging in sibling implementations. A `super` call is not a use.
+- Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs.
+- **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
+  class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
+  and head, so inlined constants are found exactly.
+- `DependencyGraph.tests` lists classes that contain tests (JUnit Platform annotations, also inherited and composed, or
+  `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
+- `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
+  adds these two members to `DependencyGraph`.
+
+## 5. Baseline
+
+A baseline is `coverage.json`, `graph.json`, and `receipt.json` (type `BASELINE`), all created by one green, complete,
+sequential recording run on a **clean** commit `B`. The receipt seals the SHA-256 of the other two.
+
+- **The diff always starts at `B`** (tree diff `B` to the working tree, untracked files included), not at the merge base.
+  Anything else would miss changes between `B` and the merge base. `baseRef` is recorded for information only.
+- `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
+- Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
+  directory is not durable, `clean` would clear a tripped switch silently).
+
+A plain SHA-256 seal detects corruption and mix-ups. It is no protection against somebody who can rewrite the files; only
+the optional HMAC is (key from the environment variable `TEST_GATE_SEAL_KEY`, never on a command line or in a file).
+Never call the plain seal a signature.
+
+## 6. Boot isolation (**Changed**: method level)
+
+Spring creates every bean at boot, so a class-level boot set would turn each service or controller edit into a full run.
+The boot set therefore stores the **methods** that ran in a boot window (JaCoCo probes, mapped to methods during the merge).
+
+Escalate a changed class `C` when one of these holds:
+
+1. `C` has boot methods, and one of them has a changed or missing body, or they are unknown (`*`).
+2. The shape of `C` changed, and `C` or a project subtype of `C` has boot methods.
+3. The shape of `C` changed, or `C` was added or deleted, and `C` has framework-visible annotations (Spring, Jakarta, or a
+   project annotation that is itself annotated with one). Component scanning and auto-configuration would see it.
+4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
+
+A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
+the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
+
+For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
+static initializers escalates. A precompiled view class with any boot method escalates.
+
+Context detection: `TestContext.hasApplicationContext()` asks Spring's own cache and does not touch LRU order. It is the
+authority. `ContextCacheMirror` tracks expected hits, LRU evictions, and reboots for reporting, and cross-checks; if the two
+disagree the window counts as a boot. On a miss, our listener opens the boot window, loads the context itself through
+`getApplicationContext()`, and closes the window, so nothing else falls into it. Hooks: `prepareTestInstance` before
+`ServletTestExecutionListener` (order 1000), and `beforeTestMethod` between
+`DirtiesContextBeforeModesTestExecutionListener` (1500) and `ApplicationEventsTestExecutionListener` (1800). Spring 7 pauses
+unused contexts and restarts them on access: probes of a restart belong to the boot set. A test with custom
+`@TestExecutionListeners` bypasses our listener, so a `ContextCustomizerFactory` (one equal customizer for all contexts, to
+keep cache keys shared) detects context loads outside a boot window and routes them to the boot set too.
+
+## 7. Recorder API (`test-gate-runtime`, package `com.triumphinteractive.testgate.runtime`)
+
+```java
+public final class TestGateRecorder {
+    public static TestGateRecorder current();      // a no-op instance unless recording is enabled
+    public boolean enabled();
+    public void testStarted(String testClass);     // top-level class; nested calls for the same class are counted
+    public void testFinished(String testClass);
+    public void bootStarted(String contextId);     // flushes the running segment to its owner first
+    public void bootFinished(String contextId);    // flushes to the boot set; also call it after a failed boot
+    public void contextUsed(String testClass);     // marks a context test
+    public void uncertain(String reason);          // the recording cannot become a baseline
+}
+```
+
+Ownership is per top-level test class; `@BeforeAll`, `setupSpec`, `cleanupSpec`, and `@AfterAll` belong to it. A JUnit
+Platform `TestExecutionListener` drives it for Jupiter and Spock alike. A separate Spock global extension is only added if a
+test proves that the platform listener is not enough (**Changed**).
+
+Probes between two test classes go to both neighbors, or to the boot set if there is no preceding test. Overlapping test
+classes (parallel execution in one JVM) call `uncertain`.
+
+System properties set by the plugin: `testgate.record=true`, `testgate.shards=<dir>`, `testgate.task=<task path>`. JaCoCo agent
+options: `output=none,jmx=false`, no `includes` restriction by us beyond excluding JDK and well-known libraries.
+
+Shard `worker-<pid>-<seq>.json` (canonical JSON, written on JVM shutdown and at the end of the test plan, atomically):
+
+```json
+{
+  "schemaVersion": 1,
+  "task": ":test",
+  "complete": true,
+  "uncertain": [],
+  "classes": {"com/example/A": "<jacoco class id, 16 hex digits>"},
+  "boot":    {"com/example/A": "<probes as a string of 0 and 1>"},
+  "tests":   {"com.example.ASpec": ["com/example/A"]},
+  "contextTests": ["com.example.ASpec"],
+  "stats": {"boots": 1, "evictions": 0, "reboots": 0, "gapFlushes": 0, "millis": 1234}
+}
+```
+
+A class name with two different class ids in one run, a missing shard, `complete: false`, or a nonempty `uncertain` fails
+the merge. Known JaCoCo gap: a method that is left by an exception thrown in a callee before its first probe records no hit.
+Static and dispatch edges cover it for typed code; document the remainder honestly.
+
+The merger (`core.coverage.CoverageMerger`) keeps only project classes, maps boot probes to methods with
+`org.jacoco.core`, builds the inventory from JUnit XML, and requires that every executed test class is in a shard.
+
+## 8. Selection
+
+Order of checks, all collected (do not stop at the first), decision `FULL` if there is any escalation:
+
+| Code | When |
+|---|---|
+| `KILLSWITCH_ACTIVE` | the kill-switch file exists, also if it cannot be parsed |
+| `BASELINE_MISSING`, `BASELINE_INVALID`, `BASELINE_UNSEALED`, `BASELINE_COMMIT_UNAVAILABLE`, `TOOLCHAIN_MISMATCH` | section 5 |
+| `POLICY_PATH` | a changed path (old or new name) matches a rule |
+| `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it |
+| `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
+| `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
+| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED` | section 6 |
+| `NEW_TEST_TASK` | a test task has no inventory in the baseline |
+| `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
+
+Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
+whose classes all have equal digests (comments, formatting) affects nothing. Selected tests: backwards closure over base
+edges, head edges, and `test -> class` edges from coverage; plus changed and added tests; plus tests of the head graph that
+are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+
+Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, `.editorconfig`, unless
+they are below a source or resource directory of the project. Default core rules: Gradle files, `gradle/**`, `buildSrc/**`,
+`build-logic/**`, lock files, `gradle.properties`, `**/META-INF/**`, and `.test-gate/**` except baseline and kill-switch.
+
+`sourceReadingTests`: test class to globs; a changed path that matches selects the test, in addition to everything else.
+
+**Shadow check (Changed).** The kill-switch trips when a complete run has a failing test outside `wouldSelect` and
+`naturalDecision` is `SCOPED`. If the selector itself said `FULL`, it did not miss anything.
+
+## 9. Engine command line
+
+`Main <command> --request <file.json>`; exit code 0 success, 2 gate failed (reasons on stderr), 3 usage or internal error.
+The plugin treats every code except 0 as a failure of the gate. Every request has
+`"schemaVersion": 1` and, except `clear-killswitch`, `"project"`: the fields of `ProjectLayout` with string paths. Absent
+optional inputs are `null`. All members are required.
+
+| Command | Further request members | Writes |
+|---|---|---|
+| `graph` | `output` | `graph.json` |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `toolchain` {string map}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `output` | `selection.json`, summary on stdout |
+| `merge` | `headGraph`, `shards` (directory), `junitXml` {task: directory}, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml`, `toolchain`, `killSwitch`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
+| `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
+
+`verify` recomputes the working tree state and fails if HEAD or the changed files differ from the selection.
+
+`failClosed` from the README DSL does not exist (**Changed**): there is no way to turn it off.
+
+## 10. Gradle behavior
+
+- Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
+  unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
+- While active, `Test` tasks depend on `testGatePlan`, read `selection.json` in a `doFirst`, are skipped if nothing is selected
+  for them, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
+- While recording: one JaCoCo agent only (disable the `jacoco` plugin's agent on that task), `forkEvery` and `maxParallelForks`
+  stay as the user set them, same rules for up-to-date and cache.
+- Production configurations and archives are identical with and without the plugin.
+- One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate.
+
+## 11. Conventions for this repository
+
+- No em or en dashes anywhere. Java for all published code. Four spaces. Comments only where the code cannot say it.
+- Tests assert behavior with real inputs (compiled classes, real Git repositories), not mocks of our own types.
+- `test-gate-fixtures/` holds standalone builds that resolve the plugins from a local Maven repository in
+  `build/test-maven-repo`; they are never part of the root build's class path.
+- Text files LF, JSON canonical, paths with forward slashes and relative to the repository root.
+- Never claim more than what a test in this repository proves.

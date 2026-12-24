@@ -1,0 +1,9 @@
+description = 'Bytecode graph, impact selection, policy, test verification, and sealed receipts.'
+
+dependencies {
+    implementation libs.asm
+    implementation libs.asm.commons
+    implementation libs.jacoco.core
+    implementation libs.javaparser.core
+    implementation libs.groovy.parser
+}

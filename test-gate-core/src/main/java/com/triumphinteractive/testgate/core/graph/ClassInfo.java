@@ -1,0 +1,30 @@
+package com.triumphinteractive.testgate.core.graph;
+
+import java.util.SortedMap;
+import java.util.SortedSet;
+
+/**
+ * What the engine knows about one compiled project class. Digests ignore debug information, so that a comment or a
+ * moved line is not a change.
+ *
+ * @param name           internal name, for example {@code com/example/OrderService$Line}
+ * @param sourceFile     repository-relative source path, or {@code null} if it could not be determined
+ * @param shapeDigest    digest of everything except method bodies: flags, hierarchy, annotations, fields with their
+ *                       constant values, and the signatures and annotations of all methods. Compiler-generated
+ *                       (synthetic) methods are not part of the shape
+ * @param methodDigests  {@code name + descriptor} to a digest of the method body, for every method that has one
+ * @param supertypes     internal names of the direct superclass and interfaces
+ * @param annotations    internal names of the annotations on the class and its members
+ * @param interfaceType  interface or annotation type
+ * @param testClass      compiled from a test source set
+ */
+public record ClassInfo(
+        String name,
+        String sourceFile,
+        String shapeDigest,
+        SortedMap<String, String> methodDigests,
+        SortedSet<String> supertypes,
+        SortedSet<String> annotations,
+        boolean interfaceType,
+        boolean testClass) {
+}
