@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import com.triumphinteractive.testgate.core.json.Digests;
 import java.util.SortedMap;
 import java.util.SortedSet;
 
@@ -27,4 +28,10 @@ public record ClassInfo(
         SortedSet<String> annotations,
         boolean interfaceType,
         boolean testClass) {
+
+    /**
+     * Digest of a method that provably only holds constants which the Groovy compiler moved out of the other methods.
+     * Their digests contain the values, so this method counts as absent.
+     */
+    public static final String GENERATED_BODY = Digests.sha256("generated constants");
 }

@@ -33,6 +33,12 @@ public class UndecidedClassesTest {
     public @interface LibraryTest {
     }
 
+    /** An annotation of a package. */
+    public @interface LibraryMark {
+
+        int value() default 0;
+    }
+
     @TempDir
     Path directory;
     private EngineProject project;
@@ -76,6 +82,24 @@ public class UndecidedClassesTest {
         Map<String, Object> plan = project.plan();
         assertEquals("FULL", plan.get("decision"));
         assertTrue(plan.get("escalations").toString().contains("MODULE_CHANGED"), plan.toString());
+    }
+
+    @Test
+    void differentPackageAnnotationsInMainAndTestAreAnOrdinaryLayout() throws Exception {
+        String path = "src/test/java/p/package-info.java";
+        project.repo.write("src/main/java/p/package-info.java", "@Deprecated package p;");
+        project.repo.write(path, "@" + LibraryMark.class.getCanonicalName() + " package p;");
+        project.createWithBaseline();
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+        project.repo.write(path, "/** Same. */ @" + LibraryMark.class.getCanonicalName() + " package p;");
+        project.graph();
+        Map<String, Object> plan = project.plan();
+        assertEquals("SCOPED", plan.get("decision"), plan.toString());
+        assertEquals(Map.of(":test", List.of()), plan.get("selectedTests"));
+        project.repo.write(path, "@" + LibraryMark.class.getCanonicalName() + "(1) package p;");
+        project.policy.put("enforceAppendOnlyTestEdits", false);
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), project.plan().get("selectedTests"));
     }
 
     @Test

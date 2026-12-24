@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
@@ -544,6 +545,40 @@ class ImpactSelectorTest {
         full("MODULE_CHANGED");
         head().remove("module-info");
         full("MODULE_CHANGED");
+    }
+
+    @Test
+    void everySourceOfAnInfoClassIsMapped() {
+        String second = "src/test/java/p/package-info.java";
+        base.production("p/package-info").uses("p/A", "p/package-info")
+                .edge("class:p/package-info", "file:" + second, "source");
+        changed(second);
+        scoped();
+        head().shape("p/package-info", "other");
+        scoped("p.ATest");
+    }
+
+    @Test
+    void generatedInitializerCountsAsAbsent() {
+        String generated = ClassInfo.GENERATED_BODY;
+        coverage.put("p.ATest", set("p/A", "p/ATest"));
+        initialized.add("p/A");
+        boot.put("p/A", set("<clinit>()V", "__$swapInit()V", "boot()V"));
+        base.body("p/A", "<clinit>()V", generated).body("p/A", "__$swapInit()V", generated);
+        head().production("p/A", "<init>()V=1", "run()V=2", "boot()V=1");
+        scoped("p.ATest");
+
+        head().body("p/A", "<clinit>()V", "real");
+        full("INITIALIZER_CHANGED", "BOOT_METHOD_CHANGED");
+        base.body("p/A", "<clinit>()V", "real");
+        head().body("p/A", "<clinit>()V", generated);
+        full("INITIALIZER_CHANGED", "BOOT_METHOD_CHANGED");
+    }
+
+    @Test
+    void firstGeneratedInitializerOfAUsedClassIsNotAnInitializer() {
+        head().body("p/A", "<clinit>()V", ClassInfo.GENERATED_BODY).body("p/A", "run()V", "2");
+        scoped("p.ATest");
     }
 
     @Test

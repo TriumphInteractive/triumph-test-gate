@@ -68,14 +68,17 @@ that depend on its owner class (dynamically or statically) are selected **withou
   adds these two members to `DependencyGraph`.
 - A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
   class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
-  library annotation on the class, a field, or a method, at any depth of project annotations, and a JUnit 4 `@RunWith`.
-  If the baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording
-  settled that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is
-  unchanged.
+  library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit
+  vintage engine takes: `@RunWith`, `@Ignore` on the class, or a public method `suite()` without parameters. If the
+  baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording settled
+  that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is unchanged.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
   finds no test at all, because the only selected class can be an undecided one.
+- Every source set can have its own `package-info` and `module-info`. One node stands for all definitions of a name: its shape
+  digest covers the class directory and digest of each, `sourceFile` is the first source, and the others are edges of kind
+  `source`. Two different ordinary classes with one name are an error that names both files.
 - Precompiled pages have no source file, and an edit of static HTML may leave their digest equal. The walk always starts at
   the `file:` node of a changed declared file too, not only at changed classes.
 
@@ -110,6 +113,8 @@ Escalate a changed class `C` when one of these holds:
    for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
 6. The body of a `<clinit>` that ran during the recording changed. A static initializer runs once per JVM, so later tests
    depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
+   A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
+   shape: the digests of the methods that use the literals contain their values.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.

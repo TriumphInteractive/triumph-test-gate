@@ -331,7 +331,85 @@ class GraphBuilderTest {
                 .write("src/test/java/p/A.java", "package p; class A { }").compile();
         assertEquals("src/main/java/p/A.java", project.graph().classes().get("p/A").sourceFile());
         project.write("src/test/java/p/A.java", "package p; class A { int changed; }").compile();
-        assertThrows(IOException.class, project::graph);
+        assertCollision("main", "test", "p/A");
+    }
+
+    @Test
+    void infoClassesOfAllSourceSetsAreOneNode() throws IOException {
+        project.library("lib/Marked.java", "package lib; public @interface Marked { }")
+                .library("lib/Unmarked.java", "package lib; public @interface Unmarked { }");
+        String main = "src/main/java/p/package-info.java";
+        String test = "src/test/java/p/package-info.java";
+        String other = "src/integrationTest/java/p/package-info.java";
+        project.write(main, "@lib.Marked package p;").write(test, "@lib.Unmarked package p;")
+                .write(other, "@Deprecated package p;")
+                .write("src/main/java/p/A.java", "package p; class A { }");
+        DependencyGraph graph = project.compile().graph();
+        ClassInfo info = graph.classes().get("p/package-info");
+        assertEquals(Set.of("lib/Marked", "lib/Unmarked", "java/lang/Deprecated"), info.annotations());
+        assertFalse(info.testClass());
+        assertEquals(Set.of(main, test, other), sources(graph, "p/package-info"));
+        assertTrue(affectedBy(graph, "p/package-info").contains("class:p/A"));
+        assertEquals(Set.of(), graph.tests().get(":integrationTest"));
+
+        for (String path : List.of(main, test, other)) {
+            String source = Files.readString(project.root.resolve(path));
+            assertEquals(info, project.write(path, "/** Same. */ " + source).compile().graph().classes()
+                    .get("p/package-info"), path);
+            assertNotEquals(info.shapeDigest(), project.write(path, source.replace("package",
+                    path.equals(other) ? "@lib.Marked package" : "@Deprecated package")).compile().graph().classes()
+                    .get("p/package-info").shapeDigest(), path);
+            project.write(path, source);
+        }
+        project.write(main, "@lib.Unmarked package p;").write(test, "@lib.Marked package p;");
+        assertNotEquals(info.shapeDigest(), project.compile().graph().classes().get("p/package-info").shapeDigest());
+    }
+
+    @Test
+    void testSourceSetCanHaveItsOwnModule() throws IOException {
+        String test = "src/test/java/module-info.java";
+        project.write("src/main/java/p/Service.java", "package p; public class Service { }")
+                .write("src/main/java/module-info.java", "module sample { exports p; }")
+                .write(test, "module other { }").compile();
+        DependencyGraph graph = project.graph();
+        assertEquals(Set.of("src/main/java/module-info.java", test), sources(graph, "module-info"));
+        assertNotEquals(graph.classes().get("module-info").shapeDigest(), project.write(test, "open module other { }")
+                .compile().graph().classes().get("module-info").shapeDigest());
+    }
+
+    @Test
+    void equalInfoClassesCountOncePerSourceSet() throws IOException {
+        String main = "src/main/java/p/package-info.java";
+        project.write(main, "@Deprecated package p;");
+        ClassInfo one = project.compile().graph().classes().get("p/package-info");
+        project.write("src/test/java/p/package-info.java", "@Deprecated package p;");
+        ClassInfo both = project.compile().graph().classes().get("p/package-info");
+        assertNotEquals(one.shapeDigest(), both.shapeDigest());
+    }
+
+    private static Set<String> sources(DependencyGraph graph, String name) {
+        Set<String> result = graph.edges().stream()
+                .filter(edge -> edge.kind().equals(EdgeKinds.SOURCE) && edge.source().equals("class:" + name))
+                .map(edge -> edge.target().substring("file:".length())).collect(Collectors.toSet());
+        result.add(graph.classes().get(name).sourceFile());
+        return result;
+    }
+
+    @Test
+    void equalClassesInSeveralTestSourceSetsAreOne() throws IOException {
+        String source = "package p; class ATest { @org.junit.jupiter.api.Test void t() { } }";
+        project.write("src/test/java/p/ATest.java", source).write("src/integrationTest/java/p/ATest.java", source);
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(Map.of(":test", Set.of("p.ATest"), ":integrationTest", Set.of("p.ATest")), graph.tests());
+        project.write("src/integrationTest/java/p/ATest.java", source.replace("t()", "other()")).compile();
+        assertCollision("test", "integrationTest", "p/ATest");
+    }
+
+    private void assertCollision(String first, String second, String name) {
+        String message = assertThrows(IOException.class, project::graph).getMessage();
+        for (String set : List.of(first, second)) {
+            assertTrue(message.contains(project.classes("java", set).resolve(name + ".class").toString()), message);
+        }
     }
 
     @Test

@@ -352,6 +352,11 @@ public final class ImpactSelector {
                 result.add(info.sourceFile());
             }
         }
+        for (Edge edge : graph.edges()) {
+            if (edge.kind().equals(EdgeKinds.SOURCE)) {
+                result.add(edge.target().substring(NodeIds.FILE.length()));
+            }
+        }
         return result;
     }
 

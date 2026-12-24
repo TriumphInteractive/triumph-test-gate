@@ -202,6 +202,37 @@ class ClassDigestsTest {
         }
     }
 
+    /** Groovy adds a static initializer to a class with its first number literal, and drops it with the last one. */
+    @Test
+    void initializerOfNumberLiteralsIsNotAChange() throws IOException {
+        for (boolean classic : new boolean[] {false, true}) {
+            classicCallSites = classic;
+            String without = "class A { def f(x) { x } }";
+            for (String literal : new String[] {"5L", "2.5G", "7G"}) {
+                ClassInfo before = groovy(without).get("p/A");
+                ClassInfo after = groovy(without.replace("{ x }", "{ x * " + literal + " }")).get("p/A");
+                assertEquals(before.shapeDigest(), after.shapeDigest(), literal);
+                assertEquals(ClassInfo.GENERATED_BODY, after.methodDigests().get("<clinit>()V"), literal);
+                assertEquals(ClassInfo.GENERATED_BODY, after.methodDigests().get("__$swapInit()V"), literal);
+            }
+            for (String member : new String[] {"static { println 1 }", "static int n = 3", "static n = 5L",
+                    "static Object o = new Object()", "static final BigDecimal N = 3.5G"}) {
+                String source = "class A { " + member + "; def f(x) { x } }";
+                String digest = groovy(source).get("p/A").methodDigests().get("<clinit>()V");
+                assertNotEquals(ClassInfo.GENERATED_BODY, digest, member);
+                assertNotEquals(groovy(without).get("p/A").shapeDigest(), groovy(source).get("p/A").shapeDigest(), member);
+                if (!classic) {
+                    assertEquals(digest, groovy(source.replace("{ x }", "{ x * 9L }")).get("p/A").methodDigests()
+                            .get("<clinit>()V"), member);
+                }
+            }
+        }
+        assertNotEquals(ClassInfo.GENERATED_BODY,
+                java("class A { static int n = 3; }").get("p/A").methodDigests().get("<clinit>()V"));
+        assertNotEquals(ClassInfo.GENERATED_BODY, java("class A { static void __$swapInit() { n++; } static int n; "
+                + "static { __$swapInit(); } }").get("p/A").methodDigests().get("<clinit>()V"));
+    }
+
     private static Set<String> changedMethods(SortedMap<String, ClassInfo> before, SortedMap<String, ClassInfo> after) {
         ClassInfo old = before.get("p/A");
         ClassInfo changed = after.get("p/A");

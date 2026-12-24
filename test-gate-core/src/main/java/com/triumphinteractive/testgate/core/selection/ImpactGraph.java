@@ -49,7 +49,8 @@ public final class ImpactGraph {
                     edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(info.name()), EdgeKinds.TEST));
                 }
                 if (info.sourceFile() != null && !isJvmSource(info.sourceFile())) {
-                    edges.add(new Edge(NodeIds.classNode(info.name()), NodeIds.fileNode(info.sourceFile()), "source"));
+                    edges.add(new Edge(NodeIds.classNode(info.name()), NodeIds.fileNode(info.sourceFile()),
+                            EdgeKinds.SOURCE));
                 }
             }
         }

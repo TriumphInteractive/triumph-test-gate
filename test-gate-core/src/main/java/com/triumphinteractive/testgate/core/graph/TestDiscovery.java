@@ -23,7 +23,8 @@ import org.objectweb.asm.Opcodes;
  *   <li>An unknown library annotation on a class, a field, or a method that JUnit could run could be a composed test
  *       annotation, also if it is only found on an annotation of the project. Libraries below
  *       {@link #WITHOUT_TEST_ANNOTATIONS} are known to have none.
- *   <li>A JUnit 4 runner decides on its own what the tests of a class are.
+ *   <li>The JUnit vintage engine also takes a class with a runner, with {@code @Ignore}, or with a public method
+ *       {@code suite()}, whatever that returns.
  * </ul>
  */
 final class TestDiscovery {
@@ -31,7 +32,7 @@ final class TestDiscovery {
     /** Spock's compiler puts it on every specification, also if the base class comes from a library. */
     private static final String SPEC_METADATA = "org/spockframework/runtime/model/SpecMetadata";
     private static final String NESTED = "org/junit/jupiter/api/Nested";
-    private static final String RUN_WITH = "org/junit/runner/RunWith";
+    private static final Set<String> VINTAGE_ANNOTATIONS = Set.of("org/junit/runner/RunWith", "org/junit/Ignore");
     private static final Set<String> TEST_ANNOTATIONS = Set.of(
             "org/junit/platform/commons/annotation/Testable",
             "org/junit/platform/suite/api/Suite",
@@ -171,6 +172,10 @@ final class TestDiscovery {
     private Answer hasTestMethod(ScannedClass type, Set<String> overridden) {
         Answer answer = Answer.NO;
         for (ScannedClass.Method method : type.methods) {
+            if ((method.access() & Opcodes.ACC_PUBLIC) != 0 && method.name().equals("suite")
+                    && method.descriptor().startsWith("()")) {
+                answer = answer.or(Answer.UNDECIDED);
+            }
             if ((method.access() & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) != 0) {
                 continue;
             }
@@ -205,7 +210,8 @@ final class TestDiscovery {
             ScannedClass annotation = classes.get(name);
             if (annotation != null) {
                 answer = answer.or(carries(annotation.classAnnotations, wanted, visited));
-            } else if (name.equals(RUN_WITH) || WITHOUT_TEST_ANNOTATIONS.stream().noneMatch(name::startsWith)) {
+            } else if (VINTAGE_ANNOTATIONS.contains(name)
+                    || WITHOUT_TEST_ANNOTATIONS.stream().noneMatch(name::startsWith)) {
                 answer = answer.or(Answer.UNDECIDED);
             }
         }

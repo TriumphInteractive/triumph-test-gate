@@ -129,7 +129,7 @@ final class ClassDigests {
             }
         }
         for (MethodNode method : node.methods) {
-            if ((method.access & Opcodes.ACC_SYNTHETIC) == 0) {
+            if ((method.access & Opcodes.ACC_SYNTHETIC) == 0 && !tables.isLiteralInitializer(method)) {
                 methodShape(text, method);
             }
         }
@@ -224,11 +224,10 @@ final class ClassDigests {
         if (known != null) {
             return known;
         }
-        if (tables.contains(key)) {
+        if (tables.contains(key) || tables.isLiteralInitializer(method)) {
             // The recorder sees these methods run, so they need a digest. Their users contain what they hold.
-            String table = new Text().add("table").digest();
-            bodies.put(key, table);
-            return table;
+            bodies.put(key, ClassInfo.GENERATED_BODY);
+            return ClassInfo.GENERATED_BODY;
         }
         inProgress.add(key);
         Text text = new Text();
@@ -248,7 +247,7 @@ final class ClassDigests {
                 text.add("template");
             } else if (callSites.containsKey(instruction)) {
                 text.add("call site", callSites.get(instruction));
-            } else if (instruction.getOpcode() >= 0) {
+            } else if (instruction.getOpcode() >= 0 && !tables.isLiteralSetup(method, instruction)) {
                 instruction(text, instruction, labels);
                 annotations(text, instruction.visibleTypeAnnotations, instruction.invisibleTypeAnnotations);
             }
