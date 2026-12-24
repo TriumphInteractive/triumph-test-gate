@@ -223,7 +223,9 @@ public final class ImpactSelector {
     private void followChanges(List<ChangedFile> changes) {
         DependencyGraph base = input.base();
         CoverageBaseline baseline = input.baseline();
-        List<ChangedClass> changedClasses = ChangedClass.between(base, head);
+        Set<String> pages = ImpactGraph.pageClasses(List.of(base, head));
+        List<ChangedClass> changedClasses = ChangedClass.between(base, head).stream()
+                .filter(changed -> !pages.contains(changed.name())).toList();
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
