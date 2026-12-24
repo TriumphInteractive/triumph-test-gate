@@ -1,0 +1,48 @@
+# Security Policy
+
+## Supported Versions
+
+There is no release yet. After the first release, security fixes target the latest release of the `0.1.x` line.
+
+## Report a Vulnerability Privately
+
+Use [GitHub private vulnerability reporting](https://github.com/TriumphInteractive/triumph-test-gate/security/advisories/new). Don't disclose vulnerabilities, exploit details, private source, or credentials in a public issue or pull request.
+
+Include the affected version, a minimal reproduction, expected and observed behavior, and the impact. A way to get a passing receipt for sources that were not tested, without write access to the baseline or the key, is a vulnerability.
+
+## Threat Model
+
+Triumph Test Gate protects against mistakes: stale or mixed-up files, an incomplete recording, a filter that matched nothing, reports of an earlier run, and a weakened test in a scoped run. It is not a sandbox. The build script, the plugins, and the tests are code that runs with the rights of the build.
+
+### What the Seal Proves
+
+| | SHA-256 seal (always) | HMAC (optional) |
+| --- | --- | --- |
+| Accidental corruption, or files of two different recordings | Detected | Detected |
+| Edits by somebody who can write the files but does not have the key | **Not detected**: the seal can be computed again | Detected |
+| Edits by code that runs in a build with the key | Not detected | **Not detected**: that code can read the key and seal anything |
+| That the tests are good, or that the code is correct | Not proved | Not proved |
+
+The plain seal is a checksum, not a signature. The HMAC uses one shared key, so everybody who can check it can also create it. It does not identify a person and is no substitute for signed releases or build provenance.
+
+A receipt contains the digest of the change set that was tested. Compare the receipt's commit with the commit that you release.
+
+### Key Handling
+
+- The key is read only from the environment variable `TEST_GATE_SEAL_KEY`. Never put it on a command line, into a Gradle property, a build script, or a file in the repository.
+- Use a random key of at least 32 bytes, for example from `openssl rand -hex 32`. Use one key per repository.
+- Expose it only to the step that needs it, as a protected secret of a CI environment.
+- Test code and Gradle plugins in that step can read the variable. Give the key only to builds of code that has been reviewed.
+- To replace the key, change the secret and record a new baseline. Files that were sealed with the old key are then invalid, and the gate runs everything until there is a new baseline.
+
+### Forks and Untrusted Pull Requests
+
+- Never give the key to a workflow that builds code from a fork or an unreviewed pull request. On GitHub, use `pull_request`, not `pull_request_target`, and don't check out untrusted code in a `workflow_run` job that has secrets.
+- Such a workflow must not be able to write baselines, the kill-switch, or its audit log. Give it read-only access to the storage and `contents: read`.
+- Don't take a receipt from it as evidence for a release. Its own code could have written that receipt. Record the baseline and run the authoritative gate on reviewed code in a protected branch.
+- Without the key, an HMAC-protected baseline can't be verified. Use a full run, or a preflight run with a baseline that only has the plain seal.
+- Protect build scripts, workflows, and committed `.test-gate/` files with code owners. Changes to build files escalate to a full run, but only a reviewer can see that somebody removed the gate.
+
+### File Contents
+
+`graph.json`, `coverage.json`, `selection.json`, and `receipt.json` contain class, method, test, and file names and the toolchain. They contain no source code, but treat them as internal if your names are. The tool sends nothing to any service.

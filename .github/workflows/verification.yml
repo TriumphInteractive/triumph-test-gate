@@ -1,0 +1,107 @@
+name: Verification
+
+on:
+  # Pull requests run once, through pull_request. Other branches and release tags don't start a second run.
+  push:
+    branches:
+      - '0.1.x'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository-checks:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the dash check
+        run: ./.github/scripts/test-check-dashes.ps1
+      - name: Reject em dashes, en dashes, and HTML dash entities
+        run: ./.github/scripts/check-dashes.ps1
+      - name: Test the Maven Central gate against the published modules
+        run: ./.github/scripts/test-check-central.ps1
+
+  check:
+    name: Check (${{ matrix.os }}, Java ${{ matrix.java }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        java: ['21', '25']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # Java 21 is the compile toolchain. The last version in the list runs Gradle.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            ${{ matrix.java }}
+      - name: Make the Gradle wrapper executable
+        run: chmod +x gradlew
+      # testJavaVersion selects the Java version of the test JVMs.
+      - name: Run all checks
+        run: ./gradlew check -PtestJavaVersion=${{ matrix.java }} --configuration-cache --no-daemon --console=plain
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-${{ matrix.os }}-java${{ matrix.java }}
+          path: '**/build/reports/tests/'
+          if-no-files-found: ignore
+
+  prove-mutations:
+    name: Fixture and mutation proof (${{ matrix.lane }}, ${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [grails8, grails9]
+        app: [spring-boot-app, grails-app]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Make the Gradle wrapper executable
+        run: chmod +x gradlew
+      - name: Record a baseline and prove every mutant
+        run: ./gradlew :test-gate-fixtures:proveMutations -Plane=${{ matrix.lane }} -Papp=${{ matrix.app }} --no-daemon --console=plain
+      - name: Upload the proof results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proof-${{ matrix.lane }}-${{ matrix.app }}
+          path: test-gate-fixtures/build/reports/
+          if-no-files-found: warn

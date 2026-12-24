@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose a focused improvement to selection, recording, or verification.
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and use case
+      description: Which change runs too many tests, or which workflow is blocked? Include framework versions.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: proof
+    attributes:
+      label: Verification and safety
+      description: Which test would prove that no affected test is skipped? Which cases still have to escalate to a full run?
+    validations:
+      required: true
