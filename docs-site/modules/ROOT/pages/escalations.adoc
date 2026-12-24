@@ -48,7 +48,7 @@ Nobody knows what the file affects: no class is compiled from it, and no adapter
 [#UNANALYZABLE_FILE]
 === `UNANALYZABLE_FILE`
 
-A scanner gave up on the file, for example because a template chooses its fragment at run time. The message says why. Use a constant name if possible.
+Either a scanner gave up on the file, for example because its syntax is broken, or it is unknown what uses the file, for example a template that no class names. The message says which. Use a constant name if possible.
 
 == Tests
 
@@ -96,7 +96,7 @@ A class with Spring or Jakarta annotations was added or deleted, or its shape ch
 
 The changed view was rendered during startup, for example by code that warms a cache.
 
-For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file.
+For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
 
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`

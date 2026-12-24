@@ -39,9 +39,10 @@ import com.triumphinteractive.testgate.spring.graph.ClassScan.Method;
  * <p>A class or template that computes the name of a template depends on <em>all</em> templates, because the variable part
  * can contain {@code ..}. The part that is known tells which templates are meant.
  *
- * <p>A template is declared as unanalyzable if no code of the project leads to it by name, because
+ * <p>A template has unknown users if no code of the project leads to it by name, because
  * then something else renders it: that includes the error pages and the welcome page, which Spring Boot finds by
- * convention. The same holds for everything that such a template includes.
+ * convention. The same holds for everything that such a template includes. Its own includes are known, though, unlike
+ * those of a template that is declared as unanalyzable.
  */
 public final class SpringBootGraphContributor implements GraphContributor {
 
@@ -121,14 +122,17 @@ public final class SpringBootGraphContributor implements GraphContributor {
             String source = NodeIds.classNode(scan.name);
             if (controller != null) {
                 source = NodeIds.controllerViews(controller.replace('/', '.'));
-                connect(sink, NodeIds.classNode(scan.name), found.duringStartup(), templates, "view", null, test);
+                connect(sink, NodeIds.classNode(scan.name), found.duringStartup(), templates, "view", null, test,
+                        found.computedIn());
             }
-            if (connect(sink, source, found.names(), templates, "view", named, test) && controller != null) {
+            if (connect(sink, source, found.names(), templates, "view", named, test,
+                    controller == null ? found.computedIn() : Set.of()) && controller != null) {
                 sink.edge(source, NodeIds.classNode(controller), EdgeKinds.ROUTE_OWNER);
             }
         }
         for (Template template : templates) {
-            connect(sink, NodeIds.fileNode(template.path()), template.references(), templates, "template", null, false);
+            connect(sink, NodeIds.fileNode(template.path()), template.references(), templates, "template", null, false,
+                    Set.of());
         }
         declare(sink, templates, named, customResolver(classes.values()), welcomeRoute);
     }
@@ -266,10 +270,12 @@ public final class SpringBootGraphContributor implements GraphContributor {
 
     /**
      * @param named receives the templates that production code, or a test in case of a test resource, refers to by name
+     * @param methods those of the source class that look up a computed name, if it is known that no other code does.
+     *                Classes that only create or call the class at boot then stay independent of the templates
      * @return whether there is any edge
      */
     private static boolean connect(GraphSink sink, String source, Set<ViewPattern> patterns, List<Template> templates,
-                                   String kind, Set<Template> named, boolean test) {
+                                   String kind, Set<Template> named, boolean test, Set<String> methods) {
         boolean connected = false;
         for (Template template : templates) {
             String target = NodeIds.fileNode(template.path());
@@ -285,7 +291,11 @@ public final class SpringBootGraphContributor implements GraphContributor {
                 }
             }
             if ((byName || dynamic) && !source.equals(target)) {
-                sink.edge(source, target, byName ? kind : kind + "-dynamic");
+                if (byName || methods.isEmpty()) {
+                    sink.edge(source, target, byName ? kind : kind + "-dynamic");
+                } else {
+                    methods.forEach(method -> sink.edge(source, target, EdgeKinds.inMethod(kind + "-dynamic", method)));
+                }
                 connected = true;
             }
             if (explained && named != null && (template.test() || !test)) {
@@ -320,18 +330,18 @@ public final class SpringBootGraphContributor implements GraphContributor {
         }
         Set<Template> tainted = closure(templates, unknownUse, true);
         for (Template template : templates) {
-            String reason = template.problem() != null ? template.problem() : customResolver;
-            if (reason == null && conventional(template, welcomeRoute)) {
-                reason = "Spring Boot renders this template by convention";
-            } else if (reason == null && unknownUse.contains(template)) {
-                reason = "no class of the project refers to this template by name";
-            } else if (reason == null && tainted.contains(template)) {
-                reason = "included by a template that no class of the project refers to by name";
-            }
-            if (reason == null) {
-                sink.file(template.path());
+            String problem = template.problem() != null ? template.problem() : customResolver;
+            if (problem != null) {
+                sink.unanalyzable(template.path(), problem);
+            } else if (conventional(template, welcomeRoute)) {
+                sink.unknownUsers(template.path(), "Spring Boot renders this template by convention");
+            } else if (unknownUse.contains(template)) {
+                sink.unknownUsers(template.path(), "no class of the project refers to this template by name");
+            } else if (tainted.contains(template)) {
+                sink.unknownUsers(template.path(),
+                        "included by a template that no class of the project refers to by name");
             } else {
-                sink.unanalyzable(template.path(), reason);
+                sink.file(template.path());
             }
         }
     }
@@ -365,8 +375,11 @@ public final class SpringBootGraphContributor implements GraphContributor {
     /** Collects the view names that a class can produce. */
     private static final class ViewNames {
 
-        /** @param duringStartup names in methods of a controller that Spring calls while the context starts */
-        record Found(Set<ViewPattern> names, Set<ViewPattern> duringStartup) {
+        /**
+         * @param duringStartup names in methods of a controller that Spring calls while the context starts
+         * @param computedIn    methods that look up a computed name, as name and descriptor
+         */
+        record Found(Set<ViewPattern> names, Set<ViewPattern> duringStartup, Set<String> computedIn) {
         }
 
         private final GraphContext context;
@@ -391,6 +404,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
         Found of(ClassScan scan, boolean controller) {
             Set<ViewPattern> names = new TreeSet<>();
             Set<ViewPattern> duringStartup = new TreeSet<>();
+            Set<String> computedIn = new TreeSet<>();
             scan.strings.forEach(text -> addConstant(names, text));
             for (Method method : scan.methods) {
                 Set<ViewPattern> sinks = new TreeSet<>();
@@ -409,6 +423,9 @@ public final class SpringBootGraphContributor implements GraphContributor {
                     sinks.add(ViewPattern.ANY);
                 }
                 names.addAll(sinks);
+                if (sinks.contains(ViewPattern.ANY)) {
+                    computedIn.add(method.name() + method.descriptor());
+                }
                 if (controller && (method.isAnnotated(LIFECYCLE_ANNOTATIONS)
                         || LIFECYCLE_METHODS.contains(method.name()))) {
                     method.strings().forEach(text -> addConstant(duringStartup, text));
@@ -420,7 +437,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
                     type.methods.forEach(method -> addHandler(scan, type, method, names));
                 }
             }
-            return new Found(names, duringStartup);
+            return new Found(names, duringStartup, computedIn);
         }
 
         /**

@@ -38,6 +38,7 @@ final class SampleProject implements GraphContext, GraphSink {
     final TreeSet<Edge> edges = new TreeSet<>();
     final TreeSet<String> files = new TreeSet<>();
     final TreeMap<String, String> unanalyzable = new TreeMap<>();
+    final TreeMap<String, String> unknownUsers = new TreeMap<>();
 
     private final Path root;
     private final TreeMap<String, ClassInfo> classes = new TreeMap<>();
@@ -176,5 +177,10 @@ final class SampleProject implements GraphContext, GraphSink {
     @Override
     public void unanalyzable(String repoRelativePath, String reason) {
         unanalyzable.put(repoRelativePath, reason);
+    }
+
+    @Override
+    public void unknownUsers(String repoRelativePath, String reason) {
+        unknownUsers.put(repoRelativePath, reason);
     }
 }

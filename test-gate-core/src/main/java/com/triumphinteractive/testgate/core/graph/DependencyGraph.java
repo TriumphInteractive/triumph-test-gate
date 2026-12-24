@@ -14,6 +14,8 @@ import java.util.SortedSet;
  * @param undecidedTests    those {@code tests} that may contain no test: only a run can tell
  * @param declaredFiles     repository-relative paths that contributors model
  * @param unanalyzableFiles repository-relative paths that could not be analyzed, with the reason
+ * @param unknownUsers      repository-relative paths whose dependencies are known, but not everything that uses them,
+ *                          with the reason
  */
 public record DependencyGraph(
         String commitSha,
@@ -23,7 +25,8 @@ public record DependencyGraph(
         SortedMap<String, SortedSet<String>> tests,
         SortedSet<String> undecidedTests,
         SortedSet<String> declaredFiles,
-        SortedMap<String, String> unanalyzableFiles) {
+        SortedMap<String, String> unanalyzableFiles,
+        SortedMap<String, String> unknownUsers) {
 
     public static final int SCHEMA_VERSION = 1;
 
@@ -35,6 +38,6 @@ public record DependencyGraph(
             SortedSet<Edge> edges,
             SortedMap<String, SortedSet<String>> tests) {
         this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedSet(),
-                Collections.emptySortedMap());
+                Collections.emptySortedMap(), Collections.emptySortedMap());
     }
 }

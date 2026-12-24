@@ -87,14 +87,13 @@ public final class GraphBuilder {
         SortedSet<String> declared = new TreeSet<>();
         SortedMap<String, SortedSet<String>> unanalyzable = new TreeMap<>();
         Context context = new Context();
-        Sink sink = new Sink(declared, unanalyzable);
+        SortedMap<String, SortedSet<String>> unknownUsers = new TreeMap<>();
+        Sink sink = new Sink(declared, unanalyzable, unknownUsers);
         for (GraphContributor contributor : contributors) {
             if (layout.adapters().contains(contributor.adapter())) {
                 contributor.contribute(context, sink);
             }
         }
-        SortedMap<String, String> reasons = new TreeMap<>();
-        unanalyzable.forEach((file, texts) -> reasons.put(file, String.join("; ", texts)));
         return new DependencyGraph(
                 commitSha,
                 sourcesDigest,
@@ -103,7 +102,14 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedMap(tests),
                 Collections.unmodifiableSortedSet(undecidedTests),
                 Collections.unmodifiableSortedSet(declared),
-                Collections.unmodifiableSortedMap(reasons));
+                joined(unanalyzable),
+                joined(unknownUsers));
+    }
+
+    private static SortedMap<String, String> joined(SortedMap<String, SortedSet<String>> reasons) {
+        SortedMap<String, String> result = new TreeMap<>();
+        reasons.forEach((file, texts) -> result.put(file, String.join("; ", texts)));
+        return Collections.unmodifiableSortedMap(result);
     }
 
     private SortedSet<String> scan(Path dir, SourceIndex sources, boolean testClass) throws IOException {
@@ -406,10 +412,13 @@ public final class GraphBuilder {
 
         private final SortedSet<String> declared;
         private final SortedMap<String, SortedSet<String>> unanalyzable;
+        private final SortedMap<String, SortedSet<String>> unknownUsers;
 
-        Sink(SortedSet<String> declared, SortedMap<String, SortedSet<String>> unanalyzable) {
+        Sink(SortedSet<String> declared, SortedMap<String, SortedSet<String>> unanalyzable,
+                SortedMap<String, SortedSet<String>> unknownUsers) {
             this.declared = declared;
             this.unanalyzable = unanalyzable;
+            this.unknownUsers = unknownUsers;
         }
 
         /** Drops an edge with a class that is not part of the project, because such a class never changes. */
@@ -446,6 +455,11 @@ public final class GraphBuilder {
         @Override
         public void unanalyzable(String repoRelativePath, String reason) {
             unanalyzable.computeIfAbsent(checkPath(repoRelativePath), key -> new TreeSet<>()).add(reason);
+        }
+
+        @Override
+        public void unknownUsers(String repoRelativePath, String reason) {
+            unknownUsers.computeIfAbsent(checkPath(repoRelativePath), key -> new TreeSet<>()).add(reason);
         }
 
         /** A path in another form would silently never match a changed file. */

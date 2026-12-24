@@ -443,11 +443,13 @@ class GraphBuilderTest {
             sink.edge(NodeIds.classNode("lib/Library"), NodeIds.fileNode(file), "view");
             sink.unanalyzable("views/b.html", "second");
             sink.unanalyzable("views/b.html", "first");
+            sink.unknownUsers("views/c.html", "nobody names it");
         }), contributor("grails", (context, sink) -> {
             throw new AssertionError("not enabled");
         }));
         assertEquals(Set.of("views/a.html"), graph.declaredFiles());
         assertEquals(Map.of("views/b.html", "first; second"), graph.unanalyzableFiles());
+        assertEquals(Map.of("views/c.html", "nobody names it"), graph.unknownUsers());
         assertEquals(Set.of(new Edge("class:p/A", "file:views/a.html", "view")), graph.edges());
     }
 

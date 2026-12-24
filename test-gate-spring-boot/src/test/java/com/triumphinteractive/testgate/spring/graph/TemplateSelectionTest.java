@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -86,18 +87,62 @@ class TemplateSelectionTest {
         assertEquals(Map.of(":test", Set.of("app.HomeTest")), selection.selectedTests());
     }
 
+    /** The advice no longer names {@code problem.html}, which shares its layout with a page that is rendered at boot. */
+    @Test
+    void aControllerThatReturnsAnotherViewChangesNoViewOfTheBoot() throws IOException {
+        DependencyGraph base = graph(shop("base", "problem"), "b");
+        SampleProject changed = shop("head", "problems");
+        DependencyGraph head = graph(changed, null);
+        assertEquals(Set.of("src/main/resources/templates/layout.html", "src/main/resources/templates/problem.html"),
+                head.unknownUsers().keySet());
+
+        Selection advice = select(base, head, "src/main/java/app/Home.java", BOOT);
+        assertEquals(Decision.SCOPED, advice.decision(), advice.escalations()::toString);
+        assertEquals(Map.of(":test", Set.of("app.HomeTest")), advice.selectedTests());
+
+        for (String template : List.of("layout.html", "shell.html")) {
+            assertEquals(Decision.FULL, select(base, base, SampleProject.path(template), BOOT).decision(), template);
+        }
+        assertEquals(Decision.FULL, select(base, head, SampleProject.path("problem.html"), BOOT).decision());
+        assertEquals(Decision.SCOPED, select(base, base, SampleProject.path("problem.html"), BOOT).decision());
+    }
+
+    private SampleProject shop(String directory, String view) throws IOException {
+        return new SampleProject(root.resolve(directory))
+                .java("app.Home", "@Controller class Home { @GetMapping(\"/\") String home() { return \"" + view
+                        + "\"; } }")
+                .java("org.thymeleaf.TemplateEngine",
+                        "public class TemplateEngine { public String process(String name, Object context) { return name; } }")
+                .java("app.Warmer", "class Warmer { public void run() {"
+                        + " new org.thymeleaf.TemplateEngine().process(\"shell\", null); } }")
+                .testJava("app.HomeTest", "class HomeTest { @org.junit.jupiter.api.Test void check() {"
+                        + " new Home().home(); } }")
+                .template("problem.html", "<html th:replace=\"~{layout :: page}\"></html>")
+                .template("shell.html", "<html th:replace=\"~{layout :: page}\"></html>")
+                .template("layout.html", "<html th:fragment=\"page\"></html>").analyze();
+    }
+
+    private static final Map<String, Set<String>> BOOT = Map.of("app/Warmer", Set.of("<init>()V", "run()V"));
+
     private DependencyGraph graph(SampleProject project, String commit) throws IOException {
         ProjectLayout dirs = project.layout();
-        ProjectLayout layout = new ProjectLayout(root, root, dirs.mainClassDirs(),
-                new TreeMap<>(Map.of(":test", List.of(root.resolve("build/test")))), dirs.mainSourceDirs(),
+        ProjectLayout layout = new ProjectLayout(dirs.projectDir(), dirs.projectDir(), dirs.mainClassDirs(),
+                new TreeMap<>(Map.of(":test", List.of(dirs.projectDir().resolve("build/test")))), dirs.mainSourceDirs(),
                 dirs.testSourceDirs(), dirs.mainResourceDirs(), dirs.testResourceDirs(), dirs.adapters());
         return GraphBuilder.build(layout, commit, List.of(new SpringBootGraphContributor()));
     }
 
-    /** The only recorded test called the controller {@code Home}. */
     private static Selection select(DependencyGraph base, DependencyGraph head, String changed) {
+        return select(base, head, changed, Map.of());
+    }
+
+    /** The only recorded test called the controller {@code Home}. */
+    private static Selection select(DependencyGraph base, DependencyGraph head, String changed,
+                                    Map<String, Set<String>> boot) {
+        TreeMap<String, SortedSet<String>> bootMethods = new TreeMap<>();
+        boot.forEach((name, methods) -> bootMethods.put(name, new TreeSet<>(methods)));
         TestCounts counts = new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>());
-        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), bootMethods, new TreeSet<>(),
                 new TreeMap<>(Map.of("app.HomeTest", new TreeSet<>(Set.of("app/Home")))), new TreeSet<>(),
                 new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("app.HomeTest", counts)))));
         WorkingTree tree = new WorkingTree("b", true, List.of(new ChangedFile(changed, ChangedFile.Status.MODIFIED)),

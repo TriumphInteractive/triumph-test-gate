@@ -294,6 +294,44 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void fileWithUnknownUsersEscalatesOnlyThroughItsOwnDependencies() {
+        base.files.add("views/part.html");
+        base.unknownUsers.put("views/x.html", "nobody names it");
+        base.edge("class:p/BTest", "file:views/x.html", "view");
+        base.edge("class:p/Warmer", "file:views/x.html", "view");
+        base.edge("file:views/x.html", "file:views/part.html", "template");
+        boot.put("p/Warmer", set("run()V"));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest");
+        changed("views/part.html");
+        full("BOOT_VIEW_CHANGED");
+        changes.clear();
+        boot.remove("p/Warmer");
+        changed("views/x.html");
+        full("UNANALYZABLE_FILE");
+    }
+
+    @Test
+    void lookupInAMethodThatDidNotRunAtBootStaysScoped() {
+        base.files.add("templates/mail.html");
+        base.edge("class:p/B", "file:templates/mail.html", "view-dynamic@render(I)V");
+        base.uses("p/A", "p/B");
+        boot.put("p/A", set("warmUp()V"));
+        boot.put("p/B", set("<init>()V", "check()V"));
+        changed("templates/mail.html");
+        scoped("p.ATest", "p.BTest");
+        boot.remove("p/B");
+        scoped("p.ATest", "p.BTest");
+        for (String method : List.of("render(I)V", "*")) {
+            boot.put("p/B", set("<init>()V", method));
+            full("BOOT_VIEW_CHANGED");
+        }
+        boot.put("p/B", set());
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
     void weakenedTestEscalates() {
         weakened.put("src/test/java/p/ATest.java", "test() changed.");
         full("TEST_WEAKENED");

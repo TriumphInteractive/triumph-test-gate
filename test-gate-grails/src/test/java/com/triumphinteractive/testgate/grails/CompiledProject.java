@@ -29,6 +29,7 @@ final class CompiledProject implements GraphContext, GraphSink {
     final SortedSet<Edge> edges = new TreeSet<>();
     final SortedSet<String> files = new TreeSet<>();
     final SortedMap<String, String> unanalyzable = new TreeMap<>();
+    final SortedMap<String, String> unknownUsers = new TreeMap<>();
     private final Path root;
     private final ProjectLayout layout;
     private final SortedMap<String, ClassInfo> classes = new TreeMap<>();
@@ -144,5 +145,10 @@ final class CompiledProject implements GraphContext, GraphSink {
     @Override
     public void unanalyzable(String repoRelativePath, String reason) {
         unanalyzable.put(repoRelativePath, reason);
+    }
+
+    @Override
+    public void unknownUsers(String repoRelativePath, String reason) {
+        unknownUsers.put(repoRelativePath, reason);
     }
 }

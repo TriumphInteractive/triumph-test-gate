@@ -176,10 +176,12 @@ public final class ImpactSelector {
             boolean unanalyzable = false;
             for (DependencyGraph graph : graphs) {
                 String why = graph.unanalyzableFiles().get(path);
-                if (why != null && !unanalyzable) {
+                String users = graph.unknownUsers().get(path);
+                if ((why != null || users != null) && !unanalyzable) {
                     unanalyzable = true;
-                    escalations.add(new Reason("UNANALYZABLE_FILE", node, path + " cannot be analyzed: " + why,
-                            List.of(node)));
+                    escalations.add(new Reason("UNANALYZABLE_FILE", node, why != null
+                            ? path + " cannot be analyzed: " + why
+                            : "It is unknown what uses " + path + ": " + users, List.of(node)));
                 }
             }
             if (unanalyzable) {
@@ -230,7 +232,8 @@ public final class ImpactSelector {
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
 
-        // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed.
+        // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed. The edges of a
+        // file with unknown users are complete.
         SortedSet<String> opaque = new TreeSet<>();
         input.base().unanalyzableFiles().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
         input.head().unanalyzableFiles().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
