@@ -4,6 +4,7 @@ import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
@@ -37,13 +38,26 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
                 || !base.supertypes().equals(head.supertypes()) || !base.annotations().equals(head.annotations());
     }
 
-    /** False also for a body that is unknown on either side. */
+    /** False also for a body that neither side knows. A missing body equals a generated one. */
     boolean sameBody(String method) {
         if (addedOrDeleted()) {
             return false;
         }
         String before = base.methodDigests().get(method);
-        return before != null && before.equals(head.methodDigests().get(method));
+        String after = head.methodDigests().get(method);
+        return (before != null || after != null)
+                && Objects.requireNonNullElse(before, ClassInfo.GENERATED_BODY)
+                        .equals(Objects.requireNonNullElse(after, ClassInfo.GENERATED_BODY));
+    }
+
+    /** Whether the class got a method that is not a generated one. */
+    boolean gained(String method) {
+        return !addedOrDeleted() && !hasOwn(base, method) && hasOwn(head, method);
+    }
+
+    private static boolean hasOwn(ClassInfo info, String method) {
+        String digest = info.methodDigests().get(method);
+        return digest != null && !digest.equals(ClassInfo.GENERATED_BODY);
     }
 
     boolean interfaceType() {

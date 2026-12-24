@@ -85,6 +85,30 @@ final class GroovyTables {
         return methods.contains(nameAndDescriptor);
     }
 
+    /** Whether the instruction calls the table of number literals from the static initializer, as the compiler does. */
+    boolean isLiteralSetup(MethodNode method, AbstractInsnNode instruction) {
+        return isStaticInitializer(method) && contains(LITERAL_TABLE) && instruction instanceof MethodInsnNode call
+                && call.getOpcode() == Opcodes.INVOKESTATIC && call.owner.equals(owner)
+                && isLiteralTable(call.name + call.desc);
+    }
+
+    /** Whether the method is a static initializer that does nothing but fill the table of number literals. */
+    boolean isLiteralInitializer(MethodNode method) {
+        if (!isStaticInitializer(method) || !method.tryCatchBlocks.isEmpty()) {
+            return false;
+        }
+        AbstractInsnNode at = first(method);
+        if (isCallSites(at) && hasOpcode(next(at), Opcodes.ASTORE)) {
+            at = next(next(at));
+        }
+        return at != null && isLiteralSetup(method, at) && hasOpcode(next(at), Opcodes.RETURN)
+                && next(next(at)) == null;
+    }
+
+    private static boolean isStaticInitializer(MethodNode method) {
+        return method.name.equals("<clinit>") && method.desc.equals("()V");
+    }
+
     /** All call site names by index. */
     SortedMap<Integer, String> names() {
         return names;

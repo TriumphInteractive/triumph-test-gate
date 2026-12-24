@@ -202,9 +202,7 @@ final class BootRules {
     private void initializerChanged(ChangedClass changed, List<Reason> reasons) {
         String name = changed.name();
         boolean ran = baseline.initialized().contains(name) && !changed.sameBody(STATIC_INITIALIZER);
-        boolean isNew = !changed.addedOrDeleted() && ranDuringRecording.contains(name)
-                && !changed.base().methodDigests().containsKey(STATIC_INITIALIZER)
-                && changed.head().methodDigests().containsKey(STATIC_INITIALIZER);
+        boolean isNew = ranDuringRecording.contains(name) && changed.gained(STATIC_INITIALIZER);
         if (ran || isNew) {
             reasons.add(reason(INITIALIZER_CHANGED, changed, "The static initializer of " + dotted(name)
                     + " changed. It runs once per JVM, so any test can depend on it.", null));

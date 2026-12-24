@@ -113,6 +113,8 @@ Escalate a changed class `C` when one of these holds:
    for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
 6. The body of a `<clinit>` that ran during the recording changed. A static initializer runs once per JVM, so later tests
    depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
+   A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
+   shape: the digests of the methods that use the literals contain their values.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
