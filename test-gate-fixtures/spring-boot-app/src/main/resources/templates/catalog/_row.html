@@ -1,0 +1,4 @@
+<th:block xmlns:th="http://www.thymeleaf.org" th:fragment="row(tea)">
+    <a th:href="|/teas/${tea.id}|" th:text="${tea.name}">Tea</a>
+    <span class="stock" th:text="${tea.stock < 10} ? 'almost gone' : 'in stock'">in stock</span>
+</th:block>

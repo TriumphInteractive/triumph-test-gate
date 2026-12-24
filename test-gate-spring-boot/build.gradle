@@ -46,6 +46,7 @@ dependencies {
     testImplementation libs.asm
     testImplementation libs.spring.test
     testImplementation libs.spring.context
+    testImplementation "org.springframework:spring-webmvc:${libs.versions.springFramework.get()}"
     testImplementation libs.junit.platform.launcher
     testImplementation "org.springframework:spring-web:${libs.versions.springFramework.get()}"
     testImplementation "org.springframework.boot:spring-boot-test:${libs.versions.springBoot.get()}"

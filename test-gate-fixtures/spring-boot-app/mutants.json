@@ -1,0 +1,484 @@
+{
+    "schemaVersion": 1,
+    "mutants": [
+        {
+            "id": "catalog-shows-sold-out-teas",
+            "category": "service",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/CatalogService.java",
+                    "find": "tea -> !tea.soldOut()",
+                    "replace": "tea -> true"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.CatalogPageTest",
+                "com.example.teashop.catalog.CatalogServiceSpec",
+                "com.example.teashop.order.OrderFormTest"
+            ]
+        },
+        {
+            "id": "order-refuses-the-last-pack",
+            "category": "service",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/order/OrderService.java",
+                    "find": "tea.stock() < request.quantity()",
+                    "replace": "tea.stock() <= request.quantity()"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.order.OrderServiceSpec"
+            ]
+        },
+        {
+            "id": "filter-is-always-all",
+            "category": "controller",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/CatalogController.java",
+                    "find": "kind == null ? \"all\" : kind",
+                    "replace": "\"all\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.CatalogControllerTest",
+                "com.example.teashop.catalog.CatalogPageTest"
+            ]
+        },
+        {
+            "id": "form-ignores-the-quantity",
+            "category": "leaf-template",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/orders/form.html",
+                    "find": "th:value=\"${quantity}\"",
+                    "replace": "th:value=\"1\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.order.OrderFormTest"
+            ]
+        },
+        {
+            "id": "row-never-warns",
+            "category": "template-fragment",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/catalog/_row.html",
+                    "find": "${tea.stock < 10}",
+                    "replace": "${tea.stock < 1}"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.CatalogPageTest"
+            ]
+        },
+        {
+            "id": "problem-page-heading",
+            "category": "error-view-template",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/problems/not-found.html",
+                    "find": "<h1>Nothing here</h1>",
+                    "replace": "<h1></h1>"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.web.ProblemPageTest"
+            ]
+        },
+        {
+            "id": "problem-page-hides-the-message",
+            "category": "exception-handler",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/web/ProblemAdvice.java",
+                    "find": "model.addAttribute(\"message\", problem.getMessage())",
+                    "replace": "model.addAttribute(\"message\", \"\")"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.web.ProblemPageTest"
+            ]
+        },
+        {
+            "id": "order-numbers-are-too-short",
+            "category": "helper",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/order/OrderNumbers.java",
+                    "find": "T%d-%05d",
+                    "replace": "T%d-%04d"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.order.OrderApiTest",
+                "com.example.teashop.order.OrderNumbersSpec",
+                "com.example.teashop.order.OrderServiceSpec"
+            ]
+        },
+        {
+            "id": "bulk-discount-starts-later",
+            "category": "inlined-constant",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/Discounts.java",
+                    "find": "BULK_QUANTITY = 10",
+                    "replace": "BULK_QUANTITY = 11"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.order.OrderApiTest",
+                "com.example.teashop.pricing.BulkDiscountSpec"
+            ]
+        },
+        {
+            "id": "price-tag-without-to-string",
+            "category": "deleted-method",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/PriceTag.java",
+                    "find": "\n    @Override\n    public String toString() {\n        return String.format(Locale.ROOT, \"%s %d.%02d\", Currencies.symbol(\"EUR\"), cents / 100, cents % 100);\n    }\n",
+                    "replace": ""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.TeaPageTest",
+                "com.example.teashop.pricing.PriceTagTest"
+            ]
+        },
+        {
+            "id": "report-counts-one-tea",
+            "category": "async-helper",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/report/StockReport.java",
+                    "find": ".sum()",
+                    "replace": ".max().orElse(0)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.LiveServerTest",
+                "com.example.teashop.report.ReportEndpointTest"
+            ]
+        },
+        {
+            "id": "report-hides-sold-out-teas",
+            "category": "async-endpoint",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/report/ReportController.java",
+                    "find": "report.soldOut()",
+                    "replace": "\"\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.LiveReportSpec",
+                "com.example.teashop.report.ReportEndpointTest"
+            ]
+        },
+        {
+            "id": "loyalty-discount-for-strangers",
+            "category": "interface-implementation",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/LoyaltyDiscount.java",
+                    "find": "loyalCustomer ? Discounts.LOYALTY_PERCENT : 0",
+                    "replace": "Discounts.LOYALTY_PERCENT"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.pricing.LoyaltyDiscountTest"
+            ]
+        },
+        {
+            "id": "kind-is-not-sorted-by-price",
+            "category": "repository-query",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/TeaRepository.java",
+                    "find": "order by price_cents",
+                    "replace": "order by id"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.CatalogServiceSpec",
+                "com.example.teashop.catalog.TeaRepositoryTest"
+            ]
+        },
+        {
+            "id": "wholesale-limit-is-too-high",
+            "category": "left-by-exception",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/order/WholesaleCheck.java",
+                    "find": "rejectAbove(quantity, 500)",
+                    "replace": "rejectAbove(quantity, 5000)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.order.WholesaleLimitTest"
+            ]
+        },
+        {
+            "id": "tea-is-never-sold-out",
+            "category": "domain-model",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/Tea.java",
+                    "find": "stock == 0",
+                    "replace": "stock < 0"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.LiveReportSpec",
+                "com.example.teashop.catalog.CatalogPageTest",
+                "com.example.teashop.catalog.CatalogServiceSpec",
+                "com.example.teashop.catalog.TeaTest",
+                "com.example.teashop.order.OrderFormTest",
+                "com.example.teashop.report.ReportEndpointTest",
+                "com.example.teashop.report.StockReportTest"
+            ]
+        },
+        {
+            "id": "opens-later",
+            "category": "application-config",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/application.yml",
+                    "find": "opening-hour: 9",
+                    "replace": "opening-hour: 10"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "migration-changes-a-price",
+            "category": "database-migration",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/db/migration/V2__add_teas.sql",
+                    "find": "'green', 850",
+                    "replace": "'green', 860"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "deliveries-are-public",
+            "category": "security-config",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/security/SecurityConfiguration.java",
+                    "find": ".hasRole(\"KEEPER\")",
+                    "replace": ".permitAll()"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "layout-without-footer",
+            "category": "shared-layout",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/layouts/main.html",
+                    "find": "<footer>Freshly brewed</footer>",
+                    "replace": "<footer></footer>"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "warmer-changes-the-slogan",
+            "category": "startup-warmer",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/shell/ShellWarmer.java",
+                    "find": "\"Leaves, not bags\"",
+                    "replace": "\"Bags, not leaves\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "shell-heading",
+            "category": "boot-warmed-template",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/shell/page.html",
+                    "find": "<h1 th:text=\"${slogan}\">Slogan</h1>",
+                    "replace": "<h2 th:text=\"${slogan}\">Slogan</h2>"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "navigation-link",
+            "category": "boot-warmed-fragment",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/fragments/navigation.html",
+                    "find": "<a href=\"/teas\">Teas</a>",
+                    "replace": "<a href=\"/tea\">Teas</a>"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "greeting-bean-method",
+            "category": "bean-method",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/shop/GreetingConfiguration.java",
+                    "find": "\" welcomes you from \"",
+                    "replace": "\" expects you from \""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "catalog-moves",
+            "category": "framework-annotation",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/CatalogController.java",
+                    "find": "@RequestMapping(\"/teas\")",
+                    "replace": "@RequestMapping(\"/tea\")"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "currency-table",
+            "category": "static-initializer",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/Currencies.java",
+                    "find": "\"USD\", \"$\"",
+                    "replace": "\"USD\", \"US$\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "festival-class-appears",
+            "category": "conditional-class-added",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/festival/TeaFestival.java",
+                    "create": "package com.example.teashop.festival;\n\npublic final class TeaFestival {\n}\n"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "build-changes-test-properties",
+            "category": "build-script",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "build.gradle",
+                    "find": "tasks.named('test') {\n",
+                    "replace": "tasks.named('test') {\n    systemProperty 'shop.owner', 'Eve'\n"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "assertion-is-gone",
+            "category": "weakened-test",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/test/java/com/example/teashop/pricing/LoyaltyDiscountTest.java",
+                    "find": "        assertEquals(0, new LoyaltyDiscount().percent(1, false));\n",
+                    "replace": ""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "test-is-deleted",
+            "category": "deleted-test",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/test/java/com/example/teashop/catalog/TeaTest.java",
+                    "delete": true
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "opening-hours-change",
+            "category": "unmapped-file",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/static/opening-hours.txt",
+                    "find": "Monday to Friday",
+                    "replace": "Never"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        }
+    ]
+}

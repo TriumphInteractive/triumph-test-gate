@@ -1,0 +1,7 @@
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layouts/main :: page(${tea.name}, ~{:: main})}">
+<main>
+    <h1 th:text="${tea.name}">Tea</h1>
+    <p class="price" th:text="${price}">EUR 1.00</p>
+    <p class="brewing" th:text="${brewing.instructions()}">3 min</p>
+</main>
+</html>
