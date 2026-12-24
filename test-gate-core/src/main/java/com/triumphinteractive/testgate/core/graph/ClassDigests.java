@@ -50,8 +50,8 @@ import org.objectweb.asm.tree.VarInsnNode;
  * <p>A body digest contains the digests of the synthetic methods of the same class that the body refers to, instead of
  * their names. Compilers number lambda methods through the whole class: with the name in the digest, a new lambda
  * would change every method after it; without any trace of the target, two lambdas could trade their numbers unnoticed.
- * The same rule covers the call site tables of Groovy, which hold the method names of dynamic calls. Closures and
- * anonymous classes are classes of their own with their own digests; there the name stays in the body of the creator.
+ * Closures and anonymous classes are classes of their own with their own digests; there the name stays in the body of
+ * the creator.
  */
 final class ClassDigests {
 
