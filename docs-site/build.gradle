@@ -2,6 +2,11 @@ plugins {
     id 'org.antora'
 }
 
+node {
+    // With Node.js 26, Antora 3.1.9 ends with exit code 0 and writes no site.
+    version = '24.13.0'
+}
+
 antora {
     version = providers.gradleProperty('antoraVersion').get()
     playbook = file("${rootProject.projectDir}/antora-playbook.yml")
