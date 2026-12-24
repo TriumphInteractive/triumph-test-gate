@@ -62,7 +62,7 @@ class TemplateSelectionTest {
 
     /** The only recorded test called the controller {@code Home}. */
     private static Selection select(DependencyGraph base, DependencyGraph head, String changed) {
-        TestCounts counts = new TestCounts(1, 0, 0, new TreeMap<>(Map.of("check()", 1)), new TreeMap<>());
+        TestCounts counts = new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>());
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(Map.of("app.HomeTest", new TreeSet<>(Set.of("app/Home")))), new TreeSet<>(),
                 new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("app.HomeTest", counts)))));

@@ -62,7 +62,7 @@ class ImpactSelectorTest {
 
     private void ran(String task, String test) {
         inventory.computeIfAbsent(task, key -> new TreeMap<>())
-                .put(test, new TestCounts(1, 0, 0, new TreeMap<>(java.util.Map.of("test()", 1)), new TreeMap<>()));
+                .put(test, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>()));
     }
 
     private GraphFixture head() {

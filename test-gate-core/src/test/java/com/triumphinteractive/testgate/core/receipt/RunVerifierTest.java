@@ -4,6 +4,7 @@ import static com.triumphinteractive.testgate.core.selection.GraphFixture.set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
@@ -11,6 +12,9 @@ import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +25,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class RunVerifierTest {
 
@@ -46,6 +51,8 @@ class RunVerifierTest {
     private String head = "h";
     private String graphDigest = "g";
     private String baselineDigest = "c";
+    @TempDir
+    private Path directory;
 
     RunVerifierTest() {
         inventory.put(":test", new TreeMap<>(Map.of(
@@ -66,7 +73,8 @@ class RunVerifierTest {
                 executed.merge(method, 1, Integer::sum);
             }
         }
-        return new TestCounts(methods.length, skips, failed, executed, skipped);
+        return new TestCounts(methods.length, skips, failed, new TreeMap<>(Map.of("p.ATest", executed)),
+                new TreeMap<>(Map.of("p.ATest", skipped)));
     }
 
     private void report(String test, TestCounts counts) {
@@ -287,6 +295,58 @@ class RunVerifierTest {
         report("p.ATest", counts(0, "[1] x", "[1] x", "[2] y"));
         problems();
         assertEquals(List.of(), verify().notices());
+        plannedFiles.put(A_SOURCE, "1");
+        files.put(A_SOURCE, "1");
+        problems();
+        assertEquals(1, verify().notices().size());
+    }
+
+    /** The baseline has one test, and the run reports one test. */
+    private void reported(String classBefore, String before, String classNow, String now) throws IOException {
+        inventory.get(":test").put("p.ATest", read(classBefore, before));
+        report("p.ATest", read(classNow, now));
+    }
+
+    private TestCounts read(String className, String name) throws IOException {
+        Files.writeString(directory.resolve("TEST-p.ATest.xml"), "<testsuite name='" + className
+                + "'><testcase classname='" + className + "' name='" + name + "'/></testsuite>");
+        return JunitXmlReports.read(directory).get("p.ATest");
+    }
+
+    @Test
+    void displayNameCannotImitateATestOfANestedClass() throws IOException {
+        reported("p.ATest$Inner", "check()", "p.ATest", "$Inner: check()");
+        problems("FEWER_TESTS");
+        reported("p.ATest$Inner", "check()", "p.ATest$Other", "check()");
+        problems("FEWER_TESTS");
+        reported("p.ATest$Inner", "check()", "p.ATest$Inner", "check()");
+        problems();
+    }
+
+    @Test
+    void addressesAreNoIdentityHashCodes() throws IOException {
+        reported("p.ATest", "[1] jane.doe@12345.example", "p.ATest", "[1] jane.doe@67890.example");
+        problems("FEWER_TESTS");
+        reported("p.ATest", "[1] jane.doe@12345-a", "p.ATest", "[1] jane.doe@67890-a");
+        problems("FEWER_TESTS");
+    }
+
+    @Test
+    void objectWithoutToStringIsTheSameInEveryRun() throws IOException {
+        reported("p.ATest", "[1] p.Row@1fa3c, [p.Row@5ca881b5]", "p.ATest", "[1] p.Row@7ffffff, [p.Row@10000]");
+        problems();
+    }
+
+    /** Known limit: {@code p.item@12} can be a label, and a wrong failure is better than a missed one. */
+    @Test
+    void hashCodeWithFewerThanFiveDigitsFailsTheCheck() throws IOException {
+        reported("p.ATest", "[1] p.Row@1fa3c", "p.ATest", "[1] p.Row@fa3c");
+        problems("FEWER_TESTS");
+    }
+
+    @Test
+    void nestedParameterizedTestHasTheNotice() throws IOException {
+        reported("p.ATest$Inner", "[1] x", "p.ATest$Inner", "[1] x");
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
         problems();
