@@ -1,0 +1,361 @@
+package com.triumphinteractive.testgate.core.verify;
+
+import com.triumphinteractive.testgate.core.verify.SourceModel.MemberModel;
+import com.triumphinteractive.testgate.core.verify.SourceModel.TypeModel;
+import org.codehaus.groovy.ast.ASTNode;
+import org.codehaus.groovy.ast.AnnotatedNode;
+import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.ConstructorNode;
+import org.codehaus.groovy.ast.FieldNode;
+import org.codehaus.groovy.ast.ImportNode;
+import org.codehaus.groovy.ast.MethodNode;
+import org.codehaus.groovy.ast.ModuleNode;
+import org.codehaus.groovy.ast.Parameter;
+import org.codehaus.groovy.ast.PropertyNode;
+import org.codehaus.groovy.ast.stmt.BlockStatement;
+import org.codehaus.groovy.ast.stmt.Statement;
+import org.codehaus.groovy.control.CompilationFailedException;
+import org.codehaus.groovy.control.CompilerConfiguration;
+import org.codehaus.groovy.control.ErrorCollector;
+import org.codehaus.groovy.control.SourceUnit;
+
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * Compares Groovy syntax trees after the conversion phase, with the rules of Spock and JUnit. No class is resolved and
+ * no transformation runs, because a {@link SourceUnit} is used without a compilation unit.
+ */
+public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<ModuleNode, ASTNode> {
+
+    /** Marks, in {@link SourceModel#names()}, a call whose method name is computed at run time. */
+    private static final String DYNAMIC_CALL = "(dynamic call)";
+
+    private static final Set<String> FEATURE_LABELS =
+            Set.of("setup", "given", "when", "then", "expect", "cleanup", "where");
+
+    /** Compared in lower case. Spock and JUnit 3 find these by name. */
+    private static final Set<String> FIXTURES = Set.of("setup", "cleanup", "setupspec", "cleanupspec", "teardown");
+
+    /** Called by Groovy itself, without a visible call in the source. */
+    private static final Set<String> IMPLICIT_METHODS = Set.of(
+            "and", "asBoolean", "asType", "bitwiseNegate", "call", "clone", "close", "compareTo", "contains", "div",
+            "doCall", "equals", "finalize", "getAt", "getClass", "getMetaClass", "getProperty", "hashCode", "implies",
+            "intdiv", "invokeMethod", "isCase", "isNotCase", "iterator", "leftShift", "main", "methodMissing", "minus", "mod",
+            "multiply", "negative", "next", "notify", "notifyAll", "or", "plus", "positive", "power", "previous",
+            "propertyMissing", "putAt", "remainder", "rightShift", "rightShiftUnsigned", "run", "setMetaClass", "setProperty",
+            "toString", "wait", "xor", "$static_methodMissing", "$static_propertyMissing");
+
+    @Override
+    public String extension() {
+        return "groovy";
+    }
+
+    @Override
+    ModuleNode parseSource(String fileName, String source) {
+        CompilerConfiguration configuration = new CompilerConfiguration();
+        String name = fileName == null ? "Test.groovy" : fileName;
+        SourceUnit unit = new SourceUnit(name, source, configuration, null, new ErrorCollector(configuration));
+        try {
+            unit.parse();
+            unit.completePhase();
+            unit.nextPhase();
+            unit.convert();
+        } catch (CompilationFailedException failure) {
+            String message = failure.getMessage() == null ? "" : failure.getMessage();
+            throw new Rejection(message.replace(name + ": ", "line ").lines().map(String::strip)
+                    .filter(line -> !line.isEmpty() && !line.startsWith("startup failed")).findFirst().orElse("unknown"));
+        }
+        if (unit.getErrorCollector().hasErrors()) {
+            throw new Rejection("the parser reported an error");
+        }
+        return unit.getAST();
+    }
+
+    @Override
+    SourceModel<ASTNode> model(ModuleNode module) {
+        // Must come first: the module turns statements outside of classes into a script class on demand.
+        if (!module.getStatementBlock().isEmpty() || !module.getMethods().isEmpty()) {
+            throw new Rejection("a script with code outside of a class cannot be verified");
+        }
+        Set<String> names = new HashSet<>();
+        GroovyShapes shapes = new GroovyShapes(names);
+        List<ClassNode> classes = module.getClasses();
+        List<TypeModel<ASTNode>> types = classes.stream()
+                .filter(type -> type.getOuterClass() == null).map(type -> type(shapes, type)).toList();
+        for (ClassNode type : classes) {
+            if (!shapes.visited().contains(type)) {
+                throw new Rejection("type '" + type.getName() + "' is at a place that cannot be verified");
+            }
+        }
+        if (shapes.dynamicCalls()) {
+            names.add(DYNAMIC_CALL);
+        }
+        module.getImports().forEach(it -> names.add(it.getAlias()));
+        module.getStaticImports().values().forEach(it -> names.add(it.getAlias()));
+        return new SourceModel<>(new GroovyShapes(new HashSet<>()).shape(module.getPackage()), types, names);
+    }
+
+    private TypeModel<ASTNode> type(GroovyShapes shapes, ClassNode type) {
+        String header = shapes.typeHeader(type);
+        List<MemberModel<ASTNode>> members =
+                GroovyShapes.members(type).stream().map(member -> member(shapes, type, member)).toList();
+        return new TypeModel<>(GroovyShapes.simpleName(type), header, members, type);
+    }
+
+    private MemberModel<ASTNode> member(GroovyShapes shapes, ClassNode owner, ASTNode member) {
+        String label = switch (member) {
+            case PropertyNode property -> "field '" + property.getName() + "'";
+            case FieldNode field -> "field '" + field.getName() + "'";
+            case ConstructorNode constructor -> "constructor '" + GroovyShapes.simpleName(owner) + "'";
+            case MethodNode method when method.isStaticConstructor() -> "static initializer";
+            case MethodNode method -> methodKind(owner, method) + " '" + method.getName() + "'";
+            case Statement initializer -> "instance initializer";
+            case ClassNode nested -> "type '" + GroovyShapes.simpleName(nested) + "'";
+            default -> throw new Rejection("unknown kind of member: " + member.getClass().getSimpleName());
+        };
+        if (member instanceof ClassNode nested) {
+            TypeModel<ASTNode> type = type(shapes, nested);
+            return new MemberModel<>(label, label, type.header(), type, member);
+        }
+        if (member instanceof MethodNode method) {
+            String key = (method instanceof ConstructorNode ? "constructor " : "method ") + method.getName()
+                    + Arrays.stream(method.getParameters()).map(it -> shapes.shape(it.getType()))
+                    .collect(Collectors.joining(","));
+            return new MemberModel<>(label, key, methodShape(shapes, method), null, member);
+        }
+        return new MemberModel<>(label, label, shapes.shape(member), null, member);
+    }
+
+    private static String methodKind(ClassNode owner, MethodNode method) {
+        if (isFixture(method)) {
+            return "fixture";
+        }
+        return owner.getUnresolvedSuperClass(false) != null && hasFeatureLabel(method) ? "feature" : "method";
+    }
+
+    private static String methodShape(GroovyShapes shapes, MethodNode method) {
+        if (!(method.getCode() instanceof BlockStatement block)) {
+            return shapes.shape(method);
+        }
+        WhereBlock where = WhereBlock.of(block.getStatements());
+        return shapes.methodHeader(method) + shapes.shape(block.getStatementLabels()) + shapes.shape(where.body())
+                + shapes.shape(where.lines());
+    }
+
+    private static List<Statement> statements(MethodNode method) {
+        return method.getCode() instanceof BlockStatement block ? block.getStatements() : List.of();
+    }
+
+    private static boolean hasFeatureLabel(MethodNode method) {
+        return statements(method).stream().map(Statement::getStatementLabels)
+                .anyMatch(labels -> labels != null && labels.stream().anyMatch(FEATURE_LABELS::contains));
+    }
+
+    private static boolean isFixture(MethodNode method) {
+        return FIXTURES.contains(method.getName().toLowerCase(Locale.ROOT));
+    }
+
+    @Override
+    void compareImports(ModuleNode base, ModuleNode head, Set<String> baseNames) {
+        // On-demand imports are searched in order, before the default imports of Groovy, and an unknown name is no
+        // compile error but a dynamic property. Any new one may therefore capture an existing name.
+        requireSame(base.getStarImports(), head.getStarImports());
+        requireSame(base.getModuleStarImports(), head.getModuleStarImports());
+        requireSame(base.getStaticStarImports().values(), head.getStaticStarImports().values());
+
+        Set<String> known = new LinkedHashSet<>();
+        for (ImportNode declaration : singleImports(base)) {
+            known.add(shape(declaration));
+        }
+        Set<String> present = singleImports(head).stream().map(this::shape).collect(Collectors.toSet());
+        for (ImportNode declaration : singleImports(base)) {
+            if (!present.contains(shape(declaration))) {
+                throw new Rejection("import '" + text(declaration) + "' was removed or changed");
+            }
+        }
+        for (ImportNode declaration : singleImports(head)) {
+            if (known.contains(shape(declaration))) {
+                continue;
+            }
+            Set<String> captured = declaration.isStatic() ? accessorNames(declaration.getAlias())
+                    : Set.of(declaration.getAlias());
+            if (!declaration.getAnnotations().isEmpty() || captured.stream().anyMatch(baseNames::contains)) {
+                throw new Rejection("added import '" + text(declaration) + "' can change the meaning of an existing name");
+            }
+        }
+    }
+
+    private void requireSame(Collection<ImportNode> base, Collection<ImportNode> head) {
+        List<String> before = base.stream().map(this::shape).toList();
+        List<String> after = head.stream().map(this::shape).toList();
+        if (!before.equals(after)) {
+            throw new Rejection("an import on demand was added, removed, or moved, which can change the meaning of an "
+                    + "existing name");
+        }
+    }
+
+    private static List<ImportNode> singleImports(ModuleNode module) {
+        List<ImportNode> imports = new ArrayList<>(module.getImports());
+        imports.addAll(module.getStaticImports().values());
+        return imports;
+    }
+
+    private String shape(ImportNode declaration) {
+        return new GroovyShapes(new HashSet<>()).shape(declaration);
+    }
+
+    private static String text(ImportNode declaration) {
+        return declaration.getClassName() + (declaration.isStatic() ? "." + declaration.getFieldName() : "");
+    }
+
+    /** Groovy reaches a getter through its property and the other way around. */
+    private static Set<String> accessorNames(String name) {
+        Set<String> names = new HashSet<>(Set.of(name));
+        for (String prefix : List.of("get", "is", "set")) {
+            if (name.startsWith(prefix) && name.length() > prefix.length()) {
+                String property = name.substring(prefix.length());
+                names.add(property);
+                names.add(property.substring(0, 1).toLowerCase(Locale.ROOT) + property.substring(1));
+            }
+            if (!name.isEmpty()) {
+                names.add(prefix + name.substring(0, 1).toUpperCase(Locale.ROOT) + name.substring(1));
+            }
+        }
+        return names;
+    }
+
+    @Override
+    boolean isExtension(ModuleNode head, TypeModel<ASTNode> headType, MemberModel<ASTNode> base,
+                        MemberModel<ASTNode> changed) {
+        if (!(base.node() instanceof MethodNode before) || !(changed.node() instanceof MethodNode after)
+                || !hasFeatureLabel(before) || isFixture(before)
+                || !(before.getCode() instanceof BlockStatement oldCode)
+                || !(after.getCode() instanceof BlockStatement newCode)) {
+            return false;
+        }
+        GroovyShapes shapes = new GroovyShapes(new HashSet<>());
+        WhereBlock oldWhere = WhereBlock.of(oldCode.getStatements());
+        WhereBlock newWhere = WhereBlock.of(newCode.getStatements());
+        boolean ordered = annotations(head, (ClassNode) headType.node()).stream()
+                .anyMatch(KnownAnnotations::fixesMethodOrder);
+        return !ordered && annotations(head, after).stream().allMatch(KnownAnnotations::isRowNeutral)
+                && shapes.methodHeader(before).equals(shapes.methodHeader(after))
+                && shapes.shape(oldCode.getStatementLabels()).equals(shapes.shape(newCode.getStatementLabels()))
+                && shapes.shape(oldWhere.body()).equals(shapes.shape(newWhere.body()))
+                && oldWhere.isExtendedBy(newWhere, shapes::shape);
+    }
+
+    @Override
+    void checkAddition(Addition<ModuleNode, ASTNode> addition) {
+        ClassNode owner = (ClassNode) addition.owner().node();
+        String label = "added " + addition.added().label();
+        boolean inClass = !owner.isInterface() && !owner.isEnum() && !owner.isRecord()
+                && annotations(addition.head(), owner).stream()
+                .noneMatch(it -> KnownAnnotations.simpleName(it).equals("Trait"));
+        if (inClass && addition.added().node() instanceof ClassNode type) {
+            checkNestedType(addition, label, type);
+        } else if (inClass && addition.added().node() instanceof MethodNode method
+                && !(method instanceof ConstructorNode) && !method.isStaticConstructor()) {
+            checkMethod(addition, label, owner, method);
+        } else {
+            throw new Rejection(label + " is not a test");
+        }
+    }
+
+    private void checkMethod(Addition<ModuleNode, ASTNode> addition, String label, ClassNode owner, MethodNode method) {
+        ModuleNode head = addition.head();
+        String name = method.getName();
+        if (isFixture(method)) {
+            throw new Rejection(label + " runs around existing tests");
+        }
+        List<String> annotations = annotations(head, method);
+        ClassNode supertype = owner.getUnresolvedSuperClass(false);
+        boolean plain = supertype == null || supertype.getUnresolvedName().equals("java.lang.Object");
+        boolean feature = !plain && hasFeatureLabel(method);
+        if (!feature && annotations.stream().noneMatch(KnownAnnotations::isTest)) {
+            throw new Rejection(label + " is not a test");
+        }
+        annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnTest(it)).findFirst().ifPresent(it -> {
+            throw new Rejection(label + " has the annotation '" + it + "', which can affect other tests");
+        });
+        if ((method.getModifiers() & ~(Modifier.PUBLIC | Modifier.FINAL)) != 0
+                || !(method.getCode() instanceof BlockStatement)) {
+            throw new Rejection(label + " has modifiers that a test cannot have");
+        }
+        // Spock renames features, so they override nothing. That needs a class that is known to be a specification,
+        // or at least a title that no other class can declare as an ordinary method.
+        boolean specification = !plain && resolve(head, supertype.getUnresolvedName()).equals(KnownAnnotations.SPECIFICATION);
+        boolean overrides = feature ? !specification && CapturableNames.isIdentifier(name)
+                : !plain || owner.getUnresolvedInterfaces(false).length > 0;
+        if (overrides) {
+            throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
+        }
+        if (IMPLICIT_METHODS.contains(name)) {
+            throw new Rejection(label + " would be called by Groovy itself");
+        }
+        Set<String> used = addition.base().names();
+        boolean callable = feature ? used.contains(name)
+                : used.contains(DYNAMIC_CALL) || accessorNames(name).stream().anyMatch(used::contains);
+        if (callable || owner.getDeclaredMethods(name).size() > 1) {
+            throw new Rejection(label + " could be called by existing code or overloads an existing method");
+        }
+        boolean ordered = addition.enclosing().stream().map(TypeModel::node)
+                .flatMap(type -> annotations(head, (ClassNode) type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder);
+        if (ordered && !(feature && addition.last())) {
+            throw new Rejection(label + " changes the fixed test order of '" + addition.owner().name() + "'");
+        }
+    }
+
+    private void checkNestedType(Addition<ModuleNode, ASTNode> addition, String label, ClassNode type) {
+        ModuleNode head = addition.head();
+        List<String> annotations = annotations(head, type);
+        boolean isStatic = Modifier.isStatic(type.getModifiers());
+        ClassNode supertype = type.getUnresolvedSuperClass(false);
+        boolean specification = isStatic && supertype != null
+                && resolve(head, supertype.getUnresolvedName()).equals(KnownAnnotations.SPECIFICATION);
+        boolean nested = !isStatic && annotations.contains(KnownAnnotations.NESTED);
+        if (type.isInterface() || type.isEnum() || type.isAbstract() || !specification && !nested) {
+            throw new Rejection(label + " is not a nested test class");
+        }
+        annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnType(it)).findFirst().ifPresent(it -> {
+            throw new Rejection(label + " has the annotation '" + it + "', which can affect other tests");
+        });
+        if (addition.base().names().contains(GroovyShapes.simpleName(type))) {
+            throw new Rejection(label + " can change the meaning of an existing name");
+        }
+        if (addition.enclosing().stream().map(TypeModel::node)
+                .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
+            throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
+        }
+    }
+
+    private static List<String> annotations(ModuleNode module, AnnotatedNode node) {
+        return node.getAnnotations().stream()
+                .map(annotation -> resolve(module, annotation.getClassNode().getUnresolvedName())).toList();
+    }
+
+    private static String resolve(ModuleNode module, String name) {
+        if (name.contains(".")) {
+            return name;
+        }
+        for (ImportNode declaration : singleImports(module)) {
+            if (name.equals(declaration.getAlias())) {
+                return text(declaration);
+            }
+        }
+        if (module.getClasses().stream().anyMatch(type -> GroovyShapes.simpleName(type).equals(name))) {
+            return name;
+        }
+        return KnownAnnotations.resolveOnDemand(name, module.getStarImports().stream()
+                .map(declaration -> declaration.getPackageName().replaceAll("\\.$", "")).toList());
+    }
+}
