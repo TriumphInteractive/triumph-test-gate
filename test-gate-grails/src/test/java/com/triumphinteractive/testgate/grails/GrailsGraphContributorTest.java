@@ -1,0 +1,191 @@
+package com.triumphinteractive.testgate.grails;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.GraphContributor;
+import com.triumphinteractive.testgate.core.policy.PolicyRuleContributor;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Runs against the compiled fixture application {@code test-gate-fixtures/grails-app}. */
+class GrailsGraphContributorTest {
+
+    private static final Path FIXTURE = Path.of(System.getProperty("testgate.fixture"));
+    private static final String PACKAGE = "class:com/example/store/";
+    private static final String VIEWS = "file:grails-app/views/";
+
+    private static CompiledProject graph;
+
+    @TempDir
+    Path directory;
+
+    @BeforeAll
+    static void contribute() throws IOException {
+        graph = new CompiledProject(FIXTURE).contribute();
+    }
+
+    private static void assertEdge(String source, String target) {
+        assertTrue(graph.hasEdge(source, target), () -> source + " -> " + target + " is missing. From the source: "
+                + graph.edges.stream().filter(edge -> edge.source().equals(source)).map(Edge::target).toList());
+    }
+
+    private static void assertNoEdge(String source, String target) {
+        assertFalse(graph.hasEdge(source, target), source + " -> " + target);
+    }
+
+    @Test
+    void everyPageIsAnalyzed() throws IOException {
+        assertEquals(java.util.Map.of(), graph.unanalyzable);
+        try (Stream<Path> walk = Files.walk(FIXTURE.resolve("grails-app/views"))) {
+            assertEquals(walk.filter(Files::isRegularFile).count(), graph.files.size());
+        }
+    }
+
+    @Test
+    void precompiledClassesAndTheirClosuresBelongToThePage() {
+        assertEdge("class:gsp_grails_app_fixture_product_details_gsp", VIEWS + "product/_details.gsp");
+        assertEdge(VIEWS + "product/_details.gsp", "class:gsp_grails_app_fixture_product_details_gsp");
+        assertEdge("class:gsp_grails_app_fixture_homeindex_gsp$_run_closure1", VIEWS + "home/index.gsp");
+    }
+
+    @Test
+    void templatesAreFoundByRelativeAbsoluteAndTmplNames() {
+        assertEdge(VIEWS + "product/index.gsp", VIEWS + "product/_row.gsp");
+        assertEdge(VIEWS + "product/show.gsp", VIEWS + "product/_details.gsp");
+        assertEdge(VIEWS + "order/confirmation.gsp", VIEWS + "order/_summary.gsp");
+        assertEdge(VIEWS + "layouts/main.gsp", VIEWS + "shared/_footer.gsp");
+        assertEdge(VIEWS + "product/show.gsp", VIEWS + "layouts/main.gsp");
+    }
+
+    @Test
+    void controllersOwnARouteButHaveNoEdgeToViews() {
+        assertTrue(graph.edges.contains(new Edge("route:controller-views/product",
+                PACKAGE + "ProductController", "route-owner")));
+        assertEdge("route:controller-views/product", VIEWS + "product/show.gsp");
+        assertEdge("route:controller-views/order", VIEWS + "order/confirmation.gsp");
+        assertNoEdge("route:controller-views/product", VIEWS + "order/form.gsp");
+        assertTrue(graph.edges.stream().noneMatch(edge -> edge.source().contains("Controller")
+                && !edge.source().contains("Spec") && edge.target().startsWith("file:")));
+    }
+
+    @Test
+    void aLeafPartialReachesOnlyItsOwnControllerRoute() {
+        Set<String> dependents = graph.dependents(VIEWS + "order/_summary.gsp");
+        assertTrue(dependents.contains("route:controller-views/order"));
+        assertFalse(dependents.contains("route:controller-views/product"));
+        assertFalse(dependents.contains(PACKAGE + "OrderController"));
+        assertFalse(dependents.contains(PACKAGE + "UrlMappings"));
+    }
+
+    @Test
+    void layoutsByConventionApplyOnlyToRequests() {
+        assertEdge(VIEWS + "notFound.gsp", VIEWS + "layouts/main.gsp");
+        assertNoEdge(VIEWS + "shell/frame.gsp", VIEWS + "layouts/main.gsp");
+        Set<String> dependents = graph.dependents(VIEWS + "shared/_footer.gsp");
+        assertTrue(dependents.contains("route:controller-views/home"));
+        assertFalse(dependents.contains(PACKAGE + "PageShellService"));
+    }
+
+    @Test
+    void tagLibrariesAreLinkedToPagesAndToTheirTemplates() {
+        assertEdge(VIEWS + "product/_details.gsp", PACKAGE + "StoreTagLib");
+        assertEdge(VIEWS + "product/_row.gsp", PACKAGE + "StoreTagLib");
+        assertEdge(VIEWS + "home/index.gsp", PACKAGE + "PanelTagLib");
+        assertNoEdge(VIEWS + "home/index.gsp", PACKAGE + "StoreTagLib");
+        assertEdge(PACKAGE + "PanelTagLib", VIEWS + "shared/_panel.gsp");
+    }
+
+    @Test
+    void classesThatRenderWithoutAControllerAreLinkedDirectly() {
+        assertEdge(PACKAGE + "ReceiptService", VIEWS + "mail/_receipt.gsp");
+        assertEdge(PACKAGE + "PageShellService", VIEWS + "shell/frame.gsp");
+        assertEdge(PACKAGE + "PanelTagLibSpec", PACKAGE + "PanelTagLib");
+        assertEdge(PACKAGE + "StoreTagLibSpec", PACKAGE + "StoreTagLib");
+        assertEdge(PACKAGE + "OrderControllerSpec", VIEWS + "order/confirmation.gsp");
+    }
+
+    @Test
+    void untypedPropertiesAreLinkedToTheBeanOfThatName() {
+        assertEdge(PACKAGE + "OrderService", PACKAGE + "PricingService");
+        assertEdge(PACKAGE + "OrderService", PACKAGE + "CatalogService");
+        assertEdge(PACKAGE + "OrderController", PACKAGE + "OrderService");
+        assertEdge(PACKAGE + "ReceiptSpec", PACKAGE + "ReceiptService");
+        assertNoEdge(PACKAGE + "StatusController", PACKAGE + "OrderService");
+    }
+
+    @Test
+    void mappingsLinkRequestsToControllersAndViews() {
+        assertEdge("route:http:*:/products/$sku", PACKAGE + "ProductController");
+        assertEdge("route:http:*:/products/$sku", "route:controller-views/product");
+        assertEdge("route:http:POST:/orders", PACKAGE + "OrderController");
+        assertEdge("route:http:*:/about", VIEWS + "shared/about.gsp");
+        assertEdge(PACKAGE + "AboutPageSpec", "route:http:*:/about");
+        assertEdge(PACKAGE + "ProductPagesSpec", "route:http:*:/products/$sku");
+        assertEdge(PACKAGE + "AdminAccessSpec", "route:http:*:/admin/$action?/$id?(.$format)?");
+        assertNoEdge(PACKAGE + "StatusApiSpec", "route:http:*:/about");
+    }
+
+    @Test
+    void artefactsAreNamedByTheDiscoveryNode() {
+        for (String artefact : new String[] {"StatusController", "OrderService", "StoreTagLib", "Product",
+                "AccessInterceptor", "UrlMappings"}) {
+            assertTrue(graph.edges.contains(new Edge("route:grails-artefacts", PACKAGE + artefact, "name")), artefact);
+        }
+        assertNoEdge("route:grails-artefacts", PACKAGE + "Money");
+    }
+
+    @Test
+    void aPageWithoutManifestCannotBeAnalyzed() throws IOException {
+        copyFixture();
+        Files.delete(directory.resolve("build/gsp-classes/main/gsp/views.properties"));
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(project.files, project.unanalyzable.keySet());
+    }
+
+    @Test
+    void missingAndStaleClassesCannotBeAnalyzed() throws IOException {
+        copyFixture();
+        Files.delete(directory.resolve("build/gsp-classes/main/gsp_grails_app_fixture_order_summary_gsp.class"));
+        Files.writeString(directory.resolve("grails-app/views/product/_row.gsp"), "<li>changed</li>");
+        Files.writeString(directory.resolve("grails-app/views/product/new.gsp"), "<p>new</p>");
+        Files.writeString(directory.resolve("grails-app/views/product/show.gson"), "json {}");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(Set.of("grails-app/views/order/_summary.gsp", "grails-app/views/product/_row.gsp",
+                "grails-app/views/product/new.gsp", "grails-app/views/product/show.gson"),
+                project.unanalyzable.keySet());
+        assertFalse(project.files.contains("grails-app/views/product/show.gson"));
+    }
+
+    @Test
+    void servicesAreRegistered() {
+        assertTrue(ServiceLoader.load(GraphContributor.class).stream()
+                .anyMatch(provider -> provider.type() == GrailsGraphContributor.class));
+        assertTrue(ServiceLoader.load(PolicyRuleContributor.class).stream()
+                .anyMatch(provider -> provider.type() == GrailsPolicyRuleContributor.class));
+    }
+
+    private void copyFixture() throws IOException {
+        for (String part : new String[] {"grails-app", "src", "build/classes", "build/gsp-classes"}) {
+            try (Stream<Path> walk = Files.walk(FIXTURE.resolve(part))) {
+                for (Path source : walk.toList()) {
+                    Path target = directory.resolve(FIXTURE.relativize(source).toString());
+                    if (Files.isDirectory(source)) {
+                        Files.createDirectories(target);
+                    } else {
+                        Files.copy(source, target);
+                    }
+                }
+            }
+        }
+    }
+}
