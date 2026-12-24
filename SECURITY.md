@@ -40,7 +40,7 @@ A receipt contains the digest of the change set that was tested. Compare the rec
 - Never give the key to a workflow that builds code from a fork or an unreviewed pull request. On GitHub, use `pull_request`, not `pull_request_target`, and don't check out untrusted code in a `workflow_run` job that has secrets.
 - Such a workflow must not be able to write baselines, the kill-switch, or its audit log. Give it read-only access to the storage and `contents: read`.
 - Don't take a receipt from it as evidence for a release. Its own code could have written that receipt. Record the baseline and run the authoritative gate on reviewed code in a protected branch.
-- Without the key, an HMAC-protected baseline can't be verified. Use a full run, or a preflight run with a baseline that only has the plain seal.
+- Without the key, a baseline with an HMAC counts as unsealed, so the gate runs everything. That is the right default for untrusted code. The reverse holds too: a build with the key does not accept a baseline with a plain seal.
 - Protect build scripts, workflows, and committed `.test-gate/` files with code owners. Changes to build files escalate to a full run, but only a reviewer can see that somebody removed the gate.
 
 ### File Contents

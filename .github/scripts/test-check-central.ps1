@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../..'
 $settings = Get-Content -LiteralPath (Join-Path $root 'settings.gradle') -Raw
 $published = @([regex]::Matches($settings, "(?m)^include '([^']+)'").ForEach({ $_.Groups[1].Value }) |
-    Where-Object { $_ -ne 'test-gate-fixtures' })
+    Where-Object { $_ -notin 'test-gate-fixtures', 'docs-site' })
 if ($published.Count -eq 0) {
     throw 'settings.gradle includes no published modules.'
 }

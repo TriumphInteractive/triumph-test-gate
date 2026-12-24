@@ -16,7 +16,7 @@ One release line supports both lanes. Published modules compile for Java 21 and 
 | Gradle | 9.x, with the configuration cache |
 | Java | 21 and 25 |
 | Operating systems | Linux and Windows |
-| Languages | Java, Kotlin, Groovy |
+| Languages | Java and Groovy. Kotlin classes are mapped like all others, but edits of Kotlin tests always escalate, and no fixture application covers Kotlin |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
 
 Grails 9.0.0-M1 is a milestone, so its API can still change.

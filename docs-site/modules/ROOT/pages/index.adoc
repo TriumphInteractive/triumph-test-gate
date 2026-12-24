@@ -1,0 +1,32 @@
+= Triumph Test Gate
+
+Triumph Test Gate runs the tests that a Git diff can affect, checks that exactly those tests ran and passed, and runs the complete suite whenever it can't be sure. It is a set of Gradle plugins for Java and Groovy projects, with adapters for Spring Boot and Grails. It needs no server and no account.
+
+[IMPORTANT]
+====
+Nothing is released yet, and no version combination is verified. These pages describe the behavior that the first release is built for. See xref:compatibility.adoc[compatibility].
+====
+
+== When It Helps
+
+* The suite takes long enough that recording a baseline and planning are small in comparison.
+* Many changes are local: a service, a controller, a template, a helper.
+* The tests share Spring contexts, and one JVM per test class would be too slow.
+
+It helps little if most changes touch configuration, migrations, security code, layouts, or startup code, because those escalate to a full run on purpose. The same goes for changes in other Gradle projects of the repository.
+
+== How It Works in Short
+
+. A complete run on the main branch records which project methods each test class enters, and seals the result as a baseline.
+. On a change, the plan compares the working tree with the commit of the baseline and follows both the recording and a static graph of classes, views, and routes.
+. The gate runs the selected tests, or everything, and writes a receipt that names the sources and the tests.
+
+Anything uncertain means a full run. Every such decision has a xref:escalations.adoc[reason code].
+
+== Start Here
+
+. xref:getting-started.adoc[Set up the plugin], in shadow mode first.
+. Read the xref:known-limitations.adoc[known limitations] before a scoped run decides about a release.
+. xref:ci-setup.adoc[Record baselines in CI] and refresh them often.
+
+Triumph Test Gate is open source under the {repo-url}/LICENSE[Apache License 2.0].

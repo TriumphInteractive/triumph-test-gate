@@ -9,7 +9,7 @@ Instructions and invariants for agents implementing **Triumph Test Gate**.
 - **Product Name:** `Triumph Test Gate`
 - **Repository / Root Project Name:** `triumph-test-gate`
 - **Maven Group:** `com.triumphinteractive.testgate`
-- **Java / Groovy / Kotlin Base Package:** `com.triumphinteractive.testgate`
+- **Java / Groovy Base Package:** `com.triumphinteractive.testgate`
 - **Gradle Plugin IDs:**
   - `com.triumphinteractive.test-gate` (core plugin)
   - `com.triumphinteractive.test-gate.spring-boot` (Spring Boot adapter)
@@ -60,7 +60,15 @@ Before writing code, read:
 
 ---
 
-## 5. Writing Style
+## 5. Language Rule
+
+- The published modules, their tests, the fixtures, the proof harness, and the build logic use only Java, Groovy, and Gradle with the Groovy DSL. No Kotlin (including `.kts`), JavaScript, Python, or shell files below `test-gate-*/`. `.github/scripts/check-languages.ps1` checks this.
+- Published code is Java.
+- Documentation and repository tooling are outside this rule and use the setup of Triumph Reload (Antora and PowerShell check scripts).
+
+---
+
+## 6. Writing Style
 
 - Never use em dashes or en dashes, or HTML entities for them, anywhere: code, comments, docs, commit messages, UI strings. Use a regular hyphen, a colon, a comma, or parentheses. `.github/scripts/check-dashes.ps1` checks this.
 - Never claim more than what a test in this repository proves. Say "target" until a test has verified a version, publish no number without its method and revision, and name known gaps.

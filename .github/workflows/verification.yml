@@ -31,6 +31,10 @@ jobs:
         run: ./.github/scripts/test-check-dashes.ps1
       - name: Reject em dashes, en dashes, and HTML dash entities
         run: ./.github/scripts/check-dashes.ps1
+      - name: Test the language check
+        run: ./.github/scripts/test-check-languages.ps1
+      - name: Reject other languages than Java and Groovy in the modules
+        run: ./.github/scripts/check-languages.ps1
       - name: Test the Maven Central gate against the published modules
         run: ./.github/scripts/test-check-central.ps1
 

@@ -6,7 +6,7 @@ Read [AGENTS.md](AGENTS.md), [the contracts](docs/CONTRACTS.md), [the architectu
 
 - Git, and a JDK that can run the checked-in Gradle wrapper. Sources compile with a Java 21 toolchain, which Gradle downloads if necessary.
 - PowerShell 7 for the repository checks.
-- Node.js only for the documentation site.
+- Node.js for the documentation site. The Gradle task manages its packages.
 
 ## Propose a Change
 
@@ -27,18 +27,12 @@ On Windows, use `.\gradlew.bat` in place of `./gradlew`.
 ./gradlew check
 ./gradlew :test-gate-fixtures:proveMutations -Plane=grails8 -Papp=spring-boot-app
 pwsh ./.github/scripts/check-dashes.ps1
+pwsh ./.github/scripts/check-languages.ps1
 ```
 
 The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app` and `grails-app`. Fixtures are standalone builds that resolve the plugins from `build/test-maven-repo`.
 
-Build the documentation from the repository root and open `build/site/index.html`:
-
-```bash
-npm install --no-save --no-package-lock --ignore-scripts @antora/cli@3.1.9 @antora/site-generator@3.1.9 @antora/lunr-extension@1.0.0-alpha.13
-npx antora --fetch --log-failure-level=warn antora-playbook.yml
-```
-
-Antora reads the committed files of the checked-out branch in a linked worktree, and the working tree otherwise.
+Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The site is not part of `check`. In a linked worktree, Antora reads the last commit of the branch, not uncommitted changes.
 
 ## Review Bar
 
@@ -55,4 +49,4 @@ AI tools are welcome under the same bar. Disclose them in the pull request, read
 
 ## Style
 
-Follow the neighboring code. Published code is Java, with four spaces, and compiler warnings are errors. Use regular hyphens, never em or en dashes. Put a blank line around every Markdown block. Use synthetic names in fixtures and examples: no private domains, hosts, or code.
+Follow the neighboring code. Published code is Java, tests and fixtures are Java or Groovy, and builds use the Groovy DSL. Use four spaces. Compiler warnings are errors. Use regular hyphens, never em or en dashes. Put a blank line around every Markdown block. Use synthetic names in fixtures and examples: no private domains, hosts, or code.
