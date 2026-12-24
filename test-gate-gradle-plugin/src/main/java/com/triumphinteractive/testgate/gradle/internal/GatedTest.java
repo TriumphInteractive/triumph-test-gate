@@ -23,6 +23,7 @@ public final class GatedTest {
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is active", task -> true);
         test.getReports().getJunitXml().getRequired().set(true);
+        test.getFailOnNoDiscoveredTests().set(false);
         test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
         test.doFirst("applyTestGateSelection", new ApplySelection(selection, path));
         test.doLast("writeTestGateMarker", new WriteMarker(selection, path, marker));
@@ -60,6 +61,8 @@ public final class GatedTest {
             TestChecks.check(test);
             // testGateVerify reads the reports and fails the build. It must also run after a failure.
             test.setIgnoreFailures(true);
+            // A selected class can turn out to have no tests. testGateVerify knows which ones may.
+            test.getFilter().setFailOnNoMatchingTests(false);
             PlannedTests planned = PlannedTests.read(selection, path);
             if (!planned.full()) {
                 // An exclusion, because it can only narrow what the user's own patterns and filters let through.

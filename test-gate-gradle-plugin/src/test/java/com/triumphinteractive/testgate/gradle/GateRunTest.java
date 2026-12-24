@@ -111,7 +111,7 @@ class GateRunTest {
         BuildResult result = project.fail("testGateVerify");
         assertTrue(result.getOutput().contains("not executed: demo.AlphaTest"), result.getOutput());
         assertFalse(project.reports("test").contains("demo.AlphaTest"));
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @Test
@@ -129,7 +129,7 @@ class GateRunTest {
         assertTrue(result.getOutput().contains("--tests does not work together with testGateVerify"),
                 result.getOutput());
         assertNull(result.task(":test"));
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
 
         project.run("test", "--tests", "*AlphaTest");
         assertEquals(Set.of("demo.AlphaTest"), project.reports("test"));
@@ -140,14 +140,14 @@ class GateRunTest {
         TestProject project = TestProject.java(directory, "");
         project.plan(Map.of(":test", List.of("demo.AlphaTest")));
         project.run("testGateVerify");
-        assertTrue(project.exists(RECEIPT));
+        assertTrue(project.passed());
 
         BuildResult result = project.fail("testGateVerify", "-x", "test");
         assertNull(result.task(":test"));
         assertTrue(result.getOutput().contains("not executed: demo.AlphaTest"), result.getOutput());
         assertEquals(Set.of(), project.reports("test"));
         assertFalse(project.exists("build/test-gate/executions/test.txt"));
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @ParameterizedTest
@@ -167,14 +167,14 @@ class GateRunTest {
     void failingTestFailsVerificationEvenIfTheUserIgnoresFailures() {
         TestProject project = TestProject.java(directory, "test { ignoreFailures = true }");
         project.run("testGateVerify");
-        assertTrue(project.exists(RECEIPT));
+        assertTrue(project.passed());
 
         project.test("test", "BetaTest", "throw new AssertionError();");
         BuildResult result = project.fail("testGateVerify");
         assertEquals(SUCCESS, result.task(":test").getOutcome());
         assertTrue(result.getOutput().contains("failed: demo.BetaTest"), result.getOutput());
         assertTrue(result.getOutput().contains("The test gate failed (verify)"), result.getOutput());
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @Test
@@ -187,7 +187,7 @@ class GateRunTest {
         assertNull(result.task(":testGateVerify"));
         assertEquals(Set.of(), project.reports("test"));
         assertFalse(project.exists("build/test-gate/selection.json"));
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @Test
@@ -210,7 +210,7 @@ class GateRunTest {
         assertTrue(result.getOutput().contains("failed: demo.BetaTest"), result.getOutput());
         assertEquals("xxx", project.read("attempts.txt"));
         assertEquals(Set.of("demo.BetaTest"), project.reports("test"));
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @Test
@@ -248,7 +248,7 @@ class GateRunTest {
         }
         BuildResult result = project.fail("testGateVerify");
         assertTrue(result.getOutput().contains(parts[1]), result.getOutput());
-        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.passed());
     }
 
     @Test

@@ -83,6 +83,9 @@ tasks.named('test') {
     systemProperty 'testgate.stubEngine', stubEngineJar.get().archiveFile.get().asFile.path
     systemProperty 'testgate.stubRuntime', stubRuntimeJar.get().archiveFile.get().asFile.path
     systemProperty 'testgate.mavenRepo', rootProject.layout.buildDirectory.dir('test-maven-repo').get().asFile.path
+    def fixture = rootProject.layout.projectDirectory.dir('test-gate-fixtures/java-library-app')
+    inputs.dir(fixture).withPropertyName('fixture').withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'testgate.fixture', fixture.asFile.path
     systemProperty 'testgate.testKitDir', layout.buildDirectory.dir('testkit').get().asFile.path
     systemProperty 'testgate.group', project.group
     systemProperty 'testgate.version', project.version

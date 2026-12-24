@@ -63,14 +63,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("tripOnMissedFailure", getTripOnMissedFailure().get());
         request.put("infrastructureFailures", new ArrayList<>(new TreeSet<>(getInfrastructureFailures().get())));
         request.put("output", path(getReceiptFile()));
-        boolean passed = false;
-        try {
-            runProjectEngine("verify", request);
-            passed = true;
-        } finally {
-            if (!passed) {
-                RunFiles.delete(getReceiptFile().get().getAsFile());
-            }
-        }
+        // The engine also writes a receipt when the gate fails. It says so.
+        runProjectEngine("verify", request);
     }
 }

@@ -101,12 +101,11 @@ public final class Main {
             }
         }
         if (!problems.isEmpty()) {
-            // A careless engine: the plugin must not leave this file behind.
-            CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "problems", problems));
+            CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "outcome", "FAILED", "problems", problems));
             problems.forEach(System.err::println);
             System.exit(2);
         }
-        CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "executed", executed,
+        CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "outcome", "PASSED", "executed", executed,
                 "sealKey", System.getenv("TEST_GATE_SEAL_KEY") != null));
     }
 
@@ -134,7 +133,7 @@ public final class Main {
             System.exit(2);
         }
         CanonicalJson.writeFile(file("outputCoverage"), Map.of("shards", shards));
-        Files.copy(file("headGraph"), file("outputGraph"));
+        CanonicalJson.writeFile(file("outputGraph"), CanonicalJson.readFile(file("headGraph")));
         CanonicalJson.writeFile(file("outputReceipt"), Map.of("type", "BASELINE"));
     }
 

@@ -10,7 +10,10 @@ public abstract class ShadowSpec {
     /** Default: {@code .test-gate/killswitch.json}. A file in the build directory would not survive {@code clean}. */
     public abstract RegularFileProperty getKillSwitchFile();
 
-    /** Default: {@code .test-gate/killswitch-audit.log}. */
+    /**
+     * Default: next to the kill-switch, for example {@code .test-gate/killswitch-audit.log}. Under another name, the log
+     * counts as a changed file that nothing knows, and escalates.
+     */
     public abstract RegularFileProperty getAuditLogFile();
 
     /** Default: {@code true}. */

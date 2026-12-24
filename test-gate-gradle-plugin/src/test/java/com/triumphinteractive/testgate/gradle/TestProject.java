@@ -38,6 +38,7 @@ final class TestProject {
     private final Map<String, String> environment = new HashMap<>(System.getenv());
     private String gradleVersion;
     private boolean configurationCache = true;
+    private boolean publishedPlugin;
 
     TestProject(Path directory) {
         try {
@@ -58,6 +59,16 @@ final class TestProject {
         write("settings.gradle", """
                 rootProject.name = 'sample'
                 """);
+    }
+
+    /** An existing project that resolves the plugin and the real modules from the local repository. */
+    static TestProject published(Path directory) throws IOException {
+        return new TestProject(directory.toRealPath(), true);
+    }
+
+    private TestProject(Path directory, boolean publishedPlugin) {
+        this.directory = directory;
+        this.publishedPlugin = publishedPlugin;
     }
 
     /** Java project with two test classes and one production class. */
@@ -131,6 +142,12 @@ final class TestProject {
         return CanonicalJson.parseObject(read(path));
     }
 
+    /** Whether there is a receipt of a run that passed. */
+    boolean passed() {
+        return exists("build/test-gate/receipt.json")
+                && "PASSED".equals(json("build/test-gate/receipt.json").get("outcome"));
+    }
+
     /** Test classes with a report of a task. */
     Set<String> reports(String task) {
         Path reports = directory.resolve("build/test-results/" + task);
@@ -184,7 +201,10 @@ final class TestProject {
         }
         GradleRunner runner = GradleRunner.create().withProjectDir(directory.toFile())
                 .withTestKitDir(new File(System.getProperty("testgate.testKitDir")))
-                .withPluginClasspath().withArguments(all).withEnvironment(environment);
+                .withArguments(all).withEnvironment(environment);
+        if (!publishedPlugin) {
+            runner.withPluginClasspath();
+        }
         return gradleVersion == null ? runner : runner.withGradleVersion(gradleVersion);
     }
 

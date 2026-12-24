@@ -1,0 +1,111 @@
+package com.triumphinteractive.testgate.gradle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.gradle.testkit.runner.BuildResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The published plugin, engine, and recorder on the plain Java fixture. */
+class RealEngineTest {
+
+    private static final String CIRCLE = "src/main/java/com/example/shapes/Circle.java";
+
+    @TempDir
+    Path directory;
+
+    @Test
+    void recordsPlansAndVerifies() throws Exception {
+        TestProject project = fixture();
+
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        Set<String> all = project.reports("test");
+        assertTrue(project.exists(".test-gate/baseline/receipt.json"));
+
+        // Nothing changed, so nothing runs.
+        project.run("testGateVerify");
+        assertTrue(project.passed());
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+        assertEquals(Set.of(), project.reports("test"));
+
+        String circle = project.read(CIRCLE);
+        assertTrue(circle.contains("Math.PI"), circle);
+        project.write(CIRCLE, circle.replace("Math.PI", "3.0"));
+        BuildResult red = project.fail("testGateVerify");
+        assertTrue(red.getOutput().contains("TEST_FAILED"), red.getOutput());
+        Set<String> selected = project.reports("test");
+        assertTrue(selected.contains("com.example.shapes.CircleTest"), selected.toString());
+        assertTrue(selected.size() < all.size(), selected.toString());
+        assertFalse(project.passed());
+        assertEquals("FAILED", project.json("build/test-gate/receipt.json").get("outcome"));
+
+        project.write(CIRCLE, circle.replace("Math.PI", "(Math.PI)").replaceFirst("(?m)^}\\s*\\z",
+                "\n    static int added() {\n        return 1;\n    }\n}\n"));
+        project.run("testGateVerify");
+        assertTrue(project.passed());
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+        assertTrue(project.run("testGateExplain", "--file", CIRCLE, "--test", "com.example.shapes.CircleTest")
+                .getOutput().contains("CircleTest"));
+
+        BuildResult excluded = project.fail("testGateVerify", "-x", "test");
+        assertTrue(excluded.getOutput().contains("TASK_NOT_EXECUTED"), excluded.getOutput());
+
+        project.append("build.gradle", "\n// changed\n");
+        project.run("testGateVerify");
+        assertEquals("FULL", project.json("build/test-gate/selection.json").get("decision"));
+        assertEquals(all, project.reports("test"));
+        assertTrue(project.passed());
+    }
+
+    @Test
+    void trippedKillSwitchForcesFullRunsUntilCleared() throws Exception {
+        TestProject project = fixture();
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        project.write(".test-gate/killswitch.json", "{}");
+        project.run("testGateVerify");
+        assertEquals("FULL", project.json("build/test-gate/selection.json").get("decision"));
+        project.run("testGateClearKillSwitch", "--reason", "drill");
+        assertTrue(project.read(".test-gate/killswitch-audit.log").contains("drill"));
+        project.run("testGateVerify");
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+    }
+
+    private TestProject fixture() throws IOException, InterruptedException {
+        Path source = Path.of(System.getProperty("testgate.fixture"));
+        try (Stream<Path> files = Files.walk(source)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                Path target = directory.resolve(source.relativize(file).toString());
+                if (!target.toString().contains(".gradle" + java.io.File.separator)) {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(file, target);
+                }
+            }
+        }
+        TestProject project = TestProject.published(directory);
+        String repository = "maven { url = uri('" + Path.of(System.getProperty("testgate.mavenRepo")).toUri() + "') }";
+        project.write("settings.gradle", "pluginManagement { repositories { " + repository + " } }\n"
+                + project.read("settings.gradle"));
+        project.write("build.gradle", project.read("build.gradle").replaceFirst("plugins \\{",
+                "plugins {\n    id 'com.triumphinteractive.test-gate' version '" + TestProject.VERSION + "'")
+                + "\nrepositories { " + repository + " }\n");
+        // The baseline stays untracked here, as in projects that keep it as an artifact of the build server.
+        project.write(".gitignore", "build/\n.gradle/\n");
+        for (List<String> command : List.of(List.of("init", "-q"), List.of("add", "-A"),
+                List.of("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "Baseline"))) {
+            List<String> git = new ArrayList<>(List.of("git", "-c", "core.autocrlf=false"));
+            git.addAll(command);
+            assertEquals(0, new ProcessBuilder(git).directory(directory.toFile()).inheritIO().start().waitFor());
+        }
+        return project;
+    }
+}

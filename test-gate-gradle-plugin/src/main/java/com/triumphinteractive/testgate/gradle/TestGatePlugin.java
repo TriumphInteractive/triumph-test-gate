@@ -80,7 +80,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         ShadowSpec shadow = extension.getShadow();
         shadow.getKillSwitchFile().convention(directory.file(".test-gate/killswitch.json"));
-        shadow.getAuditLogFile().convention(directory.file(".test-gate/killswitch-audit.log"));
+        // The engine exempts the log from its rules by this name.
+        shadow.getAuditLogFile().convention(shadow.getKillSwitchFile().map(file -> directory.file(
+                file.getAsFile().getPath().replaceFirst("\\.json$", "") + "-audit.log")));
         shadow.getTripOnMissedFailure().convention(true);
     }
 
