@@ -57,6 +57,8 @@ public final class GraphBuilder {
     }
 
     private DependencyGraph build(String commitSha, List<GraphContributor> contributors) throws IOException {
+        // First, so that an edit during the scan is noticed later.
+        String sourcesDigest = SourcesDigest.of(layout);
         SourceIndex mainSources = new SourceIndex(layout.mainSourceDirs());
         for (Path dir : layout.mainClassDirs()) {
             scan(dir, mainSources, false);
@@ -88,6 +90,7 @@ public final class GraphBuilder {
         unanalyzable.forEach((file, texts) -> reasons.put(file, String.join("; ", texts)));
         return new DependencyGraph(
                 commitSha,
+                sourcesDigest,
                 Collections.unmodifiableSortedMap(classes),
                 Collections.unmodifiableSortedSet(edges),
                 Collections.unmodifiableSortedMap(tests),

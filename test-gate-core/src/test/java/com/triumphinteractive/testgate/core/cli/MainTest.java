@@ -245,12 +245,12 @@ class MainTest {
 
         Map<String, Object> clear = new TreeMap<>(Map.of("schemaVersion", 1, "reason", " ", "killSwitch",
                 project.path(".test-gate/killswitch.json"), "auditLog",
-                project.path(".test-gate/killswitch-audit.jsonl")));
+                project.path(".test-gate/killswitch-audit.log")));
         project.expect(3, "clear-killswitch", clear);
         clear.put("reason", "Added the missing\nrule");
         project.expect(0, "clear-killswitch", clear);
         assertFalse(Files.exists(project.root.resolve(".test-gate/killswitch.json")));
-        List<String> log = Files.readAllLines(project.root.resolve(".test-gate/killswitch-audit.jsonl"));
+        List<String> log = Files.readAllLines(project.root.resolve(".test-gate/killswitch-audit.log"));
         assertEquals(1, log.size());
         Map<String, Object> entry = CanonicalJson.parseObject(log.getFirst());
         assertEquals("Added the missing\nrule", entry.get("reason"));
@@ -292,6 +292,126 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.UpperTest")), project.plan().get("selectedTests"));
         project.clearResults();
         failsVerification("TEST_NOT_EXECUTED");
+    }
+
+    @Test
+    void recordedTestWithoutReportIsNoBaseline() throws Exception {
+        project.repo.delete("build/results/TEST-p.AdderTest.xml");
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("p.AdderTest"), project.errors);
+    }
+
+    @Test
+    void planRejectsAGraphOfOlderSources() throws Exception {
+        project.repo.write(ADDER, EngineProject.adder("a / (b - b)"));
+        project.expect(3, "plan", project.planRequest());
+        assertTrue(project.errors.contains("sources"), project.errors);
+        assertFalse(Files.exists(project.root.resolve("build/selection.json")));
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), project.plan().get("selectedTests"));
+
+        project.repo.write("src/main/resources/new.txt", "x");
+        project.expect(3, "plan", project.planRequest());
+        project.repo.delete("src/main/resources/new.txt");
+        project.plan();
+    }
+
+    @Test
+    void fileNamedLikeTheKillSwitchIsNotExempt() throws Exception {
+        String path = ".test-gate/killswitch-rules.json";
+        project.policy.put("sourceReadingTests", Map.of("p.AdderTest", List.of(path)));
+        project.repo.write(path, "{}");
+        Map<String, Object> selection = project.plan();
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(selection));
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
+        assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
+                .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
+    }
+
+    @Test
+    void fileNextToTheBaselineMakesTheRecordingDirty() throws Exception {
+        project.repo.write(".test-gate/baseline/rules.json", "{}");
+        project.expect(2, "merge", project.mergeRequest());
+        project.repo.delete(".test-gate/baseline/rules.json");
+        project.expect(0, "merge", project.mergeRequest());
+    }
+
+    /** Commits a test class with the given methods, records it, and breaks the production code. */
+    private String recordThenBreak(String results, String... methods) throws Exception {
+        StringBuilder more = new StringBuilder("}");
+        for (int i = 1; i < methods.length; i++) {
+            more.append("\n    @Test void ").append(methods[i]).append("() { }");
+        }
+        String source = EngineProject.test("Adder", methods[0], "new Adder().add(1, 2);")
+                .replaceFirst("}\n}", more + "\n}");
+        project.repo.write(ADDER_TEST, source);
+        project.repo.commit();
+        project.graph();
+        project.repo.write("build/results/TEST-p.AdderTest.xml", results);
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.write(ADDER, EngineProject.adder("a / (b - b)"));
+        project.graph();
+        return source;
+    }
+
+    @Test
+    void testsWhoseNamesDifferOnlyInANumberAreDifferentTests() throws Exception {
+        String results = "<testsuite name='p.AdderTest'><testcase name='case1()'/></testsuite>";
+        String source = recordThenBreak(results, "case1");
+        project.repo.write(ADDER_TEST, source.replaceFirst("}\n}", "}\n    @Test void case2() { }\n}"));
+        project.graph();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.clearResults();
+        project.report("AdderTest", "case2()");
+        failsVerification("FEWER_TESTS");
+    }
+
+    @Test
+    void skipCannotMoveToAnotherMethod() throws Exception {
+        String results = "<testsuite name='p.AdderTest'><testcase name='one()'>%s</testcase>"
+                + "<testcase name='two()'>%s</testcase></testsuite>";
+        recordThenBreak(results.formatted("", "<skipped/>"), "one", "two");
+        project.plan();
+        project.clearResults();
+        project.repo.write("build/results/TEST-p.AdderTest.xml", results.formatted("<skipped/>", ""));
+        failsVerification("NEW_SKIP");
+        project.repo.write("build/results/TEST-p.AdderTest.xml", results.formatted("", "<skipped/>"));
+        project.expect(0, "verify", project.verifyRequest());
+    }
+
+    @Test
+    void testWithUnknownSourceIsVerified() throws Exception {
+        project.repo.write(ADDER, EngineProject.adder("b + a"));
+        project.graph();
+        Map<String, Object> request = project.with("output", project.path("build/graph.json"));
+        Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
+        // Without the directory, the test class has no source file.
+        layout.put("testSourceDirs", List.of());
+        request.put("project", layout);
+        project.expect(0, "graph", request);
+        Map<String, Object> plan = project.planRequest();
+        plan.put("project", layout);
+        project.expect(0, "plan", plan);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        project.report("AdderTest", "other()");
+        failsVerification("FEWER_TESTS");
+    }
+
+    @Test
+    void foreignMarkerOtherTestAndLaterEditFailInTurn() throws Exception {
+        changeAdder();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.repo.write("build/marker", "other");
+        failsVerification("STALE_EXECUTION");
+        project.clearResults();
+        project.report("AdderTest", "other()");
+        failsVerification("FEWER_TESTS");
+        project.repo.write(ADDER, EngineProject.adder("a / (b - b)"));
+        failsVerification("WORKING_TREE_CHANGED");
     }
 
     @Test

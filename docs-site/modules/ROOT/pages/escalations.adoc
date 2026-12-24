@@ -165,6 +165,6 @@ These are not escalations. `testGateVerify` fails when
 
 The receipt then has the outcome `FAILED` and lists the problems. A pipeline that passes receipts on has to check the outcome, not only that the file exists.
 
-The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
+The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
 
 Run `testGateVerify` again without changing files in the meantime.

@@ -164,6 +164,12 @@ public final class CoverageMerger {
                 problems.add("Test class " + test + " of " + task + " ran but is in no shard");
             }
         });
+        // Without this, a lost report would look like a class without tests.
+        for (String test : recorded) {
+            if (!result.containsKey(test)) {
+                problems.add("Test class " + test + " of " + task + " is in a shard but has no report");
+            }
+        }
         return result;
     }
 }

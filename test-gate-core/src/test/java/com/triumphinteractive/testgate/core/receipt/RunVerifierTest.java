@@ -49,16 +49,24 @@ class RunVerifierTest {
 
     RunVerifierTest() {
         inventory.put(":test", new TreeMap<>(Map.of(
-                "p.ATest", counts(0, 0, "one()", "two()"), "p.BTest", counts(0, 0, "x()"))));
-        report("p.ATest", counts(0, 0, "one()", "two()"));
+                "p.ATest", counts(0, "one()", "two()"), "p.BTest", counts(0, "x()"))));
+        report("p.ATest", counts(0, "one()", "two()"));
     }
 
-    private static TestCounts counts(int skipped, int failed, String... methods) {
-        SortedMap<String, Integer> byName = new TreeMap<>();
+    /** @param methods reported invocations; a leading {@code ~} marks a skipped one */
+    private static TestCounts counts(int failed, String... methods) {
+        SortedMap<String, Integer> executed = new TreeMap<>();
+        SortedMap<String, Integer> skipped = new TreeMap<>();
+        int skips = 0;
         for (String method : methods) {
-            byName.merge(method, 1, Integer::sum);
+            if (method.startsWith("~")) {
+                skipped.merge(method.substring(1), 1, Integer::sum);
+                skips++;
+            } else {
+                executed.merge(method, 1, Integer::sum);
+            }
         }
-        return new TestCounts(methods.length, skipped, failed, byName);
+        return new TestCounts(methods.length, skips, failed, executed, skipped);
     }
 
     private void report(String test, TestCounts counts) {
@@ -72,7 +80,7 @@ class RunVerifierTest {
     private void fullRun() {
         decision = Decision.FULL;
         selected.put(":test", set("p.ATest", "p.BTest"));
-        report("p.BTest", counts(0, 0, "x()"));
+        report("p.BTest", counts(0, "x()"));
     }
 
     private RunVerifier.Result verify() {
@@ -160,34 +168,59 @@ class RunVerifierTest {
         markers.put(":slow", "plan");
         inventory.put(":slow", new TreeMap<>());
         problems("TEST_NOT_EXECUTED", "TEST_NOT_EXECUTED");
-        report(":slow", "p.New", counts(0, 0, "x()"));
+        report(":slow", "p.New", counts(0, "x()"));
         problems();
         selected.get(":slow").add("p.ATest");
-        report(":slow", "p.ATest", counts(0, 0, "x()"));
+        report(":slow", "p.ATest", counts(0, "x()"));
         reports.get(":test").remove("p.ATest");
         problems("TEST_NOT_EXECUTED");
     }
 
     @Test
     void failureFails() {
-        report("p.ATest", counts(0, 1, "one()", "two()"));
+        report("p.ATest", counts(1, "one()", "two()"));
         problems("TEST_FAILED");
-        report("p.ATest", counts(0, 0, "one()", "two()"));
-        report("p.Unreported", new TestCounts(0, 0, 1, new TreeMap<>()));
+        report("p.ATest", counts(0, "one()", "two()"));
+        report("p.Unreported", new TestCounts(0, 0, 1, new TreeMap<>(), new TreeMap<>()));
         problems("UNSELECTED_TEST_EXECUTED", "TEST_FAILED");
     }
 
     @Test
     void newSkipFailsAndOldSkipDoesNot() {
-        report("p.ATest", counts(1, 0, "one()", "two()"));
-        problems("NEW_SKIP");
-        inventory.get(":test").put("p.ATest", counts(1, 0, "one()", "two()"));
+        report("p.ATest", counts(0, "one()", "~two()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
         problems();
     }
 
     @Test
+    void skipCannotMoveBetweenMethods() {
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        report("p.ATest", counts(0, "~one()", "two()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+    }
+
+    @Test
+    void skipThatRunsNowIsFine() {
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        problems();
+    }
+
+    @Test
+    void testWithUnknownSourceCannotLoseTestsAndHasTheNotice() {
+        graph.put("p/ATest", null, true).supertypes("p/ATest", "p/Base");
+        problems();
+        report("p.ATest", counts(0, "one()"));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        inventory.get(":test").put("p.ATest", counts(0, "[1] x"));
+        report("p.ATest", counts(0, "[1] x"));
+        problems();
+        assertEquals(1, verify().notices().size());
+    }
+
+    @Test
     void newTestCannotStandInForAMissingOne() {
-        report("p.ATest", counts(0, 0, "one()", "three()"));
+        report("p.ATest", counts(0, "one()", "three()"));
         problems("FEWER_TESTS");
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
@@ -196,7 +229,7 @@ class RunVerifierTest {
 
     @Test
     void editThatIsKnownToRemoveTestsExplainsFewer() {
-        report("p.ATest", counts(0, 0, "one()"));
+        report("p.ATest", counts(0, "one()"));
         problems("FEWER_TESTS", "FEWER_TESTS");
         escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/Base.java", "", List.of()));
         problems();
@@ -209,17 +242,17 @@ class RunVerifierTest {
 
     @Test
     void fewerInvocationsOfOneMethodFail() {
-        inventory.get(":test").put("p.ATest", counts(0, 0, "row #", "row #", "row #"));
-        report("p.ATest", counts(0, 0, "row #", "row #", "other()"));
+        inventory.get(":test").put("p.ATest", counts(0, "row #", "row #", "row #"));
+        report("p.ATest", counts(0, "row #", "row #", "other()"));
         problems("FEWER_TESTS");
     }
 
     @Test
     void collidingNamesOfParameterizedTestsAreSummed() {
-        inventory.get(":test").put("p.ATest", counts(0, 0, "[#] x", "[#] x", "[#] y"));
-        report("p.ATest", counts(0, 0, "[#] x", "[#] y", "[#] z"));
+        inventory.get(":test").put("p.ATest", counts(0, "[1] x", "[1] x", "[2] y"));
+        report("p.ATest", counts(0, "[1] x", "[2] y", "[2] z"));
         problems("FEWER_TESTS");
-        report("p.ATest", counts(0, 0, "[#] x", "[#] x", "[#] y"));
+        report("p.ATest", counts(0, "[1] x", "[1] x", "[2] y"));
         problems();
         assertEquals(List.of(), verify().notices());
         plannedFiles.put(A_SOURCE, "1");
@@ -230,11 +263,11 @@ class RunVerifierTest {
 
     @Test
     void unselectedTestFailsTheGateOnlyInAScopedRun() {
-        report("p.BTest", counts(0, 0, "x()"));
+        report("p.BTest", counts(0, "x()"));
         problems("UNSELECTED_TEST_EXECUTED");
         decision = Decision.FULL;
         problems();
-        report(":other", "p.BTest", counts(0, 0, "x()"));
+        report(":other", "p.BTest", counts(0, "x()"));
         problems("UNSELECTED_TEST_EXECUTED");
     }
 
@@ -249,7 +282,7 @@ class RunVerifierTest {
     @Test
     void failureOutsideOfTheSelectionIsAMiss() {
         fullRun();
-        report("p.BTest", counts(0, 1, "x()"));
+        report("p.BTest", counts(1, "x()"));
         assertEquals(Map.of(":test", set("p.BTest")), verify().missedFailures());
         problems("TEST_FAILED", "MISSED_FAILURE");
         infrastructure.add("p.BTest");
@@ -265,7 +298,7 @@ class RunVerifierTest {
     @Test
     void failureProvesNothingIfTheSourcesChanged() {
         fullRun();
-        report("p.BTest", counts(0, 1, "x()"));
+        report("p.BTest", counts(1, "x()"));
         files.put("new", "1");
         problems("WORKING_TREE_CHANGED", "TEST_FAILED");
     }

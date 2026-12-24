@@ -46,7 +46,8 @@ public final class CoverageJson {
                     "tests", count.tests(),
                     "skipped", count.skipped(),
                     "failed", count.failed(),
-                    "methods", count.methods())));
+                    "methods", count.methods(),
+                    "skippedMethods", count.skippedMethods())));
             inventory.put(task, counts);
         });
         return Map.of(
@@ -79,9 +80,10 @@ public final class CoverageJson {
 
     private static TestCounts counts(Object value, String name) {
         Map<String, Object> json = CanonicalJson.object(value, name);
-        requireMembers(json, Set.of("tests", "skipped", "failed", "methods"), name);
+        requireMembers(json, Set.of("tests", "skipped", "failed", "methods", "skippedMethods"), name);
         return new TestCounts(count(json.get("tests"), "tests"), count(json.get("skipped"), "skipped"),
-                count(json.get("failed"), "failed"), map(json.get("methods"), "methods", CoverageJson::count));
+                count(json.get("failed"), "failed"), map(json.get("methods"), "methods", CoverageJson::count),
+                map(json.get("skippedMethods"), "skippedMethods", CoverageJson::count));
     }
 
     static <T> SortedMap<String, T> map(Object value, String name, BiFunction<Object, String, T> item) {

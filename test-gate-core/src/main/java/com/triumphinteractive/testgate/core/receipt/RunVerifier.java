@@ -17,9 +17,13 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** Compares what ran with what was planned. A pure function: it reads no files. */
 public final class RunVerifier {
+
+    /** Gradle reports an invocation of a parameterized test without its method. */
+    private static final Pattern UNNAMED = Pattern.compile("^\\[[0-9#]+\\]");
 
     /**
      * @param problems       why the run does not pass; empty if it passes
@@ -145,7 +149,7 @@ public final class RunVerifier {
 
     /**
      * Counts are compared per reported name. Gradle reports an invocation of a parameterized test as {@code [1] value},
-     * without its method, so methods with equal values share a count. The sum still shows a missing invocation unless a
+     * without its method, so methods with equal indexes and values share a count. The sum still shows a missing invocation unless a
      * new one with the same value takes its place, which needs an edit of the test; then the result has a notice.
      */
     private void checkResult(String task, String test, TestCounts counts) {
@@ -156,11 +160,14 @@ public final class RunVerifier {
             return;
         }
         TestCounts before = baselineCounts(task, test);
-        int skippedBefore = before == null ? 0 : before.skipped();
-        if (counts.skipped() > skippedBefore) {
-            problem("NEW_SKIP", test, test + " skipped " + counts.skipped() + " tests in " + task + ", and "
-                    + skippedBefore + " in the baseline.");
-        }
+        SortedMap<String, Integer> skippedBefore = before == null ? new TreeMap<>() : before.skippedMethods();
+        counts.skippedMethods().forEach((method, now) -> {
+            int then = skippedBefore.getOrDefault(method, 0);
+            if (now > then) {
+                problem("NEW_SKIP", test, test + " skipped '" + method + "' " + now + " times in " + task + ", and "
+                        + then + " times in the baseline.");
+            }
+        });
         if (before == null || mayLoseTests(test)) {
             return;
         }
@@ -175,20 +182,22 @@ public final class RunVerifier {
             problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
                     + before.tests() + " in the baseline.");
         }
-        if (sourceChanged(test) && before.methods().keySet().stream().anyMatch(name -> name.startsWith("[#]"))) {
+        if (sourceChanged(test) && before.methods().keySet().stream().anyMatch(name -> UNNAMED.matcher(name).find())) {
             notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
                     + "changed: an invocation of a new method could stand in for a missing one of an old method.");
         }
     }
 
     private boolean sourceChanged(String test) {
+        // An unknown source may have changed.
         return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
-                .anyMatch(selection.changedFiles()::contains);
+                .anyMatch(source -> source == null || selection.changedFiles().contains(source));
     }
 
     /**
      * True if the source of the test, of a nested class, or of a base class changed in a way that can remove tests.
      * Those edits are known by path; an append-only edit cannot explain a missing test.
+     * Neither can a class whose source is unknown.
      */
     private boolean mayLoseTests(String test) {
         Set<String> editedSources = new HashSet<>();
