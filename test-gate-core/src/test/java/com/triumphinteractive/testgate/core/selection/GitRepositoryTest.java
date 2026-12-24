@@ -1,0 +1,193 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class GitRepositoryTest {
+
+    @TempDir
+    Path temp;
+
+    private TemporaryRepository repo;
+    private String base;
+
+    @BeforeEach
+    void createRepository() throws Exception {
+        repo = new TemporaryRepository(temp.resolve("repo"));
+        repo.write(".gitignore", "build/\n*.local\n");
+        repo.write("src/a.txt", "a\n");
+        repo.write("src/b.txt", "content of b that is long enough to be found as a rename\n");
+        repo.write("src/c.txt", "c\n");
+        base = repo.commit();
+    }
+
+    private Map<String, Status> changes(String... sourceDirs) {
+        Map<String, Status> result = new TreeMap<>();
+        GitRepository.open(repo.root).changes(base, List.of(sourceDirs))
+                .forEach(change -> result.put(change.path(), change.status()));
+        return result;
+    }
+
+    @Test
+    void combinesCommittedStagedUnstagedAndUntrackedChanges() throws Exception {
+        assertEquals(Map.of(), changes());
+        repo.write("src/a.txt", "committed\n");
+        repo.write("src/new.txt", "new\n");
+        repo.commit();
+        repo.write("src/staged.txt", "staged\n");
+        repo.git("add", "src/staged.txt");
+        repo.write("src/c.txt", "unstaged\n");
+        repo.write("untracked.txt", "x\n");
+        repo.write("build/out.txt", "ignored\n");
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED, "src/new.txt", Status.ADDED, "src/staged.txt", Status.ADDED,
+                "src/c.txt", Status.MODIFIED, "untracked.txt", Status.ADDED), changes());
+    }
+
+    @Test
+    void renameIsDeletionAndAddition() throws Exception {
+        repo.git("config", "diff.renames", "copies");
+        repo.git("mv", "src/b.txt", "src/moved.txt");
+        repo.commit();
+        assertEquals(Map.of("src/b.txt", Status.DELETED, "src/moved.txt", Status.ADDED), changes());
+    }
+
+    @Test
+    void caseOnlyRenameIsDeletionAndAddition() throws Exception {
+        repo.git("mv", "src/b.txt", "src/B.txt");
+        repo.commit();
+        assertEquals(Map.of("src/b.txt", Status.DELETED, "src/B.txt", Status.ADDED), changes());
+    }
+
+    @Test
+    void revertedChangeIsNoChange() throws Exception {
+        repo.write("src/a.txt", "x\n");
+        repo.commit();
+        repo.write("src/a.txt", "a\n");
+        assertEquals(Map.of(), changes());
+    }
+
+    @Test
+    void indexFlagsDoNotHideEdits() throws Exception {
+        repo.git("update-index", "--assume-unchanged", "src/a.txt");
+        repo.git("update-index", "--skip-worktree", "src/c.txt");
+        repo.write("src/a.txt", "hidden\n");
+        repo.write("src/c.txt", "hidden\n");
+        assertEquals("", repo.git("status", "--porcelain"));
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED, "src/c.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void trackedFileThatMatchesGitignoreIsReported() throws Exception {
+        repo.write("x.local", "x\n");
+        repo.git("add", "-f", "x.local");
+        repo.commit();
+        assertEquals(Map.of("x.local", Status.ADDED), changes());
+    }
+
+    @Test
+    void ignoredFilesCountBelowSourceDirectories() throws Exception {
+        repo.write("src/app.local", "x\n");
+        repo.write("elsewhere/app.local", "x\n");
+        repo.write("build/generated/A.java", "x\n");
+        assertEquals(Map.of("src/app.local", Status.GIT_IGNORED), changes("src", "build/generated"));
+    }
+
+    @Test
+    void userConfigurationDoesNotChangeTheResult() throws Exception {
+        repo.write("caf\u00e9 \"x\".txt".replace("\"", ""), "x\n");
+        repo.write("src/a.txt", "changed\n");
+        for (String[] setting : new String[][] {{"core.quotepath", "true"}, {"diff.external", "false"},
+                {"diff.noprefix", "true"}, {"color.ui", "always"}, {"status.showUntrackedFiles", "no"},
+                {"diff.ignoreSubmodules", "all"}, {"diff.autoRefreshIndex", "false"}, {"diff.relative", "true"},
+                {"core.pager", "false"}, {"core.safecrlf", "true"}, {"core.fsmonitor", "false"}}) {
+            repo.git("config", setting[0], setting[1]);
+        }
+        assertEquals(Map.of("caf\u00e9 x.txt", Status.ADDED, "src/a.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void windowsCheckoutIsCleanAndRealLineEndEditIsNot() throws Exception {
+        repo.write("src/a.txt", "a\r\n");
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
+        repo.git("config", "core.autocrlf", "true");
+        assertEquals(Map.of(), changes());
+        assertArrayEquals("a\n".getBytes(StandardCharsets.UTF_8),
+                GitRepository.open(repo.root).content(base, "src/a.txt").orElseThrow());
+    }
+
+    @Test
+    void readsOldContent() throws Exception {
+        repo.write("src/a.txt", "changed\n");
+        GitRepository git = GitRepository.open(repo.root);
+        assertEquals("a\n", new String(git.content(base, "src/a.txt").orElseThrow(), StandardCharsets.UTF_8));
+        assertEquals(Optional.empty(), git.content(base, "src/none.txt"));
+        assertThrows(GitException.class, () -> git.content("--help", "src/a.txt"));
+    }
+
+    @Test
+    void shallowCloneDoesNotHaveOldCommits() throws Exception {
+        repo.write("src/a.txt", "2\n");
+        String head = repo.commit();
+        TemporaryRepository other = new TemporaryRepository(temp.resolve("other"));
+        other.git("clone", "-q", "--depth", "1", repo.root.toUri().toString(), "clone");
+        GitRepository clone = GitRepository.open(other.root.resolve("clone"));
+        assertEquals(head, clone.head());
+        assertTrue(clone.hasCommit(head));
+        assertFalse(clone.hasCommit(base));
+        assertFalse(clone.hasCommit("HEAD"));
+    }
+
+    @Test
+    void worksInLinkedWorktreeAndRejectsSubdirectory() throws Exception {
+        Path linked = temp.resolve("linked");
+        repo.git("worktree", "add", "-q", linked.toString(), "-b", "other");
+        Files.writeString(linked.resolve("src/a.txt"), "linked\n");
+        assertEquals(List.of(new ChangedFile("src/a.txt", Status.MODIFIED)),
+                GitRepository.open(linked).changes(base, List.of()));
+        assertThrows(GitException.class, () -> GitRepository.open(repo.root.resolve("src")));
+        assertThrows(GitException.class, () -> GitRepository.open(Files.createDirectory(temp.resolve("plain"))));
+    }
+
+    @Test
+    void workingTreeStateCoversContentAndDirtiness() throws Exception {
+        WorkingTree clean = capture();
+        assertFalse(clean.dirty());
+        repo.write("src/a.txt", "1\n");
+        WorkingTree first = capture();
+        repo.write("src/a.txt", "2\n");
+        WorkingTree second = capture();
+        assertTrue(first.dirty());
+        assertEquals(first.changes(), second.changes());
+        assertNotEquals(first.digests(), second.digests());
+        repo.commit();
+        WorkingTree committed = capture();
+        assertFalse(committed.dirty());
+        assertEquals(second.digests(), committed.digests());
+        repo.write("gate.json", "x");
+        assertFalse(capture().dirty());
+        repo.delete("src/a.txt");
+        assertTrue(capture().digests().containsKey("src/a.txt"));
+        assertEquals(null, capture().digests().get("src/a.txt"));
+    }
+
+    private WorkingTree capture() throws Exception {
+        return WorkingTree.capture(repo.root, GitRepository.open(repo.root), base, List.of("src"), path -> false,
+                "gate.json"::equals);
+    }
+}

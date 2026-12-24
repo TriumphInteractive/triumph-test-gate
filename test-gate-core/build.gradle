@@ -6,3 +6,8 @@ dependencies {
     implementation libs.javaparser.core
     implementation libs.groovy.parser
 }
+
+tasks.named('test') {
+    // Many tests wait for Git processes. Each test class uses its own temporary repository.
+    maxParallelForks = Math.min(6, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
+}

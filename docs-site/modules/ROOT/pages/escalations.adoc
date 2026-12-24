@@ -62,6 +62,16 @@ An existing test file changed in a way that is not a pure addition, or was delet
 
 A test task has no results in the baseline. Record a baseline that contains it.
 
+[#TEST_TASK_MISSING]
+=== `TEST_TASK_MISSING`
+
+The baseline has results of a test task that does not take part any more. Its tests would silently stop running. If that is intended, record a new baseline.
+
+[#UNMAPPED_TEST]
+=== `UNMAPPED_TEST`
+
+The baseline has results of a test that is not a compiled class of the project, for example a scenario of another test engine that reports its own names. The gate can't select it by class, so everything runs.
+
 == Startup Code
 
 These codes need the Spring Boot or Grails adapter, except for the last two. With `escalateOnBootSetTouch = false`, startup changes select all tests that use a context instead.
@@ -147,10 +157,14 @@ Deleting the file has the same effect without a trace, so protect it by review.
 
 == When Verification Fails
 
-These are not escalations. `testGateVerify` fails and writes no receipt when
+These are not escalations. `testGateVerify` fails when
 
 * a planned test failed, did not run, or was skipped unexpectedly, or has fewer invocations than in the baseline
 * a file changed between plan and verification
 * a test task was excluded, or its reports belong to another plan
+
+The receipt then has the outcome `FAILED` and lists the problems. A pipeline that passes receipts on has to check the outcome, not only that the file exists.
+
+The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
 
 Run `testGateVerify` again without changing files in the meantime.

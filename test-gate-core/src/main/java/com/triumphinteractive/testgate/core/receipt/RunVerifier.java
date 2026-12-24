@@ -1,0 +1,235 @@
+package com.triumphinteractive.testgate.core.receipt;
+
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.selection.Decision;
+import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.Selection;
+import com.triumphinteractive.testgate.core.selection.TestFamily;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/** Compares what ran with what was planned. A pure function: it reads no files. */
+public final class RunVerifier {
+
+    /**
+     * @param problems       why the run does not pass; empty if it passes
+     * @param missedFailures test task to failed classes that the selector would not have chosen
+     * @param notices        what the check cannot rule out; for humans
+     */
+    public record Result(List<Reason> problems, SortedMap<String, SortedSet<String>> missedFailures,
+            List<String> notices) {
+
+        public boolean passed() {
+            return problems.isEmpty();
+        }
+    }
+
+    private final RunInput input;
+    private final Selection selection;
+    private final List<Reason> problems = new ArrayList<>();
+    private final SortedSet<String> notices = new TreeSet<>();
+
+    private RunVerifier(RunInput input) {
+        this.input = input;
+        this.selection = input.plan().selection();
+    }
+
+    public static Result verify(RunInput input) {
+        return new RunVerifier(input).verify();
+    }
+
+    private Result verify() {
+        boolean sameSources = checkInputs();
+        checkMarkers();
+        checkExecution();
+        input.reports().forEach((task, reports) -> reports.forEach(
+                (test, counts) -> checkResult(task, test, counts)));
+        SortedMap<String, SortedSet<String>> missed = sameSources ? missedFailures() : new TreeMap<>();
+        missed.forEach((task, tests) -> tests.forEach(test -> problem("MISSED_FAILURE", test, test + " failed in "
+                + task + ", but the selector would not have chosen it.")));
+        return new Result(List.copyOf(problems), missed, List.copyOf(notices));
+    }
+
+    private boolean checkInputs() {
+        if (!input.tree().headCommit().equals(selection.headCommit())) {
+            problem("HEAD_CHANGED", input.tree().headCommit(), "HEAD was " + selection.headCommit()
+                    + " when the tests were selected.");
+        }
+        SortedMap<String, String> before = input.plan().fileDigests();
+        SortedMap<String, String> now = input.tree().digests();
+        SortedSet<String> paths = new TreeSet<>(before.keySet());
+        paths.addAll(now.keySet());
+        for (String path : paths) {
+            if (before.containsKey(path) != now.containsKey(path)
+                    || !Objects.equals(before.get(path), now.get(path))) {
+                problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
+                        + " changed after the tests were selected.");
+            }
+        }
+        if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
+            problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
+        }
+        boolean sameSources = problems.isEmpty();
+        if (!Objects.equals(input.baselineSha256(), input.plan().baselineCoverageSha256())) {
+            problem("BASELINE_CHANGED", "", "The baseline is not the one that the tests were selected with.");
+        }
+        if (!input.toolchain().equals(input.plan().toolchain())) {
+            problem("TOOLCHAIN_CHANGED", "", "The toolchain is not the one that the tests were selected with.");
+        }
+        if (input.killSwitchActive() && selection.decision() == Decision.SCOPED) {
+            problem("KILLSWITCH_ACTIVE", "", "The kill-switch was tripped after the tests were selected.");
+        }
+        return sameSources;
+    }
+
+    private void checkMarkers() {
+        selection.selectedTests().forEach((task, tests) -> {
+            String planId = input.executions().get(task);
+            if (!tests.isEmpty() && planId == null) {
+                problem("TASK_NOT_EXECUTED", task, task + " did not run, or did not finish.");
+            }
+        });
+        input.executions().forEach((task, planId) -> {
+            if (!planId.equals(input.plan().planId())) {
+                problem("STALE_EXECUTION", task, "The results of " + task + " belong to another plan.");
+            }
+        });
+    }
+
+    private void checkExecution() {
+        selection.selectedTests().forEach((task, tests) -> {
+            for (String test : tests) {
+                if (!executed(task, test) && !excludedFrom(task, test)
+                        && !selection.mayNotRun().getOrDefault(task, new TreeSet<>()).contains(test)) {
+                    problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run.");
+                }
+            }
+        });
+        input.reports().forEach((task, reports) -> {
+            SortedSet<String> selected = selection.selectedTests().get(task);
+            if (selected == null) {
+                problem("UNSELECTED_TEST_EXECUTED", task, "The plan does not know the test task " + task + ".");
+            } else if (selection.decision() == Decision.SCOPED) {
+                for (String test : reports.keySet()) {
+                    if (!selected.contains(test)) {
+                        problem("UNSELECTED_TEST_EXECUTED", test, test + " ran in " + task + " but was not selected.");
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * Two test tasks can share their classes and split them by tag. A class that this task did not run in the baseline
+     * either only has to run in some other task.
+     */
+    private boolean excludedFrom(String task, String test) {
+        return baselineCounts(task, test) == null && selection.selectedTests().entrySet().stream()
+                .anyMatch(other -> other.getValue().contains(test) && executed(other.getKey(), test));
+    }
+
+    private boolean executed(String task, String test) {
+        SortedMap<String, TestCounts> reports = input.reports().get(task);
+        return reports != null && reports.containsKey(test) && reports.get(test).tests() > 0;
+    }
+
+    /**
+     * Counts are compared per reported name. Gradle reports an invocation of a parameterized test as {@code [1] value},
+     * without its method, so methods with equal values share a count. The sum still shows a missing invocation unless a
+     * new one with the same value takes its place, which needs an edit of the test; then the result has a notice.
+     */
+    private void checkResult(String task, String test, TestCounts counts) {
+        if (counts.failed() > 0) {
+            problem("TEST_FAILED", test, test + " failed in " + task + ".");
+        }
+        if (input.baseline() == null || !input.baseline().inventory().containsKey(task)) {
+            return;
+        }
+        TestCounts before = baselineCounts(task, test);
+        int skippedBefore = before == null ? 0 : before.skipped();
+        if (counts.skipped() > skippedBefore) {
+            problem("NEW_SKIP", test, test + " skipped " + counts.skipped() + " tests in " + task + ", and "
+                    + skippedBefore + " in the baseline.");
+        }
+        if (before == null || mayLoseTests(test)) {
+            return;
+        }
+        for (Map.Entry<String, Integer> method : before.methods().entrySet()) {
+            int now = counts.methods().getOrDefault(method.getKey(), 0);
+            if (now < method.getValue()) {
+                problem("FEWER_TESTS", test, test + " ran '" + method.getKey() + "' " + now + " times in " + task
+                        + ", and " + method.getValue() + " times in the baseline.");
+            }
+        }
+        if (counts.tests() < before.tests()) {
+            problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
+                    + before.tests() + " in the baseline.");
+        }
+        if (sourceChanged(test) && before.methods().keySet().stream().anyMatch(name -> name.startsWith("[#]"))) {
+            notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
+                    + "changed: an invocation of a new method could stand in for a missing one of an old method.");
+        }
+    }
+
+    private boolean sourceChanged(String test) {
+        return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
+                .anyMatch(selection.changedFiles()::contains);
+    }
+
+    /**
+     * True if the source of the test, of a nested class, or of a base class changed in a way that can remove tests.
+     * Those edits are known by path; an append-only edit cannot explain a missing test.
+     */
+    private boolean mayLoseTests(String test) {
+        Set<String> editedSources = new HashSet<>();
+        if (input.plan().appendOnlyEnforced()) {
+            selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
+                    .forEach(reason -> editedSources.add(reason.subject()));
+        } else {
+            selection.changedFiles().forEach(path -> editedSources.add(NodeIds.fileNode(path)));
+        }
+        return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
+                .filter(Objects::nonNull).map(NodeIds::fileNode).anyMatch(editedSources::contains);
+    }
+
+    private SortedMap<String, SortedSet<String>> missedFailures() {
+        SortedMap<String, SortedSet<String>> missed = new TreeMap<>();
+        if (selection.naturalDecision() != Decision.SCOPED || selection.decision() != Decision.FULL) {
+            return missed;
+        }
+        input.reports().forEach((task, reports) -> {
+            SortedSet<String> failed = new TreeSet<>();
+            reports.forEach((test, counts) -> {
+                if (counts.failed() > 0) {
+                    failed.add(test);
+                }
+            });
+            failed.removeAll(selection.wouldSelect().getOrDefault(task, new TreeSet<>()));
+            failed.removeAll(input.infrastructureFailures());
+            if (!failed.isEmpty() && input.plan().planId().equals(input.executions().get(task))) {
+                missed.put(task, failed);
+            }
+        });
+        return missed;
+    }
+
+    private TestCounts baselineCounts(String task, String test) {
+        SortedMap<String, TestCounts> inTask = input.baseline() == null
+                ? null : input.baseline().inventory().get(task);
+        return inTask == null ? null : inTask.get(test);
+    }
+
+    private void problem(String code, String subject, String message) {
+        problems.add(new Reason(code, subject, message, List.of()));
+    }
+}
