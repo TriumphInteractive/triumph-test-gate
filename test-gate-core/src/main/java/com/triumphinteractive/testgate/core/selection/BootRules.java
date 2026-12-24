@@ -24,7 +24,6 @@ final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
-    private static final String ARTEFACTS = NodeIds.ROUTE + "grails-artefacts";
 
     /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
     private static final Pattern WIRING = Pattern.compile("(<init>|<clinit>|[$]|(get|set)MetaClass\\().*"
@@ -60,7 +59,7 @@ final class BootRules {
                 info.annotations().forEach(type -> annotationEdges.add(new Edge(info.name(), type, "")));
             }
             for (Edge edge : graph.edges()) {
-                if (edge.source().equals(ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
+                if (edge.source().equals(NodeIds.GRAILS_ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
                     foundByConvention.add(edge.target().substring(NodeIds.CLASS.length()));
                 }
                 if (edge.source().startsWith(NodeIds.CLASS) && edge.target().startsWith(NodeIds.CLASS)) {

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.grails;
 
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.GraphContext;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphSink;
@@ -33,7 +34,6 @@ public final class GrailsGraphContributor implements GraphContributor {
      * Grails discovers artefacts through the application class. The edges of kind {@code name} that start here make the
      * selector treat an added or deleted artefact like a class that is named in a string.
      */
-    static final String ARTEFACTS = NodeIds.ROUTE + "grails-artefacts";
 
     @Override
     public String adapter() {
@@ -137,14 +137,14 @@ public final class GrailsGraphContributor implements GraphContributor {
                 return "The page has no precompiled class";
             }
             // The class carries the types that the page uses, the file its text and tags: each depends on the other.
-            sink.edge(NodeIds.classNode(page), node, "gsp-class");
-            sink.edge(node, NodeIds.classNode(page), "gsp-class");
+            sink.edge(NodeIds.classNode(page), node, EdgeKinds.GSP_CLASS);
+            sink.edge(node, NodeIds.classNode(page), EdgeKinds.GSP_CLASS);
             for (String nested : context.classes().tailMap(page + "$").keySet()) {
                 if (!nested.startsWith(page + "$")) {
                     break;
                 }
-                sink.edge(NodeIds.classNode(nested), node, "gsp-class");
-                sink.edge(node, NodeIds.classNode(nested), "gsp-class");
+                sink.edge(NodeIds.classNode(nested), node, EdgeKinds.GSP_CLASS);
+                sink.edge(node, NodeIds.classNode(nested), EdgeKinds.GSP_CLASS);
             }
             return checksum.equals(CompiledViews.sourceChecksum(context.classBytes(page)))
                     ? null : "The precompiled class does not belong to the current source";
@@ -157,7 +157,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                 if (artefact == null || context.classes().get(name).testClass()) {
                     continue;
                 }
-                sink.edge(ARTEFACTS, NodeIds.classNode(name), "name");
+                sink.edge(NodeIds.GRAILS_ARTEFACTS, NodeIds.classNode(name), "name");
                 if (artefact.equals("Controller")) {
                     ClassStrings strings = withInherited(name);
                     String controller = GrailsNames.logicalName(name, "Controller");

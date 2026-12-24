@@ -26,6 +26,9 @@ public final class EdgeKinds {
     /** {@code route:controller-views/*} to the controller. Not part of the backwards walk. */
     public static final String ROUTE_OWNER = "route-owner";
 
+    /** Compiled page class to its GSP file, and back. */
+    public static final String GSP_CLASS = "gsp-class";
+
     private EdgeKinds() {
     }
 }

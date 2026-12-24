@@ -19,7 +19,6 @@ import java.util.TreeSet;
 public final class ImpactGraph {
 
     private static final String COVERAGE = "coverage";
-    private static final String GSP_CLASS = "gsp-class";
     private static final Set<String> JVM_SOURCES = Set.of("java", "groovy", "kt", "scala");
 
     private final SortedSet<Edge> edges = new TreeSet<>();
@@ -91,7 +90,7 @@ public final class ImpactGraph {
         Set<String> pages = new TreeSet<>();
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
-                if (edge.kind().equals(GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
+                if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
                     pages.add(edge.source().substring(NodeIds.CLASS.length()));
                 }
             }
