@@ -1,0 +1,213 @@
+package com.triumphinteractive.testgate.gradle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import org.gradle.testkit.runner.BuildResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** What the engine is told. The stub engine rejects requests that do not follow the contract. */
+class RequestTest {
+
+    @TempDir
+    Path directory;
+
+    @Test
+    void passesTheWholeExtension() {
+        TestProject project = TestProject.java(directory, """
+                def suffix = 'Test'
+                testGate {
+                    mode = 'shadow'
+                    baseRef = 'origin/develop'
+                    baseline {
+                        coverageFile = layout.projectDirectory.file('base/c.json')
+                        graphFile = layout.projectDirectory.file('base/g.json')
+                        receiptFile = layout.projectDirectory.file('base/r.json')
+                        requireSealed = false
+                    }
+                    policy {
+                        alwaysFullRun {
+                            paths('**/b/**', "**/a/**")
+                            escalateOnBootSetTouch = false
+                            enforceAppendOnlyTestEdits = false
+                        }
+                        canaries = ["demo.Beta${suffix}", 'demo.AlphaTest']
+                        disabledRules = ['core.locks']
+                        ignored = ['notes/**']
+                        sourceReadingTests = ['demo.AlphaTest': ["src/${suffix}/*.sql"]]
+                    }
+                    shadow {
+                        killSwitchFile = layout.projectDirectory.file('switch.json')
+                        tripOnMissedFailure = false
+                        infrastructureFailures = ['demo.NetworkTest']
+                    }
+                }
+                """);
+        project.write("base/c.json", "{}");
+        project.runTwice("testGateVerify", "-PtestGateForceFull=true");
+
+        String root = project.directory.toString().replace('\\', '/');
+        Map<String, Object> plan = project.request("plan");
+        assertEquals("shadow", plan.get("mode"));
+        assertEquals("origin/develop", plan.get("baseRef"));
+        assertEquals(true, plan.get("forceFull"));
+        Map<?, ?> baseline = (Map<?, ?>) plan.get("baseline");
+        assertEquals(root + "/base/c.json", baseline.get("coverage"));
+        assertEquals(null, baseline.get("graph"));
+        assertEquals(false, baseline.get("requireSealed"));
+        assertEquals(Map.of("alwaysFullRun", List.of("**/a/**", "**/b/**"), "escalateOnBootSetTouch", false,
+                "enforceAppendOnlyTestEdits", false, "canaries", List.of("demo.AlphaTest", "demo.BetaTest"),
+                "disabledRules", List.of("core.locks"), "ignored", List.of("notes/**"),
+                "sourceReadingTests", Map.of("demo.AlphaTest", List.of("src/Test/*.sql"))), plan.get("policy"));
+
+        Map<String, Object> verify = project.request("verify");
+        assertEquals(root + "/switch.json", verify.get("killSwitch"));
+        assertEquals(false, verify.get("tripOnMissedFailure"));
+        assertEquals(List.of("demo.NetworkTest"), verify.get("infrastructureFailures"));
+        assertEquals(root + "/base/c.json", verify.get("baselineCoverage"));
+        assertEquals(root + "/build/test-gate/graph.json", verify.get("headGraph"));
+        assertEquals(Map.of(":test", root + "/build/test-gate/executions/test.txt"), verify.get("executions"));
+        assertEquals(plan.get("toolchain"), verify.get("toolchain"));
+
+        Map<?, ?> toolchain = (Map<?, ?>) plan.get("toolchain");
+        assertEquals(Set.of("arch", "gradle", "java::test", "os", "plugin"), toolchain.keySet());
+        assertTrue(((String) toolchain.get("java::test")).startsWith(System.getProperty("java.runtime.version") + " "));
+    }
+
+    @Test
+    void usesSafeDefaults() {
+        TestProject project = TestProject.java(directory, "");
+        project.run("testGateVerify");
+        Map<String, Object> plan = project.request("plan");
+        assertEquals("authoritative", plan.get("mode"));
+        assertEquals(false, plan.get("forceFull"));
+        assertEquals(true, ((Map<?, ?>) plan.get("baseline")).get("requireSealed"));
+        Map<?, ?> policy = (Map<?, ?>) plan.get("policy");
+        assertEquals(true, policy.get("escalateOnBootSetTouch"));
+        assertEquals(true, policy.get("enforceAppendOnlyTestEdits"));
+        assertEquals(true, project.request("verify").get("tripOnMissedFailure"));
+        assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));
+    }
+
+    @Test
+    void describesJavaGroovyAndKotlinSourceSets() {
+        // Kotlin registers a source directory set named "kotlin" and adds its class directory. No Kotlin code needed.
+        TestProject project = TestProject.java(directory, """
+                sourceSets.each { set ->
+                    def kotlin = objects.sourceDirectorySet('kotlin', 'Kotlin')
+                    kotlin.srcDir("src/${set.name}/kotlin")
+                    set.extensions.add(SourceDirectorySet, 'kotlin', kotlin)
+                    set.output.classesDirs.from("build/classes/kotlin/${set.name}")
+                }
+                """);
+        project.build("id 'groovy'\nid 'java-test-fixtures'\nid 'com.triumphinteractive.test-gate'",
+                project.read("build.gradle").replaceFirst("(?s).*?\\R}\\R.*?\\R", ""));
+        project.write("build/classes/kotlin/main/demo/K.class", "");
+        project.write("build/classes/kotlin/test/demo/KTest.class", "");
+        project.write("src/testFixtures/java/demo/Fixture.java", "package demo; public class Fixture { }");
+        project.write("grails-app/views/index.gsp", "");
+        project.run("testGateGraph");
+
+        Map<?, ?> layout = (Map<?, ?>) project.request("graph").get("project");
+        String root = project.directory.toString().replace('\\', '/') + "/";
+        Function<Object, List<String>> relative = paths ->
+                ((List<?>) paths).stream().map(path -> ((String) path).replace(root, "")).toList();
+        assertEquals(root, layout.get("repoRoot") + "/");
+        assertEquals(List.of("build/classes/java/main", "build/classes/java/testFixtures",
+                "build/classes/kotlin/main"), relative.apply(layout.get("mainClassDirs")));
+        assertEquals(List.of("build/classes/java/test", "build/classes/kotlin/test"),
+                relative.apply(((Map<?, ?>) layout.get("testClassDirs")).get(":test")));
+        assertEquals(List.of("src/main/groovy", "src/main/java", "src/main/kotlin", "src/testFixtures/groovy",
+                "src/testFixtures/java", "src/testFixtures/kotlin"), relative.apply(layout.get("mainSourceDirs")));
+        assertEquals(List.of("src/test/groovy", "src/test/java", "src/test/kotlin"),
+                relative.apply(layout.get("testSourceDirs")));
+        assertEquals(List.of("grails-app/views", "src/main/resources", "src/testFixtures/resources"),
+                relative.apply(layout.get("mainResourceDirs")));
+        assertEquals(List.of("src/test/resources"), relative.apply(layout.get("testResourceDirs")));
+        assertEquals(List.of(), layout.get("adapters"));
+    }
+
+    @Test
+    void addsPrecompiledGrailsViews() {
+        TestProject project = TestProject.java(directory, "");
+        project.write("buildSrc/build.gradle", "plugins { id 'groovy-gradle-plugin' }\n");
+        project.write("buildSrc/src/main/java/org/grails/gradle/plugin/views/gsp/FakeViewCompiler.java", """
+                package org.grails.gradle.plugin.views.gsp;
+                public abstract class FakeViewCompiler extends org.gradle.api.tasks.compile.AbstractCompile {
+                    @org.gradle.api.tasks.TaskAction void compile() throws java.io.IOException {
+                        java.io.File file = getDestinationDirectory().file("gsp_index.class").get().getAsFile();
+                        file.getParentFile().mkdirs();
+                        java.nio.file.Files.writeString(file.toPath(), "");
+                    }
+                }
+                """);
+        project.build("id 'java'\nid 'com.triumphinteractive.test-gate.grails'", TestProject.JUNIT + """
+                tasks.register('compileGroovyPages', org.grails.gradle.plugin.views.gsp.FakeViewCompiler) {
+                    destinationDirectory = layout.buildDirectory.dir('gsp-classes/main')
+                    source 'grails-app/views'
+                    classpath = files()
+                }
+                """);
+        project.write("grails-app/views/index.gsp", "x");
+        BuildResult result = project.run("testGateGraph");
+        assertTrue(result.task(":compileGroovyPages") != null, result.getOutput());
+        Map<?, ?> layout = (Map<?, ?>) project.request("graph").get("project");
+        assertTrue(layout.get("mainClassDirs").toString().contains("/build/gsp-classes/main"), layout.toString());
+        assertEquals(List.of("grails", "spring-boot"), layout.get("adapters"));
+    }
+
+    @Test
+    void findsTheRepositoryRootAboveTheProject() {
+        TestProject project = TestProject.java(directory.resolve("service"), "");
+        project.write("../.git", "gitdir: elsewhere");
+        project.directory.resolve(".git").toFile().delete();
+        project.run("testGateGraph");
+        Map<?, ?> layout = (Map<?, ?>) project.request("graph").get("project");
+        assertEquals(layout.get("repoRoot") + "/service", layout.get("projectDir"));
+    }
+
+    @Test
+    void explainsAndClears() {
+        TestProject project = TestProject.java(directory, "");
+        assertTrue(project.run("testGateExplain", "--file", "src\\main\\A.java", "--test", "demo.AlphaTest")
+                .getOutput().contains("explained src/main/A.java and demo.AlphaTest"));
+        assertTrue(project.run("testGateExplain", "--test=demo.AlphaTest").getOutput()
+                .contains("explained null and demo.AlphaTest"));
+        assertTrue(project.fail("testGateExplain").getOutput().contains("needs --file, --test, or both"));
+
+        project.write(".test-gate/killswitch.json", "{}");
+        assertTrue(project.fail("testGateClearKillSwitch").getOutput().contains("needs --reason"));
+        assertTrue(project.fail("testGateClearKillSwitch", "--reason", " ").getOutput().contains("needs --reason"));
+        assertTrue(project.exists(".test-gate/killswitch.json"));
+        project.run("testGateClearKillSwitch", "--reason", "added the missing edge");
+        assertFalse(project.exists(".test-gate/killswitch.json"));
+        assertEquals("added the missing edge\n", project.read(".test-gate/killswitch-audit.log"));
+    }
+
+    @Test
+    void failsWithoutTestTasks() {
+        TestProject project = new TestProject(directory);
+        project.build("id 'com.triumphinteractive.test-gate'", "");
+        BuildResult result = project.fail("testGateVerify");
+        assertTrue(result.getOutput().contains("has no Test task to control"), result.getOutput());
+    }
+
+    @Test
+    void versionAlignmentOfOtherPluginsDoesNotReachTheEngine() {
+        TestProject project = TestProject.java(directory, """
+                configurations.all {
+                    resolutionStrategy.eachDependency {
+                        if (it.requested.name.startsWith('test-gate-')) { it.useVersion('0.0.0') }
+                    }
+                }
+                """);
+        project.run("testGateGraph");
+    }
+}

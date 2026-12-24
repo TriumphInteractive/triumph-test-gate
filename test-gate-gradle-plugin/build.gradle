@@ -1,5 +1,90 @@
 plugins {
     id 'java-gradle-plugin'
+    id 'com.gradle.plugin-publish'
 }
 
 description = 'Gradle plugins and tasks. Talks to the engine only through its command line.'
+
+sourceSets {
+    // Stand-ins for the engine and the recorder, with the coordinates of the real modules.
+    stubEngine
+    stubRuntime
+}
+
+dependencies {
+    stubEngineImplementation project(':test-gate-core')
+    stubRuntimeCompileOnly platform(libs.junit.bom)
+    stubRuntimeCompileOnly libs.junit.platform.launcher
+    testImplementation gradleTestKit()
+    testImplementation project(':test-gate-core')
+}
+
+gradlePlugin {
+    website = providers.gradleProperty('projectUrl')
+    vcsUrl = providers.gradleProperty('projectRepository')
+    plugins {
+        testGate {
+            id = 'com.triumphinteractive.test-gate'
+            implementationClass = 'com.triumphinteractive.testgate.gradle.TestGatePlugin'
+            displayName = 'Triumph Test Gate'
+            description = 'Runs the tests that a change can affect, and everything when in doubt. For JVM projects.'
+            tags = ['testing', 'test-impact-analysis', 'ci', 'java', 'groovy']
+        }
+        testGateSpringBoot {
+            id = 'com.triumphinteractive.test-gate.spring-boot'
+            implementationClass = 'com.triumphinteractive.testgate.gradle.TestGateSpringBootPlugin'
+            displayName = 'Triumph Test Gate for Spring Boot'
+            description = 'Triumph Test Gate for Spring Boot projects with shared test contexts.'
+            tags = ['testing', 'test-impact-analysis', 'ci', 'spring-boot']
+        }
+        testGateGrails {
+            id = 'com.triumphinteractive.test-gate.grails'
+            implementationClass = 'com.triumphinteractive.testgate.gradle.TestGateGrailsPlugin'
+            displayName = 'Triumph Test Gate for Grails'
+            description = 'Triumph Test Gate for Grails projects, including views, tag libraries, and URL mappings.'
+            tags = ['testing', 'test-impact-analysis', 'ci', 'grails', 'groovy']
+        }
+    }
+}
+
+def pluginProperties = tasks.register('pluginProperties', WriteProperties) {
+    destinationFile = layout.buildDirectory.file('generated/plugin-properties/plugin.properties')
+    property 'group', project.group
+    property 'version', project.version
+}
+
+tasks.named('processResources') {
+    from(pluginProperties) {
+        into 'com/triumphinteractive/testgate/gradle/internal'
+    }
+}
+
+def stubEngineJar = tasks.register('stubEngineJar', Jar) {
+    archiveBaseName = 'stub-engine'
+    from sourceSets.stubEngine.output
+    from(project(':test-gate-core').sourceSets.main.output) {
+        include 'com/triumphinteractive/testgate/core/json/**'
+    }
+}
+
+def stubRuntimeJar = tasks.register('stubRuntimeJar', Jar) {
+    archiveBaseName = 'stub-runtime'
+    from sourceSets.stubRuntime.output
+    manifest {
+        attributes('Premain-Class': 'com.triumphinteractive.testgate.runtime.StubRecorder')
+    }
+}
+
+tasks.named('test') {
+    maxParallelForks = Math.min(4, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
+    // Published for real, to test the plugin marker, the POM, and the module metadata.
+    dependsOn rootProject.tasks.named('publishToTestMavenRepo')
+    inputs.files(stubEngineJar, stubRuntimeJar).withPropertyName('stubs').withNormalizer(ClasspathNormalizer)
+    systemProperty 'testgate.stubEngine', stubEngineJar.get().archiveFile.get().asFile.path
+    systemProperty 'testgate.stubRuntime', stubRuntimeJar.get().archiveFile.get().asFile.path
+    systemProperty 'testgate.mavenRepo', rootProject.layout.buildDirectory.dir('test-maven-repo').get().asFile.path
+    systemProperty 'testgate.testKitDir', layout.buildDirectory.dir('testkit').get().asFile.path
+    systemProperty 'testgate.group', project.group
+    systemProperty 'testgate.version', project.version
+    systemProperty 'testgate.junit', libs.versions.junit.get()
+}

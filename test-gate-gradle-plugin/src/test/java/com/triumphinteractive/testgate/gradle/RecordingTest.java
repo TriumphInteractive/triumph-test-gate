@@ -1,0 +1,148 @@
+package com.triumphinteractive.testgate.gradle;
+
+import static org.gradle.testkit.runner.TaskOutcome.SUCCESS;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.gradle.testkit.runner.BuildResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RecordingTest {
+
+    private static final String BASELINE = ".test-gate/baseline/";
+
+    @TempDir
+    Path directory;
+
+    @Test
+    void recordsEveryTaskIntoABaseline() {
+        TestProject project = TestProject.java(directory, """
+                testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
+                """);
+        project.test("integrationTest", "FlowTest", "new Calculator();");
+
+        BuildResult result = project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true", "--parallel");
+
+        assertEquals(SUCCESS, result.task(":test").getOutcome());
+        assertTrue(project.exists(BASELINE + "graph.json"));
+        assertTrue(project.exists(BASELINE + "receipt.json"));
+        // Two shards although two builds ran: the first ones are gone.
+        Map<?, ?> shards = (Map<?, ?>) project.json(BASELINE + "coverage.json").get("shards");
+        assertEquals(2, shards.size());
+        for (Object shard : shards.values()) {
+            List<?> classes = (List<?>) ((Map<?, ?>) shard).get("classes");
+            // The suite gets the project as a jar from Gradle, but must be recorded from the class directory.
+            assertTrue(classes.contains("demo/Calculator"), shard.toString());
+        }
+        List<String> listed = project.read("build/test-gate/recording/integrationTest-classes.txt").lines()
+                .map(line -> line.replace('\\', '/').replaceAll(".*/classes/", "")).toList();
+        assertEquals(List.of("java/main", "java/integrationTest", "java/test"), listed);
+    }
+
+    @Test
+    void recorderIsAbsentWithoutTheProperty() {
+        TestProject project = TestProject.java(directory, """
+                test { doFirst { println 'cp=' + classpath.files*.name + allJvmArgs } }
+                """);
+        assertFalse(project.run("test").getOutput().contains("test-gate-runtime"));
+        assertFalse(project.run("testGateVerify").getOutput().contains("test-gate-runtime"));
+        assertNull(project.run("test", "-PtestGateCollect=false").task(":testGatePrepareRecording"));
+    }
+
+    @Test
+    void keepsForksAndTheJacocoPlugin() {
+        TestProject project = new TestProject(directory);
+        project.build("id 'java'\nid 'com.triumphinteractive.test-gate'\nid 'jacoco'", TestProject.JUNIT
+                + "test { forkEvery = 1; maxParallelForks = 2 }");
+        project.test("test", "AlphaTest", "");
+        project.test("test", "BetaTest", "");
+        project.write("build/test-gate/shards/worker-1-1.json", "stale");
+        project.write("build/test-results/test/TEST-demo.OldTest.xml", "stale");
+        project.run("testGateMergeCoverage", "-PtestGateCollect");
+        assertEquals(2, ((Map<?, ?>) project.json(BASELINE + "coverage.json").get("shards")).size());
+        assertTrue(project.exists("build/jacoco/test.exec"));
+    }
+
+    @Test
+    void neverReusesResults() {
+        TestProject project = TestProject.java(directory, "");
+        project.run("test", "--build-cache");
+        for (int i = 0; i < 2; i++) {
+            BuildResult result = project.run("test", "-PtestGateCollect=true", "--build-cache");
+            assertEquals(SUCCESS, result.task(":test").getOutcome());
+        }
+        assertEquals(SUCCESS, project.run("test").task(":test").getOutcome());
+    }
+
+    @Test
+    void redRunIsNotABaselineAndKeepsTheOldOne() {
+        TestProject project = TestProject.java(directory, "test { ignoreFailures = true }");
+        project.write(BASELINE + "receipt.json", "old");
+        project.write("stub/exit-merge", "2");
+        BuildResult merge = project.fail("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(merge.getOutput().contains("The test gate failed (merge)"), merge.getOutput());
+        assertEquals("old", project.read(BASELINE + "receipt.json"));
+
+        project.test("test", "BetaTest", "throw new AssertionError();");
+        BuildResult red = project.fail("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertNull(red.task(":testGateMergeCoverage"));
+        assertEquals("old", project.read(BASELINE + "receipt.json"));
+    }
+
+    @Test
+    void rejectsCommandLinesThatCannotGiveABaseline() {
+        TestProject project = TestProject.java(directory, "");
+        Map<String, List<String>> rejected = Map.of(
+                "--tests does not work together with -PtestGateCollect=true",
+                List.of("test", "--tests", "*AlphaTest", "-PtestGateCollect=true"),
+                "testGateMergeCoverage needs -PtestGateCollect=true",
+                List.of("testGateMergeCoverage"),
+                "do not work in one build",
+                List.of("testGateVerify", "-PtestGateCollect=true"),
+                "The test gate needs :test, which -x excludes",
+                List.of("testGateMergeCoverage", "-x", "test", "-PtestGateCollect=true"),
+                "-PtestGateCollect must be true or false, not 'yes'",
+                List.of("test", "-PtestGateCollect=yes"));
+        rejected.forEach((message, arguments) -> {
+            BuildResult result = project.fail(arguments.toArray(String[]::new));
+            assertTrue(result.getOutput().contains(message), result.getOutput());
+        });
+    }
+
+    @Test
+    void refusesOwnArchivesThatTheRecorderCannotMap() {
+        TestProject project = TestProject.java(directory, """
+                def bundle = tasks.register('bundle', Jar) {
+                    archiveClassifier = 'bundle'
+                    from sourceSets.main.output
+                }
+                test { classpath = files(bundle) + classpath }
+                """);
+        BuildResult result = project.fail("test", "-PtestGateCollect=true");
+        assertTrue(result.getOutput().contains("which this project builds itself"), result.getOutput());
+    }
+
+    @Test
+    void adapterJarJoinsTheRecorder() {
+        TestProject project = TestProject.java(directory, "test { doLast { println 'cp=' + classpath.files*.name } }");
+        project.build("id 'java'\nid 'com.triumphinteractive.test-gate.grails'",
+                TestProject.JUNIT + "test { doLast { println 'cp=' + classpath.files*.name } }");
+        String output = project.run("test", "-PtestGateCollect=true").getOutput();
+        String classpath = output.lines().filter(line -> line.startsWith("cp=")).findFirst().orElseThrow();
+        Set<String> ours = new TreeSet<>();
+        for (String name : classpath.substring(4, classpath.length() - 1).split(", ")) {
+            if (name.startsWith("test-gate-")) {
+                ours.add(name.replace("-" + TestProject.VERSION + ".jar", ""));
+            }
+        }
+        assertEquals(Set.of("test-gate-runtime", "test-gate-spring-boot"), ours);
+    }
+}

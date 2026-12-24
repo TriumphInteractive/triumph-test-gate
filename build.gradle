@@ -1,12 +1,32 @@
 def codeProjects = subprojects.findAll { it.path != ':test-gate-fixtures' }
 
+def projectUrl = providers.gradleProperty('projectUrl').get()
+def projectRepository = providers.gradleProperty('projectRepository').get()
+def signingKey = providers.gradleProperty('signingInMemoryKey').orNull
+def signingPassword = providers.gradleProperty('signingInMemoryKeyPassword').orNull
+
+def testMavenRepo = layout.buildDirectory.dir('test-maven-repo')
+def cleanTestMavenRepo = tasks.register('cleanTestMavenRepo', Delete) {
+    description = 'Deletes the local repository of the functional tests and fixtures, so that it holds one build only.'
+    delete testMavenRepo
+}
+
+tasks.register('publishToTestMavenRepo') {
+    group = 'publishing'
+    description = 'Publishes all modules to build/test-maven-repo.'
+    dependsOn codeProjects.collect { "${it.path}:publishAllPublicationsToTestLocalRepository" }
+}
+
 configure(codeProjects) {
     apply plugin: 'java-library'
+    apply plugin: 'maven-publish'
 
     java {
         toolchain {
             languageVersion = JavaLanguageVersion.of(21)
         }
+        withSourcesJar()
+        withJavadocJar()
     }
 
     repositories {
@@ -24,6 +44,12 @@ configure(codeProjects) {
         options.compilerArgs << '-Xlint:all' << '-Werror'
     }
 
+    tasks.withType(Javadoc).configureEach {
+        options.encoding = 'UTF-8'
+        options.addBooleanOption('Xdoclint:all,-missing', true)
+        options.addBooleanOption('notimestamp', true)
+    }
+
     tasks.withType(AbstractArchiveTask).configureEach {
         preserveFileTimestamps = false
         reproducibleFileOrder = true
@@ -37,9 +63,68 @@ configure(codeProjects) {
         }
     }
 
-    tasks.named('jar') {
-        from(rootProject.file('LICENSE')) {
+    tasks.withType(Jar).configureEach {
+        from(rootProject.files('LICENSE', 'NOTICE')) {
             into 'META-INF'
+        }
+    }
+
+    publishing {
+        repositories {
+            maven {
+                name = 'testLocal'
+                url = testMavenRepo
+            }
+        }
+        publications {
+            // java-gradle-plugin creates the publications of the plugin module.
+            if (project.path != ':test-gate-gradle-plugin') {
+                mavenJava(MavenPublication) {
+                    from components.java
+                }
+            }
+            withType(MavenPublication).configureEach {
+                pom {
+                    if (!artifactId.endsWith('.gradle.plugin')) {
+                        name = project.name
+                        description = project.provider { project.description }
+                    }
+                    url = projectUrl
+                    licenses {
+                        license {
+                            name = 'Apache License, Version 2.0'
+                            url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+                            distribution = 'repo'
+                        }
+                    }
+                    developers {
+                        developer {
+                            id = 'jamesfredley'
+                            name = 'James Fredley'
+                            url = 'https://github.com/jamesfredley'
+                        }
+                    }
+                    scm {
+                        connection = "scm:git:${projectRepository}.git"
+                        developerConnection = "scm:git:${projectRepository}.git"
+                        url = projectRepository
+                    }
+                }
+            }
+        }
+    }
+
+    tasks.withType(PublishToMavenRepository).configureEach {
+        if (name.endsWith('ToTestLocalRepository')) {
+            dependsOn cleanTestMavenRepo
+        }
+    }
+
+    if (signingKey) {
+        apply plugin: 'signing'
+        signing {
+            useInMemoryPgpKeys(signingKey, signingPassword)
+            sign publishing.publications
         }
     }
 }

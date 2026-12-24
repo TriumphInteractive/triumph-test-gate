@@ -1,0 +1,282 @@
+package com.triumphinteractive.testgate.core.cli;
+
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Stand-in for the engine. Validates every request against docs/CONTRACTS.md, section 9, keeps a copy of it in
+ * {@code build/stub/<command>.json}, and does as much as the plugin tests need. A file {@code stub/plan.json} scripts
+ * the plan, a file {@code stub/exit-<command>} the exit code.
+ */
+public final class Main {
+
+    private static final Pattern ATTRIBUTE = Pattern.compile("<testsuite [^>]*>");
+
+    private final Map<String, Object> request;
+    private final Path projectDir;
+
+    private Main(Map<String, Object> request, Path projectDir) {
+        this.request = request;
+        this.projectDir = projectDir;
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 3 || !args[1].equals("--request")) {
+            throw new IllegalArgumentException("Usage: <command> --request <file>");
+        }
+        String command = args[0];
+        Map<String, Object> request = CanonicalJson.readFile(Path.of(args[2]));
+        validate(command, request);
+        Path projectDir = command.equals("clear-killswitch")
+                ? Path.of(string(request, "auditLog")).getParent().getParent()
+                : Path.of(string(object(request, "project"), "projectDir"));
+        CanonicalJson.writeFile(projectDir.resolve("build/stub/" + command + ".json"), request);
+        Path exit = projectDir.resolve("stub/exit-" + command);
+        if (Files.exists(exit)) {
+            System.err.println("scripted failure");
+            System.exit(Integer.parseInt(Files.readString(exit).strip()));
+        }
+        Main main = new Main(request, projectDir);
+        switch (command) {
+            case "graph" -> CanonicalJson.writeFile(main.file("output"), Map.of("stub", true));
+            case "plan" -> main.plan();
+            case "verify" -> main.verify();
+            case "merge" -> main.merge();
+            case "explain" -> System.out.println("explained " + request.get("file") + " and " + request.get("test"));
+            case "clear-killswitch" -> main.clear();
+            default -> throw new IllegalArgumentException(command);
+        }
+    }
+
+    private void plan() throws Exception {
+        Path script = projectDir.resolve("stub/plan.json");
+        Map<String, Object> selection = Files.exists(script) ? CanonicalJson.readFile(script)
+                : new TreeMap<>(Map.of("decision", "FULL", "selectedTests", Map.of()));
+        selection.put("planId", UUID.randomUUID().toString());
+        selection.put("headGraphSha256", sha256(file("headGraph")));
+        CanonicalJson.writeFile(file("output"), selection);
+        System.out.println("stub plan: " + selection.get("decision"));
+    }
+
+    private void verify() throws Exception {
+        Map<String, Object> selection = CanonicalJson.readFile(file("selection"));
+        List<String> problems = new ArrayList<>();
+        if (!sha256(file("headGraph")).equals(selection.get("headGraphSha256"))) {
+            problems.add("graph changed since the plan");
+        }
+        Map<String, Object> reports = object(request, "junitXml");
+        Map<String, Object> selected = object(selection, "selectedTests");
+        List<String> executed = new ArrayList<>();
+        for (Map.Entry<String, Object> report : reports.entrySet()) {
+            Map<String, Boolean> results = results(Path.of((String) report.getValue()));
+            Path marker = Path.of(string(object(request, "executions"), report.getKey()));
+            boolean ran = Files.exists(marker) && Files.readString(marker).equals(selection.get("planId"));
+            if (!results.isEmpty() && !ran) {
+                problems.add("reports without an execution of " + report.getKey());
+            }
+            results.forEach((test, green) -> {
+                executed.add(report.getKey() + " " + test);
+                if (!green) {
+                    problems.add("failed: " + test);
+                }
+            });
+            for (Object test : CanonicalJson.array(selected.getOrDefault(report.getKey(), List.of()), "tests")) {
+                if (!ran || !results.containsKey((String) test)) {
+                    problems.add("not executed: " + test);
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            // A careless engine: the plugin must not leave this file behind.
+            CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "problems", problems));
+            problems.forEach(System.err::println);
+            System.exit(2);
+        }
+        CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "executed", executed,
+                "sealKey", System.getenv("TEST_GATE_SEAL_KEY") != null));
+    }
+
+    private void merge() throws Exception {
+        Map<String, Object> shards = new TreeMap<>();
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(file("shards"))) {
+            for (Path file : files) {
+                shards.put(file.getFileName().toString(), CanonicalJson.readFile(file));
+            }
+        }
+        Set<String> recorded = new TreeSet<>();
+        for (Object shard : shards.values()) {
+            for (Object test : CanonicalJson.array(object(shard).get("tests"), "tests")) {
+                recorded.add(object(shard).get("task") + " " + test);
+            }
+        }
+        Set<String> executed = new TreeSet<>();
+        for (Map.Entry<String, Object> report : object(request, "junitXml").entrySet()) {
+            for (String test : results(Path.of((String) report.getValue())).keySet()) {
+                executed.add(report.getKey() + " " + test);
+            }
+        }
+        if (executed.isEmpty() || !recorded.equals(executed)) {
+            System.err.println("recorded " + recorded + ", but executed " + executed);
+            System.exit(2);
+        }
+        CanonicalJson.writeFile(file("outputCoverage"), Map.of("shards", shards));
+        Files.copy(file("headGraph"), file("outputGraph"));
+        CanonicalJson.writeFile(file("outputReceipt"), Map.of("type", "BASELINE"));
+    }
+
+    private void clear() throws IOException {
+        Files.deleteIfExists(file("killSwitch"));
+        Files.writeString(file("auditLog"), string(request, "reason") + "\n");
+    }
+
+    /** Test class to whether it is green. */
+    private static Map<String, Boolean> results(Path directory) throws IOException {
+        Map<String, Boolean> results = new TreeMap<>();
+        if (!Files.isDirectory(directory)) {
+            return results;
+        }
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, "TEST-*.xml")) {
+            for (Path file : files) {
+                Matcher suite = ATTRIBUTE.matcher(Files.readString(file));
+                if (!suite.find()) {
+                    throw new IOException("Not a report: " + file);
+                }
+                String tag = suite.group();
+                String name = file.getFileName().toString().replaceAll("^TEST-|\\.xml$", "").replaceAll("\\$.*", "");
+                boolean green = tag.contains(" failures=\"0\"") && tag.contains(" errors=\"0\"")
+                        && tag.contains(" skipped=\"0\"");
+                results.merge(name, green, Boolean::logicalAnd);
+            }
+        }
+        return results;
+    }
+
+    private static void validate(String command, Map<String, Object> request) {
+        Set<String> members = switch (command) {
+            case "graph" -> Set.of("output");
+            case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "policy",
+                    "killSwitch", "output");
+            case "merge" -> Set.of("headGraph", "shards", "junitXml", "toolchain", "outputCoverage", "outputGraph",
+                    "outputReceipt");
+            case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
+                    "toolchain", "killSwitch", "tripOnMissedFailure", "infrastructureFailures", "output");
+            case "explain" -> Set.of("headGraph", "baseline", "file", "test");
+            case "clear-killswitch" -> Set.of("killSwitch", "reason", "auditLog");
+            default -> throw new IllegalArgumentException("Unknown command " + command);
+        };
+        Set<String> all = new TreeSet<>(members);
+        all.add("schemaVersion");
+        if (!command.equals("clear-killswitch")) {
+            all.add("project");
+        }
+        keys(request, all);
+        require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
+        request.forEach(Main::validateMember);
+    }
+
+    private static void validateMember(String name, Object value) {
+        switch (name) {
+            case "schemaVersion" -> { }
+            case "project" -> {
+                Map<String, Object> project = object(value);
+                keys(project, Set.of("repoRoot", "projectDir", "mainClassDirs", "testClassDirs", "mainSourceDirs",
+                        "testSourceDirs", "mainResourceDirs", "testResourceDirs", "adapters"));
+                absolute(project.get("repoRoot"));
+                absolute(project.get("projectDir"));
+                for (String list : List.of("mainClassDirs", "mainSourceDirs", "testSourceDirs", "mainResourceDirs",
+                        "testResourceDirs")) {
+                    CanonicalJson.strings(project.get(list), list).forEach(Main::absolute);
+                }
+                object(project.get("testClassDirs")).forEach((task, directories) -> {
+                    require(task.startsWith(":"), "task path " + task);
+                    CanonicalJson.strings(directories, task).forEach(Main::absolute);
+                });
+                require(Set.of("spring-boot", "grails").containsAll(
+                        CanonicalJson.strings(project.get("adapters"), "adapters")), "adapters");
+            }
+            case "baseline" -> {
+                Map<String, Object> baseline = object(value);
+                keys(baseline, Set.of("coverage", "graph", "receipt", "requireSealed"));
+                CanonicalJson.bool(baseline.get("requireSealed"), "requireSealed");
+                for (String file : List.of("coverage", "graph", "receipt")) {
+                    if (baseline.get(file) != null) {
+                        absolute(baseline.get(file));
+                    }
+                }
+            }
+            case "policy" -> {
+                Map<String, Object> policy = object(value);
+                keys(policy, Set.of("alwaysFullRun", "disabledRules", "ignored", "escalateOnBootSetTouch",
+                        "enforceAppendOnlyTestEdits", "canaries", "sourceReadingTests"));
+                for (String list : List.of("alwaysFullRun", "disabledRules", "ignored", "canaries")) {
+                    CanonicalJson.strings(policy.get(list), list);
+                }
+                CanonicalJson.bool(policy.get("escalateOnBootSetTouch"), name);
+                CanonicalJson.bool(policy.get("enforceAppendOnlyTestEdits"), name);
+                object(policy.get("sourceReadingTests")).forEach((test, globs) -> CanonicalJson.strings(globs, test));
+            }
+            case "mode" -> require(Set.of("preflight", "shadow", "authoritative").contains(value), "mode");
+            case "forceFull", "tripOnMissedFailure" -> CanonicalJson.bool(value, name);
+            case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
+            case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
+            case "infrastructureFailures" -> CanonicalJson.strings(value, name);
+            case "reason" -> CanonicalJson.string(value, name);
+            case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);
+            case "baselineCoverage" -> {
+                if (value != null) {
+                    absolute(value);
+                }
+            }
+            default -> absolute(value);
+        }
+    }
+
+    private static void keys(Map<String, Object> map, Set<String> expected) {
+        require(map.keySet().equals(expected), "members " + map.keySet() + ", expected " + new TreeSet<>(expected));
+    }
+
+    private static void absolute(Object value) {
+        String path = CanonicalJson.string(value, "path");
+        require(Path.of(path).isAbsolute() && !path.contains("\\"), "path " + path);
+    }
+
+    private static void require(boolean condition, String what) {
+        if (!condition) {
+            throw new IllegalArgumentException("Bad request: " + what);
+        }
+    }
+
+    private Path file(String member) {
+        return Path.of(string(request, member));
+    }
+
+    private static String string(Map<String, Object> map, String name) {
+        return CanonicalJson.string(map.get(name), name);
+    }
+
+    private static Map<String, Object> object(Map<String, Object> map, String name) {
+        return CanonicalJson.object(map.get(name), name);
+    }
+
+    private static Map<String, Object> object(Object value) {
+        return CanonicalJson.object(value, "object");
+    }
+
+    private static String sha256(Path file) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+    }
+}
