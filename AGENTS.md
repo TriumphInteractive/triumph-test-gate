@@ -23,12 +23,12 @@ Instructions and invariants for agents implementing **Triumph Test Gate**.
 ## 2. Core Engineering Principles
 
 1. **Fail closed everywhere.** Any ambiguity (unparseable file, missing baseline, stale or unsealed receipt, uncertain recording, modified build script, unmapped template, unknown file extension, weakened test assertion) must escalate to a **FULL** test run rather than silently skipping tests.
-2. **Never contaminate production classpaths.** The engine and its libraries live in `testGateTools`, which only the engine process uses. The recorder agent, the JUnit Platform listener, and the Spring listeners (`ContextCacheMirror`) live in `testGateRuntime`, which is attached only to `Test` tasks and only while recording. Neither ever goes to `implementation`, `runtimeOnly`, or packaged jars/wars.
+2. **Never contaminate production classpaths.** The engine and its libraries live in `testGateTools`, which only the engine process uses. The recorder (Java agent and JUnit Platform listener) lives in `testGateRuntime`, which is attached only to `Test` tasks and only while recording. Neither ever goes to `implementation`, `runtimeOnly`, or packaged jars/wars.
 3. **Deterministic & reproducible outputs.** Every JSON artifact (shards, `graph.json`, `coverage.json`, `selection.json`, `receipt.json`, `killswitch.json`) must use canonical key ordering, sorted arrays, normalized forward-slash relative paths, and deterministic SHA-256 digests across Windows, Linux, and macOS.
 4. **Gradle 9+ Configuration Cache clean from Day 1.** Never capture `Project`, `TaskContainer`, or mutable extensions inside task actions; use `Property`/`Provider`/`RegularFileProperty`/`DirectoryProperty` and value sources cleanly.
 5. **No naive shortcuts on Groovy or Spring:**
    - Never join untyped Groovy call names against all class member names (`calls × members`); rely on typed ASM references, `dispatch` edges, recorded method entries, and explicit adapter edges.
-   - Never assume `forkEvery = 1` to achieve Spring Boot coverage precision; keep shared contexts and separate boot windows from tests. Spring's own context cache is the authority; `ContextCacheMirror` cross-checks it.
+   - Never assume `forkEvery = 1` to achieve Spring Boot coverage precision; keep shared contexts and separate boot windows from tests. Spring's own context cache is the authority: the recorder agent observes the calls to `loadContext` that Spring makes and does not mirror the cache.
    - Never use a class-level boot set. Spring creates every bean at boot, so each service edit would become a full run. The boot set stores methods.
    - Never let the edit of a view reach the boot set through its controller; use `route:controller-views/<controller>`. Views that did run at boot still escalate.
    - Never use JaCoCo for recording. It misses methods left by an exception before their first probe, and its reset can lose hits of other threads.
