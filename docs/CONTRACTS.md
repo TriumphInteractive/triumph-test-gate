@@ -223,9 +223,11 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
 `SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. Names are kept as they are, except `@<hex>` (identity hash codes) and an invocation index
-at the end (`[3]`, or `#3` in `[x: 1, #3]`), which become `#`. Values in the brackets stay. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
-old one. Test names with other volatile parts, such as a time, fail the check.
+form. The key of a test in a nested class starts with the name of that class (`$Inner: test()`).
+Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified class name or an
+array type becomes `#` (`p.Row@1fa3c`). Indexes are stable, because the test verifiers accept only appended rows as an addition.
+The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+old one. Test names with other volatile parts, such as a time or the hash code of a class without a package, fail the check.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.

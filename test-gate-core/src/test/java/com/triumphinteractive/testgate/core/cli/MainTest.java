@@ -299,6 +299,9 @@ class MainTest {
         project.repo.delete("build/results/TEST-p.AdderTest.xml");
         project.expect(2, "merge", project.mergeRequest());
         assertTrue(project.errors.contains("p.AdderTest"), project.errors);
+        project.repo.write("build/results/TEST-p.AdderTest.xml", "<testsuite name='p.AdderTest'/>");
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("p.AdderTest of :test is in a shard but has no report"), project.errors);
     }
 
     @Test
@@ -314,6 +317,8 @@ class MainTest {
         project.expect(3, "plan", project.planRequest());
         project.repo.delete("src/main/resources/new.txt");
         project.plan();
+        project.repo.delete(ADDER_TEST);
+        project.expect(3, "plan", project.planRequest());
     }
 
     @Test
@@ -326,6 +331,12 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
+    }
+
+    @Test
+    void backupOfTheKillSwitchIsNotExempt() throws Exception {
+        project.repo.write(".test-gate/killswitch.json.bak", "{}");
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(project.plan()));
     }
 
     @Test
@@ -377,6 +388,46 @@ class MainTest {
         failsVerification("NEW_SKIP");
         project.repo.write("build/results/TEST-p.AdderTest.xml", results.formatted("", "<skipped/>"));
         project.expect(0, "verify", project.verifyRequest());
+    }
+
+    @Test
+    void skipCannotMoveBetweenNestedClassesWithEqualMethodNames() throws Exception {
+        skipMoves("""
+                package p;
+                import org.junit.jupiter.api.*;
+                class AdderTest {
+                    @Nested class Debit { @Test void check() { new Adder().add(1, 2); } }
+                    @Nested class Credit { @Test void check() { } }
+                }
+                """, "classname='p.AdderTest$Debit' name='check()'", "classname='p.AdderTest$Credit' name='check()'");
+    }
+
+    @Test
+    void skipCannotMoveBetweenLabelsThatDifferInANumber() throws Exception {
+        skipMoves("""
+                package p;
+                import org.junit.jupiter.api.*;
+                class AdderTest {
+                    @DisplayName("order [item#12]") @Test void first() { new Adder().add(1, 2); }
+                    @DisplayName("order [item#13]") @Test void second() { }
+                }
+                """, "classname='p.AdderTest' name='order [item#12]'", "classname='p.AdderTest' name='order [item#13]'");
+    }
+
+    private void skipMoves(String source, String first, String second) throws Exception {
+        String results = "<testsuite name='p.AdderTest'><testcase " + first + ">%s</testcase><testcase " + second
+                + ">%s</testcase></testsuite>";
+        project.repo.write(ADDER_TEST, source);
+        project.repo.commit();
+        project.graph();
+        project.repo.write("build/results/TEST-p.AdderTest.xml", results.formatted("", "<skipped/>"));
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.write(ADDER, EngineProject.adder("a / (b - b)"));
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), project.plan().get("selectedTests"));
+        project.clearResults();
+        project.repo.write("build/results/TEST-p.AdderTest.xml", results.formatted("<skipped/>", ""));
+        failsVerification("NEW_SKIP");
     }
 
     @Test

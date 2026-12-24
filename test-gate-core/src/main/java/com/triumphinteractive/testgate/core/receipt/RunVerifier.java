@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public final class RunVerifier {
 
     /** Gradle reports an invocation of a parameterized test without its method. */
-    private static final Pattern UNNAMED = Pattern.compile("^\\[[0-9#]+\\]");
+    private static final Pattern UNNAMED = Pattern.compile("^(\\$[^:]*: )?\\[[0-9]+\\]");
 
     /**
      * @param problems       why the run does not pass; empty if it passes

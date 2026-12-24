@@ -41,7 +41,7 @@ class JunitXmlReportsTest {
                 """);
         Files.writeString(directory.resolve("other.xml"), "not a report");
 
-        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of("[1] 1", 1, "[2] 22", 1, "test()", 2, "shows p.Row#", 1), Map.of())),
+        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of("[1] 1", 1, "[2] 22", 1, "test()", 1, "$Inner: test()", 1, "shows p.Row#", 1), Map.of())),
                 JunitXmlReports.read(directory));
     }
 
@@ -61,16 +61,20 @@ class JunitXmlReportsTest {
     @ParameterizedTest
     @CsvSource({
         "case1(), case1()",
-        "a feature [x: 1; #12], a feature [x: 1; ##]",
-        "test(int)[3], test(int)[#]",
+        "a feature [x: 1; #12], a feature [x: 1; #12]",
+        "test(int)[3], test(int)[3]",
         "[3] value, [3] value",
         "[I@1fa3c, [I#",
-        "p.Row@1fa3c and p.Row@2, p.Row# and p.Row#",
+        "[[I@1fa3c2b, [[I#",
+        "p.Row@1fa3c and p.q.Row$A@2bbbb, p.Row# and p.q.Row$A#",
         "[Lp.Row;@1fa3c, [Lp.Row;#",
         "me@example.org, me@example.org",
+        "order [item#12], order [item#12]",
+        "item@12345, item@12345",
+        "p.item@12, p.item@12",
         "a [1] b, a [1] b"
     })
-    void onlyIndexesAndIdentityHashCodesAreReplaced(String name, String expected) {
+    void onlyIdentityHashCodesAreReplaced(String name, String expected) {
         assertEquals(expected, JunitXmlReports.normalize(name));
     }
 

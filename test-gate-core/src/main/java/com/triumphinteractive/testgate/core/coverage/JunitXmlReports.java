@@ -26,10 +26,12 @@ import org.xml.sax.helpers.DefaultHandler;
 /** Reads the JUnit XML reports ({@code TEST-*.xml}) of one test task. */
 public final class JunitXmlReports {
 
-    /** Follows the name or array suffix of a class, as in {@code p.Row@1fa3c}, and not a word as in an address. */
-    private static final Pattern IDENTITY = Pattern.compile("(?<=[\\w$;])@[0-9a-f]{1,8}(?!\\w)");
-    /** {@code [3]} or {@code [x: 1, #3]} at the end; values in the brackets stay. */
-    private static final Pattern INDEX = Pattern.compile("(?<=[\\[#])[0-9]+(?=\\]$)");
+    /**
+     * {@code Object.toString()} of a class in a package, or of an array. Shorter numbers and other words before the
+     * {@code @} can be labels.
+     */
+    private static final Pattern IDENTITY = Pattern.compile("((?:[\\w$]+\\.)+[\\w$]+|\\[+(?:[ZBCSIJFD]|L[\\w$.]+;))"
+            + "@[0-9a-f]{5,8}(?!\\w)");
 
     private JunitXmlReports() {
     }
@@ -68,9 +70,12 @@ public final class JunitXmlReports {
         return result;
     }
 
-    /** Replaces what differs between two runs of the same test. Other numbers can tell two tests apart. */
+    /**
+     * Replaces identity hash codes, which differ in every run. Everything else can tell two tests apart. That includes
+     * the index of an invocation: only appended rows are accepted as an addition, and they do not move the others.
+     */
     static String normalize(String testName) {
-        return INDEX.matcher(IDENTITY.matcher(testName).replaceAll("#")).replaceAll("#");
+        return IDENTITY.matcher(testName).replaceAll("$1#");
     }
 
     private static final class Counter {
@@ -129,9 +134,11 @@ public final class JunitXmlReports {
                         throw new SAXException("<testcase> without a name");
                     }
                     String className = attributes.getValue("classname");
-                    testClass = counter(className == null ? suites.peek().name : className);
+                    String owner = className == null ? suites.peek().name : className;
+                    testClass = counter(owner);
                     testClass.tests++;
-                    testName = normalize(name);
+                    int nested = nested(owner);
+                    testName = (nested < 0 ? "" : owner.substring(nested) + ": ") + normalize(name);
                     failed = false;
                     skipped = false;
                 }
@@ -182,9 +189,14 @@ public final class JunitXmlReports {
             if (className == null || className.isBlank()) {
                 throw new SAXException("a result without a class name");
             }
-            int nested = className.indexOf('$', className.lastIndexOf('.') + 2);
+            int nested = nested(className);
             return classes.computeIfAbsent(nested < 0 ? className : className.substring(0, nested),
                     key -> new Counter());
+        }
+
+        /** Index of the {@code $} after the name of the top-level class, or negative. */
+        private static int nested(String className) {
+            return className.indexOf('$', className.lastIndexOf('.') + 2);
         }
 
         private static int number(Attributes attributes, String name) throws SAXException {
