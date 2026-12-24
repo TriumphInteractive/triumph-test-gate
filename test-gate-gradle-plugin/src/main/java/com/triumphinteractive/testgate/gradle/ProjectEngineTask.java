@@ -1,13 +1,20 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
+import com.triumphinteractive.testgate.gradle.internal.RunState;
+import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import org.gradle.api.GradleException;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
+import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.Internal;
@@ -29,6 +36,27 @@ public abstract class ProjectEngineTask extends EngineTask {
     /** Where recording test JVMs write. */
     @Internal
     public abstract DirectoryProperty getShardsDirectory();
+
+    /** Baseline, kill-switch, and audit log of this project. */
+    @Internal
+    public abstract ConfigurableFileCollection getGateFiles();
+
+    @Internal
+    public abstract Property<GateFiles> getAllGateFiles();
+
+    /** Files of the gates in this build. They do not make the working tree dirty. */
+    List<String> allGateFiles() {
+        return paths(getGateFiles().plus(getAllGateFiles().get().getParameters().getFiles()));
+    }
+
+    /** They are no change of this project. */
+    List<String> otherGateFiles() {
+        return paths(getAllGateFiles().get().getParameters().getFiles().minus(getGateFiles()));
+    }
+
+    /** The setups of the test tasks when the run started. */
+    @Internal
+    public abstract RegularFileProperty getRunState();
 
     void runProjectEngine(String command, Map<String, ?> members) {
         Map<String, Object> request = new TreeMap<>(members);
@@ -57,7 +85,31 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
+    Map<String, String> executions() {
+        Map<String, String> result = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            result.put(test.getPath().get(), Json.path(test.getExecutionMarker().get().getAsFile()));
+        }
+        return result;
+    }
+
+    /** Has to run before any test task: the setups are the ones that the user configured. */
+    RunState startRun() {
+        Map<String, Object> testTasks = new TreeMap<>();
+        Map<File, String> digests = new HashMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            testTasks.put(test.getPath().get(), new TreeMap<>(Map.of(
+                    "discovery", new TreeMap<>(test.getDiscovery().get()),
+                    "excluded", TestSetup.excluded(test.getClassesDirs().getFiles(), test.getCandidates().getFiles()),
+                    "classpath", TestSetup.classpath(test.getExternalClasspath().getFiles(), digests))));
+        }
+        RunState state = new RunState(UUID.randomUUID().toString(), testTasks);
+        state.write(getRunState().get().getAsFile());
+        return state;
+    }
+
     void deleteEarlierRun() {
+        RunFiles.delete(getRunState().get().getAsFile());
         Map<File, String> owners = new HashMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
             File reports = test.getJunitXml().get().getAsFile();
@@ -66,7 +118,7 @@ public abstract class ProjectEngineTask extends EngineTask {
                 throw new GradleException(other + " and " + test.getPath().get() + " write their reports to " + reports
                         + ". The test gate cannot tell them apart. Give each task its own directory.");
             }
-            RunFiles.deleteIn(reports, "*.xml");
+            RunFiles.deleteIn(reports, "TEST-*.xml");
             RunFiles.delete(test.getExecutionMarker().get().getAsFile());
         }
         RunFiles.deleteIn(getShardsDirectory().get().getAsFile(), "*");

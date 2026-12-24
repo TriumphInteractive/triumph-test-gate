@@ -71,7 +71,10 @@ that depend on its owner class (dynamically or statically) are selected **withou
   library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit
   vintage engine takes: `@RunWith`, `@Ignore` on the class, or a public method `suite()` without parameters. If the
   baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording settled
-  that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is unchanged.
+  that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is unchanged
+  **and its task still finds its tests in the same way** (`TEST_DISCOVERY_CHANGED` in section 8). A filter that was active
+  in the recording proves nothing about a run without it. With the same filter, the class stays unexpected, because a
+  complete run with that filter would not run it either.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
@@ -92,6 +95,21 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
+
+- `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
+  what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
+  framework, `scanForTestClasses`, `enableAssertions`, and system properties that begin with `junit.`. `excluded` has the
+  top-level classes that the patterns leave out, because a pattern can be a closure without a comparable name. `classpath`
+  has the name and the SHA-256 of each file on the runtime class path, in order, without the outputs of the project itself.
+- Every participating task must have finished in this recording. The only exception is a task that has no class to look at,
+  which Gradle does not run.
+- `merge` prepares the three files in the build directory and replaces the old ones only after every check. If one cannot be
+  replaced, the old ones come back.
+
+**Not compared**, because it differs between machines without a reason, or can be a secret: environment variables,
+`jvmArgs`, and system properties other than `junit.*`. Values from outside the repository that `processResources` or a
+generator writes into the outputs of the project are not compared either. If such a value matters to tests, keep it in a file
+of the repository.
 
 A plain SHA-256 seal detects corruption and mix-ups. It is no protection against somebody who can rewrite the files; only
 the optional HMAC is (key from the environment variable `TEST_GATE_SEAL_KEY`, never on a command line or in a file).
@@ -286,6 +304,8 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a class of both is now left out or no longer left out |
+| `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
 
@@ -338,14 +358,18 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `toolchain` {string map}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
-| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
-`gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log. Exactly these files
-do not make the working tree dirty; the engine knows no default paths.
+`gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log, of all projects of the
+build that have a gate. Exactly these files do not make the working tree dirty; the engine knows no default paths.
+`otherGateFiles` are those of the other projects. They are no change of this one.
+
+`merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. The
+setups in `testTasks` are those from before the first test task ran.
 
 `selection.json` contains the content digest of every changed file (`null` if deleted) and the SHA-256 of `headGraph`, and a
 unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
@@ -360,20 +384,29 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
 - While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), read `selection.json` in a `doFirst`, are skipped if nothing is selected
   for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
-- `testGatePlan` deletes reports, shards, and markers of all participating tasks, also of tasks that are then excluded (`-x`).
+- `testGatePlan` and the start of a recording delete shards, markers, and `TEST-*.xml` of all participating tasks, also of
+  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too.
+- Every task that writes into a class or resource directory of the project must do its work. `testGateGraph` fails if a
+  condition (`onlyIf`, `enabled = false`) skipped one, because old class files hide every change. Executed, up to date, from the
+  build cache, and without source are fine. A condition that we add last tells the difference, also with the configuration
+  cache. A compiler with `failOnError = false` and a writer that `classes` does not depend on fail the build.
+  Known limits: a task that writes there without declaring it as an output, an action that ends its task with
+  `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
+- A test task that changes its filters or options in an action (`doFirst`) fails, because the engine was told something else.
 - A `--tests` option on a participating task fails the build while the gate or the recording is active.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
-  up-to-date and cache.
+  up-to-date and cache. A test task that a condition skips fails the recording.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
   to `testGateVerify`, but fails a recording.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
-- A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories instead, because the
-  recorder knows project classes by directory. Any other archive that the project builds itself fails the recording.
+- A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
+  because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in
   all configurations cannot change them.
 - Only the JUnit Platform is supported. `testDefinitionDirs`, `dryRun`, and a shared report directory fail the build.
 - Production configurations and archives are identical with and without the plugin.
-- One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate.
+- One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate. A changed jar of an
+  included build outside of the repository is `TEST_CLASSPATH_CHANGED`. Gate files of an included build count as changes.
 
 ## 11. Conventions for this repository
 

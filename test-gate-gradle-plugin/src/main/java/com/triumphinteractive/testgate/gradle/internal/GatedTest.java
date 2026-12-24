@@ -1,9 +1,6 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import org.gradle.api.Action;
 import org.gradle.api.Task;
 import org.gradle.api.specs.Spec;
@@ -16,7 +13,7 @@ public final class GatedTest {
     private GatedTest() {
     }
 
-    public static void configure(Test test, File selection, File marker) {
+    public static void configure(Test test, File selection, File state, File marker) {
         String path = test.getPath();
         // A later plain run has the same inputs otherwise, and would count as up to date after a partial run.
         test.getInputs().property("testGate", "gate");
@@ -26,7 +23,7 @@ public final class GatedTest {
         test.getFailOnNoDiscoveredTests().set(false);
         test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
         test.doFirst("applyTestGateSelection", new ApplySelection(selection, path));
-        test.doLast("writeTestGateMarker", new WriteMarker(selection, path, marker));
+        test.doLast("writeTestGateMarker", new WriteMarker(selection, state, path, marker));
     }
 
     private static final class HasTests implements Spec<Task> {
@@ -75,23 +72,21 @@ public final class GatedTest {
     private static final class WriteMarker implements Action<Task> {
 
         private final File selection;
+        private final File state;
         private final String path;
         private final File marker;
 
-        WriteMarker(File selection, String path, File marker) {
+        WriteMarker(File selection, File state, String path, File marker) {
             this.selection = selection;
+            this.state = state;
             this.path = path;
             this.marker = marker;
         }
 
         @Override
         public void execute(Task task) {
-            try {
-                Files.createDirectories(marker.toPath().getParent());
-                Files.writeString(marker.toPath(), PlannedTests.read(selection, path).planId());
-            } catch (IOException e) {
-                throw new UncheckedIOException("Cannot write " + marker, e);
-            }
+            RunState.read(state).requireSameDiscovery((Test) task);
+            RunState.writeMarker(marker, PlannedTests.read(selection, path).planId());
         }
     }
 }

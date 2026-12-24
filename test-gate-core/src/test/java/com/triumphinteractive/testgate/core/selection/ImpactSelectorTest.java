@@ -79,9 +79,9 @@ class ImpactSelectorTest {
 
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
-                contextTests, inventory);
+                contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
-                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, "b",
+                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), "b",
                 new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), weakened,
                 List.of("src/main/java", "src/test/java", "src/main/resources"),
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,

@@ -11,6 +11,16 @@ pluginManagement {
 
 plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+    id 'com.gradleup.nmcp.settings' version '1.6.2'
+}
+
+nmcpSettings {
+    centralPortal {
+        username = providers.gradleProperty('centralPortalUsername')
+        password = providers.gradleProperty('centralPortalPassword')
+        // Validated by the portal, and released there by hand.
+        publishingType = 'USER_MANAGED'
+    }
 }
 
 rootProject.name = 'triumph-test-gate'

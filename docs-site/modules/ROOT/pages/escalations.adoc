@@ -67,6 +67,16 @@ A test task has no results in the baseline. Record a baseline that contains it.
 
 The baseline has results of a test task that does not take part any more. Its tests would silently stop running. If that is intended, record a new baseline.
 
+[#TEST_DISCOVERY_CHANGED]
+=== `TEST_DISCOVERY_CHANGED`
+
+A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties. The message names the setting. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+
+[#TEST_CLASSPATH_CHANGED]
+=== `TEST_CLASSPATH_CHANGED`
+
+The content or the order of the libraries of a test task differs from the recording, although no file in the repository may have changed. Snapshots, dynamic versions, versions from the command line, and jars of included builds do that. The message names the files. Use fixed versions, and reproducible archives in included builds.
+
 [#UNMAPPED_TEST]
 === `UNMAPPED_TEST`
 

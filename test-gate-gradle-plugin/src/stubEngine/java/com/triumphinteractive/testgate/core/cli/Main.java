@@ -128,6 +128,13 @@ public final class Main {
                 executed.add(report.getKey() + " " + test);
             }
         }
+        for (Map.Entry<String, Object> marker : object(request, "executions").entrySet()) {
+            Path file = Path.of((String) marker.getValue());
+            if (!Files.exists(file) || !Files.readString(file).equals(string(request, "recordingId"))) {
+                System.err.println(marker.getKey() + " did not finish");
+                System.exit(2);
+            }
+        }
         if (executed.isEmpty() || !recorded.equals(executed)) {
             System.err.println("recorded " + recorded + ", but executed " + executed);
             System.exit(2);
@@ -167,12 +174,13 @@ public final class Main {
     private static void validate(String command, Map<String, Object> request) {
         Set<String> members = switch (command) {
             case "graph" -> Set.of("gateFiles", "output");
-            case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "policy",
-                    "killSwitch", "auditLog", "output");
-            case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "toolchain", "outputCoverage",
-                    "outputGraph", "outputReceipt");
+            case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "testTasks",
+                    "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
+            case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "recordingId", "executions",
+                    "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
             case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
-                    "toolchain", "killSwitch", "auditLog", "tripOnMissedFailure", "infrastructureFailures", "output");
+                    "toolchain", "killSwitch", "auditLog", "otherGateFiles", "tripOnMissedFailure",
+                    "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
             case "clear-killswitch" -> Set.of("killSwitch", "reason", "auditLog");
             default -> throw new IllegalArgumentException("Unknown command " + command);
@@ -232,9 +240,16 @@ public final class Main {
             case "forceFull", "tripOnMissedFailure" -> CanonicalJson.bool(value, name);
             case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
-            case "gateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
+            case "gateFiles", "otherGateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
             case "infrastructureFailures" -> CanonicalJson.strings(value, name);
-            case "reason" -> CanonicalJson.string(value, name);
+            case "reason", "recordingId" -> CanonicalJson.string(value, name);
+            case "testTasks" -> object(value).forEach((task, item) -> {
+                Map<String, Object> setup = object(item);
+                keys(setup, Set.of("discovery", "excluded", "classpath"));
+                object(setup.get("discovery")).forEach((key, text) -> CanonicalJson.string(text, key));
+                CanonicalJson.strings(setup.get("excluded"), "excluded");
+                CanonicalJson.strings(setup.get("classpath"), "classpath");
+            });
             case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);
             case "baselineCoverage" -> {
                 if (value != null) {

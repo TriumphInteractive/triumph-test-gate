@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
@@ -14,6 +15,7 @@ import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -112,14 +114,33 @@ public final class ImpactSelector {
                             + " has the test " + test + ", which is not a class of this project.", List.of()));
                 }
             }
-            dropProvenNonTests(task, inTask, tests.keySet());
+            if (discoveryDifferences(task).isEmpty()) {
+                dropProvenNonTests(task, inTask, tests.keySet());
+            }
         });
+    }
+
+    /** What makes a task find other tests than in the recording, whatever the code is. */
+    private List<String> discoveryDifferences(String task) {
+        TestTaskSetup before = input.baseline().testTasks().get(task);
+        TestTaskSetup now = input.testTasks().get(task);
+        if (Objects.equals(before, now)) {
+            return List.of();
+        }
+        if (before == null || now == null) {
+            return List.of("its setup is unknown");
+        }
+        SortedSet<String> tests = new TreeSet<>(input.base().tests().getOrDefault(task, new TreeSet<>()));
+        tests.addAll(input.baseline().inventory().getOrDefault(task, new TreeMap<>()).keySet());
+        tests.removeIf(test -> !head.classes().containsKey(test.replace('.', '/')));
+        return before.discoveryDifferences(now, tests);
     }
 
     /**
      * The scanner lists a class that it cannot decide on, and a task can exclude tests by tag. The complete recording
      * settled both: a class without a report has nothing to run in that task, until something changes that decides
-     * what its tests are.
+     * what its tests are. Call it only for a task that still finds its tests in the same way: a filter of the recording
+     * proves nothing about a run without it.
      */
     private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
         SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
@@ -216,6 +237,20 @@ public final class ImpactSelector {
             if (!tests.isEmpty() && !known.containsKey(task)) {
                 escalations.add(new Reason("TEST_TASK_MISSING", task, "The baseline has results of the test task "
                         + task + ", which does not take part any more.", List.of()));
+            }
+            if (!input.testTasks().containsKey(task)) {
+                return;
+            }
+            List<String> discovery = discoveryDifferences(task);
+            if (!discovery.isEmpty()) {
+                escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, task + " finds its tests in another way than "
+                        + "in the baseline: " + String.join("; ", discovery) + ".", List.of()));
+            }
+            List<String> classpath = input.baseline().testTasks().containsKey(task)
+                    ? input.baseline().testTasks().get(task).classpathDifferences(input.testTasks().get(task)) : List.of();
+            if (!classpath.isEmpty()) {
+                escalations.add(new Reason("TEST_CLASSPATH_CHANGED", task, "The class path of " + task
+                        + " differs from the baseline: " + String.join(", ", classpath) + ".", List.of()));
             }
         });
     }

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import java.util.List;
 import java.util.SortedMap;
@@ -11,6 +12,7 @@ import java.util.SortedMap;
  * @param baseline         {@code null} if there is no usable baseline; {@code baselineProblems} then says why
  * @param base             graph of the baseline commit, {@code null} together with {@code baseline}
  * @param baselineProblems escalations that were found while the baseline was loaded
+ * @param testTasks        test task path to its setup now
  * @param baseCommit       commit that {@code tree} was compared with, or {@code null}
  * @param weakenedTests    changed test source to the reason why the edit is not append-only
  * @param sourceDirs       repository-relative source and resource directories
@@ -21,6 +23,7 @@ public record SelectionInput(
         DependencyGraph base,
         DependencyGraph head,
         List<Reason> baselineProblems,
+        SortedMap<String, TestTaskSetup> testTasks,
         String baseCommit,
         WorkingTree tree,
         SortedMap<String, String> weakenedTests,
