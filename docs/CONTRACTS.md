@@ -184,8 +184,12 @@ neither lines nor branches, only "was this method entered", so the recorder is a
 - Only project classes are instrumented: a class with the name of a project class file, or a page compiled at run time. A
   project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
 - The bytes that the JVM defines must be those of a class file. Nothing else counts, neither the code source nor what the class
-  loader returns as a resource. One difference is accepted: the probes of JaCoCo, if the rest of the class is equal and the code
-  does the same in every step after they are taken out (tested with 0.8.13 and 0.8.16, for class files of Java 8 and later).
+  loader returns as a resource. The same steps in another encoding are the same code. One difference is accepted: the probes
+  of JaCoCo.
+  Their members and instructions must be literally those that JaCoCo writes, and every other step of the code must be the same,
+  apart from the moved jumps and local variables. No instruction is accepted because it seems to have no effect. Tested with
+  the agents 0.8.13 and 0.8.16, and with the instrumentation of 0.8.16 on libraries, including interfaces from before Java 8.
+  Another version of JaCoCo that writes something else makes the recording uncertain.
   Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
   Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
