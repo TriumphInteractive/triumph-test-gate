@@ -36,6 +36,9 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     @Internal
     public abstract RegularFileProperty getKillSwitch();
 
+    @Internal
+    public abstract RegularFileProperty getAuditLog();
+
     @Input
     public abstract Property<Boolean> getTripOnMissedFailure();
 
@@ -60,6 +63,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("executions", executions);
         request.put("toolchain", toolchain());
         request.put("killSwitch", path(getKillSwitch()));
+        request.put("auditLog", path(getAuditLog()));
         request.put("tripOnMissedFailure", getTripOnMissedFailure().get());
         request.put("infrastructureFailures", new ArrayList<>(new TreeSet<>(getInfrastructureFailures().get())));
         request.put("output", path(getReceiptFile()));

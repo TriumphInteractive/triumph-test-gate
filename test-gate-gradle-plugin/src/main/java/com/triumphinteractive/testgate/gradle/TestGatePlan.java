@@ -76,6 +76,9 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @Internal
     public abstract RegularFileProperty getKillSwitch();
 
+    @Internal
+    public abstract RegularFileProperty getAuditLog();
+
     /** Receipt of an earlier run. Deleted, because it does not belong to the new plan. */
     @Internal
     public abstract RegularFileProperty getRunReceipt();
@@ -121,6 +124,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("toolchain", toolchain());
         request.put("policy", policy);
         request.put("killSwitch", path(getKillSwitch()));
+        request.put("auditLog", path(getAuditLog()));
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
     }

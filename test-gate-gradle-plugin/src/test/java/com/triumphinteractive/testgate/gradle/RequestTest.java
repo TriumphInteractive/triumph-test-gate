@@ -69,6 +69,7 @@ class RequestTest {
 
         Map<String, Object> verify = project.request("verify");
         assertEquals(root + "/switch.json", verify.get("killSwitch"));
+        assertEquals(root + "/switch-audit.log", verify.get("auditLog"));
         assertEquals(false, verify.get("tripOnMissedFailure"));
         assertEquals(List.of("demo.NetworkTest"), verify.get("infrastructureFailures"));
         assertEquals(root + "/base/c.json", verify.get("baselineCoverage"));

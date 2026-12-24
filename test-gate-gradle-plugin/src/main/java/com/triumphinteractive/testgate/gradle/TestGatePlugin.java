@@ -192,6 +192,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getCanaries().set(policy.getCanaries());
                         task.getSourceReadingTests().set(policy.getSourceReadingTests());
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
+                        task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getRunReceipt().set(file("receipt.json"));
                         task.getSelectionFile().set(file("selection.json"));
                     });
@@ -201,6 +202,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
                         task.getBaselineCoverage().set(baseline.getCoverageFile());
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
+                        task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getTripOnMissedFailure().set(shadow.getTripOnMissedFailure());
                         task.getInfrastructureFailures().set(shadow.getInfrastructureFailures());
                         task.getReceiptFile().set(file("receipt.json"));

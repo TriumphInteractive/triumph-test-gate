@@ -168,11 +168,11 @@ public final class Main {
         Set<String> members = switch (command) {
             case "graph" -> Set.of("output");
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "policy",
-                    "killSwitch", "output");
+                    "killSwitch", "auditLog", "output");
             case "merge" -> Set.of("headGraph", "shards", "junitXml", "toolchain", "outputCoverage", "outputGraph",
                     "outputReceipt");
             case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
-                    "toolchain", "killSwitch", "tripOnMissedFailure", "infrastructureFailures", "output");
+                    "toolchain", "killSwitch", "auditLog", "tripOnMissedFailure", "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
             case "clear-killswitch" -> Set.of("killSwitch", "reason", "auditLog");
             default -> throw new IllegalArgumentException("Unknown command " + command);
