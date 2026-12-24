@@ -26,7 +26,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: ./gradlew testGateMergeCoverage -PtestGateCollect=true
-      - uses: actions/cache/save@v5
+      - uses: actions/cache/save@v6
         with:
           path: .test-gate/baseline
           key: test-gate-${{ runner.os }}-${{ github.sha }}
@@ -63,7 +63,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: .test-gate/baseline
           key: test-gate-${{ runner.os }}-none
