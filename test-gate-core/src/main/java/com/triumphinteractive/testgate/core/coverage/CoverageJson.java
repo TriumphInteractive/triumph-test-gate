@@ -1,0 +1,111 @@
+package com.triumphinteractive.testgate.core.coverage;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.BiFunction;
+
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.json.JsonException;
+
+/** Reads and writes {@code coverage.json}. Reading accepts exactly what {@link #write} produces. */
+public final class CoverageJson {
+
+    private CoverageJson() {
+    }
+
+    public static String write(CoverageBaseline baseline) {
+        return CanonicalJson.write(toJson(baseline));
+    }
+
+    public static void writeFile(Path file, CoverageBaseline baseline) throws IOException {
+        CanonicalJson.writeFile(file, toJson(baseline));
+    }
+
+    /** @throws JsonException if the file is anything but a canonical coverage document */
+    public static CoverageBaseline readFile(Path file) throws IOException {
+        CoverageBaseline baseline = fromJson(CanonicalJson.readFile(file));
+        // Also rejects unknown members, unsorted arrays, duplicates, and other formatting.
+        if (!write(baseline).equals(Files.readString(file))) {
+            throw new JsonException("Not a canonical coverage document: " + file);
+        }
+        return baseline;
+    }
+
+    private static Map<String, Object> toJson(CoverageBaseline baseline) {
+        Map<String, Object> inventory = new TreeMap<>();
+        baseline.inventory().forEach((task, classes) -> {
+            Map<String, Object> counts = new TreeMap<>();
+            classes.forEach((name, count) -> counts.put(name, Map.of(
+                    "tests", count.tests(),
+                    "skipped", count.skipped(),
+                    "failed", count.failed(),
+                    "methods", count.methods())));
+            inventory.put(task, counts);
+        });
+        return Map.of(
+                "schemaVersion", CoverageBaseline.SCHEMA_VERSION,
+                "commitSha", baseline.commitSha(),
+                "toolchain", baseline.toolchain(),
+                "bootMethods", baseline.bootMethods(),
+                "initialized", baseline.initialized(),
+                "testCoverage", baseline.testCoverage(),
+                "contextTests", baseline.contextTests(),
+                "inventory", inventory);
+    }
+
+    private static CoverageBaseline fromJson(Map<String, Object> json) {
+        requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
+                "testCoverage", "contextTests", "inventory"), "document");
+        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
+            throw new JsonException("Unsupported schemaVersion");
+        }
+        return new CoverageBaseline(
+                CanonicalJson.string(json.get("commitSha"), "commitSha"),
+                map(json.get("toolchain"), "toolchain", CanonicalJson::string),
+                map(json.get("bootMethods"), "bootMethods", CoverageJson::set),
+                set(json.get("initialized"), "initialized"),
+                map(json.get("testCoverage"), "testCoverage", CoverageJson::set),
+                set(json.get("contextTests"), "contextTests"),
+                map(json.get("inventory"), "inventory",
+                        (classes, task) -> map(classes, task, CoverageJson::counts)));
+    }
+
+    private static TestCounts counts(Object value, String name) {
+        Map<String, Object> json = CanonicalJson.object(value, name);
+        requireMembers(json, Set.of("tests", "skipped", "failed", "methods"), name);
+        return new TestCounts(count(json.get("tests"), "tests"), count(json.get("skipped"), "skipped"),
+                count(json.get("failed"), "failed"), map(json.get("methods"), "methods", CoverageJson::count));
+    }
+
+    static <T> SortedMap<String, T> map(Object value, String name, BiFunction<Object, String, T> item) {
+        SortedMap<String, T> result = new TreeMap<>();
+        CanonicalJson.object(value, name).forEach((key, entry) -> result.put(key, item.apply(entry, key)));
+        return result;
+    }
+
+    static SortedSet<String> set(Object value, String name) {
+        return new TreeSet<>(CanonicalJson.strings(value, name));
+    }
+
+    static void requireMembers(Map<String, Object> json, Set<String> names, String name) {
+        if (!json.keySet().equals(names)) {
+            throw new JsonException("Expected the members " + new TreeSet<>(names) + " in '" + name + "' but found "
+                    + json.keySet());
+        }
+    }
+
+    private static int count(Object value, String name) {
+        long number = CanonicalJson.number(value, name);
+        if (number < 0 || number > Integer.MAX_VALUE) {
+            throw new JsonException("Not a count: '" + name + "'");
+        }
+        return (int) number;
+    }
+}
