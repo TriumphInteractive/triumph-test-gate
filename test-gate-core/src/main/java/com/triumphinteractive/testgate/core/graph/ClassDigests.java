@@ -51,19 +51,19 @@ import org.objectweb.asm.tree.VarInsnNode;
  * their names. Compilers number lambda methods through the whole class: with the name in the digest, a new lambda
  * would change every method after it; without any trace of the target, two lambdas could trade their numbers unnoticed.
  * Closures and anonymous classes are classes of their own with their own digests; there the name stays in the body of
- * the creator.
+ * the creator. {@link GroovyTables} covers what Groovy numbers through the class.
  */
 final class ClassDigests {
 
-    private static final String BUILD_TIME_FIELD = "LAST_MODIFIED";
-    private static final String GROOVY_CONSTANT_PREFIX = "$const$";
-    private static final String GROOVY_CONSTANT_INIT = "__$swapInit()V";
+    /** Precompiled pages: modification time and digest of the template. Changes of a page start at its file. */
+    private static final Set<String> TEMPLATE_FIELDS = Set.of("LAST_MODIFIED", "SOURCE_CHECKSUM");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
     private final Map<String, String> bodies = new HashMap<>();
     private final Set<String> inProgress = new HashSet<>();
-    private final Long buildTime;
+    private final Set<Object> templateConstants;
+    private final GroovyTables tables;
 
     ClassDigests(ClassNode node) {
         this.node = node;
@@ -72,7 +72,8 @@ final class ClassDigests {
                 syntheticMethods.put(method.name + method.desc, method);
             }
         }
-        this.buildTime = buildTime(node);
+        this.templateConstants = templateConstants(node);
+        this.tables = new GroovyTables(node);
     }
 
     SortedMap<String, String> methods() {
@@ -216,14 +217,27 @@ final class ClassDigests {
         if (known != null) {
             return known;
         }
+        if (tables.contains(key)) {
+            // The recorder sees these methods run, so they need a digest. Their users contain what they hold.
+            String table = new Text().add("table").digest();
+            bodies.put(key, table);
+            return table;
+        }
         inProgress.add(key);
         Text text = new Text();
+        Map<AbstractInsnNode, String> callSites = tables.callSites(method);
+        if (callSites == null) {
+            text.add("all call sites", tables.names());
+            callSites = Map.of();
+        }
         Map<LabelNode, Integer> labels = referencedLabels(method);
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof LabelNode label) {
                 if (labels.containsKey(label)) {
                     text.add("label", labels.get(label));
                 }
+            } else if (callSites.containsKey(instruction)) {
+                text.add("call site", callSites.get(instruction));
             } else if (instruction.getOpcode() >= 0) {
                 instruction(text, instruction, labels);
                 annotations(text, instruction.visibleTypeAnnotations, instruction.invisibleTypeAnnotations);
@@ -275,11 +289,12 @@ final class ClassDigests {
             case VarInsnNode variable -> text.add(variable.var);
             case TypeInsnNode type -> text.add(type.desc);
             case FieldInsnNode field -> {
-                text.add(field.owner, field.name, field.desc);
-                // Groovy numbers literals through the class and assigns them in one synthetic method.
-                if (field.owner.equals(node.name) && field.name.startsWith(GROOVY_CONSTANT_PREFIX)
-                        && syntheticMethods.containsKey(GROOVY_CONSTANT_INIT)) {
-                    synthetic(text, GROOVY_CONSTANT_INIT);
+                List<AbstractInsnNode> literal = field.owner.equals(node.name) ? tables.literal(field.name) : null;
+                if (literal == null) {
+                    text.add(field.owner, field.name, field.desc);
+                } else {
+                    text.add("literal", field.desc);
+                    literal.forEach(part -> instruction(text, part, labels));
                 }
             }
             case MethodInsnNode method -> {
@@ -340,7 +355,7 @@ final class ClassDigests {
                     constant(text, dynamic.getBootstrapMethodArgument(i));
                 }
             }
-            case Long number when number.equals(buildTime) -> text.add("build time");
+            case Object any when templateConstants.contains(any) -> text.add("template");
             case Type type -> text.add("type", type.getDescriptor());
             default -> {
                 text.add(value.getClass().getSimpleName());
@@ -357,30 +372,30 @@ final class ClassDigests {
         }
     }
 
-    /** Precompiled GSPs contain the modification time of the template, so every checkout compiles to other bytes. */
-    private static Long buildTime(ClassNode node) {
+    private static Set<Object> templateConstants(ClassNode node) {
+        Set<Object> result = new HashSet<>();
         if (!node.name.substring(node.name.lastIndexOf('/') + 1).startsWith("gsp_")) {
-            return null;
+            return result;
         }
         for (FieldNode field : node.fields) {
-            if (field.name.equals(BUILD_TIME_FIELD) && field.value instanceof Long time) {
-                return time;
+            if (TEMPLATE_FIELDS.contains(field.name) && field.value != null) {
+                result.add(field.value);
             }
         }
         for (MethodNode method : node.methods) {
-            Long last = null;
+            Object last = null;
             for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof LdcInsnNode constant && constant.cst instanceof Long time) {
-                    last = time;
+                if (instruction instanceof LdcInsnNode constant) {
+                    last = constant.cst;
                 } else if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC) {
-                    if (field.name.equals(BUILD_TIME_FIELD)) {
-                        return last;
+                    if (TEMPLATE_FIELDS.contains(field.name) && (last instanceof Long || last instanceof String)) {
+                        result.add(last);
                     }
                     last = null;
                 }
             }
         }
-        return null;
+        return result;
     }
 
     /** Hashes a sequence of values. Each one carries its length, so that no two sequences give the same bytes. */

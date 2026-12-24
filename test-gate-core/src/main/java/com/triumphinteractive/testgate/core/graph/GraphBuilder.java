@@ -165,12 +165,12 @@ public final class GraphBuilder {
                     edges.add(new Edge(dispatch, NodeIds.dispatch(type.name), EdgeKinds.SUBTYPE));
                 }
             }
-for (String implemented : type.implemented) {
-    if (isOther(type, implemented)) {
-        edges.add(new Edge(NodeIds.dispatch(implemented), source, EdgeKinds.LAMBDA));
-    }
-}
-for (String related : type.nest) {
+            for (String implemented : type.implemented) {
+                if (isOther(type, implemented)) {
+                    edges.add(new Edge(NodeIds.dispatch(implemented), source, EdgeKinds.LAMBDA));
+                }
+            }
+            for (String related : type.nest) {
                 // A nested implementation is reached through the dispatch node. An edge would join it to its siblings.
                 if (isOther(type, related) && !type.uses.contains(related) && !supertypes.contains(related)
                         && !isSubtype(related, type.name)) {
