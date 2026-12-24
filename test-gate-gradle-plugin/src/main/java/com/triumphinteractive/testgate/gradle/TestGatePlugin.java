@@ -80,7 +80,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         ShadowSpec shadow = extension.getShadow();
         shadow.getKillSwitchFile().convention(directory.file(".test-gate/killswitch.json"));
-        // The engine exempts the log from its rules by this name.
         shadow.getAuditLogFile().convention(shadow.getKillSwitchFile().map(file -> directory.file(
                 file.getAsFile().getPath().replaceFirst("\\.json$", "") + "-audit.log")));
         shadow.getTripOnMissedFailure().convention(true);
@@ -170,9 +169,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             ShadowSpec shadow = extension.getShadow();
             PolicySpec policy = extension.getPolicy();
 
+            List<Object> gateFiles = List.of(baseline.getCoverageFile(), baseline.getGraphFile(),
+                    baseline.getReceiptFile(), shadow.getKillSwitchFile(), shadow.getAuditLogFile());
+
             graph = projectTask("testGateGraph", TestGateGraph.class,
-                    "Writes the dependency graph of the compiled project.", task ->
-                    task.getGraphFile().set(file("graph.json")));
+                    "Writes the dependency graph of the compiled project.", task -> {
+                        task.getGateFiles().from(gateFiles);
+                        task.getGraphFile().set(file("graph.json"));
+                    });
             plan = projectTask("testGatePlan", TestGatePlan.class,
                     "Decides which tests the changes since the baseline need.", task -> {
                         task.getMode().set(extension.getMode());
@@ -213,6 +217,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             merge = projectTask("testGateMergeCoverage", TestGateMergeCoverage.class,
                     "Creates a new baseline from a complete recording run (-PtestGateCollect=true).", task -> {
                         task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
+                        task.getGateFiles().from(gateFiles);
                         task.getCoverageFile().set(baseline.getCoverageFile());
                         task.getGraphFile().set(baseline.getGraphFile());
                         task.getReceiptFile().set(baseline.getReceiptFile());

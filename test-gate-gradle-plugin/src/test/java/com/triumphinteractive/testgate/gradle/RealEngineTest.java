@@ -80,28 +80,70 @@ class RealEngineTest {
         assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
     }
 
-@Test
-void selectedClassWithoutTestsDoesNotFailTheGate() throws Exception {
-    TestProject project = fixture();
-    project.run("testGateMergeCoverage", "-PtestGateCollect=true");
-    project.write("src/test/java/com/example/shapes/ShapeError.java", """
-            package com.example.shapes;
-            class ShapeError extends org.opentest4j.AssertionFailedError {
-                private static final long serialVersionUID = 1;
-            }
-            """);
-    BuildResult result = project.run("testGateVerify");
-    assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
-    assertEquals(Map.of(":test", List.of("com.example.shapes.ShapeError")),
-            project.json("build/test-gate/selection.json").get("selectedTests"));
-    assertEquals(project.json("build/test-gate/selection.json").get("planId"),
-            project.read("build/test-gate/executions/test.txt"));
-    assertEquals(Set.of(), project.reports("test"));
-    assertTrue(result.getOutput().contains("Note: "), result.getOutput());
-    assertTrue(project.passed());
-}
+    @Test
+    void worksWithGateFilesAtCustomPaths() throws Exception {
+        TestProject project = fixture("""
+                testGate {
+                    baseline {
+                        coverageFile = layout.projectDirectory.file('gate/c.json')
+                        graphFile = layout.projectDirectory.file('gate/g.json')
+                        receiptFile = layout.projectDirectory.file('gate/r.json')
+                    }
+                    shadow {
+                        killSwitchFile = layout.projectDirectory.file('ops/switch.json')
+                        auditLogFile = layout.projectDirectory.file('ops/log.txt')
+                    }
+                }
+                """);
+        project.write("ops/switch.json", "{}");
+        project.run("testGateClearKillSwitch", "--reason", "drill");
+        assertTrue(project.exists("ops/log.txt"));
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        // Again, now with an uncommitted baseline.
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(project.exists("gate/r.json"));
+        assertFalse(project.exists(".test-gate"));
 
-private TestProject fixture() throws IOException, InterruptedException {
+        String circle = project.read(CIRCLE);
+        project.write(CIRCLE, circle.replace("Math.PI", "3.0"));
+        assertTrue(project.fail("testGateVerify").getOutput().contains("TEST_FAILED"));
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+        project.write(CIRCLE, circle);
+        project.run("testGateVerify");
+        assertTrue(project.passed());
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+
+        project.write("ops/log2.txt", "");
+        BuildResult dirty = project.fail("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(dirty.getOutput().contains("A baseline needs a clean working tree"), dirty.getOutput());
+    }
+
+    @Test
+    void selectedClassWithoutTestsDoesNotFailTheGate() throws Exception {
+        TestProject project = fixture();
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        project.write("src/test/java/com/example/shapes/ShapeError.java", """
+                package com.example.shapes;
+                class ShapeError extends org.opentest4j.AssertionFailedError {
+                    private static final long serialVersionUID = 1;
+                }
+                """);
+        BuildResult result = project.run("testGateVerify");
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+        assertEquals(Map.of(":test", List.of("com.example.shapes.ShapeError")),
+                project.json("build/test-gate/selection.json").get("selectedTests"));
+        assertEquals(project.json("build/test-gate/selection.json").get("planId"),
+                project.read("build/test-gate/executions/test.txt"));
+        assertEquals(Set.of(), project.reports("test"));
+        assertTrue(result.getOutput().contains("Note: "), result.getOutput());
+        assertTrue(project.passed());
+    }
+
+    private TestProject fixture() throws IOException, InterruptedException {
+        return fixture("");
+    }
+
+    private TestProject fixture(String script) throws IOException, InterruptedException {
         Path source = Path.of(System.getProperty("testgate.fixture"));
         try (Stream<Path> files = Files.walk(source)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
@@ -118,7 +160,7 @@ private TestProject fixture() throws IOException, InterruptedException {
                 + project.read("settings.gradle"));
         project.write("build.gradle", project.read("build.gradle").replaceFirst("plugins \\{",
                 "plugins {\n    id 'com.triumphinteractive.test-gate' version '" + TestProject.VERSION + "'")
-                + "\nrepositories { " + repository + " }\n");
+                + "\nrepositories { " + repository + " }\n" + script);
         // The baseline stays untracked here, as in projects that keep it as an artifact of the build server.
         project.write(".gitignore", "build/\n.gradle/\n");
         for (List<String> command : List.of(List.of("init", "-q"), List.of("add", "-A"),

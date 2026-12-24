@@ -7,7 +7,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Predicate;
 
 /** Converts between the absolute paths of a request and repository-relative ones. */
@@ -47,12 +46,5 @@ final class RepositoryPaths {
     /** Matches exactly the given files; a similar name is not enough. */
     Predicate<String> files(Collection<Path> files) {
         return new HashSet<>(relative(files))::contains;
-    }
-
-    /** Default locations, for commands whose request does not name the files of the gate. */
-    Predicate<String> defaultGateFiles() {
-        String dir = project().isEmpty() ? ".test-gate/" : project() + "/.test-gate/";
-        return Set.of(dir + "killswitch.json", dir + "killswitch-audit.log", dir + "baseline/coverage.json",
-                dir + "baseline/graph.json", dir + "baseline/receipt.json")::contains;
     }
 }

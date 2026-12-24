@@ -274,12 +274,15 @@ optional inputs are `null`. All members are required.
 
 | Command | Further request members | Writes |
 |---|---|---|
-| `graph` | `output` | `graph.json` |
+| `graph` | `gateFiles` [paths], `output` | `graph.json` |
 | `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `toolchain` {string map}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
-| `merge` | `headGraph`, `shards` (directory), `junitXml` {task: directory}, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml`, `toolchain`, `killSwitch`, `auditLog`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
+
+`gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log. Exactly these files
+do not make the working tree dirty; the engine knows no default paths.
 
 `selection.json` contains the content digest of every changed file (`null` if deleted) and the SHA-256 of `headGraph`, and a
 unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
@@ -292,12 +295,20 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 
 - Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
-- While active, `Test` tasks depend on `testGatePlan`, read `selection.json` in a `doFirst`, are skipped if nothing is selected
+- While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), read `selection.json` in a `doFirst`, are skipped if nothing is selected
   for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
 - `testGatePlan` deletes reports, shards, and markers of all participating tasks, also of tasks that are then excluded (`-x`).
 - A `--tests` option on a participating task fails the build while the gate or the recording is active.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache.
+- `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
+  to `testGateVerify`, but fails a recording.
+- `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
+- A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories instead, because the
+  recorder knows project classes by directory. Any other archive that the project builds itself fails the recording.
+- `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in
+  all configurations cannot change them.
+- Only the JUnit Platform is supported. `testDefinitionDirs`, `dryRun`, and a shared report directory fail the build.
 - Production configurations and archives are identical with and without the plugin.
 - One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate.
 

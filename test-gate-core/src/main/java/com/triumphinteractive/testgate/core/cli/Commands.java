@@ -63,13 +63,14 @@ final class Commands {
 
     void graph(StrictObject request) throws IOException {
         ProjectLayout layout = Request.project(request);
+        List<Path> gateFiles = Request.paths(request, "gateFiles");
         Path output = Request.path(request, "output");
         request.end();
 
         Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false, paths.defaultGateFiles());
+                paths.sourceDirs(), path -> false, paths.files(gateFiles));
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
         GraphJson.writeFile(output, graph);
@@ -146,6 +147,7 @@ final class Commands {
     void merge(StrictObject request) throws IOException {
         ProjectLayout layout = Request.project(request);
         Path headGraph = Request.path(request, "headGraph");
+        List<Path> gateFiles = Request.paths(request, "gateFiles");
         Path shards = Request.path(request, "shards");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
@@ -156,8 +158,7 @@ final class Commands {
 
         RepositoryPaths paths = new RepositoryPaths(layout);
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false,
-                paths.defaultGateFiles().or(paths.files(List.of(outputCoverage, outputGraph, outputReceipt))));
+                paths.sourceDirs(), path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
             throw new GateFailedException(List.of("A baseline needs a clean working tree at one commit. HEAD is "

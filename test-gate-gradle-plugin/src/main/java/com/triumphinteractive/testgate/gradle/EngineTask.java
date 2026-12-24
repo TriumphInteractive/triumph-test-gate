@@ -2,12 +2,14 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import java.io.File;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import javax.inject.Inject;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Classpath;
@@ -55,6 +57,10 @@ public abstract class EngineTask extends DefaultTask {
             throw new GradleException("The test gate engine broke down (" + command + ", exit code " + exit
                     + "). The gate counts as failed.");
         }
+    }
+
+    static List<String> paths(FileCollection files) {
+        return files.getFiles().stream().map(Json::path).sorted().toList();
     }
 
     static String path(RegularFileProperty file) {

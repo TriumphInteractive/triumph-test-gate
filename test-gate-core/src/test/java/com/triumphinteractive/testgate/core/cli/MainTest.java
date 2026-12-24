@@ -277,6 +277,28 @@ class MainTest {
     }
 
     @Test
+    void onlyTheNamedGateFilesKeepTheTreeClean() throws Exception {
+        project.report("AdderTest", "one()");
+        project.repo.write(".test-gate/killswitch-audit.log", "x");
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+
+        project.repo.write(".test-gate/baseline/coverage2.json", "x");
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("with uncommitted changes"), project.errors);
+        project.graph();
+        project.repo.delete(".test-gate/baseline/coverage2.json");
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("the graph is from a dirty working tree"), project.errors);
+
+        // The usual names mean nothing if the request does not list them.
+        project.graph();
+        project.gateFiles.remove(project.path(".test-gate/killswitch-audit.log"));
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("with uncommitted changes"), project.errors);
+    }
+
+    @Test
     void classWithoutReportInTheRecordingIsNotExpected() throws Exception {
         Files.delete(project.root.resolve("build/results/TEST-p.UpperTest.xml"));
         project.shard("Adder");
@@ -383,7 +405,7 @@ class MainTest {
     void testWithUnknownSourceIsVerified() throws Exception {
         project.repo.write(ADDER, EngineProject.adder("b + a"));
         project.graph();
-        Map<String, Object> request = project.with("output", project.path("build/graph.json"));
+        Map<String, Object> request = project.graphRequest();
         Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
         // Without the directory, the test class has no source file.
         layout.put("testSourceDirs", List.of());

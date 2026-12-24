@@ -166,11 +166,11 @@ public final class Main {
 
     private static void validate(String command, Map<String, Object> request) {
         Set<String> members = switch (command) {
-            case "graph" -> Set.of("output");
+            case "graph" -> Set.of("gateFiles", "output");
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "policy",
                     "killSwitch", "auditLog", "output");
-            case "merge" -> Set.of("headGraph", "shards", "junitXml", "toolchain", "outputCoverage", "outputGraph",
-                    "outputReceipt");
+            case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "toolchain", "outputCoverage",
+                    "outputGraph", "outputReceipt");
             case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
                     "toolchain", "killSwitch", "auditLog", "tripOnMissedFailure", "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
@@ -232,6 +232,7 @@ public final class Main {
             case "forceFull", "tripOnMissedFailure" -> CanonicalJson.bool(value, name);
             case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
+            case "gateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
             case "infrastructureFailures" -> CanonicalJson.strings(value, name);
             case "reason" -> CanonicalJson.string(value, name);
             case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);

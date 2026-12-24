@@ -67,6 +67,9 @@ class RequestTest {
                 "disabledRules", List.of("core.locks"), "ignored", List.of("notes/**"),
                 "sourceReadingTests", Map.of("demo.AlphaTest", List.of("src/Test/*.sql"))), plan.get("policy"));
 
+        assertEquals(List.of(root + "/base/c.json", root + "/base/g.json", root + "/base/r.json",
+                root + "/switch-audit.log", root + "/switch.json"), project.request("graph").get("gateFiles"));
+
         Map<String, Object> verify = project.request("verify");
         assertEquals(root + "/switch.json", verify.get("killSwitch"));
         assertEquals(root + "/switch-audit.log", verify.get("auditLog"));

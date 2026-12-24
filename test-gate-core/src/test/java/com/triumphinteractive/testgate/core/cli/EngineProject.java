@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,12 +32,17 @@ final class EngineProject {
     final Map<String, String> environment = new HashMap<>();
     final Map<String, Object> toolchain = new TreeMap<>(Map.of("java", "21"));
     final Map<String, Object> policy = new TreeMap<>();
+    final List<String> gateFiles = new ArrayList<>();
     String output;
     String errors;
 
     EngineProject(Path root) throws Exception {
         this.root = root;
         this.repo = new TemporaryRepository(root);
+        for (String name : List.of("baseline/coverage.json", "baseline/graph.json", "baseline/receipt.json",
+                "killswitch.json", "killswitch-audit.log")) {
+            gateFiles.add(path(".test-gate/" + name));
+        }
         policy.putAll(Map.of("alwaysFullRun", List.of(), "disabledRules", List.of(), "ignored", List.of(),
                 "escalateOnBootSetTouch", true, "enforceAppendOnlyTestEdits", true, "canaries", List.of(),
                 "sourceReadingTests", Map.of()));
@@ -85,7 +91,13 @@ final class EngineProject {
 
     void graph() throws Exception {
         compile();
-        expect(0, "graph", with("output", path("build/graph.json")));
+        expect(0, "graph", graphRequest());
+    }
+
+    Map<String, Object> graphRequest() {
+        Map<String, Object> request = with("output", path("build/graph.json"));
+        request.put("gateFiles", gateFiles);
+        return request;
     }
 
     Map<String, Object> planRequest() {
@@ -106,6 +118,7 @@ final class EngineProject {
 
     Map<String, Object> mergeRequest() {
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
+        request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
         request.put("junitXml", Map.of(":test", path("build/results")));
         request.put("toolchain", toolchain);
