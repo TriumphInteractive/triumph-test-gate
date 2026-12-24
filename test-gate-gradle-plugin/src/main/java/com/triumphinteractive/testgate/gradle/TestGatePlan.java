@@ -122,9 +122,11 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("baseline", baseline(getBaselineCoverage(), getBaselineGraph(), getBaselineReceipt(),
                 getRequireSealed()));
         request.put("toolchain", toolchain());
+        request.put("testTasks", startRun().testTasks());
         request.put("policy", policy);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
+        request.put("otherGateFiles", otherGateFiles());
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
     }

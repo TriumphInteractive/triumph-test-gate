@@ -1,12 +1,11 @@
 package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
+import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.util.Map;
 import java.util.TreeMap;
-import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.tasks.InputFile;
-import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
@@ -21,10 +20,6 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getHeadGraph();
 
-    /** Baseline, kill-switch, and audit log. They do not make the working tree dirty. */
-    @Internal
-    public abstract ConfigurableFileCollection getGateFiles();
-
     @OutputFile
     public abstract RegularFileProperty getCoverageFile();
 
@@ -36,13 +31,17 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
 
     @TaskAction
     void merge() {
+        RunState recording = RunState.read(getRunState().get().getAsFile());
         Map<String, Object> request = new TreeMap<>();
         request.put("headGraph", path(getHeadGraph()));
-        request.put("gateFiles", paths(getGateFiles()));
+        request.put("gateFiles", allGateFiles());
         request.put("shards", Json.path(getShardsDirectory().get().getAsFile()));
         request.put("junitXml", junitXml());
+        request.put("recordingId", recording.id());
+        request.put("executions", executions());
+        request.put("testTasks", recording.testTasks());
         request.put("toolchain", toolchain());
-        // The engine writes only after all checks have passed, and the receipt last.
+        // The engine replaces them only after all checks have passed.
         request.put("outputCoverage", path(getCoverageFile()));
         request.put("outputGraph", path(getGraphFile()));
         request.put("outputReceipt", path(getReceiptFile()));

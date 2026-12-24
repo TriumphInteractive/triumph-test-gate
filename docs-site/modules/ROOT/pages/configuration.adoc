@@ -60,13 +60,13 @@ Globs are relative to the root of the Git repository. `+*+` stays within a direc
 `canaries`:: Test classes that are part of every selection. A name that does not exist is an error.
 `sourceReadingTests`:: Tests that read files of the repository, for example architecture tests or tests that check a template. Maps the test class to globs. A matching change selects the test, in addition to everything else.
 `ignored`:: Files that can't affect any test, in addition to the built-in list. A wrong entry here causes missed tests.
-`disabledRules`:: Ids of built-in rules to turn off. The id is part of the reason in `selection.json`. A disabled rule only removes that one escalation; the file can still escalate as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
+`disabledRules`:: Ids of built-in rules to turn off. A disabled rule only removes that one escalation; the file can still escalate as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
 
 === Built-In Rules
 
 Always active: Gradle build and settings files, `+gradle/**+`, `+buildSrc/**+`, `+build-logic/**+`, lock files, `gradle.properties`, `+**/META-INF/**+`, and `+.test-gate/**+`. The baseline files, the kill-switch, and its audit log are exempt.
 
-The Spring Boot adapter adds application and bootstrap configuration, logging configuration, auto-configuration lists, migrations and SQL files, security code, and layouts. The Grails adapter adds rules for `grails-app/conf`, `grails-app/init`, migrations, and layouts.
+The Spring Boot adapter adds application and bootstrap configuration, logging configuration, auto-configuration lists, migrations and SQL files, security code, and layouts. The Grails adapter adds rules for `grails-app/conf`, `grails-app/init`, `grails-app/i18n`, `grails-app/utils`, migrations, layouts, URL mappings, and interceptors. The id of a rule, such as `spring-boot:sql` or `grails:i18n`, is in the message of the escalation. An unknown id in `disabledRules` is an error that lists all ids.
 
 === Built-In Ignored Files
 
@@ -84,7 +84,7 @@ The Spring Boot adapter adds application and bootstrap configuration, logging co
 [cols="2,3",options="header"]
 |===
 |Name |Effect
-|`-PtestGateCollect=true` |Records. Use it with `testGateMergeCoverage`, not together with `testGateVerify`
+|`-PtestGateCollect=true` |Records. `testGateMergeCoverage` needs it, and `testGateVerify` rejects it
 |`-PtestGateForceFull=true` |Requests a full run, with the reason `FORCED`
 |`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. See xref:ci-setup.adoc#hmac[CI setup]
 |===
@@ -102,4 +102,4 @@ The Spring Boot adapter adds application and bootstrap configuration, logging co
 |`testGateClearKillSwitch` |Clears the kill-switch. Needs `--reason`
 |===
 
-While the gate or a recording is active, test tasks always run, and never come from the build cache. The `--tests` option and an excluded compile task (`-x`) fail the build, because the result would not match the plan.
+While the gate or a recording is active, test tasks always run, and never come from the build cache. The options `--tests` and `--test-dry-run` and an excluded compile task (`-x`) fail the build, because the result would not match the plan. A participating test task must use the JUnit Platform, write its JUnit XML report to a directory of its own, and not change its filters while it runs.

@@ -7,6 +7,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
 import com.triumphinteractive.testgate.core.policy.Glob;
@@ -37,7 +38,9 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SequencedMap;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.SortedMap;
@@ -85,7 +88,9 @@ final class Commands {
         String baseRef = request.nullableString("baseRef");
         Path headGraph = Request.path(request, "headGraph");
         BaselineFiles baselineFiles = BaselineFiles.parse(request.take("baseline"));
+        List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         StrictObject policy = request.object("policy");
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
@@ -113,7 +118,7 @@ final class Commands {
         String headGraphSha256 = Digests.sha256(headGraph);
         DependencyGraph head = GraphJson.readFile(headGraph);
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
-        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog));
+        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), git, baseline.commit(), paths.sourceDirs(),
                 switchFiles, gateFiles);
@@ -125,7 +130,7 @@ final class Commands {
                 : new TreeMap<>();
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Selection selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,
-                baseline.problems(), baseline.commit(), tree, weakened, paths.sourceDirs(),
+                baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
                 new SelectionPolicy(
                         PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                         escalateOnBoot, canaries, sourceReadingTests, gateFiles),
@@ -134,6 +139,25 @@ final class Commands {
                 baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
                 enforceAppendOnly, toolchain, tree.digests()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+    }
+
+    private static SortedMap<String, TestTaskSetup> testTasks(StrictObject request, ProjectLayout layout) {
+        SortedMap<String, TestTaskSetup> testTasks = request.map("testTasks", TestTaskSetup::parse);
+        if (!testTasks.keySet().equals(layout.testClassDirs().keySet())) {
+            throw new JsonException("'testTasks' has " + testTasks.keySet() + ", but the project has "
+                    + layout.testClassDirs().keySet());
+        }
+        return testTasks;
+    }
+
+    private static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {
+        SortedMap<String, String> markers = new TreeMap<>();
+        for (var entry : executions.entrySet()) {
+            if (Files.exists(entry.getValue())) {
+                markers.put(entry.getKey(), Files.readString(entry.getValue()).strip());
+            }
+        }
+        return markers;
     }
 
     /** The classes behind the graph must come from the sources on disk. */
@@ -150,6 +174,9 @@ final class Commands {
         List<Path> gateFiles = Request.paths(request, "gateFiles");
         Path shards = Request.path(request, "shards");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
+        String recordingId = request.string("recordingId");
+        SortedMap<String, Path> executions = Request.pathMap(request, "executions");
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         Path outputCoverage = Request.path(request, "outputCoverage");
         Path outputGraph = Request.path(request, "outputGraph");
@@ -166,21 +193,39 @@ final class Commands {
                     + (head.commitSha() == null ? "a dirty working tree" : head.commitSha()) + "."));
         }
         requireCurrent(head, layout);
+        SortedMap<String, String> finished = markers(executions);
+        finished.values().removeIf(id -> !id.equals(recordingId));
         CoverageBaseline coverage;
         try {
-            coverage = CoverageMerger.merge(layout, head, shards, junitXml, tree.headCommit(), toolchain);
+            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
+                    tree.headCommit(), toolchain);
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
         if (coverage.inventory().values().stream().allMatch(SortedMap::isEmpty)) {
             throw new GateFailedException(List.of("The recording has no tests."));
         }
-        // The receipt is written last: until then, an old receipt does not match the new files.
-        CoverageJson.writeFile(outputCoverage, coverage);
-        GraphJson.writeFile(outputGraph, head);
-        BaselineReceipt receipt = BaselineReceipt.of(coverage, Digests.sha256(outputCoverage),
-                Digests.sha256(outputGraph));
-        receipt.write(outputReceipt, seal);
+        // Not next to the baseline: another project of the build may just look whether the working tree is clean.
+        Path newCoverage = headGraph.resolveSibling("new-coverage.json");
+        Path newGraph = headGraph.resolveSibling("new-graph.json");
+        Path newReceipt = headGraph.resolveSibling("new-receipt.json");
+        BaselineReceipt receipt;
+        try {
+            CoverageJson.writeFile(newCoverage, coverage);
+            GraphJson.writeFile(newGraph, head);
+            receipt = BaselineReceipt.of(coverage, Digests.sha256(newCoverage), Digests.sha256(newGraph));
+            receipt.write(newReceipt, seal);
+            // The receipt is last: until then, an old receipt does not match the new files.
+            SequencedMap<Path, Path> contents = new LinkedHashMap<>();
+            contents.put(outputCoverage, newCoverage);
+            contents.put(outputGraph, newGraph);
+            contents.put(outputReceipt, newReceipt);
+            Replacement.replaceAll(contents);
+        } finally {
+            for (Path file : List.of(newCoverage, newGraph, newReceipt)) {
+                Files.deleteIfExists(file);
+            }
+        }
         out.println("Baseline: " + receipt.testClasses() + " test classes at " + coverage.commitSha());
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
@@ -208,6 +253,7 @@ final class Commands {
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         Path killSwitchFile = Request.path(request, "killSwitch");
         Path auditLog = Request.path(request, "auditLog");
+        List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         boolean tripOnMissedFailure = request.bool("tripOnMissedFailure");
         SortedSet<String> infrastructureFailures = request.set("infrastructureFailures");
         Path output = Request.path(request, "output");
@@ -234,18 +280,12 @@ final class Commands {
                 }
             }
         }
-        SortedMap<String, String> markers = new TreeMap<>();
-        for (var entry : executions.entrySet()) {
-            if (Files.exists(entry.getValue())) {
-                markers.put(entry.getKey(), Files.readString(entry.getValue()).strip());
-            }
-        }
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
-        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog));
+        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), paths.sourceDirs(), switchFiles, path -> false);
         RunInput input = new RunInput(plan, tree, GraphJson.readFile(headGraph), Digests.sha256(headGraph),
-                coverage, coverageSha256, toolchain, markers, reports, infrastructureFailures, killSwitch.active());
+                coverage, coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());

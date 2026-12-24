@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -241,6 +244,78 @@ class MainTest {
     }
 
     @Test
+    void otherDiscoveryAndOtherLibrariesEscalate() throws Exception {
+        project.discovery.put("excludes", "[**/UpperTest.class]");
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertTrue(project.output.contains("excludes was [] and is [**/UpperTest.class]"), project.output);
+        project.discovery.put("excludes", "[]");
+
+        // As with a closure, which has no name to compare.
+        project.excluded.add("p.UpperTest");
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertTrue(project.output.contains("p.UpperTest"), project.output);
+        project.excluded.clear();
+        project.excluded.add("p.Unknown");
+        assertEquals("SCOPED", project.plan().get("decision"));
+
+        project.classpath.set(1, "library.jar 3");
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertTrue(project.output.contains("baseline: library.jar."), project.output);
+        project.classpath.set(1, "junit.jar 1");
+        project.classpath.set(0, "library.jar 2");
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertTrue(project.output.contains("baseline: the order."), project.output);
+    }
+
+    @Test
+    void filterOfTheRecordingProvesNothingWithoutIt() throws Exception {
+        project.discovery.put("excludes", "[**/UpperTest.class]");
+        project.excluded.add("p.UpperTest");
+        Files.delete(project.root.resolve("build/results/TEST-p.UpperTest.xml"));
+        project.shard("Adder");
+        project.expect(0, "merge", project.mergeRequest());
+        // Nobody can find it in the same way, so nobody has to run it.
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+
+        project.discovery.put("excludes", "[]");
+        project.excluded.clear();
+        Map<String, Object> selection = project.plan();
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(selection));
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        failsVerification("TEST_NOT_EXECUTED");
+    }
+
+    @Test
+    void failedMergeKeepsTheOldBaseline() throws Exception {
+        List<String> names = List.of("coverage.json", "graph.json", "receipt.json");
+        List<String> before = new ArrayList<>();
+        for (String name : names) {
+            before.add(Files.readString(project.root.resolve(".test-gate/baseline/" + name)));
+        }
+        project.repo.write("build/recorded", "earlier recording\n");
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains(":test did not run in this recording"), project.errors);
+
+        project.repo.write("build/recorded", "recording\n");
+        project.toolchain.put("java", "25");
+        // A directory that is not empty cannot be replaced.
+        Map<String, Object> request = project.mergeRequest();
+        request.put("outputReceipt", project.path(".test-gate"));
+        project.expect(3, "merge", request);
+        for (String name : names) {
+            assertEquals(before.removeFirst(),
+                    Files.readString(project.root.resolve(".test-gate/baseline/" + name)));
+        }
+        try (Stream<Path> files = Files.list(project.root.resolve(".test-gate/baseline"))) {
+            assertEquals(3, files.count());
+        }
+        project.expect(0, "merge", project.mergeRequest());
+        assertEquals("SCOPED", project.plan().get("decision"));
+    }
+
+    @Test
     void missedFailureTripsTheKillSwitchUntilItIsCleared() throws Exception {
         changeAdder();
         Map<String, Object> shadow = project.planRequest();
@@ -290,6 +365,20 @@ class MainTest {
         project.repo.delete("notes.txt");
         project.expect(2, "merge", project.mergeRequest());
         assertEquals(List.of(), codes(project.plan()));
+    }
+
+    @Test
+    void gateFilesOfOtherProjectsAreNoChange() throws Exception {
+        project.repo.write("lib/.test-gate/baseline/graph.json", "x");
+        assertEquals("FULL", project.plan().get("decision"));
+        project.otherGateFiles.add(project.path("lib/.test-gate/baseline/graph.json"));
+        project.otherGateFiles.add(project.path("lib/.test-gate/killswitch.json"));
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.clearResults();
+        project.repo.write("lib/.test-gate/killswitch.json", "{}");
+        project.expect(0, "verify", project.verifyRequest());
+        project.repo.write("lib/.test-gate/baseline/graph2.json", "x");
+        assertEquals("FULL", project.plan().get("decision"));
     }
 
     @Test
@@ -369,6 +458,33 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
+    }
+
+    @Test
+    void untrackedFileThatCannotBeReadIsNamed() throws Exception {
+        project.repo.write(".gitignore", "");
+        project.repo.commit();
+        failsToRead(".gradle/9.9.4/fileHashes/fileHashes.lock", " Add .gradle/ to .gitignore.");
+        failsToRead("sub/build/tmp/x.bin", " Add sub/build/ to .gitignore.");
+        failsToRead("cache/x.lock", " If a build writes it, add it to .gitignore.");
+        failsToRead("src/main/resources/build/x.txt", "");
+    }
+
+    private void failsToRead(String path, String advice) throws Exception {
+        Path file = project.repo.write(path, "x");
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+                channel.lock();
+                project.expect(3, "graph", project.graphRequest());
+            }
+        } else {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+            project.expect(3, "graph", project.graphRequest());
+        }
+        assertTrue(project.errors.contains("Cannot read " + file + " ("), project.errors);
+        assertTrue(project.errors.strip().endsWith(")." + advice), project.errors);
+        assertFalse(Files.exists(project.root.resolve("build/graph.json")));
+        Files.delete(file);
     }
 
     @Test

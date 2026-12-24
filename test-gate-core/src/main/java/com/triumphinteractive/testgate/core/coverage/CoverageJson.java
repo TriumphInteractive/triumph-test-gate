@@ -50,6 +50,8 @@ public final class CoverageJson {
                     "skippedMethods", count.skippedMethods())));
             inventory.put(task, counts);
         });
+        Map<String, Object> testTasks = new TreeMap<>();
+        baseline.testTasks().forEach((task, setup) -> testTasks.put(task, setup.toJson()));
         return Map.of(
                 "schemaVersion", CoverageBaseline.SCHEMA_VERSION,
                 "commitSha", baseline.commitSha(),
@@ -58,12 +60,13 @@ public final class CoverageJson {
                 "initialized", baseline.initialized(),
                 "testCoverage", baseline.testCoverage(),
                 "contextTests", baseline.contextTests(),
-                "inventory", inventory);
+                "inventory", inventory,
+                "testTasks", testTasks);
     }
 
     private static CoverageBaseline fromJson(Map<String, Object> json) {
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
-                "testCoverage", "contextTests", "inventory"), "document");
+                "testCoverage", "contextTests", "inventory", "testTasks"), "document");
         if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
             throw new JsonException("Unsupported schemaVersion");
         }
@@ -75,7 +78,8 @@ public final class CoverageJson {
                 map(json.get("testCoverage"), "testCoverage", CoverageJson::set),
                 set(json.get("contextTests"), "contextTests"),
                 map(json.get("inventory"), "inventory",
-                        (classes, task) -> map(classes, task, CoverageJson::counts)));
+                        (classes, task) -> map(classes, task, CoverageJson::counts)),
+                map(json.get("testTasks"), "testTasks", TestTaskSetup::parse));
     }
 
     private static TestCounts counts(Object value, String name) {

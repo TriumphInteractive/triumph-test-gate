@@ -27,6 +27,13 @@ public final class Digests {
     }
 
     public static String sha256(Path file) throws IOException {
-        return sha256(Files.readAllBytes(file));
+        byte[] content;
+        try {
+            content = Files.readAllBytes(file);
+        } catch (IOException e) {
+            // The message of the operating system can lack the path, for example for a locked file.
+            throw new IOException("Cannot read " + file + " (" + e + ").", e);
+        }
+        return sha256(content);
     }
 }

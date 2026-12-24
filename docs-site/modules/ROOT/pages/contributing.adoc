@@ -54,3 +54,43 @@ The proof has limits. Generated mutants change one method, literal, or text each
 Design documents: {repo-url}/docs/ARCHITECTURE.md[architecture], {repo-url}/docs/CONTRACTS.md[contracts], {repo-url}/docs/IMPLEMENTATION-PLAN.md[plan].
 
 Releases are cut by hand. {repo-url}/RELEASING.md[RELEASING.md] is the maintainer checklist.
+
+== Kill-Switch Drill
+
+[source,bash]
+----
+./gradlew :test-gate-fixtures:proveKillSwitch -Plane=grails8
+----
+
+The drill uses the published plugins on `spring-boot-app`. It adds a test that reads the text of a source file, which the gate can't know, and then changes a comment in that file. It checks that
+
+* the authoritative gate selects nothing and passes: the miss is real
+* a shadow run fails, trips the kill-switch, and names the missed test
+* a failure of a listed infrastructure test, or in a run that was full anyway, doesn't trip it
+* the next authoritative plan is full, with `KILLSWITCH_ACTIVE` as the only reason, also after `clean`
+* `testGateClearKillSwitch` fails without `--reason`, and with one it removes the switch and appends to the audit log
+* the run after that is scoped again
+
+The result of each check is in `test-gate-fixtures/build/drill/<lane>/result.json`, and the output of each build in `logs` next to it.
+
+== Measuring the Recording
+
+[source,bash]
+----
+./gradlew :test-gate-fixtures:measureRecording -Papp=spring-boot-app -Plane=grails8 -Prounds=3
+----
+
+[cols="1,3",options="header"]
+|===
+|Variant |What runs
+|`plain` |All test tasks, with the plugin applied but no gate task
+|`recording` |A complete recording with `testGateMergeCoverage`
+|`fork-every-class` |Like `plain`, with `forkEvery = 1`
+|`change` |`testGateVerify` after a small edit of one method, with separate times for the graph, the plan, and the verification
+|===
+
+`-Pvariants=plain,recording` measures only some of them, and each combination keeps its own results. `-Papp` is `spring-boot-app` or `grails-app`.
+
+All builds use one Gradle daemon that no other build shares. Each variant runs once before the first measured round, and each round starts with another variant. Compiling the original source again after the small edit is not measured. Test tasks run one after the other.
+
+The results are in `test-gate-fixtures/build/measure`: `result.json` has every sample, and `summary.txt` the median and the range. Both contain the Git revision, the versions, the number of processors, and the order of the builds. A measurement is marked as not usable if it has fewer than three rounds, if the repository has uncommitted changes, if the builds used more than one daemon, or if a build didn't reuse the configuration cache. Nothing detects other load on the machine, so close other builds first.

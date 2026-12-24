@@ -1,0 +1,226 @@
+import groovy.xml.XmlSlurper
+import java.util.jar.JarInputStream
+import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+// Checks around the Central Portal bundle that the com.gradleup.nmcp.settings plugin builds from all publications.
+
+/** Checks that the bundle has every module, and what Maven Central requires of each. Uploads nothing. */
+abstract class CheckPublications extends DefaultTask {
+
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getBundle()
+
+    @Input
+    abstract Property<String> getGroupId()
+
+    @Input
+    abstract Property<String> getPublishedVersion()
+
+    @Input
+    abstract SetProperty<String> getModules()
+
+    /** Group and artifact id of each plugin marker, with a colon between them. */
+    @Input
+    abstract SetProperty<String> getMarkers()
+
+    @TaskAction
+    void check() {
+        def problems = []
+        new ZipFile(bundle.get().asFile).withCloseable { zip ->
+            def files = zip.entries().findAll { !it.directory }*.name.findAll {
+                !(it =~ /\.(md5|sha1|sha256|sha512|asc)$/) && !it.endsWith('/maven-metadata.xml')
+            }
+            def byDirectory = files.groupBy { it.substring(0, it.lastIndexOf('/')) }
+            def path = { String group, String artifact ->
+                "${group.replace('.', '/')}/$artifact/${publishedVersion.get()}".toString()
+            }
+            def moduleDirectories = modules.get().collectEntries { [path(groupId.get(), it), it] }
+            def markerDirectories = markers.get().collectEntries { def (group, artifact) = it.split(':')
+                [path(group, artifact), artifact] }
+            def expected = (moduleDirectories.keySet() + markerDirectories.keySet()) as Set
+            (expected - byDirectory.keySet()).each { problems << "missing: $it" }
+            (byDirectory.keySet() - expected).each { problems << "unexpected: $it" }
+
+            moduleDirectories.findAll { it.key in byDirectory }.each { directory, module ->
+                def names = byDirectory[directory]
+                def jar = names.find { it =~ /\/$module-[^\/]*\.jar$/ && !(it =~ /-(sources|javadoc)\.jar$/) }
+                def expectedCount = ['.pom', '.module', '-sources.jar', '-javadoc.jar'].count { suffix ->
+                    def found = names.any { it.endsWith(suffix) }
+                    if (!found) {
+                        problems << "$module has no $suffix"
+                    }
+                    found
+                }
+                if (jar == null) {
+                    problems << "$module has no jar"
+                } else if (names.size() != expectedCount + 1) {
+                    problems << "$module has unexpected files: $names"
+                }
+                requireEntry(zip, names, module, '-sources.jar', ~/.*\.java/, problems)
+                requireEntry(zip, names, module, '-javadoc.jar', ~/index\.html/, problems)
+                if (module == 'test-gate-runtime' && jar != null) {
+                    new JarInputStream(zip.getInputStream(zip.getEntry(jar))).withCloseable {
+                        if (it.manifest?.mainAttributes?.getValue('Premain-Class') == null) {
+                            problems << "$module has no agent manifest"
+                        }
+                    }
+                }
+            }
+            files.findAll { it.endsWith('.pom') }.each { checkPom(it, zip.getInputStream(zip.getEntry(it)), problems) }
+            files.findAll { it.endsWith('.pom') || it.endsWith('.module') }.each {
+                if (zip.getInputStream(zip.getEntry(it)).getText('UTF-8').contains('test-gate-fixtures')) {
+                    problems << "$it refers to the fixtures"
+                }
+            }
+        }
+        if (problems) {
+            throw new GradleException("The publications are not ready for Maven Central:\n - ${problems.join('\n - ')}")
+        }
+        logger.lifecycle('{} modules and {} plugin markers are complete.', modules.get().size(), markers.get().size())
+    }
+
+    static void requireEntry(ZipFile zip, List<String> names, String module, String suffix, pattern, problems) {
+        def name = names.find { it.endsWith(suffix) }
+        if (name == null) {
+            return
+        }
+        def found = false
+        new JarInputStream(zip.getInputStream(zip.getEntry(name))).withCloseable { jar ->
+            for (def entry = jar.nextEntry; entry != null && !found; entry = jar.nextEntry) {
+                found = entry.name ==~ pattern
+            }
+        }
+        if (!found) {
+            problems << "$module$suffix has no content"
+        }
+    }
+
+    void checkPom(String file, InputStream content, List<String> problems) {
+        def pom = content.withCloseable { new XmlSlurper(false, false).parse(it) }
+        def required = [
+            name                 : pom.name,
+            description          : pom.description,
+            url                  : pom.url,
+            'license name'       : pom.licenses.license.name,
+            'license url'        : pom.licenses.license.url,
+            'developer name'     : pom.developers.developer.name,
+            'scm url'            : pom.scm.url,
+            'scm connection'     : pom.scm.connection,
+        ]
+        required.findAll { !it.value.text().trim() }.each { problems << "$file has no ${it.key}" }
+        if (pom.version.text() != publishedVersion.get()) {
+            problems << "$file has version ${pom.version.text()}"
+        }
+        def dependencies = pom.dependencies.dependency.collect { it }
+        dependencies.each {
+            def version = it.version.text()
+            if (!version || (version.endsWith('-SNAPSHOT') && !publishedVersion.get().endsWith('-SNAPSHOT'))) {
+                problems << "$file depends on ${it.groupId.text()}:${it.artifactId.text()}:${version ?: '(no version)'}"
+            }
+        }
+        if (file.contains('/test-gate-runtime/') && dependencies) {
+            problems << "$file has dependencies, which would reach the class path of tests"
+        }
+    }
+}
+
+/** Runs before every upload. */
+@UntrackedTask(because = 'Depends on the state of the Git repository')
+abstract class CheckUpload extends DefaultTask {
+
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getBundle()
+
+    @Input
+    abstract Property<String> getPublishedVersion()
+
+    /** Whether this is a snapshot, which has a -SNAPSHOT version and needs no signature. */
+    @Input
+    abstract Property<Boolean> getSnapshot()
+
+    @Internal
+    abstract DirectoryProperty getRepository()
+
+    @Inject
+    abstract ExecOperations getExecOperations()
+
+    @TaskAction
+    void check() {
+        def problems = []
+        if (publishedVersion.get().endsWith('-SNAPSHOT') != snapshot.get()) {
+            problems << "Version ${publishedVersion.get()} is ${snapshot.get() ? 'not ' : ''}a snapshot."
+        }
+        def status = new ByteArrayOutputStream()
+        execOperations.exec {
+            commandLine 'git', 'status', '--porcelain'
+            workingDir = repository
+            standardOutput = status
+        }
+        if (status.size() > 0) {
+            problems << "The working tree has uncommitted changes:\n${status.toString('UTF-8').stripTrailing()}"
+        }
+        if (!snapshot.get()) {
+            new ZipFile(bundle.get().asFile).withCloseable { zip ->
+                def names = zip.entries().findAll { !it.directory }*.name as Set
+                def unsigned = names.findAll {
+                    !(it =~ /\.(md5|sha1|sha256|sha512|asc)$/) && !(names.contains("${it}.asc".toString())
+                            && zip.getInputStream(zip.getEntry("${it}.asc")).getText('UTF-8')
+                            .startsWith('-----BEGIN PGP SIGNATURE-----'))
+                }
+                if (unsigned) {
+                    problems << "${unsigned.size()} files have no signature. Set signingInMemoryKey and " +
+                            "signingInMemoryKeyPassword. The first one is ${unsigned.min()}."
+                }
+            }
+        }
+        if (problems) {
+            throw new GradleException("Refusing to publish:\n - ${problems.join('\n - ')}")
+        }
+    }
+}
+
+def published = subprojects.findAll { !(it.path in [':test-gate-fixtures', ':docs-site']) }
+def bundleFile = tasks.named('nmcpZipAggregation', Zip).flatMap { it.archiveFile }
+
+def checkPublications = tasks.register('checkPublications', CheckPublications) {
+    group = 'verification'
+    description = 'Checks that the bundle for Maven Central is complete. Uploads nothing.'
+    bundle = bundleFile
+    groupId = project.group.toString()
+    publishedVersion = project.version.toString()
+    modules = published*.name
+    markers = ['com.triumphinteractive.test-gate', 'com.triumphinteractive.test-gate.spring-boot',
+               'com.triumphinteractive.test-gate.grails'].collect { "$it:${it}.gradle.plugin".toString() }
+}
+
+['checkRelease': false, 'checkSnapshot': true].each { name, isSnapshot ->
+    tasks.register(name, CheckUpload) {
+        group = 'publishing'
+        description = isSnapshot ? 'Refuses a release version and uncommitted changes. Uploads nothing.'
+                : 'Refuses a snapshot version, uncommitted changes, and missing signatures. Uploads nothing.'
+        dependsOn checkPublications
+        bundle = bundleFile
+        publishedVersion = project.version.toString()
+        snapshot = isSnapshot
+        repository = layout.projectDirectory
+    }
+}
+
+tasks.named('check') {
+    dependsOn checkPublications
+}
+
+// The tasks that upload, for the whole bundle and for one module. The tasks that users call depend on them.
+allprojects {
+    tasks.configureEach {
+        if (name in ['publishPlugins', 'nmcpPublishDeployment'] || name ==~ /nmcpPublish.*ToCentralPortal/) {
+            dependsOn ':checkRelease'
+        } else if (name ==~ /nmcpPublish.*ToCentralPortalSnapshots/) {
+            dependsOn ':checkSnapshot'
+        }
+    }
+}

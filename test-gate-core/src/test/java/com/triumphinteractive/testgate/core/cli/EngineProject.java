@@ -33,6 +33,10 @@ final class EngineProject {
     final Map<String, Object> toolchain = new TreeMap<>(Map.of("java", "21"));
     final Map<String, Object> policy = new TreeMap<>();
     final List<String> gateFiles = new ArrayList<>();
+    final List<String> otherGateFiles = new ArrayList<>();
+    final Map<String, String> discovery = new TreeMap<>(Map.of("excludes", "[]"));
+    final List<String> excluded = new ArrayList<>();
+    final List<String> classpath = new ArrayList<>(List.of("junit.jar 1", "library.jar 2"));
     String output;
     String errors;
 
@@ -78,6 +82,7 @@ final class EngineProject {
         shard.put("contextTests", List.of());
         shard.put("stats", Map.of("boots", 0, "evictions", 0, "reboots", 0, "gapFlushes", 0, "millis", 1));
         CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
+        repo.write("build/recorded", "recording\n");
     }
 
     static String adder(String expression) {
@@ -109,9 +114,11 @@ final class EngineProject {
                 path(".test-gate/baseline/graph.json"), "receipt", path(".test-gate/baseline/receipt.json"),
                 "requireSealed", true)));
         request.put("toolchain", toolchain);
+        request.put("testTasks", testTasks());
         request.put("policy", policy);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));
+        request.put("otherGateFiles", otherGateFiles);
         request.put("output", path("build/selection.json"));
         return request;
     }
@@ -121,11 +128,18 @@ final class EngineProject {
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
         request.put("junitXml", Map.of(":test", path("build/results")));
+        request.put("recordingId", "recording");
+        request.put("executions", Map.of(":test", path("build/recorded")));
+        request.put("testTasks", testTasks());
         request.put("toolchain", toolchain);
         request.put("outputCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("outputGraph", path(".test-gate/baseline/graph.json"));
         request.put("outputReceipt", path(".test-gate/baseline/receipt.json"));
         return request;
+    }
+
+    private Map<String, Object> testTasks() {
+        return Map.of(":test", Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath));
     }
 
     Map<String, Object> verifyRequest() {
@@ -137,6 +151,7 @@ final class EngineProject {
         request.put("toolchain", toolchain);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));
+        request.put("otherGateFiles", otherGateFiles);
         request.put("tripOnMissedFailure", true);
         request.put("infrastructureFailures", List.of());
         request.put("output", path("build/receipt.json"));

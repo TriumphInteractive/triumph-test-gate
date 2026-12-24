@@ -14,7 +14,7 @@ Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot
 Three properties set the design apart from a fast pull request filter:
 
 - **Shared Spring contexts stay shared while recording.** Code that runs while a context starts is recorded separately, by method, so there is no need for one JVM per test class.
-- **Views are part of the graph.** Thymeleaf and FreeMarker templates, GSPs, layouts, tag libraries, and URL mappings lead to the tests that use them.
+- **Views are part of the graph.** A changed Thymeleaf or FreeMarker template, GSP, or tag library leads to the tests that use it. Shared layouts and URL mappings escalate.
 - **It fails closed.** A missing or damaged baseline, an unknown file, a weakened test, or a changed boot method means a full run. There is no option to turn that off.
 
 It is honest about the cost: configuration, migrations, security code, layouts, and code that ran at context startup escalate on purpose. It is fast when a change is really local. Read the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc) before you rely on a scoped run for a release.
@@ -32,12 +32,16 @@ It is honest about the cost: configuration, migrations, security code, layouts, 
 
 Spring Boot 3 and Grails 7 are not supported. A target is not a verified version.
 
+## Proof and Measurements
+
+A [mutation proof](docs-site/modules/ROOT/pages/contributing.adoc) changes two fixture applications in both lanes and checks that the gate misses no failing test. Results: not measured yet. Cost of recording and planning: not measured yet.
+
 ## Setup
 
 ```groovy
 plugins {
     id 'com.triumphinteractive.test-gate' version '0.1.0' // not released yet
-    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0' // Spring Boot
+    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0' // only for Spring Boot
     // id 'com.triumphinteractive.test-gate.grails' version '0.1.0' // Grails, instead of spring-boot
 }
 
@@ -53,7 +57,7 @@ testGate {
 }
 ```
 
-All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
+The project needs `mavenCentral()` in its repositories, `useJUnitPlatform()` on its test tasks, and `.gradle/` and `build/` in `.gitignore`. All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
 
 ```bash
 # On the main branch, with a clean checkout: record a baseline

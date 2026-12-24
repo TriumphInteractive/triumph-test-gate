@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -31,6 +33,8 @@ class CoverageMergerTest {
     private Path shards;
     private Path reports;
     private DependencyGraph graph = RuntimePagesTest.graph(List.of());
+    private final SortedSet<String> excluded = new TreeSet<>();
+    private Set<String> finished = Set.of(":test");
 
     @BeforeEach
     void createProject() throws IOException {
@@ -137,6 +141,18 @@ class CoverageMergerTest {
         assertEquals(List.of("The test reports of :test are missing"), problems());
     }
 
+    @Test
+    void everyTaskWithClassesMustHaveFinished() throws IOException {
+        write(1, shard());
+        report("p.ATest", "");
+        finished = Set.of();
+        assertEquals(List.of(":test did not run in this recording. Take a task that can be skipped out of "
+                + "testGate.testTasks"), problems());
+        excluded.addAll(List.of("p.ATest"));
+        Files.delete(shards.resolve("worker-1-1.json"));
+        assertEquals(new TreeMap<>(Map.of(":test", new TreeMap<>())), merge().inventory());
+    }
+
     private List<String> problems() {
         return assertThrows(CoverageException.class, this::merge).problems();
     }
@@ -145,7 +161,8 @@ class CoverageMergerTest {
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
                 new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")))), List.of(), List.of(), List.of(),
                 List.of(), new TreeSet<>());
-        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), "0".repeat(40),
+        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), new TreeMap<>(Map.of(":test",
+                new TestTaskSetup(new TreeMap<>(), excluded, List.of()))), finished, "0".repeat(40),
                 new TreeMap<>(Map.of("java", "21")));
     }
 

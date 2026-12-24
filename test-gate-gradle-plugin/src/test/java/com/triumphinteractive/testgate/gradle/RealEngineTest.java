@@ -139,11 +139,11 @@ class RealEngineTest {
         assertTrue(project.passed());
     }
 
-    private TestProject fixture() throws IOException, InterruptedException {
+    TestProject fixture() throws IOException, InterruptedException {
         return fixture("");
     }
 
-    private TestProject fixture(String script) throws IOException, InterruptedException {
+    TestProject fixture(String script) throws IOException, InterruptedException {
         Path source = Path.of(System.getProperty("testgate.fixture"));
         try (Stream<Path> files = Files.walk(source)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {

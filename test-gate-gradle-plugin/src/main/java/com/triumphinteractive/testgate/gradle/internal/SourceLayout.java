@@ -69,6 +69,12 @@ public final class SourceLayout {
         return result;
     }
 
+    public List<SourceSet> sourceSetsWithTests() {
+        List<SourceSet> result = mainSourceSets();
+        result.addAll(testSourceSets());
+        return result;
+    }
+
     // A source set is a test source set if a controlled task runs its classes. Files of other source sets are not
     // mapped, so the engine escalates when they change.
     private List<SourceSet> testSourceSets() {

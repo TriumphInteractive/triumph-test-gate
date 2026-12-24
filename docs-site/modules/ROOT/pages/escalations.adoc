@@ -2,6 +2,8 @@
 
 A full run always has at least one reason. The plan prints all of them and stores them in `build/test-gate/selection.json`, each with a code, a subject, a sentence, and the path from the change to the subject.
 
+`testReasons` says for each selected test why it was chosen: `TEST_CHANGED`, `NEW_TEST`, `DEPENDENCY_CHANGED`, `SOURCE_READING_TEST`, `CANARY`, `NO_COVERAGE` (the recording does not know what the test depends on), or a startup code if `escalateOnBootSetTouch` is off.
+
 `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch.
 
 Before you fight an escalation, look at the age of the baseline. If the reason is a file that was merged long ago, xref:ci-setup.adoc[record a new baseline].
@@ -11,7 +13,7 @@ Before you fight an escalation, look at the age of the baseline. If the reason i
 [#BASELINE_MISSING]
 === `BASELINE_MISSING`
 
-There is no baseline, or a part of it is absent. Record one, or check that CI restored all three files.
+There is no `coverage.json` or no `graph.json`. Record a baseline, or check that CI restored all three files.
 
 [#BASELINE_INVALID]
 === `BASELINE_INVALID`
@@ -67,6 +69,16 @@ A test task has no results in the baseline. Record a baseline that contains it.
 
 The baseline has results of a test task that does not take part any more. Its tests would silently stop running. If that is intended, record a new baseline.
 
+[#TEST_DISCOVERY_CHANGED]
+=== `TEST_DISCOVERY_CHANGED`
+
+A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties. The message names the setting. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+
+[#TEST_CLASSPATH_CHANGED]
+=== `TEST_CLASSPATH_CHANGED`
+
+The content or the order of the libraries of a test task differs from the recording, although no file in the repository may have changed. Snapshots, dynamic versions, versions from the command line, and jars of included builds do that. The message names the files. Use fixed versions, and reproducible archives in included builds.
+
 [#UNMAPPED_TEST]
 === `UNMAPPED_TEST`
 
@@ -74,7 +86,7 @@ The baseline has results of a test that is not a compiled class of the project, 
 
 == Startup Code
 
-These codes need the Spring Boot or Grails adapter, except for the last two. With `escalateOnBootSetTouch = false`, startup changes select all tests that use a context instead.
+The first four codes are about frameworks such as Spring. The others apply to every project. With `escalateOnBootSetTouch = false`, startup changes select all tests that use a context instead.
 
 [#BOOT_METHOD_CHANGED]
 === `BOOT_METHOD_CHANGED`
@@ -107,6 +119,11 @@ A production class was added or deleted, and either another class names it in a 
 === `INITIALIZER_CHANGED`
 
 The static initializer of a class that was initialized during the recording has changed. It runs once per JVM, for the first test that needs the class. All later tests use its result without a trace in the recording. Compile-time constants are not affected.
+
+[#MODULE_CHANGED]
+=== `MODULE_CHANGED`
+
+A `module-info` class was added, deleted, or changed. It decides what every class can access and which services it finds.
 
 == Requested
 
@@ -166,6 +183,21 @@ These are not escalations. `testGateVerify` fails when
 * a test task was excluded, or its reports belong to another plan
 
 The receipt then has the outcome `FAILED` and lists the problems. A pipeline that passes receipts on has to check the outcome, not only that the file exists.
+
+[cols="2,3",options="header"]
+|===
+|Code in the receipt |Meaning
+|`TEST_FAILED` |A test failed
+|`TEST_NOT_EXECUTED`, `TASK_NOT_EXECUTED` |A planned test has no result, or its task did not finish
+|`UNSELECTED_TEST_EXECUTED` |A test ran that the plan does not contain
+|`FEWER_TESTS`, `NEW_SKIP` |A test class has fewer invocations or more skips than in the baseline
+|`STALE_EXECUTION` |The results belong to another plan
+|`HEAD_CHANGED`, `WORKING_TREE_CHANGED`, `HEAD_GRAPH_CHANGED` |The sources are not those that were planned
+|`BASELINE_CHANGED`, `TOOLCHAIN_CHANGED` |The baseline or the toolchain is not the one of the plan
+|`KILLSWITCH_ACTIVE` |The switch was tripped after a scoped plan
+|`MISSED_FAILURE` |A full run found a failure that a scoped run would have skipped
+|===
+
 
 The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
 

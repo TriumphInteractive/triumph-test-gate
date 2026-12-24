@@ -34,6 +34,7 @@ import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
+import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 
@@ -356,6 +357,8 @@ class EndToEndTest {
         return CoverageMerger.merge(layout,
                 new DependencyGraph("0".repeat(40), "sources", new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
                 directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
+                new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), new TreeSet<>(), List.of()))),
+                Set.of(":test"),
                 "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
     }
 
