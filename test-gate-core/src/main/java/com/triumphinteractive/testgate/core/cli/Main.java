@@ -3,7 +3,6 @@ package com.triumphinteractive.testgate.core.cli;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
-import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -11,8 +10,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.function.Function;
 
 /**
  * Entry point of the engine process: {@code Main <command> --request <file.json>}.
@@ -34,11 +31,10 @@ public final class Main {
     public static void main(String[] args) {
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
         PrintStream err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
-        System.exit(run(args, System.getenv(), out, err, TemporaryVerifiers::forFile, Clock.systemUTC()));
+        System.exit(run(args, System.getenv(), out, err, Clock.systemUTC()));
     }
 
-    static int run(String[] args, Map<String, String> environment, PrintStream out, PrintStream err,
-            Function<String, Optional<TestSourceVerifier>> verifiers, Clock clock) {
+    static int run(String[] args, Map<String, String> environment, PrintStream out, PrintStream err, Clock clock) {
         if (args.length != 3 || !COMMANDS.contains(args[0]) || !args[1].equals("--request")) {
             err.println("Usage: <" + String.join("|", COMMANDS) + "> --request <file.json>");
             return ERROR;
@@ -46,7 +42,7 @@ public final class Main {
         try {
             StrictObject request = new StrictObject(CanonicalJson.readFile(Path.of(args[2])), "request");
             request.schemaVersion(Request.SCHEMA_VERSION);
-            Commands commands = new Commands(verifiers, Seal.fromEnvironment(environment), clock, out);
+            Commands commands = new Commands(Seal.fromEnvironment(environment), clock, out);
             switch (args[0]) {
                 case "graph" -> commands.graph(request);
                 case "plan" -> commands.plan(request);

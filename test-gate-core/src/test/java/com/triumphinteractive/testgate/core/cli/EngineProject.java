@@ -3,7 +3,6 @@ package com.triumphinteractive.testgate.core.cli;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
-import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -14,12 +13,10 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
@@ -173,7 +170,7 @@ final class EngineProject {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int exitCode = Main.run(arguments, environment, new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), path -> path.endsWith(".java") ? Optional.of(new LineVerifier()) : Optional.empty(),
+                new PrintStream(err, true, StandardCharsets.UTF_8),
                 Clock.fixed(Instant.parse("2030-01-02T03:04:05Z"), ZoneOffset.UTC));
         output = out.toString(StandardCharsets.UTF_8);
         errors = err.toString(StandardCharsets.UTF_8);
@@ -234,22 +231,6 @@ final class EngineProject {
                     .call()) {
                 throw new IllegalStateException(messages.toString());
             }
-        }
-    }
-
-    /** Append-only if no line is missing. */
-    private static final class LineVerifier implements TestSourceVerifier {
-
-        @Override
-        public String extension() {
-            return "java";
-        }
-
-        @Override
-        public Verdict verify(String fileName, String baseSource, String headSource) {
-            List<String> missing = new ArrayList<>(baseSource.lines().toList());
-            missing.removeAll(headSource.lines().toList());
-            return missing.isEmpty() ? Verdict.passed() : Verdict.rejected("lines are missing.");
         }
     }
 }

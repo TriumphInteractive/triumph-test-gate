@@ -31,21 +31,18 @@ import com.triumphinteractive.testgate.core.selection.SelectionPolicy;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
 import com.triumphinteractive.testgate.core.selection.TestEdits;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
-import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
-import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** The six commands. Each one reads its whole request before it does anything. */
@@ -53,13 +50,11 @@ final class Commands {
 
     private static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
 
-    private final Function<String, Optional<TestSourceVerifier>> verifiers;
     private final Seal seal;
     private final Clock clock;
     private final PrintStream out;
 
-    Commands(Function<String, Optional<TestSourceVerifier>> verifiers, Seal seal, Clock clock, PrintStream out) {
-        this.verifiers = verifiers;
+    Commands(Seal seal, Clock clock, PrintStream out) {
         this.seal = seal;
         this.clock = clock;
         this.out = out;
@@ -121,7 +116,7 @@ final class Commands {
                 switchFiles, gateFiles);
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
-                        baseline.graph(), paths.relative(layout.testSourceDirs()), verifiers)
+                        baseline.graph(), paths.relative(layout.testSourceDirs()))
                 : new TreeMap<>();
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Selection selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,

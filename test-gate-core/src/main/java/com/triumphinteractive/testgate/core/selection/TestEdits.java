@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.core.selection;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
+import com.triumphinteractive.testgate.core.verify.TestSourceVerifiers;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -17,7 +18,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.function.Function;
 
 /** Finds edits of existing test sources, helpers included, that do more than add tests. */
 public final class TestEdits {
@@ -28,12 +28,10 @@ public final class TestEdits {
     /**
      * @param base           baseline graph; also finds test sources outside of {@code testSourceDirs}
      * @param testSourceDirs repository-relative
-     * @param verifiers      verifier for a path; without one, every edit is rejected
      * @return path to the reason why the edit is not append-only
      */
     public static SortedMap<String, String> weakened(Path root, GitRepository git, String baseCommit,
-            List<ChangedFile> changes, DependencyGraph base, Collection<String> testSourceDirs,
-            Function<String, Optional<TestSourceVerifier>> verifiers) throws IOException {
+            List<ChangedFile> changes, DependencyGraph base, Collection<String> testSourceDirs) throws IOException {
         Set<String> testSources = new HashSet<>();
         for (ClassInfo info : base.classes().values()) {
             if (info.testClass() && info.sourceFile() != null) {
@@ -46,7 +44,7 @@ public final class TestEdits {
             boolean existed = change.status() == ChangedFile.Status.MODIFIED
                     || change.status() == ChangedFile.Status.DELETED;
             boolean belowTests = testSourceDirs.stream().anyMatch(dir -> path.startsWith(dir + "/"));
-            Optional<TestSourceVerifier> verifier = verifiers.apply(path);
+            Optional<TestSourceVerifier> verifier = TestSourceVerifiers.forFile(path);
             if (!existed || !testSources.contains(path)
                     && !(belowTests && (ImpactGraph.isJvmSource(path) || verifier.isPresent()))) {
                 continue;
