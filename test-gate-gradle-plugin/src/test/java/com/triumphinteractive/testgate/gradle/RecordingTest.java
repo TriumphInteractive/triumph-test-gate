@@ -131,8 +131,8 @@ class RecordingTest {
     }
 
     @Test
-    void adapterJarJoinsTheRecorder() {
-        TestProject project = TestProject.java(directory, "test { doLast { println 'cp=' + classpath.files*.name } }");
+    void testJvmGetsTheRecorderAndNoOtherModule() {
+        TestProject project = TestProject.java(directory, "");
         project.build("id 'java'\nid 'com.triumphinteractive.test-gate.grails'",
                 TestProject.JUNIT + "test { doLast { println 'cp=' + classpath.files*.name } }");
         String output = project.run("test", "-PtestGateCollect=true").getOutput();
@@ -143,6 +143,7 @@ class RecordingTest {
                 ours.add(name.replace("-" + TestProject.VERSION + ".jar", ""));
             }
         }
-        assertEquals(Set.of("test-gate-runtime", "test-gate-spring-boot"), ours);
+        assertEquals(Set.of("test-gate-runtime"), ours);
+        assertFalse(project.run("test").getOutput().contains("test-gate-"), "nothing without recording");
     }
 }

@@ -57,7 +57,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         TestGateExtension extension = project.getExtensions().create("testGate", TestGateExtension.class);
         setConventions(project, extension);
         FileCollection tools = toolsClasspath(project, extension);
-        FileCollection runtime = runtimeClasspath(project, extension);
+        FileCollection runtime = runtimeClasspath(project);
         new Wiring(project, extension, tools, runtime, getToolchains(), info).register();
     }
 
@@ -97,11 +97,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 }));
     }
 
-    // Not transitive: the recorder must not put a library on a test class path.
-    private FileCollection runtimeClasspath(Project project, TestGateExtension extension) {
+    // One module without its dependencies: the recorder must not put a library on a test class path. The adapters belong
+    // to the engine.
+    private FileCollection runtimeClasspath(Project project) {
         return isolated(project, "testGateRuntime", "The recorder that the test gate adds to test JVMs.", false,
-                extension.getAdapters().map(adapters -> adapters.contains("spring-boot")
-                        ? List.of("test-gate-runtime", "test-gate-spring-boot") : List.of("test-gate-runtime")));
+                project.provider(() -> List.of("test-gate-runtime")));
     }
 
     /**
