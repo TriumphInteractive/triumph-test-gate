@@ -99,6 +99,7 @@ final class EngineProject {
         request.put("toolchain", toolchain);
         request.put("policy", policy);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
+        request.put("auditLog", path(".test-gate/killswitch-audit.log"));
         request.put("output", path("build/selection.json"));
         return request;
     }
@@ -122,6 +123,7 @@ final class EngineProject {
         request.put("executions", Map.of(":test", path("build/marker")));
         request.put("toolchain", toolchain);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
+        request.put("auditLog", path(".test-gate/killswitch-audit.log"));
         request.put("tripOnMissedFailure", true);
         request.put("infrastructureFailures", List.of());
         request.put("output", path("build/receipt.json"));

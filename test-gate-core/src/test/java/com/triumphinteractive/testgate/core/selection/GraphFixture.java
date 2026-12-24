@@ -106,7 +106,7 @@ public final class GraphFixture {
     }
 
     public DependencyGraph data(String commit) {
-        return new DependencyGraph(commit, classes, edges, tests, files, unanalyzable);
+        return new DependencyGraph(commit, "sources", classes, edges, tests, files, unanalyzable);
     }
 
     public static SortedSet<String> set(String... values) {

@@ -22,6 +22,7 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.GraphBuilder;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphJson;
+import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
@@ -96,6 +97,7 @@ final class Commands {
                 List.copyOf(globs)));
         policy.end();
         Path killSwitchFile = Request.path(request, "killSwitch");
+        Path auditLog = Request.path(request, "auditLog");
         Path output = Request.path(request, "output");
         request.end();
         if (!MODES.contains(mode)) {
@@ -110,10 +112,12 @@ final class Commands {
         String headGraphSha256 = Digests.sha256(headGraph);
         DependencyGraph head = GraphJson.readFile(headGraph);
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
-        Predicate<String> switchFiles = paths.killSwitch(killSwitchFile);
+        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), git, baseline.commit(), paths.sourceDirs(),
                 switchFiles, gateFiles);
+        // After the working tree was read: an edit since then changes this digest, and a later one is found by verify.
+        requireCurrent(head, layout);
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), paths.relative(layout.testSourceDirs()))
@@ -129,6 +133,14 @@ final class Commands {
                 baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
                 enforceAppendOnly, toolchain, tree.digests()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+    }
+
+    /** The classes behind the graph must come from the sources on disk. */
+    private static void requireCurrent(DependencyGraph head, ProjectLayout layout) throws IOException {
+        if (!SourcesDigest.of(layout).equals(head.sourcesDigest())) {
+            throw new IllegalStateException("The sources changed after the graph was built. Compile and build the graph "
+                    + "again.");
+        }
     }
 
     void merge(StrictObject request) throws IOException {
@@ -152,6 +164,7 @@ final class Commands {
                     + tree.headCommit() + (tree.dirty() ? " with uncommitted changes" : "") + ", and the graph is from "
                     + (head.commitSha() == null ? "a dirty working tree" : head.commitSha()) + "."));
         }
+        requireCurrent(head, layout);
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, tree.headCommit(), toolchain);
@@ -186,6 +199,7 @@ final class Commands {
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         Path killSwitchFile = Request.path(request, "killSwitch");
+        Path auditLog = Request.path(request, "auditLog");
         boolean tripOnMissedFailure = request.bool("tripOnMissedFailure");
         SortedSet<String> infrastructureFailures = request.set("infrastructureFailures");
         Path output = Request.path(request, "output");
@@ -219,7 +233,7 @@ final class Commands {
             }
         }
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
-        Predicate<String> switchFiles = paths.killSwitch(killSwitchFile);
+        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog));
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), paths.sourceDirs(), switchFiles, path -> false);
         RunInput input = new RunInput(plan, tree, GraphJson.readFile(headGraph), Digests.sha256(headGraph),

@@ -132,6 +132,7 @@ class CoverageMergerTest {
         report("p.ATest", "<skipped/>");
         assertEquals(1, merge().inventory().get(":test").get("p.ATest").skipped());
         Files.delete(reports.resolve("TEST-p.ATest.xml"));
+        assertEquals(List.of("Test class p.ATest of :test is in a shard but has no report"), problems());
         Files.delete(reports);
         assertEquals(List.of("The test reports of :test are missing"), problems());
     }
