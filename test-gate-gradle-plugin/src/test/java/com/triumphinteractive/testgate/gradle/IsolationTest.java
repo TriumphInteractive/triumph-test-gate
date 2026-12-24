@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.Map;
 import java.util.Set;
 import org.gradle.testkit.runner.BuildResult;
@@ -123,8 +125,10 @@ class IsolationTest {
                 }
                 rootProject.name = 'sample'
                 """.formatted(repository));
-        project.build("id 'java'\nid 'com.triumphinteractive.test-gate.grails' version '" + TestProject.VERSION + "'",
-                TestProject.JUNIT);
+        String plugins = Stream.of("", ".spring-boot", ".grails")
+                .map(suffix -> "\nid 'com.triumphinteractive.test-gate" + suffix + "' version '" + TestProject.VERSION + "'")
+                .collect(Collectors.joining("", "id 'java'", ""));
+        project.build(plugins, TestProject.JUNIT);
         BuildResult result = project.runner("testGateVerify").withPluginClasspath(List.of()).build();
         assertEquals(SUCCESS, result.task(":testGateVerify").getOutcome());
     }
