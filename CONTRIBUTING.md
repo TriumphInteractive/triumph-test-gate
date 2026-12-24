@@ -32,6 +32,8 @@ pwsh ./.github/scripts/check-languages.ps1
 
 The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app` and `grails-app`. Fixtures are standalone builds that resolve the plugins from `build/test-maven-repo`.
 
+`-PcrossCheck=true` also runs all tests after each scoped mutant, and `-Pgenerated=true -Psample=20` uses mutants derived from the main sources. All options are described in `docs-site/modules/ROOT/pages/contributing.adoc`.
+
 Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The site is not part of `check`. In a linked worktree, Antora reads the last commit of the branch, not uncommitted changes.
 
 ## Review Bar
