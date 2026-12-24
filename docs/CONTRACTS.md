@@ -49,6 +49,7 @@ that depend on its owner class (dynamically or statically) are selected **withou
   its own supertype), add `A -> class:T` and `A -> dispatch:T`; add `dispatch:T -> class:S` for each direct project
   subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
   dragging in sibling implementations. A `super` call is not a use.
+- `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
 - Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs.
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
@@ -76,7 +77,7 @@ Never call the plain seal a signature.
 ## 6. Boot isolation (**Changed**: method level)
 
 Spring creates every bean at boot, so a class-level boot set would turn each service or controller edit into a full run.
-The boot set therefore stores the **methods** that ran in a boot window (JaCoCo probes, mapped to methods during the merge).
+The boot set therefore stores the **methods** that were entered in a boot window.
 
 Escalate a changed class `C` when one of these holds:
 
@@ -85,6 +86,10 @@ Escalate a changed class `C` when one of these holds:
 3. The shape of `C` changed, or `C` was added or deleted, and `C` has framework-visible annotations (Spring, Jakarta, or a
    project annotation that is itself annotated with one). Component scanning and auto-configuration would see it.
 4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
+5. `C` is production code, was added or deleted, and either some class names it in a string constant (edge kind `name`,
+   for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
+6. The body of a `<clinit>` that ran during the recording changed. A static initializer runs once per JVM, so later tests
+   depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
@@ -100,9 +105,28 @@ disagree the window counts as a boot. On a miss, our listener opens the boot win
 `DirtiesContextBeforeModesTestExecutionListener` (1500) and `ApplicationEventsTestExecutionListener` (1800). Spring 7 pauses
 unused contexts and restarts them on access: probes of a restart belong to the boot set. A test with custom
 `@TestExecutionListeners` bypasses our listener, so a `ContextCustomizerFactory` (one equal customizer for all contexts, to
-keep cache keys shared) detects context loads outside a boot window and routes them to the boot set too.
+keep cache keys shared) detects context loads outside a boot window (also constructor injection, which loads the context before
+`prepareTestInstance`) and routes them to the boot set too. It fires after the load began, so it calls `bootDetected`, which
+credits the running segment to its owner **and** to the boot set. Never load a context earlier than Spring would: extensions
+such as Testcontainers start resources between `beforeTestClass` and the first use. Wrap hits as well: a hit can restart
+a paused context and its parents.
 
-## 7. Recorder API (`test-gate-runtime`, package `com.triumphinteractive.testgate.runtime`)
+## 7. Recorder (`test-gate-runtime`, package `com.triumphinteractive.testgate.runtime`)
+
+**No JaCoCo (Changed).** Two properties of JaCoCo contradict "fail closed". A method left by an exception from a callee
+before its first probe leaves no hit, so `int read() { return Integer.parseInt("bad"); }` looks as if it never ran. And
+`getExecutionData(true)` copies and then clears live arrays, so a hit from another thread in between is lost. We need
+neither lines nor branches, only "was this method entered", so the recorder is an own small Java agent:
+
+- `test-gate-runtime` is one jar: class path entry and `-javaagent` at once (the agent jar is on the system class path, so
+  there is one copy of the classes). It contains a relocated ASM and no other dependency.
+- The transformer inserts one static call at the entry of every method with code, including `<clinit>`, constructors, and
+  synthetic methods. It adds no member, so reflection, Spring, and serialization see unchanged classes, and it coexists with
+  the `jacoco` plugin.
+- Only project classes are instrumented: code source is one of the project class directories, or a page compiled at run time
+  (`gsp_*`). A project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
+- Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
+  written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
 
 ```java
 public final class TestGateRecorder {
@@ -110,8 +134,9 @@ public final class TestGateRecorder {
     public boolean enabled();
     public void testStarted(String testClass);     // top-level class; nested calls for the same class are counted
     public void testFinished(String testClass);
-    public void bootStarted(String contextId);     // flushes the running segment to its owner first
-    public void bootFinished(String contextId);    // flushes to the boot set; also call it after a failed boot
+    public void bootStarted(String contextId);     // ends the running segment first
+    public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
+    public void bootDetected(String contextId);    // a boot is already running: credit the current segment to both
     public void contextUsed(String testClass);     // marks a context test
     public void uncertain(String reason);          // the recording cannot become a baseline
 }
@@ -121,13 +146,13 @@ Ownership is per top-level test class; `@BeforeAll`, `setupSpec`, `cleanupSpec`,
 Platform `TestExecutionListener` drives it for Jupiter and Spock alike. A separate Spock global extension is only added if a
 test proves that the platform listener is not enough (**Changed**).
 
-Probes between two test classes go to both neighbors, or to the boot set if there is no preceding test. Overlapping test
+Hits between two test classes go to both neighbors, or to the boot set if there is no preceding test. Overlapping test
 classes (parallel execution in one JVM) call `uncertain`.
 
-System properties set by the plugin: `testgate.record=true`, `testgate.shards=<dir>`, `testgate.task=<task path>`. JaCoCo agent
-options: `output=none,jmx=false`, no `includes` restriction by us beyond excluding JDK and well-known libraries.
+System properties set by the plugin: `testgate.record=true`, `testgate.shards=<dir>`, `testgate.task=<task path>`,
+`testgate.classes=<text file with one absolute project class directory per line>`.
 
-Shard `worker-<pid>-<seq>.json` (canonical JSON, written on JVM shutdown and at the end of the test plan, atomically):
+Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test plan and on JVM shutdown, atomically):
 
 ```json
 {
@@ -135,20 +160,25 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written on JVM shutdown and at 
   "task": ":test",
   "complete": true,
   "uncertain": [],
-  "classes": {"com/example/A": "<jacoco class id, 16 hex digits>"},
-  "boot":    {"com/example/A": "<probes as a string of 0 and 1>"},
+  "classes": {"com/example/A": "<sha256 of the original class bytes>"},
+  "boot":    {"com/example/A": ["<init>()V"]},
+  "initialized": ["com/example/A"],
   "tests":   {"com.example.ASpec": ["com/example/A"]},
   "contextTests": ["com.example.ASpec"],
   "stats": {"boots": 1, "evictions": 0, "reboots": 0, "gapFlushes": 0, "millis": 1234}
 }
 ```
 
-A class name with two different class ids in one run, a missing shard, `complete: false`, or a nonempty `uncertain` fails
-the merge. Known JaCoCo gap: a method that is left by an exception thrown in a callee before its first probe records no hit.
-Static and dispatch edges cover it for typed code; document the remainder honestly.
+`initialized` lists classes whose `<clinit>` ran. A class with two digests in one run or a digest that differs from the class
+file (except pages compiled at run time), a missing shard, `complete: false`, or a nonempty `uncertain` fails the merge.
 
-The merger (`core.coverage.CoverageMerger`) keeps only project classes, maps boot probes to methods with
-`org.jacoco.core`, builds the inventory from JUnit XML, and requires that every executed test class is in a shard.
+The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires that every executed test class
+is in a shard. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
+`SortedMap<String, Integer> methods`, the number of invocations per test name after replacing digit runs and `@<hex>` by
+`#`. The run check compares it, so that a new test cannot stand in for a missing old one. The coverage owner makes both edits.
+
+Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
+later test, and mutable state that tests share within a JVM is visible only through the rules above.
 
 ## 8. Selection
 
@@ -162,7 +192,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
-| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED` | section 6 |
+| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
 
@@ -172,8 +202,11 @@ edges, head edges, and `test -> class` edges from coverage; plus changed and add
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, `.editorconfig`, unless
-they are below a source or resource directory of the project. Default core rules: Gradle files, `gradle/**`, `buildSrc/**`,
-`build-logic/**`, lock files, `gradle.properties`, `**/META-INF/**`, and `.test-gate/**` except baseline and kill-switch.
+they are below a source or resource directory of the project. `sourceReadingTests` are evaluated before that, and so
+are edges of kind `reads`: the scanner adds `class:T -> file:<path>` if a test class has a string constant that ends with the
+name of an ignored kind of file (`README.md`, `LICENSE`) for each such file in the repository. Default core rules: Gradle files, `gradle/**`, `buildSrc/**`,
+`build-logic/**`, lock files, `gradle.properties`, `**/META-INF/**`, and `.test-gate/**`. The configured baseline files, kill-switch, and
+its audit log are exempt from every rule, tracked or not.
 
 `sourceReadingTests`: test class to globs; a changed path that matches selects the test, in addition to everything else.
 
@@ -196,7 +229,10 @@ optional inputs are `null`. All members are required.
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
-`verify` recomputes the working tree state and fails if HEAD or the changed files differ from the selection.
+`selection.json` contains the content digest of every changed file (`null` if deleted) and the SHA-256 of `headGraph`, and a
+unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
+It also needs one execution marker per `Test` task with selected tests (`"executions": {task: file}` in the request; the file
+holds the `planId`), so that reports of an earlier run cannot be used. The receipt names the digest of the change set.
 
 `failClosed` from the README DSL does not exist (**Changed**): there is no way to turn it off.
 
@@ -205,9 +241,11 @@ optional inputs are `null`. All members are required.
 - Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
 - While active, `Test` tasks depend on `testGatePlan`, read `selection.json` in a `doFirst`, are skipped if nothing is selected
-  for them, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
-- While recording: one JaCoCo agent only (disable the `jacoco` plugin's agent on that task), `forkEvery` and `maxParallelForks`
-  stay as the user set them, same rules for up-to-date and cache.
+  for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
+- `testGatePlan` deletes reports, shards, and markers of all participating tasks, also of tasks that are then excluded (`-x`).
+- A `--tests` option on a participating task fails the build while the gate or the recording is active.
+- While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
+  up-to-date and cache.
 - Production configurations and archives are identical with and without the plugin.
 - One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate.
 
