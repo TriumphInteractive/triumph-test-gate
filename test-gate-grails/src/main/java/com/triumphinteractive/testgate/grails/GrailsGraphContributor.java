@@ -344,9 +344,9 @@ public final class GrailsGraphContributor implements GraphContributor {
                 });
                 return;
             }
-            page.templates.forEach(name -> link(node, views.templates(name, viewContext), viewContext));
-            page.views.forEach(name -> link(node, views.views(name, viewContext), viewContext));
-            page.layouts.forEach(name -> link(node, views.layouts(name), viewContext));
+            page.templates.forEach(name -> link(node, views.templates(name.lookedUp(), viewContext), viewContext));
+            page.views.forEach(name -> link(node, views.views(name.lookedUp(), viewContext), viewContext));
+            page.layouts.forEach(name -> link(node, views.layouts(name.lookedUp()), viewContext));
             for (Name name : page.controllers) {
                 for (Controller controller : controllers.values()) {
                     if (matches(name, controller.name())) {

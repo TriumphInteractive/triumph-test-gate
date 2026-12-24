@@ -36,8 +36,8 @@ import com.triumphinteractive.testgate.spring.graph.ClassScan.Method;
  * <p>Views of a controller hang on {@code route:controller-views/<fully qualified name>}, never on the controller.
  * Every other class, tests included, gets a direct edge to each template that one of its string constants names.
  *
- * <p>Names that are computed are matched as patterns. If nothing is known about a name, the class or template
- * depends on <em>all</em> templates.
+ * <p>A class or template that computes the name of a template depends on <em>all</em> templates, because the variable part
+ * can contain {@code ..}. The part that is known tells which templates are meant.
  *
  * <p>A template is declared as unanalyzable if no code of the project leads to it by name, because
  * then something else renders it: that includes the error pages and the welcome page, which Spring Boot finds by
@@ -423,7 +423,10 @@ public final class SpringBootGraphContributor implements GraphContributor {
             return new Found(names, duringStartup);
         }
 
-        /** Any constant may be a view name. For a pattern to be plausible it needs a directory. */
+        /**
+         * Any constant may be a view name. For a pattern to be plausible it needs a directory. That is only a guess, so
+         * the pattern does not stand for every template, unlike a computed name that reaches a sink or is returned.
+         */
         private static void addConstant(Set<ViewPattern> names, String text) {
             ViewPattern pattern = ViewPattern.ofViewName(text);
             if (pattern != null && (pattern.literal() || pattern.text().contains("/") && !pattern.any())) {
@@ -459,7 +462,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
                 names.add(ViewPattern.ANY);
             }
             if (defaultName && mapping != null) {
-                // Without a view name, Spring derives it from the request path.
+                // Without a view name, Spring derives it from the request path. Servers resolve ".." in it beforehand.
                 for (String path : mapping.paths()) {
                     String name = path.replaceAll("\\{[^}]*}|\\*+", String.valueOf(ViewPattern.WILDCARD))
                             .replaceFirst("\\.\\w+$", "");
@@ -484,7 +487,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
                     case StringFlow.Text text -> {
                         ViewPattern pattern = ViewPattern.ofViewName(text.value());
                         if (pattern != null) {
-                            names.add(pattern);
+                            pattern.addTo(names);
                         }
                         none |= text.value().isEmpty();
                     }

@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * References of a GSP to other pages, controllers, and tags.
  *
  * <p>A page is not evaluated. A name that contains an expression becomes a {@link Name} with {@code dynamic} set, which
- * later matches everything that starts with its fixed part, so an unknown name leads to too many edges, never to none.
+ * later leads to every page of its kind, so an unknown name leads to too many edges, never to none.
  */
 final class GspPage {
 

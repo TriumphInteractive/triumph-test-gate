@@ -14,6 +14,14 @@ record Name(String text, boolean dynamic) {
         return new Name(text, false);
     }
 
+    /**
+     * This name as a path that a page looks up. The unknown part can contain {@code ..}, so the fixed part of
+     * {@code /shared/${name}} does not limit where it leads.
+     */
+    Name lookedUp() {
+        return dynamic ? ANY : this;
+    }
+
     /** Text of a string literal or an attribute, in which {@code $} or <code>&lt;%</code> starts an expression. */
     static Name of(String text) {
         int dollar = text.indexOf('$');
