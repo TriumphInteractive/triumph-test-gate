@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,8 +86,19 @@ class TestDiscoveryTest {
         java("UnknownContract", "class UnknownContract implements lib.Contract { }");
         java("Indirect", "class Indirect extends Middle { }");
         java("Middle", "abstract class Middle implements lib.Contract { }");
+        java("Certain", "class Certain extends lib.Base implements lib.Contract { @lib.Retry void a() { } @Test void t() { } }");
+        java("Inherits", "class Inherits extends Certain { }");
+        java("Outer", "class Outer implements lib.Contract { @Nested class A { @Test void t() { } } }");
+        java("Holder", "class Holder { static class A extends lib.Base { } static class B { @Test void t() { } } }");
+        java("NestedUndecided", "class NestedUndecided { @Nested class A extends lib.Base { } }");
         java("KnownBase", "class KnownBase extends java.util.ArrayList<String> { }");
         project.write("src/test/groovy/t/Plain.groovy", "package t\nclass Plain { def c = { 1 } }\ntrait Mixin { int x }");
-        assertEquals(Set.of("t.UnknownBase", "t.UnknownAnnotation", "t.UnknownContract", "t.Indirect"), tests());
+        Set<String> undecided = Set.of("t.UnknownBase", "t.UnknownAnnotation", "t.UnknownContract", "t.Indirect",
+                "t.NestedUndecided");
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(undecided, graph.undecidedTests());
+        Set<String> all = new HashSet<>(undecided);
+        all.addAll(Set.of("t.Certain", "t.Inherits", "t.Outer", "t.Holder"));
+        assertEquals(all, graph.tests().get(":test"));
     }
 }

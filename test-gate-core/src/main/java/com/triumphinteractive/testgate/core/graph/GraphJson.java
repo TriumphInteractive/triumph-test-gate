@@ -23,7 +23,8 @@ import java.util.TreeSet;
 public final class GraphJson {
 
     private static final Set<String> MEMBERS =
-            Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "declaredFiles", "unanalyzableFiles");
+            Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "undecidedTests",
+                    "declaredFiles", "unanalyzableFiles");
     private static final Set<String> CLASS_MEMBERS = Set.of("sourceFile", "shapeDigest", "methodDigests",
             "supertypes", "annotations", "interfaceType", "testClass");
 
@@ -78,6 +79,7 @@ public final class GraphJson {
         json.put("classes", classes);
         json.put("edges", edges);
         json.put("tests", tests);
+        json.put("undecidedTests", new TreeSet<>(graph.undecidedTests()));
         json.put("declaredFiles", new TreeSet<>(graph.declaredFiles()));
         json.put("unanalyzableFiles", graph.unanalyzableFiles());
         return json;
@@ -121,12 +123,20 @@ public final class GraphJson {
         CanonicalJson.object(json.get("tests"), "tests")
                 .forEach((task, names) -> tests.put(task, sorted(names, "tests." + task)));
 
+        SortedSet<String> undecided = sorted(json.get("undecidedTests"), "undecidedTests");
+        for (String test : undecided) {
+            if (tests.values().stream().noneMatch(names -> names.contains(test))) {
+                throw new JsonException("'undecidedTests' has '" + test + "', which 'tests' does not have");
+            }
+        }
+
         return new DependencyGraph(
                 nullableString(json.get("commitSha"), "commitSha"),
                 CanonicalJson.string(json.get("sourcesDigest"), "sourcesDigest"),
                 Collections.unmodifiableSortedMap(classes),
                 Collections.unmodifiableSortedSet(new TreeSet<>(edges)),
                 Collections.unmodifiableSortedMap(tests),
+                undecided,
                 sorted(json.get("declaredFiles"), "declaredFiles"),
                 stringMap(json.get("unanalyzableFiles"), "unanalyzableFiles"));
     }

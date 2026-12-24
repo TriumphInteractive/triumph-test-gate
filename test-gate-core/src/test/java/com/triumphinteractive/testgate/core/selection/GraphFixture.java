@@ -16,6 +16,7 @@ public final class GraphFixture {
     public final SortedMap<String, ClassInfo> classes = new TreeMap<>();
     public final SortedSet<Edge> edges = new TreeSet<>();
     public final SortedMap<String, SortedSet<String>> tests = new TreeMap<>();
+    public final SortedSet<String> undecided = new TreeSet<>();
     public final SortedSet<String> files = new TreeSet<>();
     public final SortedMap<String, String> unanalyzable = new TreeMap<>();
 
@@ -92,6 +93,7 @@ public final class GraphFixture {
         edges.removeIf(edge -> edge.source().equals(NodeIds.classNode(name))
                 || edge.target().equals(NodeIds.classNode(name)) || edge.source().equals(NodeIds.testNode(test)));
         tests.values().forEach(inTask -> inTask.remove(test));
+        undecided.remove(test);
         return this;
     }
 
@@ -100,13 +102,14 @@ public final class GraphFixture {
         copy.classes.putAll(classes);
         copy.edges.addAll(edges);
         tests.forEach((task, inTask) -> copy.tests.put(task, new TreeSet<>(inTask)));
+        copy.undecided.addAll(undecided);
         copy.files.addAll(files);
         copy.unanalyzable.putAll(unanalyzable);
         return copy;
     }
 
     public DependencyGraph data(String commit) {
-        return new DependencyGraph(commit, "sources", classes, edges, tests, files, unanalyzable);
+        return new DependencyGraph(commit, "sources", classes, edges, tests, undecided, files, unanalyzable);
     }
 
     public static SortedSet<String> set(String... values) {

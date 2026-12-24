@@ -184,9 +184,16 @@ final class Commands {
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
                         .anyMatch(tests -> tests.containsKey(test))).toList();
-        if (!withoutTests.isEmpty()) {
-            out.println("No tests ran in " + withoutTests.size() + " classes that look like tests. The gate does not expect "
-                    + "them until they change: " + String.join(", ", withoutTests));
+        printWithoutTests(withoutTests.stream().filter(head.undecidedTests()::contains).toList(),
+                "classes that depend on a library and may be tests");
+        printWithoutTests(withoutTests.stream().filter(test -> !head.undecidedTests().contains(test)).toList(),
+                "test classes, for example because their tags are excluded");
+    }
+
+    private void printWithoutTests(List<String> classes, String kind) {
+        if (!classes.isEmpty()) {
+            out.println("No tests ran in " + classes.size() + " " + kind + ". The gate does not expect them until they "
+                    + "change: " + String.join(", ", classes));
         }
     }
 

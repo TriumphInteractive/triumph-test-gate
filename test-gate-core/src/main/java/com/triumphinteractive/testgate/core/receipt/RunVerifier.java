@@ -115,7 +115,12 @@ public final class RunVerifier {
             for (String test : tests) {
                 if (!executed(task, test) && !excludedFrom(task, test)
                         && !selection.mayNotRun().getOrDefault(task, new TreeSet<>()).contains(test)) {
-                    problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run.");
+                    if (provenEmpty(task, test)) {
+                        notices.add(test + " was selected for " + task + ", which found no test in it. The graph cannot "
+                                + "tell whether it is a test, because it depends on a library.");
+                    } else {
+                        problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run.");
+                    }
                 }
             }
         });
@@ -140,6 +145,18 @@ public final class RunVerifier {
     private boolean excludedFrom(String task, String test) {
         return baselineCounts(task, test) == null && selection.selectedTests().entrySet().stream()
                 .anyMatch(other -> other.getValue().contains(test) && executed(other.getKey(), test));
+    }
+
+    /**
+     * An undecided class without a report has no test if the task ran it for this plan: the marker says so. That is
+     * no explanation for a class that had tests in the baseline.
+     */
+    private boolean provenEmpty(String task, String test) {
+        boolean hadTests = input.baseline() != null
+                && input.baseline().inventory().values().stream().anyMatch(tests -> tests.containsKey(test));
+        boolean reported = input.reports().getOrDefault(task, new TreeMap<>()).containsKey(test);
+        return input.head().undecidedTests().contains(test) && !hadTests && !reported
+                && input.plan().planId().equals(input.executions().get(task));
     }
 
     private boolean executed(String task, String test) {
