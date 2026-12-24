@@ -143,7 +143,11 @@ public final class TestGateRecorder {
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
     public void bootDetected(String contextId);    // a boot is already running: credit the current segment to both
-    public void contextUsed(String testClass);     // marks a context test
+    public void endSegment();                      // ends the running segment, for example after a detected boot
+    public void contextBooted();                   // stats only: a real boot, not a window around a restart
+    public void contextRebooted();                 // stats only: that boot was not the first of its configuration
+    public void contextEvicted();                  // stats only
+    public void contextUsed(String testClass);     // marks a context test, and the running test class as well
     public void uncertain(String reason);          // the recording cannot become a baseline
 }
 ```

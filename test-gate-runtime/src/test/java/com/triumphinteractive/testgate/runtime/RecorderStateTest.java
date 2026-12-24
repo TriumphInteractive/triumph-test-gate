@@ -101,8 +101,7 @@ class RecorderStateTest {
         assertEquals(Map.of("a/Child", Set.of("run()V"), "a/Parent", Set.of("run()V")), shard().get("boot"));
         assertEquals(Map.of("a.One", Set.of("a/Before", "a/After")), shard().get("tests"));
         assertEquals(Set.of("a.One"), shard().get("contextTests"));
-        assertEquals(3, stats().get("boots"));
-        assertEquals(1, stats().get("reboots"));
+        assertEquals(0, stats().get("boots"));
     }
 
     @Test
@@ -118,6 +117,43 @@ class RecorderStateTest {
 
         assertEquals(Set.of("a/Before", "a/After"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Before", "a/After"), "a.Two", Set.of("a/Two")), shard().get("tests"));
+    }
+
+    @Test
+    void aDetectedBootEndsWithTheSegment() {
+        recorder.testStarted("a.One");
+        recorder.bootDetected("late");
+        run("a/Boot");
+        recorder.endSegment();
+        run("a/After");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Boot"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Boot", "a/After")), shard().get("tests"));
+    }
+
+    @Test
+    void statisticsCountWhatIsReported() {
+        recorder.contextBooted();
+        recorder.contextBooted();
+        recorder.contextBooted();
+        recorder.contextRebooted();
+        recorder.contextRebooted();
+        recorder.contextEvicted();
+
+        assertEquals(List.of(3, 2, 1), List.of(stats().get("boots"), stats().get("reboots"), stats().get("evictions")));
+    }
+
+    @Test
+    void theRunningTestClassUsesTheContextOfTheNamedOne() {
+        recorder.contextUsed("a.Discovered");
+        recorder.testStarted("a.One");
+        recorder.contextUsed("a.NeverRuns");
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Discovered");
+        recorder.testFinished("a.Discovered");
+
+        assertEquals(Set.of("a.One", "a.Discovered"), shard().get("contextTests"));
     }
 
     @Test
