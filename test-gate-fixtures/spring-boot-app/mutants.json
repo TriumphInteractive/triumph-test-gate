@@ -466,6 +466,36 @@
             ]
         },
         {
+            "id": "notice-printed-at-startup",
+            "category": "boot-warmed-template",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/shop/notices.html",
+                    "find": "Closed on Sundays",
+                    "replace": "Closed on Mondays"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "tasting-hides-the-seats",
+            "category": "leaf-template",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/resources/templates/shop/tastings.html",
+                    "find": "${seats}",
+                    "replace": "${day}"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.shop.TastingPageTest"
+            ]
+        },
+        {
             "id": "opening-hours-change",
             "category": "unmapped-file",
             "expected": "FULL",

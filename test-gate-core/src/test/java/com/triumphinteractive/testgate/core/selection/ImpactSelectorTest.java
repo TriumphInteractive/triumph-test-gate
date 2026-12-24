@@ -628,6 +628,44 @@ class ImpactSelectorTest {
                 scoped("p.ATest", "p.WebTest").testReasons().get("p.WebTest").code());
     }
 
+    /** A view without a page class, so nothing recorded whether it was rendered. */
+    private void addTemplateOfController() {
+        addViews();
+        base.files.add("templates/order.html");
+        base.edge("route:controller-views/order", "file:templates/order.html", "view");
+        changed("templates/order.html");
+    }
+
+    @Test
+    void viewsOfAControllerThatRanAtBootEscalate() {
+        addTemplateOfController();
+        for (String method : List.of("prepare()V", "setUp()V", "init(Lp/A;Lp/B;)V", "getShell()Ljava/lang/String;",
+                "lambda$prepare$0()V", "*")) {
+            boot.put(CONTROLLER, set("<init>()V", method));
+            Reason reason = full("BOOT_VIEW_CHANGED").escalations().getFirst();
+            assertEquals(List.of("file:templates/order.html", "route:controller-views/order", "class:" + CONTROLLER),
+                    reason.path(), method);
+        }
+        boot.put(CONTROLLER, set());
+        full("BOOT_VIEW_CHANGED");
+        boot.put(CONTROLLER, set("<init>()V"));
+        boot.put(CONTROLLER + "$_closure1", set("doCall()Ljava/lang/Object;"));
+        assertEquals("class:" + CONTROLLER + "$_closure1", full("BOOT_VIEW_CHANGED").escalations().getFirst().subject());
+    }
+
+    @Test
+    void viewsOfAControllerThatWasOnlyCreatedAtBootStayScoped() {
+        addTemplateOfController();
+        boot.put(CONTROLLER, set("<init>(Lp/A;)V", "<clinit>()V", "setLimit(I)V", "setNames([Ljava/lang/String;)V",
+                "setMetaClass(Lgroovy/lang/MetaClass;)V", "$getStaticMetaClass()Lgroovy/lang/MetaClass;",
+                "grails_artefact_controller_support_ResponseRenderer__mimeUtility$set(Lp/A;)Lp/A;"));
+        boot.put(CONTROLLER + "Advice", set("prepare()V"));
+        boot.put(CONTROLLER + "$_closure1", set("<init>(Ljava/lang/Object;Ljava/lang/Object;)V"));
+        scoped("p.WebTest");
+        boot.remove(CONTROLLER);
+        scoped("p.WebTest");
+    }
+
     /** Same edges as GrailsGraphContributor. */
     private void page(String name, String file) {
         base.edge("class:" + name, "file:" + file, "gsp-class").edge("file:" + file, "class:" + name, "gsp-class");

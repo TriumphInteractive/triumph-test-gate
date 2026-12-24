@@ -26,8 +26,12 @@ final class BootRules {
     static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
 
-    /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
+    /**
+     * Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods, among them the
+     * accessors of trait fields.
+     */
     private static final Pattern WIRING = Pattern.compile("(<init>|<clinit>|[$]|(get|set)MetaClass\\().*"
+            + "|__[$]swapInit\\(\\)V|\\w+__\\w+[$][gs]et\\(.*"
             + "|set[^a-z(][^(]*\\((\\[*[BCDFIJSZ]|\\[*L[^;]+;)\\)V");
 
     private final CoverageBaseline baseline;
@@ -142,14 +146,18 @@ final class BootRules {
                 continue;
             }
             String name = node.substring(NodeIds.CLASS.length());
-            if (isBoot(name) && (isView(name) || baseline.bootMethods().get(name).isEmpty()
-                    || baseline.bootMethods().get(name).stream().anyMatch(method -> !WIRING.matcher(method).matches()))) {
+            if (isBoot(name) && (isView(name) || moreThanWiring(baseline.bootMethods().get(name)))) {
                 reasons.put(name, new Reason("BOOT_VIEW_CHANGED", node,
                         dotted(name) + " depends on a changed file and ran while a shared context booted.",
                         ImpactGraph.path(fromFiles, node)));
             }
         }
         return List.copyOf(reasons.values());
+    }
+
+    /** Whether these boot methods of a class may have rendered something. It is unknown which ran if there are none. */
+    static boolean moreThanWiring(SortedSet<String> bootMethods) {
+        return bootMethods.isEmpty() || bootMethods.stream().anyMatch(method -> !WIRING.matcher(method).matches());
     }
 
     private void bootMethodChanged(ChangedClass changed, List<Reason> reasons) {
