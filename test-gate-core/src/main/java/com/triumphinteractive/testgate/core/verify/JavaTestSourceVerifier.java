@@ -189,6 +189,8 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
                 names.add(declaration.getName().getIdentifier() + METHOD);
             }
         }
+        unit.getPackageDeclaration().ifPresent(declaration -> declaration.getAnnotations()
+                .forEach(annotation -> annotation.walk(node -> addNames(names, node))));
         for (TypeDeclaration<?> type : unit.getTypes()) {
             type.walk(node -> addNames(names, node));
         }
@@ -227,15 +229,12 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             }
         }
         base.getImports().forEach(declaration -> added.remove(shape(declaration, Set.of())));
-        boolean moduleImports = base.getImports().stream().anyMatch(ImportDeclaration::isModule);
         for (ImportDeclaration declaration : added.values()) {
             String name = declaration.getName().getIdentifier();
-            // A type import on demand never wins silently: single-type imports, the package, and members come first, and
-            // a clash with another import on demand does not compile. Only module imports rank lower.
-            // A static one can add an overload that fits an existing call better.
-            boolean safe = !declaration.isModule() && (declaration.isAsterisk()
-                    ? !declaration.isStatic() && !moduleImports
-                    : !baseNames.contains(name) && !(declaration.isStatic() && baseNames.contains(name + METHOD)));
+            // What an import on demand brings is unknown here: a type can hide the first part of a package-qualified
+            // name, and a static method can fit an existing call better.
+            boolean safe = !declaration.isModule() && !declaration.isAsterisk() && !baseNames.contains(name)
+                    && !(declaration.isStatic() && baseNames.contains(name + METHOD));
             if (!safe) {
                 throw new Rejection("added import '" + declaration.getNameAsString()
                         + "' can change the meaning of an existing name");
@@ -369,15 +368,19 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
     }
 
     private static String resolve(CompilationUnit unit, String name) {
-        if (name.contains(".")) {
-            return name;
-        }
+        // A type hides a package with the same name, so the first part of a qualified name is resolved too.
+        int dot = name.indexOf('.');
+        String first = dot < 0 ? name : name.substring(0, dot);
+        String rest = dot < 0 ? "" : name.substring(dot);
         for (ImportDeclaration declaration : unit.getImports()) {
-            if (!declaration.isAsterisk() && !declaration.isModule() && declaration.getName().getIdentifier().equals(name)) {
-                return declaration.getNameAsString();
+            if (!declaration.isAsterisk() && !declaration.isModule() && declaration.getName().getIdentifier().equals(first)) {
+                return declaration.getNameAsString() + rest;
             }
         }
-        if (unit.findFirst(TypeDeclaration.class, type -> type.getNameAsString().equals(name)).isPresent()) {
+        if (unit.findFirst(TypeDeclaration.class, type -> type.getNameAsString().equals(first)).isPresent()) {
+            return "this file: " + name;
+        }
+        if (dot >= 0) {
             return name;
         }
         return KnownAnnotations.resolveOnDemand(name, unit.getImports().stream()
