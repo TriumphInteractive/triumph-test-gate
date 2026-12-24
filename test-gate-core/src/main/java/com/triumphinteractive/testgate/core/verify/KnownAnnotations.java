@@ -135,8 +135,9 @@ final class KnownAnnotations {
                 .findFirst().orElse(simpleName);
     }
 
+    /** Also of a name that {@link NameResolution} marked as unknown. */
     static String simpleName(String name) {
-        return name.substring(name.lastIndexOf('.') + 1);
+        return name.substring(Math.max(name.lastIndexOf('.'), name.lastIndexOf(' ')) + 1);
     }
 
     private static boolean isTestScoped(String name) {
