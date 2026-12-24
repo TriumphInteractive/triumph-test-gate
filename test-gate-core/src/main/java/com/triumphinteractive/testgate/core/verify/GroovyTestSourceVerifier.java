@@ -33,10 +33,12 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -64,6 +66,17 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
             "multiply", "negative", "next", "notify", "notifyAll", "or", "plus", "positive", "power", "previous",
             "propertyMissing", "putAt", "remainder", "rightShift", "rightShiftUnsigned", "run", "setMetaClass", "setProperty",
             "toString", "wait", "xor", "$static_methodMissing", "$static_propertyMissing");
+
+    private final ProjectClasses projectClasses;
+
+    public GroovyTestSourceVerifier() {
+        this(null);
+    }
+
+    /** @param projectClasses {@code null} if they are not known */
+    public GroovyTestSourceVerifier(ProjectClasses projectClasses) {
+        this.projectClasses = projectClasses;
+    }
 
     @Override
     public String extension() {
@@ -373,7 +386,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
      * Annotations at any depth: a transformation changes the whole class during compilation, and Spock evaluates
      * conditions before the first feature of the specification.
      */
-    private static void requireInert(String label, ModuleNode head, List<AnnotationNode> annotations) {
+    private void requireInert(String label, ModuleNode head, List<AnnotationNode> annotations) {
         for (AnnotationNode annotation : annotations) {
             String name = resolve(head, annotation.getClassNode().getUnresolvedName());
             if (!KnownAnnotations.isAllowedInside(name)) {
@@ -401,7 +414,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
     }
 
     /** Rejects what could run before the tests of the new class: inherited annotations and static state. */
-    private static void checkContents(String label, ModuleNode head, ClassNode type) {
+    private void checkContents(String label, ModuleNode head, ClassNode type) {
         ClassNode supertype = type.getUnresolvedSuperClass(false);
         boolean inherits = supertype != null && !supertype.getUnresolvedName().equals("java.lang.Object")
                 || type.getUnresolvedInterfaces(false).length > 0;
@@ -424,23 +437,18 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         }
     }
 
-    private static List<String> annotations(ModuleNode module, AnnotatedNode node) {
+    private List<String> annotations(ModuleNode module, AnnotatedNode node) {
         return node.getAnnotations().stream()
                 .map(annotation -> resolve(module, annotation.getClassNode().getUnresolvedName())).toList();
     }
 
     /**
-     * Whether the class certainly extends {@code spock.lang.Specification} itself. An import on demand is no proof: a
-     * class with that name in the same package comes first.
+     * Whether the class certainly extends {@code spock.lang.Specification} itself. An import on demand is no proof
+     * without knowing the project: a class with that name in the same package comes first.
      */
-    private static boolean isSpecification(ModuleNode module, ClassNode type) {
+    private boolean isSpecification(ModuleNode module, ClassNode type) {
         ClassNode supertype = type.getUnresolvedSuperClass(false);
-        if (supertype == null) {
-            return false;
-        }
-        String name = supertype.getUnresolvedName();
-        return (name.contains(".") || module.getImports().stream().anyMatch(it -> name.equals(it.getAlias())))
-                && resolve(module, name).equals(KnownAnnotations.SPECIFICATION);
+        return supertype != null && names(module).proves(supertype.getUnresolvedName(), KnownAnnotations.SPECIFICATION);
     }
 
     /** Whether Spock turns a method of a specification into a feature and its {@code where:} block into data. */
@@ -450,23 +458,21 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
                 .anyMatch(labels -> labels != null && (labels.contains("expect") || labels.contains("then")));
     }
 
-    private static String resolve(ModuleNode module, String name) {
-        // A class hides a package with the same name, so the first part of a qualified name is resolved too.
-        int dot = name.indexOf('.');
-        String first = dot < 0 ? name : name.substring(0, dot);
-        String rest = dot < 0 ? "" : name.substring(dot);
-        if (module.getClasses().stream().anyMatch(type -> GroovyShapes.simpleName(type).equals(first))) {
-            return "this file: " + name;
-        }
-        for (ImportNode declaration : singleImports(module)) {
-            if (first.equals(declaration.getAlias())) {
-                return text(declaration) + rest;
-            }
-        }
-        if (dot >= 0) {
-            return name;
-        }
-        return KnownAnnotations.resolveOnDemand(name, module.getStarImports().stream()
-                .map(declaration -> declaration.getPackageName().replaceAll("\\.$", "")).toList());
+    private NameResolution names(ModuleNode module) {
+        Map<String, String> imports = new HashMap<>();
+        singleImports(module).forEach(it -> imports.putIfAbsent(it.getAlias(), text(it)));
+        Set<String> declared = module.getClasses().stream().map(GroovyShapes::simpleName).collect(Collectors.toSet());
+        return new NameResolution(projectClasses, withoutDot(module.getPackageName()), imports, declared,
+                module.getStarImports().stream().map(it -> withoutDot(it.getPackageName())).toList(),
+                module.getStaticStarImports().values().stream().map(ImportNode::getClassName).toList(),
+                !module.getModuleStarImports().isEmpty(), true);
+    }
+
+    private static String withoutDot(String packageName) {
+        return packageName == null ? "" : packageName.replaceAll("[.]$", "");
+    }
+
+    private String resolve(ModuleNode module, String name) {
+        return names(module).resolve(name);
     }
 }

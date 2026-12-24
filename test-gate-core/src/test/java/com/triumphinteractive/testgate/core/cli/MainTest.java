@@ -165,6 +165,22 @@ class MainTest {
         assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
     }
 
+    /** The new class takes the place of the annotation that the import on demand would bring. */
+    @Test
+    void classOfThePackageThatHidesAnImportedAnnotationEscalates() throws Exception {
+        String base = EngineProject.test("Adder", "one", "new Adder().add(1, 2);").replace("api.Test;", "api.*;");
+        project.repo.write(ADDER_TEST, base);
+        project.repo.commit();
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.write(ADDER_TEST, base.replace("    @Test void one", "    @Disabled @Test void two() { }\n    @Test void one"));
+        project.graph();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.repo.write("src/test/java/p/Disabled.java", "package p;\n@interface Disabled { }\n");
+        project.graph();
+        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+    }
+
     @Test
     void missingAndDamagedBaselinesEscalate() throws Exception {
         Path coverage = project.root.resolve(".test-gate/baseline/coverage.json");

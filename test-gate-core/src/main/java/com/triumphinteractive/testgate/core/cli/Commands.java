@@ -121,7 +121,7 @@ final class Commands {
         requireCurrent(head, layout);
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
-                        baseline.graph(), paths.relative(layout.testSourceDirs()))
+                        baseline.graph(), head, paths.relative(layout.testSourceDirs()))
                 : new TreeMap<>();
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Selection selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,

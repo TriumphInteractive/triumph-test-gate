@@ -258,6 +258,16 @@ whose classes all have equal digests (comments, formatting) affects nothing. Sel
 edges, head edges, and `test -> class` edges from coverage; plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 
+**Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
+use, and literal rows at the end of the only table of a Spock feature. Everything else is `TEST_WEAKENED`. The rules
+depend on what an annotation or superclass means. Names are resolved in this order: types of the file, single imports, classes of the
+same package in the base or head graph, imports on demand. A name that any class of the project declares for a member
+class, a name that belongs to a project class, and in Groovy a name that another import on demand of a library or
+module could bring, stay unknown and escalate. Without the graphs, `Specification` from `import spock.lang.*` is not proven.
+Known limits: a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
+imported name. The verifier checks only edited files, so it does not report a new class that hides a
+name in an unedited test.
+
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, `.editorconfig`, unless
 they are below a source or resource directory of the project. `sourceReadingTests` are evaluated before that, and so
 are edges of kind `reads`: the scanner adds `class:T -> file:<path>` if a test class has a string constant that ends with the
