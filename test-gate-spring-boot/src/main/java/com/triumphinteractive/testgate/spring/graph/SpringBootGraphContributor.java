@@ -207,13 +207,13 @@ public final class SpringBootGraphContributor implements GraphContributor {
     private static List<Template> templates(List<Candidate> candidates, Collection<ViewNames.Found> views) {
         Set<ViewPattern> byName = new HashSet<>();
         views.forEach(found -> found.names().stream().filter(pattern -> !pattern.any()).forEach(byName::add));
-        Map<String, Set<ViewPattern>> references = TemplateReferences.find(candidates.stream()
+        Map<String, TemplateReferences.Includes> includes = TemplateReferences.find(candidates.stream()
                 .map(file -> new TemplateReferences.Source(file.path(), file.settings().engine(), file.name(),
                         file.names(), file.content())).toList(),
                 names -> byName.stream().anyMatch(pattern -> names.stream().anyMatch(pattern::matches)));
         return candidates.stream().map(file -> new Template(file.path(), file.test(), file.names(),
-                file.localizedNames(), references.get(file.path()),
-                file.content() == null ? "not valid UTF-8" : file.settings().unresolved())).toList();
+                file.localizedNames(), includes.get(file.path()).patterns(), includes.get(file.path()).problem() != null
+                        ? includes.get(file.path()).problem() : file.settings().unresolved())).toList();
     }
 
     /** @param content {@code null} if the file is not valid UTF-8 */

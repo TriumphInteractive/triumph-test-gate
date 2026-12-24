@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.policy.PolicyRuleContributor;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ServiceLoader;
@@ -16,6 +17,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Runs against the compiled fixture application {@code test-gate-fixtures/grails-app}. */
 class GrailsGraphContributorTest {
@@ -164,6 +167,40 @@ class GrailsGraphContributorTest {
                 "grails-app/views/product/new.gsp", "grails-app/views/product/show.gson"),
                 project.unanalyzable.keySet());
         assertFalse(project.files.contains("grails-app/views/product/show.gson"));
+    }
+
+    @Test
+    void aPageThatCannotBeParsedMayIncludeAnything() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("grails-app/views/order/form.gsp"), "<g:render template=\"x");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.unanalyzable.containsKey("grails-app/views/order/form.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/_row.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", PACKAGE + "StoreTagLib"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"class UrlMappings {", "\u00e9"})
+    void mappingsThatCannotBeParsedMayRenderAnything(String source) throws IOException {
+        copyFixture();
+        Path mappings;
+        try (Stream<Path> walk = Files.walk(directory.resolve("grails-app/controllers"))) {
+            mappings = walk.filter(path -> path.endsWith("UrlMappings.groovy")).findFirst().orElseThrow();
+        }
+        Files.write(mappings, source.getBytes(StandardCharsets.ISO_8859_1));
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(Set.of(directory.relativize(mappings).toString().replace('\\', '/')),
+                project.unanalyzable.keySet());
+        assertTrue(project.hasEdge("route:http:*:/**", VIEWS + "product/_row.gsp"));
+        assertTrue(project.hasEdge(PACKAGE + "StatusApiSpec", "route:http:*:/**"));
+    }
+
+    @Test
+    void aMalformedManifestCannotBeUsed() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("build/gsp-classes/main/gsp/views.properties"), "a=\\u00zz");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(project.files, project.unanalyzable.keySet());
     }
 
     @Test

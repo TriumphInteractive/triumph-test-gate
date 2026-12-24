@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
+    static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
 
     /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
@@ -81,6 +82,10 @@ final class BootRules {
     }
 
     List<Reason> check(ChangedClass changed) {
+        if (changed.name().equals("module-info")) {
+            return List.of(reason(MODULE_CHANGED, changed, "The module descriptor was added, was deleted, or changed. "
+                    + "It decides what every class can access and which services it finds.", null));
+        }
         List<Reason> reasons = new ArrayList<>();
         bootMethodChanged(changed, reasons);
         if (changed.shapeChanged()) {

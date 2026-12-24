@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.graph.GraphSink;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.json.Digests;
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -122,8 +123,9 @@ public final class GrailsGraphContributor implements GraphContributor {
             }
             try {
                 pages.put(view, GspPage.parse(new String(source, StandardCharsets.UTF_8)));
-            } catch (IllegalArgumentException e) {
-                sink.unanalyzable(path, e.getMessage());
+            } catch (RuntimeException | StackOverflowError e) {
+                sink.unanalyzable(path, "Cannot be parsed: " + e);
+                pages.put(view, GspPage.unknown());
             }
         }
 
@@ -319,6 +321,15 @@ public final class GrailsGraphContributor implements GraphContributor {
         }
 
         private void linkReferences(String node, GspPage page, String viewContext) {
+            if (page.unknown) {
+                link(node, viewFiles.keySet(), viewContext);
+                tagLibs.forEach(tagLib -> sink.edge(node, NodeIds.classNode(tagLib.className()), "tag"));
+                controllers.values().forEach(controller -> {
+                    sink.edge(node, NodeIds.classNode(controller.className()), "include");
+                    sink.edge(node, NodeIds.controllerViews(controller.name()), "include");
+                });
+                return;
+            }
             page.templates.forEach(name -> link(node, views.templates(name, viewContext), viewContext));
             page.views.forEach(name -> link(node, views.views(name, viewContext), viewContext));
             page.layouts.forEach(name -> link(node, views.layouts(name), viewContext));
@@ -370,14 +381,19 @@ public final class GrailsGraphContributor implements GraphContributor {
         private void linkMappings() throws IOException {
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
                 String source = context.classes().get(entry.getKey()).sourceFile();
-                if (!"UrlMappings".equals(entry.getValue().artefact()) || source == null) {
+                if (!"UrlMappings".equals(entry.getValue().artefact())) {
+                    continue;
+                }
+                if (source == null) {
+                    linkUnknownMappings(entry.getKey());
                     continue;
                 }
                 List<UrlMapping> mappings;
                 try {
                     mappings = GroovySources.urlMappings(Files.readString(context.layout().repoRoot().resolve(source)));
-                } catch (IllegalArgumentException e) {
-                    sink.unanalyzable(source, e.getMessage());
+                } catch (RuntimeException | CharacterCodingException | StackOverflowError e) {
+                    sink.unanalyzable(source, "Cannot be parsed: " + e);
+                    linkUnknownMappings(entry.getKey());
                     continue;
                 }
                 for (UrlMapping mapping : mappings) {
@@ -387,6 +403,23 @@ public final class GrailsGraphContributor implements GraphContributor {
                     } else {
                         linkMapping(entry.getKey(), mapping);
                     }
+                }
+            }
+        }
+
+        /** Any address may lead to any controller or view. */
+        private void linkUnknownMappings(String mappingsClass) {
+            String route = NodeIds.httpRoute("*", "/**");
+            sink.edge(route, NodeIds.classNode(mappingsClass), "mapping");
+            link(route, viewFiles.keySet(), "");
+            for (Controller controller : controllers.values()) {
+                sink.edge(route, NodeIds.classNode(controller.className()), "mapping");
+                sink.edge(route, NodeIds.controllerViews(controller.name()), "mapping");
+            }
+            for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
+                if (context.classes().get(entry.getKey()).testClass()
+                        && entry.getValue().strings.stream().anyMatch(text -> text.contains("/"))) {
+                    sink.edge(NodeIds.classNode(entry.getKey()), route, "http");
                 }
             }
         }
@@ -458,8 +491,8 @@ public final class GrailsGraphContributor implements GraphContributor {
                             .filter(name -> GrailsNames.shortName(name).equals(shortName))
                             .forEach(name -> addBean(beans, bean, name));
                 });
-            } catch (IllegalArgumentException e) {
-                sink.unanalyzable(context.relativize(file), e.getMessage());
+            } catch (RuntimeException | CharacterCodingException | StackOverflowError e) {
+                sink.unanalyzable(context.relativize(file), "Cannot be parsed: " + e);
             }
         }
 

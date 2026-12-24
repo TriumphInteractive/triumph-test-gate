@@ -534,6 +534,19 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void moduleDescriptorEscalatesAlsoWithoutBootRules() {
+        escalateOnBoot = false;
+        head().production("module-info");
+        full("MODULE_CHANGED");
+        base.production("module-info");
+        scoped();
+        head().shape("module-info", "other");
+        full("MODULE_CHANGED");
+        head().remove("module-info");
+        full("MODULE_CHANGED");
+    }
+
+    @Test
     void contextTestsReplaceTheFullRunIfConfigured() {
         escalateOnBoot = false;
         boot.put("p/A", set("boot()V"));

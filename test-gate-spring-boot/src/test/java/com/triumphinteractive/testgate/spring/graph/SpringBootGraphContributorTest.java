@@ -364,6 +364,44 @@ class SpringBootGraphContributorTest {
         return project.targets("file:" + path("layout.html"), "template-dynamic");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"~{|parts/${name}|}", "|parts/${name}|", "~{|parts/${name}| :: x}", "~{'parts/' + ${name}}",
+            "~{parts/__${name}__}", "${x} ? ~{|parts/${name}|} : ~{}", "~{${name} + 't'}"})
+    void aParameterThatIsPartOfAPathDoesNotHideTheInclude(String include) throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"screen\"; }")
+                .java("app.Other", "@Controller class Other { @GetMapping(\"/y\") String y() { return \"parts/slot\"; } }")
+                .testJava("app.HomeTest", "class HomeTest { @org.junit.jupiter.api.Test void check() {"
+                        + " new OrderController().x(); } }")
+                .template("screen.html", "<div th:replace=\"~{layout :: page('slot')}\"></div>")
+                .template("layout.html", "<div th:fragment=\"page(name)\"><i th:replace=\"" + include + "\"></i></div>")
+                .template("parts/slot.html", "").analyze();
+
+        String layout = "file:" + path("layout.html");
+        Set<String> includes = project.targets(layout, "template");
+        includes.addAll(project.targets(layout, "template-dynamic"));
+        assertTrue(includes.contains("parts/slot.html"), includes::toString);
+        assertEquals(Set.of("layout.html"), project.targets("file:" + path("screen.html"), "template"));
+    }
+
+    @Test
+    void lettersThatGrowInLowerCaseDoNotMoveTheEndOfAScript() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"page\"; }")
+                .template("page.html", "<h1>\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130\u0130stanbul</h1>"
+                        + "<i th:replace=\"~{part}\"></i><script>'<div>'</SCRIPT >")
+                .template("part.html", "").analyze();
+
+        assertEquals(Set.of("part.html"), project.targets("file:" + path("page.html"), "template"));
+        assertEquals(Set.of(path("page.html"), path("part.html")), project.files);
+    }
+
+    @Test
+    void malformedConfigurationMakesTemplatesUnanalyzable() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"page\"; }").template("page.html", "")
+                .resource("application.properties", "a=\\u00zz").analyze();
+
+        assertEquals(Set.of(path("page.html")), project.unanalyzable.keySet());
+    }
+
     @Test
     void readsDecoupledTemplateLogic() throws IOException {
         controller("@GetMapping(\"/x\") String x() { return \"page\"; }").template("page.html", "<p id=\"a\"></p>")

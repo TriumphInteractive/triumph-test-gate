@@ -66,10 +66,12 @@ that depend on its owner class (dynamically or statically) are selected **withou
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
 - `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
   adds these two members to `DependencyGraph`.
-- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A class
-  that certainly has a test is never listed there. If the baseline graph lists a class as a test but the baseline inventory
-  has no report for it, the complete recording settled that it has nothing to run: it is neither selected nor expected by
-  `verify`, as long as its shape digest is unchanged.
+- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
+  class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
+  library annotation on the class, a field, or a method, at any depth of project annotations, and a JUnit 4 `@RunWith`.
+  If the baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording
+  settled that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is
+  unchanged.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
@@ -223,9 +225,11 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
 `SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. Names are kept as they are, except `@<hex>` (identity hash codes) and an invocation index
-at the end (`[3]`, or `#3` in `[x: 1, #3]`), which become `#`. Values in the brackets stay. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
-old one. Test names with other volatile parts, such as a time, fail the check.
+form. The key of a test in a nested class starts with the name of that class (`$Inner: test()`).
+Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified class name or an
+array type becomes `#` (`p.Row@1fa3c`). Indexes are stable, because the test verifiers accept only appended rows as an addition.
+The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+old one. Test names with other volatile parts, such as a time or the hash code of a class without a package, fail the check.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.
@@ -243,6 +247,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
 | `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
+| `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |

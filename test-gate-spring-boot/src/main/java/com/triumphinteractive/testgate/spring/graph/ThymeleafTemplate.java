@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
 final class ThymeleafTemplate {
 
     private static final String ANY = ViewPattern.ANY.text();
+    /** Stands for a parameter whose value comes from a caller. Not part of any valid expression. */
+    private static final String PARAMETER = "\u0002";
     private static final Pattern INCLUDE = Pattern.compile(
             "\\b(?:th[:-](?:replace|insert|include|substituteby)"
                     + "|layout[:-](?:decorate|decorator|replace|insert|include))"
@@ -36,7 +38,7 @@ final class ThymeleafTemplate {
             "\\bth[:-]fragment\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|(\\S))", Pattern.CASE_INSENSITIVE);
     private static final Pattern SIGNATURE = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*(?:\\(([^)]*)\\))?\\s*");
     private static final Pattern MARKUP = Pattern.compile("(?s)<!--.*?-->|<(/?)([a-zA-Z][\\w:.\\-]*)"
-            + "((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(/?)>");
+            + "((?:[^>\"'/]++|/(?!>)|\"[^\"]*+\"|'[^']*+')*+)(/?)>");
     private static final Pattern PREPROCESSED = Pattern.compile("__.*?__", Pattern.DOTALL);
     private static final Pattern BARE_NAME = Pattern.compile("[\\w./\\-" + ViewPattern.WILDCARD + "]+");
     private static final Pattern CALL = Pattern.compile("::\\s*([\\w\\-]+)\\s*\\(");
@@ -112,13 +114,12 @@ final class ThymeleafTemplate {
                 } else {
                     open.addLast(new Element(tag, markup.start(), declared));
                 }
-                if (tag.equals("script") || tag.equals("style")) {
-                    int end = raw.toLowerCase(Locale.ROOT).indexOf("</" + tag, markup.end());
-                    if (end < 0) {
+                if (markup.group(4).isEmpty() && (tag.equals("script") || tag.equals("style"))) {
+                    // Searches the text as it is: changing its case can change its length.
+                    Matcher end = Pattern.compile("</" + tag + "\\s*>", Pattern.CASE_INSENSITIVE).matcher(raw);
+                    if (!end.find(markup.end()) || !markup.find(end.start()) || markup.end() != end.end()) {
                         break;
                     }
-                    markup.region(end, raw.length());
-                    markup.find();
                     declared.forEach(fragment -> close(fragment, markup.end()));
                     open.removeLast();
                 }
@@ -178,11 +179,11 @@ final class ThymeleafTemplate {
         return around.getFirst().parameters().stream().filter(name -> !shadowed.contains(name)).toList();
     }
 
-    /** A parameter behaves like a fragment expression that somebody else already looked at. */
+    /** Marks the parameters, see {@link #PARAMETER}. */
     private String replaceParameters(Expression expression) {
         String result = expression.text();
         for (String name : parametersAt(expression.position())) {
-            result = result.replaceAll("\\$\\{\\s*" + Pattern.quote(name) + "\\s*}", "~{}");
+            result = result.replaceAll("\\$\\{\\s*" + Pattern.quote(name) + "\\s*}", PARAMETER);
         }
         return result;
     }
@@ -286,6 +287,11 @@ final class ThymeleafTemplate {
             Set<String> relevant = templateParameters.getOrDefault(call.group(1), Set.of());
             int end = TemplateReferences.closing(expression, call.end());
             List<String> arguments = split(expression.substring(call.end(), end < 0 ? expression.length() : end));
+            if (arguments == null) {
+                // It is not clear which text belongs to which parameter.
+                add(found, relevant.isEmpty() ? null : ANY);
+                continue;
+            }
             for (int i = 0; i < arguments.size(); i++) {
                 Matcher named = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*=(?!=)(.*)").matcher(arguments.get(i));
                 boolean byName = named.matches();
@@ -296,22 +302,27 @@ final class ThymeleafTemplate {
         }
     }
 
+    /** @return the arguments between top-level commas, or {@code null} if quotes or brackets are not balanced */
     private static List<String> split(String arguments) {
         List<String> parts = new ArrayList<>();
         int depth = 0;
-        boolean quoted = false;
+        char quote = 0;
         int start = 0;
         for (int i = 0; i < arguments.length(); i++) {
             char c = arguments.charAt(i);
-            quoted ^= c == '\'';
-            depth += quoted ? 0 : c == '{' || c == '(' ? 1 : c == '}' || c == ')' ? -1 : 0;
-            if (c == ',' && depth == 0 && !quoted) {
+            if (quote != 0) {
+                quote = c == quote ? 0 : quote;
+            } else if (c == '\'' || c == '"' || c == '|') {
+                quote = c;
+            } else if (c == ',' && depth == 0) {
                 parts.add(arguments.substring(start, i));
                 start = i + 1;
+            } else {
+                depth += c == '{' || c == '(' ? 1 : c == '}' || c == ')' ? -1 : 0;
             }
         }
         parts.add(arguments.substring(start));
-        return parts;
+        return quote == 0 && depth == 0 ? parts : null;
     }
 
     private static void add(Set<ViewPattern> found, String name) {
@@ -323,7 +334,7 @@ final class ThymeleafTemplate {
 
     /** The fragment expressions in the value are handled on their own; this looks at what is around them. */
     private static String attributeTemplate(String value) {
-        if (!value.contains("~{")) {
+        if (!value.contains("~{") && !value.contains(PARAMETER)) {
             return templateName(value);
         }
         StringBuilder outside = new StringBuilder();
@@ -333,22 +344,25 @@ final class ThymeleafTemplate {
                 outside.append('F');
                 i = end;
             } else {
-                outside.append(value.charAt(i));
+                outside.append(value.startsWith(PARAMETER, i) ? 'F' : value.charAt(i));
             }
         }
         String rest = outside.toString();
-        return rest.matches("(?s)F(\\s*::.*)?|F\\s*\\?:\\s*[F_]|[^?]*\\?\\s*\\(?[F_]\\)?\\s*(:\\s*\\(?[F_]\\)?\\s*)?")
-                ? null : ANY;
+        if (rest.matches("(?s)F(\\s*::.*)?|F\\s*\\?:\\s*[F_]|[^?]*\\?\\s*\\(?[F_]\\)?\\s*(:\\s*\\(?[F_]\\)?\\s*)?")) {
+            return null;
+        }
+        return value.contains("~{") ? ANY : templateName(value);
     }
 
     /** Template part of {@code template :: selector}, or {@code null} for the current template. */
     private static String templateName(String expression) {
         int separator = topLevelSeparator(expression);
         String name = (separator < 0 ? expression : expression.substring(0, separator)).strip();
-        if (name.isEmpty() || name.equals("this") || name.equals("~{}")) {
+        if (name.isEmpty() || name.equals("this") || name.equals(PARAMETER)) {
             return null;
         }
-        name = PREPROCESSED.matcher(name).replaceAll(ANY).strip();
+        // As a part of the name, it leads to a template that the callers do not know either.
+        name = PREPROCESSED.matcher(name.replace(PARAMETER, "${parameter}")).replaceAll(ANY).strip();
         Matcher parameters = Pattern.compile("(?s)([\\w./\\-" + ViewPattern.WILDCARD + "]+)\\s*\\(.*\\)").matcher(name);
         if (parameters.matches()) {
             name = parameters.group(1);

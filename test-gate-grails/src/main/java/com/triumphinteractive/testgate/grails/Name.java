@@ -14,9 +14,11 @@ record Name(String text, boolean dynamic) {
         return new Name(text, false);
     }
 
-    /** Text of a string literal or an attribute, in which {@code $} starts an expression. */
+    /** Text of a string literal or an attribute, in which {@code $} or <code>&lt;%</code> starts an expression. */
     static Name of(String text) {
         int dollar = text.indexOf('$');
-        return dollar < 0 ? literal(text) : new Name(text.substring(0, dollar), true);
+        int scriptlet = text.indexOf("<%");
+        int start = dollar < 0 ? scriptlet : scriptlet < 0 ? dollar : Math.min(dollar, scriptlet);
+        return start < 0 ? literal(text) : new Name(text.substring(0, start), true);
     }
 }

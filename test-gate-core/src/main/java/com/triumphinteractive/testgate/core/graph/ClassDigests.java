@@ -387,7 +387,7 @@ final class ClassDigests {
 
     /** By superclass and generated members: anybody can name a class like a page. */
     private static boolean isPage(ClassNode node) {
-        return PAGE_SUPERCLASSES.contains(node.superName)
+        return node.superName != null && PAGE_SUPERCLASSES.contains(node.superName)
                 && node.methods.stream().anyMatch(method -> method.name.equals("getGroovyPageFileName")
                         && method.desc.equals("()Ljava/lang/String;"))
                 && Stream.of("JSP_TAGS", "CONTENT_TYPE").allMatch(name -> node.fields.stream()

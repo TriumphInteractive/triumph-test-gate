@@ -73,6 +73,18 @@ class GspPageTest {
     }
 
     @Test
+    void aScriptletInANameIsAnExpression() {
+        assertEquals(Set.of(new Name("/shared/", true)),
+                GspPage.parse("<g:render template=\"/shared/<%= kind %>\"/>").templates);
+    }
+
+    @Test
+    void lettersThatGrowInLowerCaseDoNotMoveOffsets() {
+        assertEquals(Set.of(Name.literal("a")),
+                GspPage.parse("<h1>\u0130\u0130\u0130</h1><script></script><g:render TEMPLATE=\"a\"/>").templates);
+    }
+
+    @Test
     void anUnfinishedTagIsAnError() {
         assertThrows(IllegalArgumentException.class, () -> GspPage.parse("<g:render template=\"x"));
     }

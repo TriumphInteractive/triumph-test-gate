@@ -134,7 +134,6 @@ class JavaTestSourceVerifierTest {
                 add("nested test class", "@Nested @TestInstance(TestInstance.Lifecycle.PER_CLASS) class WhenEmpty { "
                         + "static final int LIMIT = -1; int size = 0; @BeforeEach void prepare() { } @Test void isEmpty() { } }"),
                 addImport("unused type", "import sample.other.Invoice;", null),
-                addImport("types on demand", "import sample.other.*;", null),
                 addImport("unused static member", "import static sample.other.Invoice.draft;", null),
                 addImport("duplicate", "import java.util.*;", null),
                 allowed("order of imports", BASE, with(with(BASE, "import java.time.Duration;\n", ""), "import java.util.*;",
@@ -186,6 +185,8 @@ class JavaTestSourceVerifierTest {
                 change("top-level type", "@Tag(\"fast\")", "class Registry { }\n@Tag(\"fast\")", "type 'Registry' was added outside"),
                 change("method in an enum", "int rank() { return 1; }", "int rank() { return 1; } @Test void more() { }",
                         "added test 'more' is not a test"),
+                addImport("types on demand", "import sample.other.*;", "'sample.other' can change the meaning"),
+                addImport("member types on demand", "import sample.other.Invoice.*;", "can change the meaning"),
                 addImport("type in use", "import sample.other.Order;", "'sample.other.Order' can change the meaning"),
                 addImport("type hidden behind an on-demand import", "import sample.other.List;", "can change the meaning"),
                 addImport("annotation in use", "import sample.other.Test;", "can change the meaning"),
@@ -308,7 +309,24 @@ class JavaTestSourceVerifierTest {
         String more = " { @Test void a() { } @Test void b() { } }";
         String nested = " { @Test void a() { } @Nested class B { } }";
         String extended = "could override a method of a supertype of 'A'";
+        String qualified = "class A { @Test void a() { checks.Policy.check(false); } }";
+        String captured = "can change the meaning";
         return List.of(
+                rejected("type on demand named like a package in use", imports + qualified, imports + "import relaxed.*;\n" + qualified, captured),
+                rejected("type named like a package in use", imports + qualified, imports + "import relaxed.checks;\n" + qualified, captured),
+                rejected("static member named like a package in use", imports + qualified,
+                        imports + "import static relaxed.All.checks;\n" + qualified, captured),
+                rejected("static members on demand next to a package in use", imports + qualified,
+                        imports + "import static relaxed.All.*;\n" + qualified, captured),
+                rejected("nested class named like a package in use", imports + qualified,
+                        imports + with(qualified, "class A {", "class A { @Nested class checks { }"), captured),
+                rejected("type named like a package in an annotation", imports + "@checks.Fast class A" + test,
+                        imports + "import relaxed.checks;\n@checks.Fast class A" + test, captured),
+                rejected("type named like a package in the annotation of a package", "@checks.Fast package a;",
+                        "@checks.Fast package a;\nimport relaxed.checks;", captured),
+                rejected("import that captures the annotation of a new test", imports + "class A" + test,
+                        imports + "import relaxed.org;\nclass A" + with(test, "} }", "} @Test @org.junit.jupiter.api.Disabled void b() { } }"),
+                        "relaxed.org.junit"),
                 rejected("test in an abstract class", imports + "abstract class A" + test, imports + "abstract class A" + more, "subclass"),
                 rejected("nested class in an abstract class", imports + "abstract class A" + test,
                         imports + "abstract class A" + nested, "subclass"),
