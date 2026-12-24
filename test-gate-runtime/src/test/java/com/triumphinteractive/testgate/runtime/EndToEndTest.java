@@ -315,12 +315,18 @@ class EndToEndTest {
                 assertThrows(CoverageException.class, this::merge).problems());
     }
 
+    @Test
+    void testPlanWithinATestIsUncertain() throws Exception {
+        run("LaunchTest");
+        assertTrue(shard().get("uncertain").toString().contains("Two test plans"));
+    }
+
     private CoverageBaseline merge() throws Exception {
         TreeMap<String, List<Path>> testClasses = new TreeMap<>(Map.of(":test", paths("sample.classes")));
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(), testClasses, List.of(), List.of(),
                 List.of(), List.of(), new TreeSet<>());
         return CoverageMerger.merge(layout,
-                new DependencyGraph("0".repeat(40), new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
+                new DependencyGraph("0".repeat(40), "sources", new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
                 directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
                 "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
     }

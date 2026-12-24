@@ -92,6 +92,6 @@ class RuntimePagesTest {
                 edges.add(new Edge("file:" + VIEWS + links[i], "class:" + name, "gsp-class"));
             }
         }
-        return new DependencyGraph("0".repeat(40), classes, edges, new TreeMap<>(Map.of()), files, new TreeMap<>());
+        return new DependencyGraph("0".repeat(40), "sources", classes, edges, new TreeMap<>(Map.of()), files, new TreeMap<>());
     }
 }
