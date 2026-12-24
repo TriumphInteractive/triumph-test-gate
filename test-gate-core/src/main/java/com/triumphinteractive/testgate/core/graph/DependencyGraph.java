@@ -1,20 +1,34 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import java.util.Collections;
 import java.util.SortedMap;
 import java.util.SortedSet;
 
 /**
  * Static graph of one commit.
  *
- * @param commitSha commit that the classes were compiled from, or {@code null} for a dirty working tree
- * @param classes   by internal name
- * @param tests     test task path to the fully qualified names of its top-level test classes
+ * @param commitSha         commit that the classes were compiled from, or {@code null} for a dirty working tree
+ * @param classes           by internal name
+ * @param tests             test task path to the fully qualified names of its top-level test classes
+ * @param declaredFiles     repository-relative paths that contributors model
+ * @param unanalyzableFiles repository-relative paths that could not be analyzed, with the reason
  */
 public record DependencyGraph(
         String commitSha,
         SortedMap<String, ClassInfo> classes,
         SortedSet<Edge> edges,
-        SortedMap<String, SortedSet<String>> tests) {
+        SortedMap<String, SortedSet<String>> tests,
+        SortedSet<String> declaredFiles,
+        SortedMap<String, String> unanalyzableFiles) {
 
     public static final int SCHEMA_VERSION = 1;
+
+    /** A graph without contributor files. */
+    public DependencyGraph(
+            String commitSha,
+            SortedMap<String, ClassInfo> classes,
+            SortedSet<Edge> edges,
+            SortedMap<String, SortedSet<String>> tests) {
+        this(commitSha, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedMap());
+    }
 }

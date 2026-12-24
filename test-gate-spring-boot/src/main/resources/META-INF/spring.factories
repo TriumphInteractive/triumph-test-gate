@@ -1,0 +1,6 @@
+org.springframework.test.context.TestExecutionListener=\
+com.triumphinteractive.testgate.spring.boot.OuterBootIsolationListener,\
+com.triumphinteractive.testgate.spring.boot.InnerBootIsolationListener
+
+org.springframework.test.context.ContextCustomizerFactory=\
+com.triumphinteractive.testgate.spring.boot.BootIsolationContextCustomizerFactory
