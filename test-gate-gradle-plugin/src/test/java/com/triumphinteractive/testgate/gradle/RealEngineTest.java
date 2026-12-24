@@ -80,7 +80,28 @@ class RealEngineTest {
         assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
     }
 
-    private TestProject fixture() throws IOException, InterruptedException {
+@Test
+void selectedClassWithoutTestsDoesNotFailTheGate() throws Exception {
+    TestProject project = fixture();
+    project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+    project.write("src/test/java/com/example/shapes/ShapeError.java", """
+            package com.example.shapes;
+            class ShapeError extends org.opentest4j.AssertionFailedError {
+                private static final long serialVersionUID = 1;
+            }
+            """);
+    BuildResult result = project.run("testGateVerify");
+    assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+    assertEquals(Map.of(":test", List.of("com.example.shapes.ShapeError")),
+            project.json("build/test-gate/selection.json").get("selectedTests"));
+    assertEquals(project.json("build/test-gate/selection.json").get("planId"),
+            project.read("build/test-gate/executions/test.txt"));
+    assertEquals(Set.of(), project.reports("test"));
+    assertTrue(result.getOutput().contains("Note: "), result.getOutput());
+    assertTrue(project.passed());
+}
+
+private TestProject fixture() throws IOException, InterruptedException {
         Path source = Path.of(System.getProperty("testgate.fixture"));
         try (Stream<Path> files = Files.walk(source)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
