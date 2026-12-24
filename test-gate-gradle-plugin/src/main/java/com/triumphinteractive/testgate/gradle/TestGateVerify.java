@@ -1,6 +1,5 @@
 package com.triumphinteractive.testgate.gradle;
 
-import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import java.util.ArrayList;
 import java.util.Map;
@@ -51,19 +50,16 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     @TaskAction
     void verify() {
         RunFiles.delete(getReceiptFile().get().getAsFile());
-        Map<String, String> executions = new TreeMap<>();
-        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            executions.put(test.getPath().get(), Json.path(test.getExecutionMarker().get().getAsFile()));
-        }
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));
         request.put("baselineCoverage", pathIfPresent(getBaselineCoverage()));
         request.put("junitXml", junitXml());
-        request.put("executions", executions);
+        request.put("executions", executions());
         request.put("toolchain", toolchain());
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
+        request.put("otherGateFiles", otherGateFiles());
         request.put("tripOnMissedFailure", getTripOnMissedFailure().get());
         request.put("infrastructureFailures", new ArrayList<>(new TreeSet<>(getInfrastructureFailures().get())));
         request.put("output", path(getReceiptFile()));

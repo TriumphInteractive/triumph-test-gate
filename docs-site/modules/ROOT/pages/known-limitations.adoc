@@ -14,13 +14,16 @@ Dynamic calls::
 Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known.
 
 Things outside the test JVM::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. A process that a test starts is not recorded.
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. Keep a value that matters in a file of the repository. A process that a test starts is not recorded.
 
 Files that tests read::
 A test that reads a repository file needs an entry in xref:configuration.adoc[`sourceReadingTests`]. Only a few file names, such as `README.md`, are recognized automatically.
 
 Library internals::
-Only project classes are recorded. Changed dependencies are covered by the escalation of build and lock files, not by analysis. A snapshot or dynamic version that changes without a changed file is not noticed.
+Only project classes are recorded. Changed dependencies are covered by the escalation of build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis.
+
+Unusual build logic::
+A task that a condition skips is noticed if it declares the class or resource directory as an output. A task that writes there without declaring it, or that ends early with `StopExecutionException`, is not.
 
 Flaky tests::
 A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.

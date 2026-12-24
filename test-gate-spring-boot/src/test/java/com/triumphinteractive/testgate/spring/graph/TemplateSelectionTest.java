@@ -65,12 +65,12 @@ class TemplateSelectionTest {
         TestCounts counts = new TestCounts(1, 0, 0, new TreeMap<>(Map.of("check()", 1)), new TreeMap<>());
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(Map.of("app.HomeTest", new TreeSet<>(Set.of("app/Home")))), new TreeSet<>(),
-                new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("app.HomeTest", counts)))));
+                new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("app.HomeTest", counts)))), new TreeMap<>());
         WorkingTree tree = new WorkingTree("b", true, List.of(new ChangedFile(changed, ChangedFile.Status.MODIFIED)),
                 new TreeMap<>(Map.of(changed, "changed")));
         SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, new TreeSet<>(), new TreeMap<>(),
                 path -> false);
-        return ImpactSelector.select(new SelectionInput(baseline, base, head, List.of(), "b", tree, new TreeMap<>(),
-                List.of("src/main/resources"), policy, null, false, false));
+        return ImpactSelector.select(new SelectionInput(baseline, base, head, List.of(), new TreeMap<>(), "b", tree,
+                new TreeMap<>(), List.of("src/main/resources"), policy, null, false, false));
     }
 }

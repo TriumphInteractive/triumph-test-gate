@@ -5,14 +5,17 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
 import org.gradle.api.Task;
+import org.gradle.api.Transformer;
 import org.gradle.api.file.FileCollection;
-import org.gradle.api.specs.Spec;
+import org.gradle.api.file.FileSystemLocation;
+import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.tasks.testing.Test;
 
 /** Adds the recorder to one {@code Test} task. */
@@ -28,67 +31,84 @@ public final class RecordedTest {
 
         private final FileCollection runtime;
         private final FileCollection classesDirs;
-        private final Map<File, FileCollection> ownJars;
+        private final Map<File, List<File>> ownJars;
         private final Set<File> otherArchives;
         private final File shards;
         private final File classesList;
+        private final File state;
+        private final File marker;
 
         /**
          * @param runtime      jars of the recorder
          * @param classesDirs  every class directory of the project
-         * @param ownJars      jar of a source set to what it was built from
+         * @param ownJars      jar of a source set to the directories that it was built from
          * @param otherArchives other archives that this project builds
+         * @param state        what the recording started with
+         * @param marker       says that the task finished
          */
         public Recorder(FileCollection runtime, FileCollection classesDirs,
-                Map<File, FileCollection> ownJars, Set<File> otherArchives, File shards, File classesList) {
+                Map<File, List<File>> ownJars, Set<File> otherArchives, File shards, File classesList, File state,
+                File marker) {
             this.runtime = runtime;
             this.classesDirs = classesDirs;
             this.ownJars = ownJars;
             this.otherArchives = otherArchives;
             this.shards = shards;
             this.classesList = classesList;
+            this.state = state;
+            this.marker = marker;
         }
     }
 
-    public static void configure(Test test, Recorder recorder) {
+    public static void configure(Test test, Recorder recorder, ObjectFactory objects) {
         test.getInputs().property("testGate", "record");
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is recording", task -> true);
         test.getReports().getJunitXml().getRequired().set(true);
         // Here and not in the action: the configuration cache stores the class path that the test JVM gets.
-        test.setClasspath(classpath(test.getClasspath(), recorder));
+        // Suites that depend on the project itself get its jar. The recorder knows project classes by their class
+        // directory, so classes from the jar would silently stay unrecorded. The order decides which of two equal
+        // names wins, so the directories take the place of the jar.
+        FileCollection original = test.getClasspath();
+        test.setClasspath(objects.fileCollection().from(
+                original.getElements().map(new ReplaceJars(recorder.ownJars)), recorder.runtime));
         test.doFirst("attachTestGateRecorder", new Attach(test.getPath(), recorder));
+        test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker));
     }
 
-    // Suites that depend on the project itself get its jar. The recorder knows project classes by their class
-    // directory, so classes from the jar would silently stay unrecorded.
-    private static FileCollection classpath(FileCollection original, Recorder recorder) {
-        Set<File> jars = Set.copyOf(recorder.ownJars.keySet());
-        FileCollection result = original.filter(file -> !isArchive(file));
-        for (Map.Entry<File, FileCollection> jar : recorder.ownJars.entrySet()) {
-            result = result.plus(jar.getValue().filter(new IfPresent(original, jar.getKey())));
-        }
-        return result.plus(original.filter(file -> isArchive(file) && !jars.contains(file))).plus(recorder.runtime);
-    }
+    private static final class ReplaceJars implements Transformer<List<File>, Set<FileSystemLocation>> {
 
-    // By name: the archives may not exist yet.
-    private static boolean isArchive(File file) {
-        return file.getName().endsWith(".jar");
-    }
+        private final Map<File, List<File>> ownJars;
 
-    private static final class IfPresent implements Spec<File> {
-
-        private final FileCollection classpath;
-        private final File jar;
-
-        IfPresent(FileCollection classpath, File jar) {
-            this.classpath = classpath;
-            this.jar = jar;
+        ReplaceJars(Map<File, List<File>> ownJars) {
+            this.ownJars = ownJars;
         }
 
         @Override
-        public boolean isSatisfiedBy(File file) {
-            return classpath.contains(jar);
+        public List<File> transform(Set<FileSystemLocation> files) {
+            List<File> result = new ArrayList<>();
+            for (FileSystemLocation file : files) {
+                result.addAll(ownJars.getOrDefault(file.getAsFile(), List.of(file.getAsFile())));
+            }
+            return result;
+        }
+    }
+
+    private static final class Finish implements Action<Task> {
+
+        private final File state;
+        private final File marker;
+
+        Finish(File state, File marker) {
+            this.state = state;
+            this.marker = marker;
+        }
+
+        @Override
+        public void execute(Task task) {
+            RunState recording = RunState.read(state);
+            recording.requireSameDiscovery((Test) task);
+            RunState.writeMarker(marker, recording.id());
         }
     }
 

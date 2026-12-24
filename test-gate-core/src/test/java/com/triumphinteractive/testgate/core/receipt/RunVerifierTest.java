@@ -89,7 +89,7 @@ class RunVerifierTest {
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
                 appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
-                new TreeMap<>(), new TreeSet<>(), inventory);
+                new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
         return RunVerifier.verify(new RunInput(plan, new WorkingTree(head, false, List.of(), files), graph.data(null),
                 graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure, killSwitch));
     }

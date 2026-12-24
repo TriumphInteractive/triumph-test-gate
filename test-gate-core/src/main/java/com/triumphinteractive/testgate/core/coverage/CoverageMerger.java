@@ -28,6 +28,9 @@ public final class CoverageMerger {
     private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "complete", "uncertain", "classes",
             "boot", "initialized", "tests", "contextTests", "stats");
 
+    private final ProjectLayout layout;
+    private final SortedMap<String, TestTaskSetup> testTasks;
+    private final Set<String> finished;
     private final RuntimePages pages;
     private final List<Path> classDirs = new ArrayList<>();
     private final Map<String, Set<String>> fileDigests = new HashMap<>();
@@ -40,22 +43,29 @@ public final class CoverageMerger {
     private final SortedSet<String> contextTests = new TreeSet<>();
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
 
-    private CoverageMerger(ProjectLayout layout, RuntimePages pages) {
+    private CoverageMerger(ProjectLayout layout, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
+            RuntimePages pages) {
+        this.layout = layout;
+        this.testTasks = testTasks;
+        this.finished = finished;
         this.pages = pages;
         classDirs.addAll(layout.mainClassDirs());
         layout.testClassDirs().values().forEach(classDirs::addAll);
     }
 
     /**
-     * @param graph    graph of the recorded commit, for the names of pages
-     * @param shards   directory with the {@code worker-*.json} files of one run
-     * @param junitXml test task path to the directory with its reports
+     * @param graph     graph of the recorded commit, for the names of pages
+     * @param shards    directory with the {@code worker-*.json} files of one run
+     * @param junitXml  test task path to the directory with its reports
+     * @param testTasks test task path to its setup in this recording
+     * @param finished  test tasks that ran to their end in this recording
      * @throws CoverageException if the recording is incomplete, uncertain, not green, or does not belong to the class
      *                           files of the project
      */
     public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
-            Map<String, Path> junitXml, String commitSha, SortedMap<String, String> toolchain) throws IOException {
-        return new CoverageMerger(layout, new RuntimePages(graph, layout.repoRoot().toString()))
+            Map<String, Path> junitXml, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
+            String commitSha, SortedMap<String, String> toolchain) throws IOException {
+        return new CoverageMerger(layout, testTasks, finished, new RuntimePages(graph, layout.repoRoot().toString()))
                 .merge(shards, junitXml, commitSha, toolchain);
     }
 
@@ -88,7 +98,7 @@ public final class CoverageMerger {
             throw new CoverageException(List.copyOf(problems));
         }
         return new CoverageBaseline(commitSha, new TreeMap<>(toolchain), boot, initialized, coverage, contextTests,
-                inventory);
+                inventory, new TreeMap<>(testTasks));
     }
 
     private void add(String file, Map<String, Object> shard, Set<String> tasks) throws IOException {
@@ -173,7 +183,32 @@ public final class CoverageMerger {
         return className;
     }
 
+    /** Gradle does not run a test task without classes to look at. */
+    private boolean hasClasses(String task) throws IOException {
+        SortedSet<String> excluded = testTasks.get(task).excluded();
+        for (Path directory : layout.testClassDirs().getOrDefault(task, List.of())) {
+            if (Files.isDirectory(directory)) {
+                try (Stream<Path> files = Files.walk(directory)) {
+                    if (files.map(file -> directory.relativize(file).toString().replace('\\', '/'))
+                            .filter(name -> name.endsWith(".class"))
+                            .map(name -> name.replaceFirst("(\\$.*)?\\.class$", "").replace('/', '.'))
+                            .anyMatch(name -> !excluded.contains(name))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private SortedMap<String, TestCounts> inventory(String task, Path reports) throws IOException {
+        if (!finished.contains(task)) {
+            if (hasClasses(task)) {
+                problems.add(task + " did not run in this recording. Take a task that can be skipped out of "
+                        + "testGate.testTasks");
+            }
+            return new TreeMap<>();
+        }
         if (!Files.isDirectory(reports)) {
             problems.add("The test reports of " + task + " are missing");
             return new TreeMap<>();
