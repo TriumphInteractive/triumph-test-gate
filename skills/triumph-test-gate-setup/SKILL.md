@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Triumph Test Gate Setup
 
-Use this skill to add [Triumph Test Gate](https://github.com/TriumphInteractive/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
+Use this skill to add [Triumph Test Gate](https://github.com/triumphtestgate/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
 
 **Status:** version `0.1.0` is not released yet. Check that the plugin resolves before you change a build, and stop if it doesn't.
 

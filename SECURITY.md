@@ -6,7 +6,7 @@ There is no release yet. After the first release, security fixes target the late
 
 ## Report a Vulnerability Privately
 
-Use [GitHub private vulnerability reporting](https://github.com/TriumphInteractive/triumph-test-gate/security/advisories/new). Don't disclose vulnerabilities, exploit details, private source, or credentials in a public issue or pull request.
+Use [GitHub private vulnerability reporting](https://github.com/triumphtestgate/triumph-test-gate/security/advisories/new). Don't disclose vulnerabilities, exploit details, private source, or credentials in a public issue or pull request.
 
 Include the affected version, a minimal reproduction, expected and observed behavior, and the impact. A way to get a passing receipt for sources that were not tested, without write access to the baseline or the key, is a vulnerability.
 
