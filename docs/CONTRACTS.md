@@ -41,7 +41,8 @@ through dynamic coverage of the controller and an explicit link: a test whose co
 depends on `route:controller-views/X`. Contributors express this as the edge
 `route:controller-views/orders -> class:<controller>` of kind `route-owner`. The selector treats `route-owner` edges in a
 special way: they are ignored in the backwards walk, but if the walk reaches a `route:controller-views/*` node, the tests
-that depend on its owner class (dynamically or statically) are selected **without** applying the boot check to the owner.
+that depend on its owner class (dynamically or statically) are selected **without** applying the boot check to the owner,
+unless the owner did more at boot than being created (section 6).
 
 ## 4. Static graph
 
@@ -143,8 +144,16 @@ A change that hits none of these cannot have altered what ran at boot: the boot 
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
 
 For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
-static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access) do not count as
-boot methods for this walk: injection runs them on every bean. A precompiled view class with any boot method escalates.
+static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access, accessors of trait
+fields, `__$swapInit`) do not count as boot methods for this walk: injection runs them on every bean. A precompiled view class
+with any boot method escalates.
+
+**Views of controllers (Changed): evidence.** The walk goes from `route:controller-views/X` to `X` only if `X` or a nested class
+of it has another boot method than those above, or an unknown one. All views of `X` then count as boot views, because which of them
+it rendered is unknown. This holds for each adapter. A getter counts as another method, since it may do anything. Grails
+interceptors and tag libraries have direct edges to their pages and never had this exemption. For GSP files with evidence of their
+own, the next paragraph decides first. Known limit: a constructor or setter that renders a view itself, without another
+method of the project, does not count, for controllers as for all other classes.
 
 **GSP files (Changed): evidence instead of references.** The recorder sees each page run. The walk therefore does not start at a
 changed GSP file that has a page class in both the base and the head graph (`gsp-class` edge), unless that class or a nested

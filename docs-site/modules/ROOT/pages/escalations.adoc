@@ -108,7 +108,7 @@ A class with Spring or Jakarta annotations was added or deleted, or its shape ch
 
 The changed view was rendered during startup, for example by code that warms a cache.
 
-For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
+For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file. The views of a controller count if a method of the controller other than constructors and setters ran during startup, for example one with `@PostConstruct`. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
 
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`

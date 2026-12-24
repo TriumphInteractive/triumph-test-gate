@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -22,7 +23,7 @@ public final class ImpactGraph {
     private static final Set<String> JVM_SOURCES = Set.of("java", "groovy", "kt", "scala");
 
     private final SortedSet<Edge> edges = new TreeSet<>();
-    private final ReverseClosure withoutOwners;
+    private final ReverseClosure atBootOnly;
     private final ReverseClosure withOwners;
 
     /** @param coverage may be {@code null} */
@@ -54,9 +55,16 @@ public final class ImpactGraph {
                 }
             }
         }
-        withoutOwners = new ReverseClosure(
-                List.of(edges.stream().filter(edge -> mayHaveRunAtBoot(edge, coverage)).toList()),
-                Set.of(EdgeKinds.ROUTE_OWNER));
+        SortedSet<Edge> atBoot = new TreeSet<>();
+        for (Edge edge : edges) {
+            if (edge.kind().equals(EdgeKinds.ROUTE_OWNER)) {
+                activeAtBoot(edge.source(), coverage).forEach(name ->
+                        atBoot.add(new Edge(NodeIds.classNode(name), edge.target(), EdgeKinds.ROUTE_OWNER)));
+            } else if (mayHaveRunAtBoot(edge, coverage)) {
+                atBoot.add(edge);
+            }
+        }
+        atBootOnly = new ReverseClosure(List.of(atBoot), Set.of());
         withOwners = new ReverseClosure(List.of(edges), Set.of());
     }
 
@@ -71,11 +79,25 @@ public final class ImpactGraph {
     }
 
     /**
-     * Everything that can be affected at boot, without the step from views to the controller that renders them, and
-     * without the edges of methods that did not run at boot.
+     * The controller and its nested classes, as far as they did more at boot than being created. Only then may the
+     * controller have rendered its views, which it does not refer to itself.
      */
-    ReverseClosure.Reached withoutOwners(Collection<String> starts) {
-        return withoutOwners.from(starts);
+    private static List<String> activeAtBoot(String controllerNode, CoverageBaseline coverage) {
+        if (coverage == null) {
+            return List.of();
+        }
+        String controller = controllerNode.substring(NodeIds.CLASS.length());
+        return coverage.bootMethods().entrySet().stream()
+                .filter(ran -> ran.getKey().equals(controller) || ran.getKey().startsWith(controller + "$"))
+                .filter(ran -> BootRules.moreThanWiring(ran.getValue())).map(Map.Entry::getKey).toList();
+    }
+
+    /**
+     * Everything that can be affected at boot: without the edges of methods that did not run at boot, and without the step
+     * from views to a controller that was only created.
+     */
+    ReverseClosure.Reached atBoot(Collection<String> starts) {
+        return atBootOnly.from(starts);
     }
 
     /** Also goes from the views of a controller to the controller, and thus to its tests. */

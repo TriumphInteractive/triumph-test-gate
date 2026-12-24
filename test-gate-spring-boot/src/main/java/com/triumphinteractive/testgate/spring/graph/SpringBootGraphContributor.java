@@ -33,7 +33,8 @@ import com.triumphinteractive.testgate.spring.graph.ClassScan.Method;
 /**
  * Edges for HTTP routes and for Thymeleaf, FreeMarker, and Mustache templates.
  *
- * <p>Views of a controller hang on {@code route:controller-views/<fully qualified name>}, never on the controller.
+ * <p>Views of a controller hang on {@code route:controller-views/<fully qualified name>}, never on the controller. Whether
+ * the controller rendered them at boot is for the selector to decide, which knows the methods that ran.
  * Every other class, tests included, gets a direct edge to each template that one of its string constants names.
  *
  * <p>A class or template that computes the name of a template depends on <em>all</em> templates, because the variable part
@@ -48,10 +49,6 @@ public final class SpringBootGraphContributor implements GraphContributor {
 
     static final String ADAPTER = "spring-boot";
 
-    private static final Set<String> LIFECYCLE_ANNOTATIONS = Set.of("jakarta/annotation/PostConstruct",
-            "org/springframework/context/event/EventListener");
-    private static final Set<String> LIFECYCLE_METHODS = Set.of("afterPropertiesSet", "afterSingletonsInstantiated",
-            "onApplicationEvent", "run", "start");
     private static final Pattern ASYNCHRONOUS = Pattern.compile("\\)L(java/util/concurrent/|reactor/|io/reactivex"
             + "|org/springframework/web/context/request/async/)[^<]*<.*(String|Object|ModelAndView|Rendering|[*])");
     private static final String MODEL_AND_VIEW = "org/springframework/web/servlet/ModelAndView";
@@ -122,8 +119,6 @@ public final class SpringBootGraphContributor implements GraphContributor {
             String source = NodeIds.classNode(scan.name);
             if (controller != null) {
                 source = NodeIds.controllerViews(controller.replace('/', '.'));
-                connect(sink, NodeIds.classNode(scan.name), found.duringStartup(), templates, "view", null, test,
-                        found.computedIn());
             }
             if (connect(sink, source, found.names(), templates, "view", named, test,
                     controller == null ? found.computedIn() : Set.of()) && controller != null) {
@@ -376,10 +371,9 @@ public final class SpringBootGraphContributor implements GraphContributor {
     private static final class ViewNames {
 
         /**
-         * @param duringStartup names in methods of a controller that Spring calls while the context starts
-         * @param computedIn    methods that look up a computed name, as name and descriptor
+         * @param computedIn methods that look up a computed name, as name and descriptor
          */
-        record Found(Set<ViewPattern> names, Set<ViewPattern> duringStartup, Set<String> computedIn) {
+        record Found(Set<ViewPattern> names, Set<String> computedIn) {
         }
 
         private final GraphContext context;
@@ -403,7 +397,6 @@ public final class SpringBootGraphContributor implements GraphContributor {
 
         Found of(ClassScan scan, boolean controller) {
             Set<ViewPattern> names = new TreeSet<>();
-            Set<ViewPattern> duringStartup = new TreeSet<>();
             Set<String> computedIn = new TreeSet<>();
             scan.strings.forEach(text -> addConstant(names, text));
             for (Method method : scan.methods) {
@@ -426,18 +419,13 @@ public final class SpringBootGraphContributor implements GraphContributor {
                 if (sinks.contains(ViewPattern.ANY)) {
                     computedIn.add(method.name() + method.descriptor());
                 }
-                if (controller && (method.isAnnotated(LIFECYCLE_ANNOTATIONS)
-                        || LIFECYCLE_METHODS.contains(method.name()))) {
-                    method.strings().forEach(text -> addConstant(duringStartup, text));
-                    duringStartup.addAll(sinks);
-                }
             }
             if (controller) {
                 for (ClassScan type : routes.hierarchy(scan)) {
                     type.methods.forEach(method -> addHandler(scan, type, method, names));
                 }
             }
-            return new Found(names, duringStartup, computedIn);
+            return new Found(names, computedIn);
         }
 
         /**

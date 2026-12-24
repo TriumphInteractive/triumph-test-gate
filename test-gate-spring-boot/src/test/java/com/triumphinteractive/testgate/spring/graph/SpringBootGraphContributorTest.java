@@ -249,14 +249,15 @@ class SpringBootGraphContributorTest {
     }
 
     @Test
-    void controllersThatRenderDuringStartupKeepADirectEdge() throws IOException {
+    void controllersThatRenderDuringStartupHaveNoDirectEdgeEither() throws IOException {
         controller("""
                 public void run() { warm("shell"); }
                 void warm(String name) { }
                 @GetMapping("/") String home() { return "home"; }
                 """).template("shell.html", "").template("home.html", "").analyze();
 
-        assertEquals(Set.of("shell.html"), project.targets("class:app/OrderController", "view"));
+        assertEquals(Set.of("home.html", "shell.html"), views("view"));
+        assertEquals(Set.of(), project.targets("class:app/OrderController", "view"));
     }
 
     @Test

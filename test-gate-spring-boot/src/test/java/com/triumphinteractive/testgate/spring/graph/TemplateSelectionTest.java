@@ -107,6 +107,32 @@ class TemplateSelectionTest {
         assertEquals(Decision.SCOPED, select(base, base, SampleProject.path("problem.html"), BOOT).decision());
     }
 
+    /** The analysis does not follow the call to the helper. What the recorder saw decides. */
+    @Test
+    void aControllerWhoseStartupMethodRendersThroughAHelperMakesItsViewsBootViews() throws IOException {
+        SampleProject project = new SampleProject(root)
+                .java("org.thymeleaf.TemplateEngine",
+                        "public class TemplateEngine { public String process(String name, Object context) { return name; } }")
+                .java("app.Home", """
+                        @Controller class Home {
+                            private String shell;
+                            void prepare() { print(); }
+                            private void print() { shell = new org.thymeleaf.TemplateEngine().process("shell", null); }
+                            @GetMapping("/") String home() { return "home"; }
+                        }""")
+                .testJava("app.HomeTest", "class HomeTest { @org.junit.jupiter.api.Test void check() {"
+                        + " new Home().home(); } }")
+                .template("shell.html", "").template("home.html", "").analyze();
+        DependencyGraph graph = graph(project, "b");
+        for (String template : List.of("shell.html", "home.html")) {
+            String path = SampleProject.path(template);
+            assertEquals(Decision.FULL, select(graph, graph, path,
+                    Map.of("app/Home", Set.of("<init>()V", "prepare()V", "print()V"))).decision(), template);
+            assertEquals(Decision.SCOPED,
+                    select(graph, graph, path, Map.of("app/Home", Set.of("<init>()V"))).decision(), template);
+        }
+    }
+
     private SampleProject shop(String directory, String view) throws IOException {
         return new SampleProject(root.resolve(directory))
                 .java("app.Home", "@Controller class Home { @GetMapping(\"/\") String home() { return \"" + view

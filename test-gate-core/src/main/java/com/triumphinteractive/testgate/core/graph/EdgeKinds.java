@@ -25,7 +25,10 @@ public final class EdgeKinds {
     public static final String LAMBDA = "lambda";
     /** {@code test:} node to its classes. */
     public static final String TEST = "test";
-    /** {@code route:controller-views/*} to the controller. Not part of the backwards walk. */
+    /**
+     * {@code route:controller-views/*} to the controller. The walk for the boot check follows it only if the controller did
+     * more at boot than being created.
+     */
     public static final String ROUTE_OWNER = "route-owner";
 
     /** Compiled page class to its GSP file, and back. */
