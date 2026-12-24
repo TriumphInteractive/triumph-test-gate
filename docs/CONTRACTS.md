@@ -100,7 +100,8 @@ A change that hits none of these cannot have altered what ran at boot: the boot 
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
 
 For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
-static initializers escalates. A precompiled view class with any boot method escalates.
+static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access) do not count as
+boot methods for this walk: injection runs them on every bean. A precompiled view class with any boot method escalates.
 
 Context detection: `TestContext.hasApplicationContext()` asks Spring's own cache and does not touch LRU order. It is the
 authority. `ContextCacheMirror` tracks expected hits, LRU evictions, and reboots for reporting, and cross-checks; if the two
