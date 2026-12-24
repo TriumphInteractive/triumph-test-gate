@@ -128,9 +128,11 @@ class JavaTestSourceVerifierTest {
                         + "@Timeout(3) @SuppressWarnings(\"ignore\") void removes() { }"),
                 add("parameters and sources", "@ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(ints = 1) "
                         + "void removes(int value) { }"),
+                add("ignorable characters in strings and comments",
+                        "/* a\u200Cb */ @Test void removes() { log(\"a\u200Db\\u200C\", '\u200C'); } // \\u200C"),
                 add("test named like a variable", "@Test void order() { }"),
-                add("nested test class", "@Nested @TestInstance(TestInstance.Lifecycle.PER_CLASS) class WhenEmpty extends Base { "
-                        + "int size = 0; @BeforeEach void prepare() { } @Test void isEmpty() { } }"),
+                add("nested test class", "@Nested @TestInstance(TestInstance.Lifecycle.PER_CLASS) class WhenEmpty { "
+                        + "static final int LIMIT = -1; int size = 0; @BeforeEach void prepare() { } @Test void isEmpty() { } }"),
                 addImport("unused type", "import sample.other.Invoice;", null),
                 addImport("types on demand", "import sample.other.*;", null),
                 addImport("unused static member", "import static sample.other.Invoice.draft;", null),
@@ -143,7 +145,7 @@ class JavaTestSourceVerifierTest {
         return List.of(
                 add("fixture before", "@BeforeEach void more() { }", "added method 'more' is not a test"),
                 add("fixture after all", "@AfterAll static void more() { }", "added method 'more' is not a test"),
-                add("test that is a fixture too", "@Test @BeforeEach void more() { }", "'BeforeEach'"),
+                add("test that is a fixture too", "@Test @BeforeEach void more() { }", "BeforeEach'"),
                 add("helper", "void help() { }", "added method 'help' is not a test"),
                 add("overload of a helper", "@Test void check(String value) { }", "overloads an existing method"),
                 add("overload of a test", "@Test void adds(TestInfo info) { }", "overloads an existing method"),
@@ -151,9 +153,9 @@ class JavaTestSourceVerifierTest {
                 add("named by an existing annotation", "@Test void rows() { }", "could be called by existing code"),
                 add("equals", "@Test public void equals() { }", "method of Object"),
                 add("finalize", "@Test protected void finalize() { }", "method of Object"),
-                add("override", "@Test @Override public void removes() { }", "'Override'"),
+                add("override", "@Test @Override public void removes() { }", "Override'"),
                 add("unknown annotation", "@Test @OnlyThis void removes() { }", "'OnlyThis', which can affect other tests"),
-                add("order", "@Test @Order(1) void removes() { }", "'Order'"),
+                add("order", "@Test @Order(1) void removes() { }", "Order'"),
                 add("extension", "@Test @org.junit.jupiter.api.extension.ExtendWith(X.class) void removes() { }", "ExtendWith"),
                 add("private test", "@Test private void removes() { }", "modifiers"),
                 add("static test", "@Test static void removes() { }", "modifiers"),
@@ -162,6 +164,18 @@ class JavaTestSourceVerifierTest {
                 add("extension field", "@RegisterExtension Muted muted = new Muted();", "added field 'muted'"),
                 add("static initializer", "static { Registry.mute(); }", "added static initializer"),
                 add("instance initializer", "{ Registry.mute(); }", "added instance initializer"),
+                add("test that orders a nested class", "@Nested @TestMethodOrder(Muting.class) class More { }", "'TestMethodOrder'"),
+                add("class order", "@Nested @TestClassOrder(Muting.class) class More { }", "'TestClassOrder'"),
+                add("display names", "@Nested @DisplayNameGeneration(Muting.class) class More { }", "'DisplayNameGeneration'"),
+                add("order further inside", "@Nested class More { @Nested @TestMethodOrder(Muting.class) class Inner { } }",
+                        "'TestMethodOrder'"),
+                add("unknown annotation inside a nested class", "@Nested class More { @OnlyThis @Test void a() { } }", "'OnlyThis'"),
+                add("nested class that inherits annotations", "@Nested class More extends Muting { }", "supertype"),
+                add("nested class that inherits annotations further inside",
+                        "@Nested class More { @Nested class Inner implements Muting { } }", "supertype"),
+                add("static initializer of a nested class", "@Nested class More { static { Registry.mute(); } }", "static state"),
+                add("static field of a nested class", "@Nested class More { static final int A = Registry.mute(); }", "static state"),
+                add("static field further inside", "@Nested class More { class Fake { static int a = Registry.mute(); } }", "static state"),
                 add("constructor", "OrderTest(int a) { }", "added constructor 'OrderTest'"),
                 add("nested helper", "static class Fake { }", "added type 'Fake' is not a nested test class"),
                 add("nested enum", "enum Color { RED }", "added type 'Color' is not a test"),
@@ -177,6 +191,20 @@ class JavaTestSourceVerifierTest {
                 addImport("annotation in use", "import sample.other.Test;", "can change the meaning"),
                 addImport("static method in use", "import static sample.Fake.assertTrue;", "can change the meaning"),
                 addImport("static members on demand", "import static sample.Fake.*;", "can change the meaning"),
+                addImport("ignorable character in a method in use",
+                        "import static sample.Fake.assert\u200CTrue;", "ignorable character"),
+                addImport("escaped ignorable character in a method in use",
+                        "import static sample.Fake.assert\\u200CTrue;", "ignorable character"),
+                addImport("ignorable character behind several letters u",
+                        "import static sample.Fake.assert\\uuu200cTrue;", "ignorable character"),
+                addImport("ignorable character in a type in use", "import sample.other.Or\u00ADder;", "ignorable character"),
+                addImport("control character in a type in use", "import sample.other.Or\u0001der;", "ignorable character"),
+                addImport("supplementary ignorable character", "import sample.other.Or\uDB40\uDC01der;", ""),
+                add("ignorable character in an overload", "@Test void che\u200Dck(String a) { }", "ignorable character"),
+                add("ignorable character in a called method", "@Test void verify\uFEFFAll(int a) { }", "ignorable character"),
+                add("ignorable character in a nested class", "@Nested class Or\u200Cder { }", "ignorable character"),
+                add("escaped end of input", "// \\\\u001A", "end of input"),
+                add("ignorable character in a body", "@Test void removes() { int a\u200C = 1; }", "ignorable character"),
                 addImport("module", "import module java.sql;", "can change the meaning"));
     }
 
@@ -227,6 +255,15 @@ class JavaTestSourceVerifierTest {
                 change("order of fields", "    private static final int LIMIT = 3;\n    private final Order order = new Order(LIMIT), "
                         + "other = null;\n", "    private final Order order = new Order(LIMIT), other = null;\n    private static "
                         + "final int LIMIT = 3;\n", "is no longer in its original order"),
+                change("value of a parameter source", "@MethodSource(\"rows\")", "@MethodSource({\"rows\", \"more\"})", "test 'counts' changed"),
+                change("escaped line break with several letters u", "order.add(1);\n", "// \\uuu000a if (true) return;\n        order.add(1);\n",
+                        "test 'adds' changed"),
+                change("escaped carriage return in a comment", "order.add(1);\n", "// \\u000d if (true) return;\n        order.add(1);\n",
+                        "test 'adds' changed"),
+                change("escaped end of a comment", "order.add(1);\n", "/* \\u002a/ if (true) return; /* */\n        order.add(1);\n",
+                        "test 'adds' changed"),
+                change("escaped comment", "order.add(1);\n", "\\u002f/ order.add(1);\n", "test 'adds' changed"),
+                change("end of input", "@Tag(\"fast\")\n", "\u001A@Tag(\"fast\")\n", "head source"),
                 change("escaped line break in a comment", "order.add(1);\n", "// \\u000a if (true) return;\n        order.add(1);\n",
                         "test 'adds' changed"));
     }
@@ -272,6 +309,9 @@ class JavaTestSourceVerifierTest {
         String nested = " { @Test void a() { } @Nested class B { } }";
         String extended = "could override a method of a supertype of 'A'";
         return List.of(
+                rejected("test in an abstract class", imports + "abstract class A" + test, imports + "abstract class A" + more, "subclass"),
+                rejected("nested class in an abstract class", imports + "abstract class A" + test,
+                        imports + "abstract class A" + nested, "subclass"),
                 rejected("superclass is unknown", imports + "class A extends Base" + test, imports + "class A extends Base" + more, extended),
                 rejected("interface is unknown", imports + "class A implements Base" + test,
                         imports + "class A implements Base" + more, extended),

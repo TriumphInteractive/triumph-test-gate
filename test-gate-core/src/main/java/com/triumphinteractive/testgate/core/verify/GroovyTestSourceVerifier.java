@@ -4,6 +4,7 @@ import com.triumphinteractive.testgate.core.verify.SourceModel.MemberModel;
 import com.triumphinteractive.testgate.core.verify.SourceModel.TypeModel;
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.AnnotatedNode;
+import org.codehaus.groovy.ast.AnnotationNode;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.ConstructorNode;
 import org.codehaus.groovy.ast.FieldNode;
@@ -12,12 +13,21 @@ import org.codehaus.groovy.ast.MethodNode;
 import org.codehaus.groovy.ast.ModuleNode;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
+import org.codehaus.groovy.ast.expr.BinaryExpression;
+import org.codehaus.groovy.ast.expr.ClassExpression;
+import org.codehaus.groovy.ast.expr.ConstantExpression;
+import org.codehaus.groovy.ast.expr.Expression;
+import org.codehaus.groovy.ast.expr.ListExpression;
+import org.codehaus.groovy.ast.expr.PropertyExpression;
+import org.codehaus.groovy.ast.expr.UnaryMinusExpression;
+import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
 import org.codehaus.groovy.control.CompilationFailedException;
 import org.codehaus.groovy.control.CompilerConfiguration;
 import org.codehaus.groovy.control.ErrorCollector;
 import org.codehaus.groovy.control.SourceUnit;
+import org.codehaus.groovy.syntax.Types;
 
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -287,6 +297,12 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnTest(it)).findFirst().ifPresent(it -> {
             throw new Rejection(label + " has the annotation '" + it + "', which can affect other tests");
         });
+        GroovyShapes shapes = new GroovyShapes(new HashSet<>());
+        member(shapes, owner, method);
+        requireInert(label, head, shapes.annotations());
+        if (!feature) {
+            rejectAbstractOwner(label, owner);
+        }
         if ((method.getModifiers() & ~(Modifier.PUBLIC | Modifier.FINAL)) != 0
                 || !(method.getCode() instanceof BlockStatement)) {
             throw new Rejection(label + " has modifiers that a test cannot have");
@@ -329,12 +345,79 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnType(it)).findFirst().ifPresent(it -> {
             throw new Rejection(label + " has the annotation '" + it + "', which can affect other tests");
         });
+        GroovyShapes shapes = new GroovyShapes(new HashSet<>());
+        type(shapes, type);
+        requireInert(label, head, shapes.annotations());
+        checkContents(label, head, type);
+        rejectAbstractOwner(label, (ClassNode) addition.owner().node());
         if (addition.base().names().contains(GroovyShapes.simpleName(type))) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
         if (addition.enclosing().stream().map(TypeModel::node)
                 .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
+        }
+    }
+
+    private static void rejectAbstractOwner(String label, ClassNode owner) {
+        if (owner.isAbstract()) {
+            throw new Rejection(label + " can change the meaning of a name in a subclass of '"
+                    + GroovyShapes.simpleName(owner) + "'");
+        }
+    }
+
+    /**
+     * Annotations at any depth: a transformation changes the whole class during compilation, and Spock evaluates
+     * conditions before the first feature of the specification.
+     */
+    private static void requireInert(String label, ModuleNode head, List<AnnotationNode> annotations) {
+        for (AnnotationNode annotation : annotations) {
+            String name = resolve(head, annotation.getClassNode().getUnresolvedName());
+            if (!KnownAnnotations.isAllowedInside(name)) {
+                throw new Rejection(label + " has the annotation '" + name + "', which can affect other tests");
+            }
+            if (!annotation.getMembers().values().stream().allMatch(GroovyTestSourceVerifier::isInert)) {
+                throw new Rejection(label + " has the annotation '" + name + "', which contains code");
+            }
+        }
+    }
+
+    /** Nested annotations are checked on their own. */
+    private static boolean isInert(Expression value) {
+        return switch (value) {
+            case ConstantExpression constant -> true;
+            case ClassExpression type -> true;
+            case VariableExpression name -> true;
+            case PropertyExpression constant -> isInert(constant.getObjectExpression()) && isInert(constant.getProperty());
+            case ListExpression list -> list.getExpressions().stream().allMatch(GroovyTestSourceVerifier::isInert);
+            case UnaryMinusExpression negative -> isInert(negative.getExpression());
+            case BinaryExpression sum when sum.getOperation().getType() == Types.PLUS ->
+                    isInert(sum.getLeftExpression()) && isInert(sum.getRightExpression());
+            default -> false;
+        };
+    }
+
+    /** Rejects what could run before the tests of the new class: inherited annotations and static state. */
+    private static void checkContents(String label, ModuleNode head, ClassNode type) {
+        ClassNode supertype = type.getUnresolvedSuperClass(false);
+        boolean inherits = supertype != null && !supertype.getUnresolvedName().equals("java.lang.Object")
+                || type.getUnresolvedInterfaces(false).length > 0;
+        if (inherits && annotations(head, type).contains(KnownAnnotations.NESTED)) {
+            throw new Rejection(label + " could inherit annotations from a supertype of '"
+                    + GroovyShapes.simpleName(type) + "'");
+        }
+        for (ASTNode member : GroovyShapes.members(type)) {
+            FieldNode field = member instanceof PropertyNode property ? property.getField()
+                    : member instanceof FieldNode plain ? plain : null;
+            boolean initializes = member instanceof MethodNode method && method.isStaticConstructor()
+                    || field != null && field.isStatic() && !field.isEnum()
+                    && field.getInitialExpression() != null && !WhereBlock.isLiteral(field.getInitialExpression());
+            if (initializes) {
+                throw new Rejection(label + " initializes static state in '" + GroovyShapes.simpleName(type) + "'");
+            }
+            if (member instanceof ClassNode nested) {
+                checkContents(label, head, nested);
+            }
         }
     }
 

@@ -89,6 +89,7 @@ final class GroovyShapes {
     private final Set<String> names;
     private final Set<ClassNode> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Object> path = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<AnnotationNode> annotations = new ArrayList<>();
     private boolean dynamicCalls;
 
     GroovyShapes(Set<String> names) {
@@ -98,6 +99,11 @@ final class GroovyShapes {
     /** Class nodes whose declaration was written. */
     Set<ClassNode> visited() {
         return visited;
+    }
+
+    /** All annotations written so far, at any depth. */
+    List<AnnotationNode> annotations() {
+        return annotations;
     }
 
     boolean dynamicCalls() {
@@ -174,6 +180,9 @@ final class GroovyShapes {
                 || node instanceof MethodPointerExpression pointer
                 && !(pointer.getMethodName() instanceof ConstantExpression)) {
             dynamicCalls = true;
+        }
+        if (node instanceof AnnotationNode annotation) {
+            annotations.add(annotation);
         }
         if (!path.add(node)) {
             throw new Rejection("syntax tree has a cycle at " + node.getClass().getSimpleName());

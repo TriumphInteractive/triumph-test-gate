@@ -1,15 +1,14 @@
 package com.triumphinteractive.testgate.core.verify;
 
-import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.expr.BinaryExpression;
-import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
 import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
-import org.codehaus.groovy.ast.expr.MethodCallExpression;
-import org.codehaus.groovy.ast.expr.PostfixExpression;
-import org.codehaus.groovy.ast.expr.PrefixExpression;
-import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
+import org.codehaus.groovy.ast.expr.ListExpression;
+import org.codehaus.groovy.ast.expr.MapExpression;
+import org.codehaus.groovy.ast.expr.UnaryMinusExpression;
+import org.codehaus.groovy.ast.expr.UnaryPlusExpression;
+import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.EmptyStatement;
 import org.codehaus.groovy.ast.stmt.ExpressionStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
@@ -18,6 +17,7 @@ import org.codehaus.groovy.syntax.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 /**
  * The {@code where:} block of a Spock feature. Spock looks at line numbers: cells separated by semicolons are single
@@ -63,7 +63,7 @@ final class WhereBlock {
 
     /**
      * True if {@code head} only appends rows to the single table of this block. Spock evaluates all cells of a table
-     * before the first iteration, so the new cells must not have side effects. A data pipe, a second table, or a
+     * before the first iteration, so the new cells must be literals. A data pipe, a second table, or a
      * {@code combined:} or {@code filter:} block would make the existing iterations depend on the number of rows.
      */
     boolean isExtendedBy(WhereBlock head, Function<Object, String> shape) {
@@ -79,9 +79,15 @@ final class WhereBlock {
                 .equals(shape.apply(head.lines.subList(after.end(), head.lines.size())))) {
             return false;
         }
-        int columns = cells(lines.get(before.start())).size();
+        List<Expression> header = cells(lines.get(before.start()));
         return head.lines.subList(before.end(), after.end()).stream().map(WhereBlock::cells)
-                .allMatch(cells -> cells.size() == columns && cells.stream().allMatch(WhereBlock::isPure));
+                .allMatch(row -> isLiteralRow(header, row));
+    }
+
+    /** Spock drops a column with a wildcard as its header. */
+    private static boolean isLiteralRow(List<Expression> header, List<Expression> row) {
+        return row.size() == header.size() && IntStream.range(0, row.size()).allMatch(column ->
+                isLiteral(row.get(column)) || isWildcard(header.get(column)) && isWildcard(row.get(column)));
     }
 
     private record Table(int start, int end) {
@@ -159,44 +165,26 @@ final class WhereBlock {
                 || operator(expression.getExpression()) == Types.ASSIGN);
     }
 
-    private static boolean isPure(Expression cell) {
-        boolean[] pure = {true};
-        cell.visit(new CodeVisitorSupport() {
-            @Override
-            public void visitClosureExpression(ClosureExpression closure) {
-                // Runs in the new iteration at the earliest.
-            }
+    /** Positive list: anything else, even a property, can run code. */
+    static boolean isLiteral(Expression value) {
+        return switch (value) {
+            case ConstantExpression constant -> true;
+            case UnaryMinusExpression negative -> isNumber(negative.getExpression());
+            case UnaryPlusExpression positive -> isNumber(positive.getExpression());
+            case ListExpression list -> list.getClass() == ListExpression.class
+                    && list.getExpressions().stream().allMatch(WhereBlock::isLiteral);
+            case MapExpression map -> map.getMapEntryExpressions().stream()
+                    .allMatch(entry -> isLiteral(entry.getKeyExpression()) && isLiteral(entry.getValueExpression()));
+            default -> false;
+        };
+    }
 
-            @Override
-            public void visitMethodCallExpression(MethodCallExpression call) {
-                pure[0] = false;
-            }
+    private static boolean isNumber(Expression value) {
+        return value instanceof ConstantExpression constant && constant.getValue() instanceof Number;
+    }
 
-            @Override
-            public void visitStaticMethodCallExpression(StaticMethodCallExpression call) {
-                pure[0] = false;
-            }
-
-            @Override
-            public void visitPostfixExpression(PostfixExpression expression) {
-                pure[0] = false;
-            }
-
-            @Override
-            public void visitPrefixExpression(PrefixExpression expression) {
-                pure[0] = false;
-            }
-
-            @Override
-            public void visitBinaryExpression(BinaryExpression expression) {
-                int type = expression.getOperation().getType();
-                if (type == Types.LEFT_SHIFT || Types.ofType(type, Types.ASSIGNMENT_OPERATOR)) {
-                    pure[0] = false;
-                }
-                super.visitBinaryExpression(expression);
-            }
-        });
-        return pure[0];
+    private static boolean isWildcard(Expression value) {
+        return value instanceof VariableExpression variable && variable.getName().equals("_");
     }
 
     private static boolean hasLabel(Statement statement, String label) {
