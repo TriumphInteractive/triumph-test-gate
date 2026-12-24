@@ -67,10 +67,12 @@ final class TemplateReferences {
         Map<String, Set<String>> parameters = new TreeMap<>();
         thymeleaf.forEach((id, template) ->
                 guarded(id, includes, () -> template.collectTemplateParameters(parameters)));
+        Map<String, List<List<String>>> calls = new TreeMap<>();
+        thymeleaf.forEach((id, template) -> guarded(id, includes, () -> template.collectCalls(calls)));
         for (Source source : sources) {
             if (!includes.containsKey(source.id())) {
                 guarded(source.id(), includes, () -> includes.put(source.id(), new Includes(switch (source.engine()) {
-                    case THYMELEAF -> thymeleaf.get(source.id()).includes(parameters);
+                    case THYMELEAF -> thymeleaf.get(source.id()).includes(parameters, calls);
                     case FREEMARKER -> freemarker(source.name(), source.content());
                     case MUSTACHE -> mustache(source.content());
                 }, null)));
@@ -103,6 +105,11 @@ final class TemplateReferences {
         return -1;
     }
 
+    /** Text for the content of <code>${...}</code>, see {@link ThymeleafTemplate#KNOWN}. */
+    static String variable(String expression) {
+        return expression.startsWith(ThymeleafTemplate.KNOWN) ? expression.substring(1) : ANY;
+    }
+
     static String variablesToWildcards(String text) {
         StringBuilder name = new StringBuilder();
         for (int i = 0; i < text.length(); i++) {
@@ -111,7 +118,7 @@ final class TemplateReferences {
                 if (end < 0) {
                     return ANY;
                 }
-                name.append(WILDCARD);
+                name.append(variable(text.substring(i + 2, end)));
                 i = end;
             } else {
                 name.append(text.charAt(i));
@@ -128,8 +135,14 @@ final class TemplateReferences {
                 String expression = directive.group(1).strip().replaceAll("/$", "")
                         .replaceAll("\\s+as\\s+\\w+\\s*$", "")
                         .replaceAll("(\\s+(parse|encoding|ignore_missing)\\s*=\\s*[^\\s]+)+\\s*$", "");
-                String name = relativeTo(template, freemarkerName(expression));
-                found.add(new ViewPattern(name.isEmpty() ? ANY : name));
+                String written = freemarkerName(expression);
+                String name = relativeTo(template, written);
+                ViewPattern include = new ViewPattern(name.isEmpty() ? ANY : name);
+                if (written.indexOf(WILDCARD) >= 0) {
+                    include.addTo(found);
+                } else {
+                    found.add(include);
+                }
             }
         }
         if (content.contains("?interpret") || content.contains("?eval") || content.contains("include_page")) {

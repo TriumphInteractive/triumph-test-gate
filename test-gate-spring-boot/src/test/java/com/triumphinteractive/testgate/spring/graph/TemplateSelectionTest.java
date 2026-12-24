@@ -10,6 +10,8 @@ import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
@@ -47,6 +49,38 @@ class TemplateSelectionTest {
         project.template("parts/slot.html", "broken");
 
         Selection selection = select(base, graph(project, null), SampleProject.path("parts/slot.html"));
+
+        assertEquals(Decision.SCOPED, selection.decision());
+        assertEquals(Map.of(":test", Set.of("app.HomeTest")), selection.selectedTests());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '^', quoteCharacter = '\u0002', textBlock = """
+            ..    ^ |parts/${name}/slot|            ^ slot
+            a/../.. ^ |parts/${name}/slot|          ^ slot
+            ../x  ^ 'parts/' + ${name}              ^ x
+            ../x  ^ |parts/${name}|                 ^ x
+            slot  ^ |parts&#47;${name}|             ^ parts/slot
+            slot  ^ |parts&#x2F;${name}|            ^ parts/slot
+            slot  ^ |parts&sol;${name}|             ^ parts/slot
+            slot  ^ &verbar;parts/&dollar;&lcub;name&rcub;&vert; ^ parts/slot
+            """)
+    void aComputedIncludeSelectsTheTestOfTheCaller(String argument, String expression, String target)
+            throws IOException {
+        SampleProject project = new SampleProject(root)
+                .java("app.Home", "@Controller class Home { @GetMapping(\"/\") String home() { return \"screen\"; } }")
+                .java("app.Other", "@Controller class Other { @GetMapping(\"/other\") String other() {"
+                        + " return \"" + target + "\"; } }")
+                .testJava("app.HomeTest", "class HomeTest { @org.junit.jupiter.api.Test void check() {"
+                        + " new Home().home(); } }")
+                .template("screen.html", "<div th:replace=\"~{layout :: page('" + argument + "')}\"></div>")
+                .template("layout.html", "<div th:fragment=\"page(name)\"><i th:replace=\"~{" + expression
+                        + "}\"></i></div>")
+                .template(target + ".html", "content").analyze();
+        DependencyGraph base = graph(project, "b");
+        project.template(target + ".html", "broken");
+
+        Selection selection = select(base, graph(project, null), SampleProject.path(target + ".html"));
 
         assertEquals(Decision.SCOPED, selection.decision());
         assertEquals(Map.of(":test", Set.of("app.HomeTest")), selection.selectedTests());

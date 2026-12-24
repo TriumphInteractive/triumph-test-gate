@@ -209,6 +209,19 @@ class SpringBootGraphContributorTest {
         assertEquals(Set.of(path("tabs/one/side.html")), project.unanalyzable.keySet());
     }
 
+    /** The computed part may be {@code ..}. A constant that nobody looks up is only a guess and stays narrow. */
+    @Test
+    void aControllerThatComputesAPartOfTheNameDependsOnAllTemplates() throws IOException {
+        project.java("app.Tabs", "@Controller class Tabs { @GetMapping(\"/\") String tab(String tab) {"
+                        + " return \"tabs/\" + tab + \"/main\"; } }")
+                .java("app.Links", "class Links { String link(String tab) { return \"tabs/\" + tab + \"/main\"; } }")
+                .template("tabs/first/main.html", "").template("main.html", "").analyze();
+        assertEquals(Set.of("tabs/first/main.html"), project.targets("route:controller-views/app.Tabs", "view"));
+        assertEquals(Set.of("main.html"), project.targets("route:controller-views/app.Tabs", "view-dynamic"));
+        assertEquals(Set.of("tabs/first/main.html"), project.targets("class:app/Links", "view"));
+        assertEquals(Set.of(), project.targets("class:app/Links", "view-dynamic"));
+    }
+
     @Test
     void derivesTheDefaultViewNameFromThePath() throws IOException {
         controller("""

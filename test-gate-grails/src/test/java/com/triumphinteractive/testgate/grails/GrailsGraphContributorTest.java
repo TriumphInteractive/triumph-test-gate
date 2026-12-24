@@ -181,6 +181,18 @@ class GrailsGraphContributorTest {
         assertTrue(project.hasEdge(VIEWS + "order/form.gsp", PACKAGE + "StoreTagLib"));
     }
 
+    /** The unknown part may be {@code ../product/row}. */
+    @Test
+    void aPageThatComputesAPartOfAPathMayIncludeEveryTemplate() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("grails-app/views/order/form.gsp"),
+                "<g:render template=\"/shared/${kind}\"/>");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "shared/_footer.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/_row.gsp"));
+        assertFalse(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/show.gsp"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"class UrlMappings {", "\u00e9"})
     void mappingsThatCannotBeParsedMayRenderAnything(String source) throws IOException {

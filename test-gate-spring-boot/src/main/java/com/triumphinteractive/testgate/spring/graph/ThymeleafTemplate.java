@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,6 +28,16 @@ final class ThymeleafTemplate {
     private static final String ANY = ViewPattern.ANY.text();
     /** Stands for a parameter whose value comes from a caller. Not part of any valid expression. */
     private static final String PARAMETER = "\u0002";
+    /** Starts a variable expression whose value is known: the rest of the expression is the value. */
+    static final String KNOWN = "\u0003";
+    /** An argument that is a relative path without {@code .}, {@code ..}, and empty segments. */
+    private static final Pattern PLAIN_PATH =
+            Pattern.compile("'((?!\\.{1,2}[/'])[\\w.\\-]+(?:/(?!\\.{1,2}[/'])[\\w.\\-]+)*)'");
+    private static final int MOST_COMBINATIONS = 100;
+    /** <code>~{</code>, also as character references. */
+    private static final Pattern EXPRESSION = Pattern.compile(
+            "(?:~|&#0*126;?|&#[xX]0*7[eE];?)(?:\\{|&#0*123;?|&#[xX]0*7[bB];?|&lcub;|&lbrace;)");
+    private static final Pattern NAMED_ARGUMENT = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*=(?!=)(.*)");
     private static final Pattern INCLUDE = Pattern.compile(
             "\\b(?:th[:-](?:replace|insert|include|substituteby)"
                     + "|layout[:-](?:decorate|decorator|replace|insert|include))"
@@ -73,7 +84,7 @@ final class ThymeleafTemplate {
         readExpressions();
         Matcher variables = LOCAL_VARIABLES.matcher(raw);
         while (variables.find()) {
-            Matcher name = Pattern.compile("([\\w\\-]+)\\s*[=:,]").matcher(decode(value(variables)));
+            Matcher name = Pattern.compile("([\\w\\-]+)\\s*[=:,]").matcher(CharacterReferences.decode(value(variables)));
             while (name.find()) {
                 shadowed.add(name.group(1));
             }
@@ -82,11 +93,6 @@ final class ThymeleafTemplate {
 
     private static String value(Matcher attribute) {
         return attribute.group(1) != null ? attribute.group(1) : attribute.group(2);
-    }
-
-    private static String decode(String text) {
-        return text.replace("&quot;", "\"").replace("&#34;", "\"").replace("&apos;", "'").replace("&#39;", "'")
-                .replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&");
     }
 
     private void readFragments() {
@@ -144,7 +150,7 @@ final class ThymeleafTemplate {
 
     private static Fragment fragment(Matcher declaration, int start, Set<String> ancestors) {
         String value = value(declaration);
-        Matcher signature = SIGNATURE.matcher(value == null ? "" : decode(value));
+        Matcher signature = SIGNATURE.matcher(value == null ? "" : CharacterReferences.decode(value));
         if (!signature.matches()) {
             return new Fragment("", List.of(), start, -1, ancestors);
         }
@@ -158,34 +164,100 @@ final class ThymeleafTemplate {
     }
 
     private void readExpressions() {
-        for (int start = raw.indexOf("~{"); start >= 0; start = raw.indexOf("~{", start + 2)) {
-            String rest = decode(raw.substring(start + 2));
+        Matcher expression = EXPRESSION.matcher(raw);
+        while (expression.find()) {
+            String rest = CharacterReferences.decode(raw.substring(expression.end()));
             int end = TemplateReferences.closing(rest, 0);
-            expressions.add(new Expression(end < 0 ? null : rest.substring(0, end), start));
+            expressions.add(new Expression(end < 0 ? null : rest.substring(0, end), expression.start()));
         }
         Matcher attribute = INCLUDE.matcher(raw);
         while (attribute.find()) {
             String value = value(attribute);
-            attributes.add(new Expression(value == null ? null : decode(value).strip(), attribute.start()));
+            attributes.add(new Expression(value == null ? null : CharacterReferences.decode(value).strip(),
+                    attribute.start()));
         }
     }
 
-    /** Parameters whose value at this position must come from a caller. */
-    private List<String> parametersAt(int position) {
+    /** The fragment whose parameters at this position must come from a caller, or {@code null}. */
+    private Fragment fragmentAt(int position) {
         List<Fragment> around = fragments.stream().filter(fragment -> fragment.contains(position)).toList();
-        if (calledWithoutParameters || around.size() != 1 || around.getFirst().end() < 0) {
-            return List.of();
-        }
-        return around.getFirst().parameters().stream().filter(name -> !shadowed.contains(name)).toList();
+        return calledWithoutParameters || around.size() != 1 || around.getFirst().end() < 0 ? null : around.getFirst();
+    }
+
+    private static Pattern variable(String name) {
+        return Pattern.compile("\\$\\{\\s*" + Pattern.quote(name) + "\\s*}");
     }
 
     /** Marks the parameters, see {@link #PARAMETER}. */
     private String replaceParameters(Expression expression) {
         String result = expression.text();
-        for (String name : parametersAt(expression.position())) {
-            result = result.replaceAll("\\$\\{\\s*" + Pattern.quote(name) + "\\s*}", PARAMETER);
+        Fragment fragment = fragmentAt(expression.position());
+        if (fragment != null) {
+            for (String name : fragment.parameters()) {
+                if (!shadowed.contains(name)) {
+                    result = variable(name).matcher(result).replaceAll(PARAMETER);
+                }
+            }
         }
         return result;
+    }
+
+    /** The expression with every combination of the parameters that all callers pass as a {@link #PLAIN_PATH}. */
+    private Set<Expression> withKnownArguments(Expression expression, Map<String, List<List<String>>> calls) {
+        Set<Expression> result = Set.of(expression);
+        Fragment fragment = fragmentAt(expression.position());
+        for (int i = 0; fragment != null && i < fragment.parameters().size(); i++) {
+            String name = fragment.parameters().get(i);
+            Pattern use = variable(name);
+            if (shadowed.contains(name) || !use.matcher(expression.text()).find()) {
+                continue;
+            }
+            Set<String> values = new TreeSet<>();
+            for (List<String> arguments : calls.getOrDefault(fragment.name(), List.of())) {
+                String argument = argument(arguments, i, name);
+                Matcher plain = PLAIN_PATH.matcher(argument == null ? "" : argument);
+                values.add(plain.matches() ? plain.group(1) : ANY);
+            }
+            if (values.isEmpty() || values.contains(ANY) || values.size() * result.size() > MOST_COMBINATIONS) {
+                continue;
+            }
+            Set<Expression> combined = new LinkedHashSet<>();
+            for (Expression previous : result) {
+                for (String value : values) {
+                    combined.add(new Expression(use.matcher(previous.text())
+                            .replaceAll(Matcher.quoteReplacement("${" + KNOWN + value + "}")), previous.position()));
+                }
+            }
+            result = combined;
+        }
+        return result;
+    }
+
+    /** @return the value for a parameter, or {@code null} if the call does not pass one */
+    private static String argument(List<String> arguments, int index, String name) {
+        for (int i = 0; i < arguments.size(); i++) {
+            Matcher named = NAMED_ARGUMENT.matcher(arguments.get(i));
+            boolean byName = named.matches();
+            if (byName ? named.group(1).equals(name) : i == index && !arguments.get(i).isBlank()) {
+                return (byName ? named.group(2) : arguments.get(i)).strip();
+            }
+        }
+        return null;
+    }
+
+    /** Fragment name to the arguments of each call. Arguments that cannot be told apart count as none. */
+    void collectCalls(Map<String, List<List<String>>> calls) {
+        for (List<Expression> all : List.of(expressions, attributes)) {
+            for (Expression expression : all) {
+                Matcher call = CALL.matcher(expression.text() == null ? "" : expression.text());
+                while (call.find()) {
+                    int end = TemplateReferences.closing(expression.text(), call.end());
+                    List<String> arguments = end < 0 ? null : split(expression.text().substring(call.end(), end));
+                    calls.computeIfAbsent(call.group(1), ignored -> new ArrayList<>())
+                            .add(arguments == null ? List.of() : arguments);
+                }
+            }
+        }
     }
 
     /** All expressions of the form {@code template :: selector}, with and without the surrounding braces. */
@@ -222,16 +294,27 @@ final class ThymeleafTemplate {
     }
 
     private boolean passesParameters(String selector) {
-        Matcher call = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*(\\(.*\\))?\\s*").matcher(selector);
+        Matcher call = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*(?:\\((.*)\\))?\\s*").matcher(selector);
         if (!call.matches()) {
             return false;
         }
+        List<String> arguments = call.group(2) == null ? null : split(call.group(2));
         for (Fragment fragment : fragments) {
             if (!fragment.parameters().isEmpty() && fragment.end() >= 0) {
                 boolean itself = fragment.name().equals(call.group(1));
-                if (itself ? call.group(2) == null : selectsPartOf(fragment, call.group(1))) {
+                if (itself ? !passesAll(arguments, fragment) : selectsPartOf(fragment, call.group(1))) {
                     return false;
                 }
+            }
+        }
+        return true;
+    }
+
+    /** Thymeleaf accepts a call with too few arguments. The others are variables of the model then. */
+    private static boolean passesAll(List<String> arguments, Fragment fragment) {
+        for (int i = 0; i < fragment.parameters().size(); i++) {
+            if (arguments == null || argument(arguments, i, fragment.parameters().get(i)) == null) {
+                return false;
             }
         }
         return true;
@@ -262,14 +345,14 @@ final class ThymeleafTemplate {
         }
     }
 
-    Set<ViewPattern> includes(Map<String, Set<String>> templateParameters) {
+    /**
+     * @param templateParameters see {@link #collectTemplateParameters}
+     * @param calls              see {@link #collectCalls}
+     */
+    Set<ViewPattern> includes(Map<String, Set<String>> templateParameters, Map<String, List<List<String>>> calls) {
         Set<ViewPattern> found = new LinkedHashSet<>();
-        for (Expression expression : expressions) {
-            add(found, expression.text() == null ? ANY : templateName(replaceParameters(expression)));
-        }
-        for (Expression attribute : attributes) {
-            add(found, attribute.text() == null ? ANY : attributeTemplate(replaceParameters(attribute)));
-        }
+        expressions.forEach(value -> addIncluded(found, value, ThymeleafTemplate::templateName, calls));
+        attributes.forEach(value -> addIncluded(found, value, ThymeleafTemplate::attributeTemplate, calls));
         List<Expression> callers = new ArrayList<>(expressions);
         callers.addAll(attributes);
         for (Expression expression : callers) {
@@ -278,6 +361,18 @@ final class ThymeleafTemplate {
             }
         }
         return found;
+    }
+
+    private void addIncluded(Set<ViewPattern> found, Expression value, UnaryOperator<String> toName,
+                             Map<String, List<List<String>>> calls) {
+        String name = value.text() == null ? ANY : toName.apply(replaceParameters(value));
+        if (name == null || value.text() == null || name.indexOf(ViewPattern.WILDCARD) < 0) {
+            add(found, name);
+            return;
+        }
+        for (Expression known : withKnownArguments(value, calls)) {
+            add(found, toName.apply(replaceParameters(known)));
+        }
     }
 
     private static void addArguments(Set<ViewPattern> found, String expression,
@@ -293,7 +388,7 @@ final class ThymeleafTemplate {
                 continue;
             }
             for (int i = 0; i < arguments.size(); i++) {
-                Matcher named = Pattern.compile("(?s)\\s*([\\w\\-]+)\\s*=(?!=)(.*)").matcher(arguments.get(i));
+                Matcher named = NAMED_ARGUMENT.matcher(arguments.get(i));
                 boolean byName = named.matches();
                 if (relevant.contains(byName ? named.group(1) : String.valueOf(i))) {
                     add(found, attributeTemplate((byName ? named.group(2) : arguments.get(i)).strip()));
@@ -328,7 +423,7 @@ final class ThymeleafTemplate {
     private static void add(Set<ViewPattern> found, String name) {
         ViewPattern pattern = name == null ? null : ViewPattern.ofViewName(name);
         if (pattern != null) {
-            found.add(pattern);
+            pattern.addTo(found);
         }
     }
 
@@ -402,7 +497,7 @@ final class ThymeleafTemplate {
                 if (end < 0) {
                     return ANY;
                 }
-                name.append(ViewPattern.WILDCARD);
+                name.append(TemplateReferences.variable(expression.substring(i + 2, end)));
                 i = end;
             } else if (c != '+' && !Character.isWhitespace(c)) {
                 return ANY;

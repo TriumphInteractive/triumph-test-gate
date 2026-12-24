@@ -41,15 +41,15 @@ class TemplateReferencesTest {
             <a th:replace="~{}">                                       ^ -
             <a th:replace="${x}">                                      ^ *
             <a th:replace="~{${x} :: y}">                              ^ *
-            <a th:replace="~{'a/' + ${x} :: y}">                       ^ a/*
-            <a th:replace="~{|a/${x}/b| :: y}">                        ^ a/*/b
-            <a th:replace="~{__${x}__/b :: y}">                        ^ */b
+            <a th:replace="~{'a/' + ${x} :: y}">                       ^ * a/*
+            <a th:replace="~{|a/${x}/b| :: y}">                        ^ * a/*/b
+            <a th:replace="~{__${x}__/b :: y}">                        ^ * */b
             <a th:replace="${x} ? ~{a :: b} : ~{c :: d}">              ^ a c
             <a th:replace="${x} ? ~{a :: b} : _">                      ^ a
             <a th:replace="${x} ?: ~{a :: b}">                         ^ * a
             <a th:replace="~{base :: page(~{::title}, ~{side :: s})}"> ^ base side
             <a th:with="f=~{a :: b}">                                  ^ a
-            <a th:replace="~{&#39;a/&#39; + ${x}}">                    ^ a/*
+            <a th:replace="~{&#39;a/&#39; + ${x}}">                    ^ * a/*
             <a th:replace="~{${x} ? 'a' : 'b'}">                       ^ *
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a>          ^ -
             <a th:fragment='p(t, c)'><br><b th:replace="~{${c}}"/></a>   ^ -
@@ -77,7 +77,22 @@ class TemplateReferencesTest {
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p('y', 'z')}"/>         ^ x z
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(':)', ${view})}"/>    ^ x *
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(c=${view}, t='y')}"/> ^ x *
-            <a th:fragment="p(c)"><b th:replace="~{|a/${c}|}"/></a>        ^ a/*
+            <a th:fragment="p(c)"><b th:replace="~{|a/${c}|}"/></a>        ^ * a/*
+            <a th:fragment="p(c)"><b th:replace="~{|a/${c}|}"/></a><a th:replace="~{x :: p('y')}"/>       ^ a/y x y
+            <a th:fragment="p(c)"><b th:replace="~{'a/' + ${c} + '/b'}"/></a><a th:replace="~{x :: p(c='y/z')}"/> ^ a/y/z/b x y/z
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('y')}"/><a th:replace="~{x :: p('z')}"/> ^ a/y a/z x y z
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('y')}"/><a th:replace="~{x :: p(${v})}"/> ^ * a/* x y
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('y/../z')}"/>     ^ * a/* x z
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('./y')}"/>        ^ * a/* x y
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('/y')}"/>         ^ * a/* x y
+            <a th:fragment="p(c)"><b th:replace="|a/${c}|"/></a><a th:replace="~{x :: p('')}"/>           ^ * a/* x
+            <a th:fragment="p(c, d)"><b th:replace="|a/${c}/${d}|"/></a><a th:replace="~{x :: p('y', '..')}"/> ^ * a/y/* x y
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:insert="~{:: p('y')}"/>              ^ *
+            <a th:replace="&#126;{a}">                                 ^ a
+            <a th:replace="~&lcub;a&#125;">                            ^ a
+            <a th:with="f=&#x7E;&#x7B;a :: b}">                        ^ a
+            <a th:replace="~{a&#47;b}">                                ^ a/b
+            <a th:replace="~{'a&uuml;' :: b}">                         ^ * a*
             <a th:fragment="p(c)"><b th:replace="${x} ? ${c} : _"/></a>    ^ -
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(|a, b|, ${view})}"/> ^ x *
             <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(|it's|, ${view})}"/> ^ *
@@ -96,11 +111,13 @@ class TemplateReferencesTest {
             <#include "/row.ftlh"/>                        | row.ftlh
             <#include '../lib/row.ftlh' ignore_missing=true> | lib/row.ftlh
             [#import "ui.ftlh" as ui]                      | shop/ui.ftlh
-            <#include "a/${x}.ftlh">                       | shop/a/*.ftlh
-            <#include "/a/" + x.y + ".ftlh">               | a/*.ftlh
+            <#include "a/${x}.ftlh">                       | * shop/a/*.ftlh
+            <#include "/a/" + x.y + ".ftlh">               | * a/*.ftlh
             <#include x>                                   | *
             <#include "">                                  | *
             <#include "a\\x2Fb.ftlh">                      | *
+            <#include "a&#47;b.ftlh">                      | shop/a&#47;b.ftlh
+            <#include "*/${x}/foot.ftlh">                  | * **/foot.ftlh
             <#include "/a${x}/../b.ftlh">                  | *
             <@include_page path=x/>                        | *
             <#include x?then("a", "b")>                    | *
