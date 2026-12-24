@@ -13,7 +13,7 @@ public final class EdgeKinds {
     public static final String PACKAGE = "package";
     /** A string constant or annotation value names the class. */
     public static final String NAME = "name";
-    /** Test class to a documentation file that one of its string constants names. */
+    /** Class that can read the text of a file: a string constant names a documentation file, or a page with its suffix. */
     public static final String READS = "reads";
     /** Class to {@code dispatch:} node of a type that it uses. */
     public static final String DISPATCH = "dispatch";

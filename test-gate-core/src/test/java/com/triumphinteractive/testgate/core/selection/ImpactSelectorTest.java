@@ -634,9 +634,82 @@ class ImpactSelectorTest {
     void viewThatRanAtBootEscalates() {
         addViews();
         boot.put("gsp_order_show", set("<init>()V"));
-        changed(ROW);
+        changed(SHOW);
         Reason reason = full("BOOT_VIEW_CHANGED").escalations().getFirst();
-        assertEquals(List.of("file:" + ROW, "file:" + SHOW, "class:gsp_order_show"), reason.path());
+        assertEquals(List.of("file:" + SHOW, "class:gsp_order_show"), reason.path());
+        boot.remove("gsp_order_show");
+        boot.put("gsp_order_show$_run_closure1", set("doCall()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    /** A class that did something at boot refers to the partial. */
+    private void addBootRenderer() {
+        addViews();
+        base.edge("class:p/A", "file:" + ROW, "renders");
+        boot.put("p/A", set("warmUp()V"));
+        changed(ROW);
+    }
+
+    @Test
+    void pageThatDidNotRunAtBootStaysScopedAlthoughBootClassesReferToIt() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        scoped("p.ATest", "p.WebTest");
+    }
+
+    @Test
+    void partialThatABootPageRenderedEscalates() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        boot.put("gsp_order_row", set("run()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void newIncludeInABootPageEscalatesThroughThatPage() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        changed(SHOW);
+        assertEquals("class:gsp_order_show", full("BOOT_VIEW_CHANGED").escalations().getFirst().subject());
+    }
+
+    @Test
+    void addedAndDeletedPagesHaveNoEvidence() {
+        addBootRenderer();
+        GraphFixture with = base.copy();
+        base.remove("gsp_order_row");
+        head = with;
+        full("BOOT_VIEW_CHANGED");
+        base.edges.addAll(with.edges);
+        base.classes.putAll(with.classes);
+        head = base.copy().remove("gsp_order_row");
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void unanalyzablePageHasNoEvidence() {
+        addBootRenderer();
+        base.unanalyzable.put(ROW, "x");
+        full("BOOT_VIEW_CHANGED", "UNANALYZABLE_FILE");
+    }
+
+    @Test
+    void pageThatABootClassCanReadAsTextEscalates() {
+        addBootRenderer();
+        base.edge("class:p/A", "file:" + ROW, "reads");
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void otherFileThatABootPageMayIncludeEscalates() {
+        addViews();
+        base.files.add("templates/part.html");
+        base.edge("file:" + ROW, "file:templates/part.html", "renders");
+        base.edge("class:p/A", "file:" + ROW, "renders");
+        boot.put("p/A", set("warmUp()V"));
+        changed("templates/part.html");
+        changed(ROW);
+        full("BOOT_VIEW_CHANGED");
     }
 
     @Test

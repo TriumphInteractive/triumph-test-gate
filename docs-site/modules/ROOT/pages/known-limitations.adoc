@@ -19,6 +19,9 @@ External services, databases, containers, other processes, the clock, and enviro
 Files that tests read::
 A test that reads a repository file needs an entry in xref:configuration.adoc[`sourceReadingTests`]. Only a few file names, such as `README.md`, are recognized automatically.
 
+GSP text read during startup::
+A changed GSP file escalates if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed.
+
 Library internals::
 Only project classes are recorded. Changed dependencies are covered by the escalation of build and lock files, not by analysis. A snapshot or dynamic version that changes without a changed file is not noticed.
 

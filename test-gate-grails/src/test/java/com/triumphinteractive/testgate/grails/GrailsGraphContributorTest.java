@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 /** Runs against the compiled fixture application {@code test-gate-fixtures/grails-app}. */
 class GrailsGraphContributorTest {
@@ -193,6 +195,32 @@ class GrailsGraphContributorTest {
                 project.unanalyzable.keySet());
         assertTrue(project.hasEdge("route:http:*:/**", VIEWS + "product/_row.gsp"));
         assertTrue(project.hasEdge(PACKAGE + "StatusApiSpec", "route:http:*:/**"));
+    }
+
+    @Test
+    void aClassThatNamesThePageFileMayReadItsText() throws IOException {
+        String receipt = VIEWS + "mail/_receipt.gsp";
+        assertFalse(graph.edges.stream().anyMatch(edge -> edge.kind().equals("reads")));
+        copyFixture();
+        writeClassWithString("p/Direct", "grails-app/views/mail/_receipt.gsp");
+        writeClassWithString("p/Indirect", "/mail/_receipt");
+        writeClassWithString("p/Indirect$_closure1", ".gsp");
+        writeClassWithString("p/Renderer", "/mail/receipt");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.edges.contains(new Edge("class:p/Direct", receipt, "reads")));
+        assertTrue(project.edges.contains(new Edge("class:p/Indirect", receipt, "reads")));
+        assertTrue(project.edges.contains(new Edge("class:p/Renderer", receipt, "renders")));
+        assertFalse(project.edges.contains(new Edge("class:p/Renderer", receipt, "reads")));
+    }
+
+    private void writeClassWithString(String name, String constant) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "VALUE", "Ljava/lang/String;", null, constant);
+        writer.visitEnd();
+        Path file = directory.resolve("build/classes/java/main/" + name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
     }
 
     @Test
