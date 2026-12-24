@@ -1,11 +1,14 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.io.IOException;
+import java.net.URL;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,9 +46,24 @@ final class ProjectClasses {
         return files.getOrDefault(className, List.of());
     }
 
-    /** A Groovy server page that was compiled by the running application. It has no class file. */
-    boolean isRuntimePage(String className) {
-        return className.startsWith("gsp_", className.lastIndexOf('/') + 1) && !files.containsKey(className);
+    /**
+     * A Groovy server page that was compiled by the running application. Grails makes its name from the absolute path of
+     * the file; {@code gsp_} is the prefix of generated names.
+     *
+     * @param domain protection domain of the class, or {@code null}
+     */
+    boolean isRuntimePage(String className, ProtectionDomain domain) {
+        int nested = className.indexOf('$');
+        String page = nested < 0 ? className : className.substring(0, nested);
+        return !files.containsKey(className) && page.indexOf('/') < 0
+                && (page.startsWith("gsp_") || page.endsWith("_gsp") && isScript(domain));
+    }
+
+    /** Defined by a {@code GroovyClassLoader} from text. */
+    private static boolean isScript(ProtectionDomain domain) {
+        CodeSource source = domain == null ? null : domain.getCodeSource();
+        URL location = source == null ? null : source.getLocation();
+        return location != null && location.getProtocol().equals("file") && location.getPath().equals("/groovy/script");
     }
 
     private void add(Path directory) throws IOException {

@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -17,6 +19,29 @@ final class EntryInstrumenter {
     private static final String TARGET = Type.getInternalName(MethodEntry.class);
 
     private EntryInstrumenter() {
+    }
+
+    static String className(byte[] classFile) {
+        return new ClassReader(classFile).getClassName();
+    }
+
+    /**
+     * The methods that the JaCoCo agent added to a class. In an interface, it also adds a static initializer if there is
+     * none. Nothing else is known to add methods, so that every other difference is reported.
+     */
+    static Set<String> addedByJacoco(byte[] classFile, byte[] original) {
+        List<String> before = methods(original);
+        Set<String> added = new HashSet<>();
+        for (String method : methods(classFile)) {
+            if (method.startsWith("$jacocoInit(") && !before.contains(method)) {
+                added.add(method);
+            }
+        }
+        boolean isInterface = (new ClassReader(classFile).getAccess() & Opcodes.ACC_INTERFACE) != 0;
+        if (!added.isEmpty() && isInterface && !before.contains("<clinit>()V")) {
+            added.add("<clinit>()V");
+        }
+        return added;
     }
 
     /** Name and descriptor of every method that has code. */
@@ -35,7 +60,7 @@ final class EntryInstrumenter {
         return result;
     }
 
-    /** Methods without an id stay as they are: another agent added them. */
+    /** Methods without an id stay as they are. */
     static byte[] instrument(byte[] classFile, Map<String, Integer> ids) {
         ClassReader reader = new ClassReader(classFile);
         ClassWriter writer = new ClassWriter(reader, 0);
