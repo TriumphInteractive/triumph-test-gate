@@ -251,12 +251,21 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
-`SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. The key of a test in a nested class starts with the name of that class (`$Inner: test()`).
+`SortedMap<String, SortedMap<String, Integer>> methods`, the number of executed invocations by reported class and by test name, and
+`skippedMethods` with the same form, for example `{"p.ATest": {"a()": 1}, "p.ATest$Inner": {"a()": 1}}`. The class is a member of
+its own, also in JSON, because a display name can contain any text.
 Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified class name or an
-array type becomes `#` (`p.Row@1fa3c`). Indexes are stable, because the test verifiers accept only appended rows as an addition.
+array type becomes `#` (`p.Row@1fa3c`). It has 5 to 8 hexadecimal digits without a leading zero, and the end of the name, a blank,
+`,`, `]`, `)`, or `}` follows. Indexes are stable, because the test verifiers accept only appended rows as an addition.
 The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
 old one. Test names with other volatile parts, such as a time or the hash code of a class without a package, fail the check.
+
+Hash codes with fewer than 5 digits are kept on purpose: `lib.core@12` and `lib.core@13` can be labels, and a skip could
+move between them unnoticed. On HotSpot (31 random bits) one printed object in 32768 has such a hash code. The check of an
+unchanged test then fails with `FEWER_TESTS` (or `NEW_SKIP`). If it came up in the checked run, a rerun fixes it; if it is in the baseline, a new
+recording does. A test avoids both with a display name or a `toString()`.
+
+Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.

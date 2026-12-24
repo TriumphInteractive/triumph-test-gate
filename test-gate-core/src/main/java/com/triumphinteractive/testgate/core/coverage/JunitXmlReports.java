@@ -27,11 +27,12 @@ import org.xml.sax.helpers.DefaultHandler;
 public final class JunitXmlReports {
 
     /**
-     * {@code Object.toString()} of a class in a package, or of an array. Shorter numbers and other words before the
-     * {@code @} can be labels.
+     * {@code Object.toString()} of a class in a package, or of an array, at the end of a word. With fewer than
+     * five digits it can be a label, such as {@code lib.core@12}. On HotSpot, which uses 31 random bits, one object in
+     * 32768 has such a hash code.
      */
     private static final Pattern IDENTITY = Pattern.compile("((?:[\\w$]+\\.)+[\\w$]+|\\[+(?:[ZBCSIJFD]|L[\\w$.]+;))"
-            + "@[0-9a-f]{5,8}(?!\\w)");
+            + "@[1-9a-f][0-9a-f]{4,7}(?=[\\s,\\])}]|$)");
 
     private JunitXmlReports() {
     }
@@ -82,8 +83,8 @@ public final class JunitXmlReports {
         private int tests;
         private int skipped;
         private int failed;
-        private final SortedMap<String, Integer> methods = new TreeMap<>();
-        private final SortedMap<String, Integer> skippedMethods = new TreeMap<>();
+        private final SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>();
+        private final SortedMap<String, SortedMap<String, Integer>> skippedMethods = new TreeMap<>();
     }
 
     private static final class Suite {
@@ -103,6 +104,7 @@ public final class JunitXmlReports {
         private final Deque<String> path = new ArrayDeque<>();
         private final Deque<Suite> suites = new ArrayDeque<>();
         private Counter testClass;
+        private String reportedClass;
         private String testName;
         private boolean failed;
         private boolean skipped;
@@ -134,11 +136,10 @@ public final class JunitXmlReports {
                         throw new SAXException("<testcase> without a name");
                     }
                     String className = attributes.getValue("classname");
-                    String owner = className == null ? suites.peek().name : className;
-                    testClass = counter(owner);
+                    reportedClass = className == null ? suites.peek().name : className;
+                    testClass = counter(reportedClass);
                     testClass.tests++;
-                    int nested = nested(owner);
-                    testName = (nested < 0 ? "" : owner.substring(nested) + ": ") + normalize(name);
+                    testName = normalize(name);
                     failed = false;
                     skipped = false;
                 }
@@ -167,7 +168,8 @@ public final class JunitXmlReports {
                 } else if (skipped) {
                     testClass.skipped++;
                 }
-                (skipped && !failed ? testClass.skippedMethods : testClass.methods).merge(testName, 1, Integer::sum);
+                (skipped && !failed ? testClass.skippedMethods : testClass.methods)
+                        .computeIfAbsent(reportedClass, key -> new TreeMap<>()).merge(testName, 1, Integer::sum);
             } else if (element.equals("testsuite")) {
                 Suite suite = suites.pop();
                 int missing = suite.reportedFailures - suite.failures;
@@ -189,14 +191,9 @@ public final class JunitXmlReports {
             if (className == null || className.isBlank()) {
                 throw new SAXException("a result without a class name");
             }
-            int nested = nested(className);
+            int nested = className.indexOf('$', className.lastIndexOf('.') + 2);
             return classes.computeIfAbsent(nested < 0 ? className : className.substring(0, nested),
                     key -> new Counter());
-        }
-
-        /** Index of the {@code $} after the name of the top-level class, or negative. */
-        private static int nested(String className) {
-            return className.indexOf('$', className.lastIndexOf('.') + 2);
         }
 
         private static int number(Attributes attributes, String name) throws SAXException {
