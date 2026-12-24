@@ -58,6 +58,11 @@ that depend on its owner class (dynamically or statically) are selected **withou
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
 - `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
   adds these two members to `DependencyGraph`.
+- A class that the scanner cannot decide on counts as a test. If the baseline graph lists a class as a test but the baseline
+  inventory has no report for it, the complete recording proved that it is none: it is neither selected nor expected by
+  `verify`, as long as its shape digest is unchanged. Any other selected class without a report fails the gate.
+- Precompiled pages have no source file, and an edit of static HTML may leave their digest equal. The walk always starts at
+  the `file:` node of a changed declared file too, not only at changed classes.
 
 ## 5. Baseline
 
