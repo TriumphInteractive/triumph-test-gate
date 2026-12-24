@@ -117,6 +117,25 @@ credits the running segment to its owner **and** to the boot set. Never load a c
 such as Testcontainers start resources between `beforeTestClass` and the first use. Wrap hits as well: a hit can restart
 a paused context and its parents.
 
+### Pages (GSP)
+
+Verified on Grails 8.0.2, 8.1.1, and 9.0.0-M1: test JVMs compile pages from source at run time, even if precompiled classes are
+on the class path. The class name is the absolute path of the file without one leading `/` and with every `[^\w\d]` replaced
+by `_`; the code source is `file:/groovy/script`.
+
+- Recorder: instruments these classes (`*_gsp` and their nested classes with that code source), not only `gsp_*`.
+- Merger: translates each such name to the precompiled class of the declared `.gsp` file (edge kind `gsp-class`), so that a baseline
+  contains no machine paths. A page class that matches no declared file fails the merge, except inline test templates
+  (`test_<millis>`).
+- Selector: a page class (source of a `gsp-class` edge) is judged only through its file and the boot view rule. Rules 1 to 6 of
+  section 6 do not apply to it, nor do its digests. The walk crosses `gsp-class` edges in both directions.
+- `route:grails-artefacts -> class:X`, kind `name`, marks artefacts that Grails finds by convention: an added or deleted `X` is
+  `DISCOVERABLE_CLASS` even if other classes refer to it.
+- Digests: drop the field `SOURCE_CHECKSUM` of pages. Classic Groovy call sites (Grails 8.x application classes): ignore
+  `$createCallSiteArray*`, `$getCallSiteArray`, and `$callSiteArray`, and digest the name of a call site instead of its index, so
+  that one added call does not change every method.
+- Plugin: recording and graph need `compileGroovyPages`, and `build/gsp-classes/main` belongs to `mainClassDirs`.
+
 ## 7. Recorder (`test-gate-runtime`, package `com.triumphinteractive.testgate.runtime`)
 
 **No JaCoCo (Changed).** Two properties of JaCoCo contradict "fail closed". A method left by an exception from a callee
