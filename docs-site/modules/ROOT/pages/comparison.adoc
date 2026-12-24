@@ -24,6 +24,6 @@ Several open-source and commercial tools select tests for JVM projects. This pag
 
 == What Speaks Against It
 
-* It is not released, and results of the mutation proof and run times are not measured yet.
+* It is not released, and has only been measured on two small applications. There it saved little or no time: see the {repo-url}/docs/PROOF-REPORT.md[proof report].
 * It supports only Gradle 9 and recent framework versions, and one project per gate.
 * It runs everything more often than a tool that accepts a missed test.
