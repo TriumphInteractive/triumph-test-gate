@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.spring.graph;
 
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,7 +14,8 @@ class TemplateReferencesTest {
     /** In the expected names, {@code *} is a wildcard, {@code -} means nothing, and spaces separate names. */
     private static void check(TemplateSettings.Engine engine, String content, String expected) {
         TreeSet<String> found = new TreeSet<>();
-        TemplateReferences.find(engine, "shop/cart.ftlh", content, TemplateReferences.templateParameters(List.of(content)))
+        TemplateReferences.find(List.of(new TemplateReferences.Source("id", engine, "shop/cart.ftlh",
+                        Set.of("shop/cart.ftlh"), content)), names -> false).get("id")
                 .forEach(pattern -> found.add(pattern.text().replace(ViewPattern.WILDCARD, '*')));
         assertEquals(expected == null || expected.equals("-") ? new TreeSet<>() : new TreeSet<>(List.of(expected.split(" "))), found, content);
     }
@@ -41,13 +43,33 @@ class TemplateReferencesTest {
             <a th:with="f=~{a :: b}">                                  ^ a
             <a th:replace="~{&#39;a/&#39; + ${x}}">                    ^ a/*
             <a th:replace="~{${x} ? 'a' : 'b'}">                       ^ *
-            <a th:fragment="p(t, c)"><a th:replace="${c}">             ^ -
-            <a th:fragment="p(t, c)"><a th:replace="~{${c}}">          ^ -
-            <a th:fragment="p(t, c)"><a th:replace="${c} ?: ~{}">      ^ -
-            <a th:fragment="p(t, c)"><a th:replace="${d}">             ^ *
-            <a th:fragment="p(t, c)"><a th:replace="${c}"><a th:replace="~{x :: p(${t1}, ~{::m})}">    ^ x
-            <a th:fragment="p(t, c)"><a th:replace="${c}"><a th:replace="~{x :: p('y', 'z')}">         ^ x z
-            <a th:fragment="p(t, c)"><a th:replace="${c}"><a th:replace="~{x :: p(c=${view}, t='y')}"> ^ x *
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a>          ^ -
+            <a th:fragment='p(t, c)'><br><b th:replace="~{${c}}"/></a>   ^ -
+            <a th:fragment="p(t, c)"><b th:replace="${c} ?: ~{}"/></a>   ^ -
+            <a th:fragment="p(t, c)" th:replace="${c}"></a>              ^ -
+            <a th:fragment="p(t, c)"><b th:replace="${d}"/></a>          ^ *
+            <a th:fragment="p(t, c)"></a><b th:replace="${c}"/>          ^ *
+            <a th:fragment="p(t, c)"></a><b th:replace="~{${c} :: x}"/>  ^ *
+            <a th:fragment="p(t, c)"/><b th:replace="${c}"/>             ^ *
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/>              ^ *
+            <a th:fragment="p(t, c)"><i><b th:replace="${c}"/></a>       ^ *
+            <p th:fragment="p(t, c)">x<p th:replace="${c}"></p></p>      ^ *
+            <!-- <a th:fragment="p(c)"> --><b th:replace="${c}"/></a>    ^ *
+            <a th:fragment="p(c)"><i th:fragment="q"><b th:replace="${c}"/></i></a>            ^ *
+            <a th:fragment="p(c)"><i th:with="c=${view}"><b th:replace="${c}"/></i></a>        ^ *
+            <a th:fragment="p(c)"><i th:each="c : ${views}"><b th:replace="${c}"/></i></a>     ^ *
+            <a th:fragment="p(c)"><b th:replace="${c}"/></a><i th:insert="~{:: p}"/>           ^ *
+            <a th:fragment="p(c)"><b th:replace="${c}"/></a><i th:insert="~{:: p(~{x :: y})}"/> ^ x
+            <a th:fragment="p(c)"><b th:replace="${c}"/></a><i th:insert="~{:: #main}"/>       ^ *
+            <main><a th:fragment="p(c)"><b th:replace="${c}"/></a></main><i th:insert=":: main"/> ^ *
+            <a th:fragment="p(c)"><i><b th:replace="${c}"/></i></a><a th:insert=":: i"/>       ^ *
+            <a th:fragment="p(c)"><b th:replace="${c}"/></a><a th:insert=":: a"/>              ^ *
+            <a th:fragment="p(c)"><b th:replace="${c}"/></a><i th:fragment="q"/><a th:insert=":: q"/> ^ -
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(${t1}, ~{::m})}"/>    ^ x
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p('y', 'z')}"/>         ^ x z
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(':)', ${view})}"/>    ^ x *
+            <a th:fragment="p(t, c)"><b th:replace="${c}"/></a><a th:replace="~{x :: p(c=${view}, t='y')}"/> ^ x *
+            <a th:replace="~{./a/../b//c :: y}">                       ^ b/c
             <a href="x" th:text="${y}">                                ^ -
             """)
     void thymeleaf(String content, String expected) {
@@ -63,6 +85,10 @@ class TemplateReferencesTest {
             <#include "a/${x}.ftlh">                       | shop/a/*.ftlh
             <#include "/a/" + x.y + ".ftlh">               | a/*.ftlh
             <#include x>                                   | *
+            <#include "">                                  | *
+            <#include "a\\x2Fb.ftlh">                      | *
+            <#include "/a${x}/../b.ftlh">                  | *
+            <@include_page path=x/>                        | *
             <#include x?then("a", "b")>                    | *
             <#include "*/foot.ftlh">                       | *foot.ftlh
             <#assign t = .get_optional_template("a.ftlh")> | shop/a.ftlh
