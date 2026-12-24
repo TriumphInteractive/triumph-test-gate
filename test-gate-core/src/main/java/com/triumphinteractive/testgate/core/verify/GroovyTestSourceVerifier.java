@@ -39,6 +39,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -325,10 +326,9 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
                 || !(method.getCode() instanceof BlockStatement)) {
             throw new Rejection(label + " has modifiers that a test cannot have");
         }
-        // Spock renames features, so they override nothing. That needs a class that is known to be a specification,
-        // or at least a title that no other class can declare as an ordinary method.
-        boolean specification = isSpecification(head, owner);
-        boolean overrides = feature ? !specification && CapturableNames.isIdentifier(name)
+        // Spock renames the features of a specification, so they override nothing. A quoted name alone does not help:
+        // any class can declare and call an ordinary method with such a name.
+        boolean overrides = feature ? !isSpecification(head, owner)
                 : !plain || owner.getUnresolvedInterfaces(false).length > 0;
         if (overrides) {
             throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
@@ -443,12 +443,26 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
     }
 
     /**
-     * Whether the class certainly extends {@code spock.lang.Specification} itself. An import on demand is no proof
-     * without knowing the project: a class with that name in the same package comes first.
+     * Whether Spock certainly treats the class as a specification. Its compiled form says so, also if the base class
+     * comes from the project or a library. Without that, only {@code spock.lang.Specification} itself as the superclass is
+     * a proof, and an import on demand needs the classes of the project: one in the same package comes first.
      */
     private boolean isSpecification(ModuleNode module, ClassNode type) {
+        Optional<Boolean> compiled = projectClasses == null ? Optional.empty()
+                : projectClasses.isSpecification(type.getName());
+        if (compiled.isPresent()) {
+            return compiled.get() && !mentionsSpecMetadata(module, type);
+        }
         ClassNode supertype = type.getUnresolvedSuperClass(false);
         return supertype != null && names(module).proves(supertype.getUnresolvedName(), KnownAnnotations.SPECIFICATION);
+    }
+
+    /** The annotation proves nothing if it can come from the source instead of from Spock. */
+    private boolean mentionsSpecMetadata(ModuleNode module, ClassNode type) {
+        Set<String> names = new HashSet<>();
+        type(new GroovyShapes(names), type);
+        singleImports(module).forEach(it -> names.add(KnownAnnotations.simpleName(it.getClassName())));
+        return names.contains("SpecMetadata");
     }
 
     /** Whether Spock turns a method of a specification into a feature and its {@code where:} block into data. */

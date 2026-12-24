@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.verify;
 
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -11,11 +12,13 @@ import java.util.Set;
 public final class ProjectClasses {
 
     private final Set<String> names;
+    private final Set<String> specifications;
     private final Set<String> packages = new HashSet<>();
     private final Set<String> memberNames = new HashSet<>();
 
-    private ProjectClasses(Set<String> names) {
+    private ProjectClasses(Set<String> names, Set<String> specifications) {
         this.names = names;
+        this.specifications = specifications;
         for (String name : names) {
             packages.add(name.substring(0, Math.max(0, name.lastIndexOf('.'))));
             int separator = name.lastIndexOf('$');
@@ -27,7 +30,18 @@ public final class ProjectClasses {
 
     /** @param binaryNames for example {@code com.example.Outer$Inner} */
     public static ProjectClasses of(Collection<String> binaryNames) {
-        return new ProjectClasses(Set.copyOf(binaryNames));
+        return new ProjectClasses(Set.copyOf(binaryNames), null);
+    }
+
+    /** @param specifications those that Spock transformed when the edited sources were compiled */
+    public static ProjectClasses of(Collection<String> binaryNames, Collection<String> specifications) {
+        return new ProjectClasses(Set.copyOf(binaryNames), Set.copyOf(specifications));
+    }
+
+    /** Empty if there is no compiled class to ask. */
+    Optional<Boolean> isSpecification(String binaryName) {
+        return specifications == null || !contains(binaryName) ? Optional.empty()
+                : Optional.of(specifications.contains(binaryName));
     }
 
     boolean contains(String binaryName) {

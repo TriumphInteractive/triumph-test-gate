@@ -14,9 +14,4 @@ final class CapturableNames {
         int parenthesis = member.indexOf('(');
         names.add(parenthesis < 0 ? member : member.substring(0, parenthesis));
     }
-
-    static boolean isIdentifier(String name) {
-        return !name.isEmpty() && Character.isJavaIdentifierStart(name.charAt(0))
-                && name.chars().allMatch(Character::isJavaIdentifierPart);
-    }
 }

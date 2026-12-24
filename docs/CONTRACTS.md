@@ -287,7 +287,10 @@ use, and literal rows at the end of the only table of a Spock feature. Everythin
 depend on what an annotation or superclass means. Names are resolved in this order: types of the file, single imports, classes of the
 same package in the base or head graph, imports on demand. A name that any class of the project declares for a member
 class, a name that belongs to a project class, and in Groovy a name that another import on demand of a library or
-module could bring, stay unknown and escalate. Without the graphs, `Specification` from `import spock.lang.*` is not proven.
+module could bring, stay unknown and escalate. A new feature, quoted or not, and a new row need a proven
+specification, because an ordinary method can override an inherited one: the class has Spock's `@SpecMetadata` in the head
+graph (this covers base classes of the project and of libraries), or, without a compiled class, it extends `spock.lang.Specification`
+itself. A new JUnit test in a class with a superclass or interface always escalates for the same reason.
 Known limits: a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
 imported name. The verifier checks only edited files, so it does not report a new class that hides a
 name in an unedited test.
