@@ -124,7 +124,8 @@ class ProjectShapesTest {
     void changeInAnIncludedBuildOutsideOfTheRepositoryRunsEverything(@TempDir Path other) throws Exception {
         String included = other.toRealPath().toString().replace('\\', '/');
         Files.writeString(other.resolve("settings.gradle"), "rootProject.name = 'part'");
-        Files.writeString(other.resolve("build.gradle"), "plugins { id 'java-library' }\ngroup = 'demo'\n");
+        Files.writeString(other.resolve("build.gradle"), "plugins { id 'java-library' }\ngroup = 'demo'\n"
+                + "java.toolchain.languageVersion = JavaLanguageVersion.of(21)\n");
         Path source = Files.createDirectories(other.resolve("src/main/java/demo")).resolve("Part.java");
         Files.writeString(source, type("Part", "1"));
         TestProject project = fixture("dependencies { implementation 'demo:part' }");
