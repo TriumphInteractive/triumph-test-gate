@@ -41,6 +41,7 @@ final class ScannedClass {
     final String name;
     final String sourceName;
     final int access;
+    /** {@code null} for a module descriptor and for {@code java.lang.Object}. */
     final String superName;
     final List<String> interfaces;
     /** Internal names on the class itself. */
@@ -196,7 +197,9 @@ final class ScannedClass {
             // The signature repeats the supertypes, which are not uses. Its type arguments are.
             References header = new References();
             header.mapSignature(signature, false);
-            header.uses.remove(superName);
+            if (superName != null) {
+                header.uses.remove(superName);
+            }
             header.uses.removeAll(Set.of(interfaces));
             references.uses.addAll(header.uses);
             cv.visit(version, access, name, signature, superName, interfaces);

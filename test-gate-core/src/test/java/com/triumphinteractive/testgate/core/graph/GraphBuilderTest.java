@@ -4,6 +4,7 @@ import static com.triumphinteractive.testgate.core.graph.TestProject.affectedBy;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
@@ -239,6 +240,32 @@ class GraphBuilderTest {
     }
 
     @Test
+    void moduleDescriptorsHaveNoSuperclass() throws IOException {
+        String path = "src/main/java/module-info.java";
+        project.write("src/main/java/p/Service.java", "package p; public class Service { }")
+                .write(path, "module sample { exports p; }");
+        ClassInfo before = project.compile().graph().classes().get("module-info");
+        assertEquals(path, before.sourceFile());
+        assertEquals(Set.of(), before.supertypes());
+        assertEquals(before, project.write(path, "/** Same. */ module sample { exports p; }").compile().graph()
+                .classes().get("module-info"));
+        for (String changed : List.of("module sample { }", "open module sample { exports p; }",
+                "module sample { exports p; opens p; }", "module sample { exports p; requires java.sql; }",
+                "module sample { exports p; uses p.Service; }", "@Deprecated module sample { exports p; }",
+                "module sample { exports p; provides p.Service with p.Service; }")) {
+            ClassInfo after = project.write(path, changed).compile().graph().classes().get("module-info");
+            assertNotEquals(before.shapeDigest(), after.shapeDigest(), changed);
+        }
+        assertTrue(affectedBy(project.graph(), "p/Service").contains("class:module-info"));
+    }
+
+    @Test
+    void rootOfTheClassHierarchyHasNoSuperclass() throws IOException {
+        generate("java/lang/Object", null, "Object.java");
+        assertEquals(Set.of(), project.graph().classes().get("java/lang/Object").supertypes());
+    }
+
+    @Test
     void classesMapToTheirSourceFiles() throws IOException {
         project.write("src/main/java/p/A.java", """
                         package p;
@@ -261,8 +288,8 @@ class GraphBuilderTest {
                 /* outer /* nested */ package wrong */
                 package `p`.tools
                 """);
-        generate("p/tools/Tools", "files.kt");
-        generate("p/tools/Generated", "Unknown.java");
+        generate("p/tools/Tools", "java/lang/Object", "files.kt");
+        generate("p/tools/Generated", "java/lang/Object", "Unknown.java");
         DependencyGraph graph = project.graph();
         graph.classes().forEach((name, info) -> {
             String expected = switch (name) {
@@ -395,9 +422,9 @@ class GraphBuilderTest {
         };
     }
 
-    private void generate(String name, String sourceFile) throws IOException {
+    private void generate(String name, String superName, String sourceFile) throws IOException {
         ClassWriter writer = new ClassWriter(0);
-        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superName, null);
         writer.visitSource(sourceFile, null);
         writer.visitEnd();
         Path file = project.classes("java", "main").resolve(name + ".class");

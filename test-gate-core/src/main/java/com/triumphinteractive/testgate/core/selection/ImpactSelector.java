@@ -270,8 +270,9 @@ public final class ImpactSelector {
                             List.of(NodeIds.fileNode(change.path()), NodeIds.testNode(test))));
         });
         for (Reason reason : boot) {
-            // State of a static initializer is shared by all tests in a JVM, not only by those with a context.
-            if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)) {
+            // A module and the state of a static initializer matter to all tests, not only to those with a context.
+            if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)
+                    || reason.code().equals(BootRules.MODULE_CHANGED)) {
                 escalations.add(reason);
             } else {
                 for (String test : baseline.contextTests()) {
