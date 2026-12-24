@@ -1,0 +1,13 @@
+name: ROOT
+title: Triumph Test Gate
+version: ~
+start_page: index.adoc
+nav:
+  - modules/ROOT/nav.adoc
+asciidoc:
+  attributes:
+    idprefix: ''
+    idseparator: '-'
+    experimental: ''
+    source-highlighter: highlight.js
+    repo-url: https://github.com/TriumphInteractive/triumph-test-gate/blob/0.1.x

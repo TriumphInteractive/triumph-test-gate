@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "0.1.x"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "ci"
+
+  # The versions of the fixture lanes are not managed here. See docs/CONTRACTS.md, section 1.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    target-branch: "0.1.x"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      # Published modules compile against the lowest supported line.
+      - dependency-name: "org.springframework:*"
+        versions: ["[7.1.0-M1,)"]
+      - dependency-name: "org.springframework.boot*"
+        versions: ["[4.2.0-M1,)"]
+      - dependency-name: "org.junit*"
+        versions: ["[6.1.0-M1,)"]
+    labels:
+      - "dependencies"
+      - "gradle"

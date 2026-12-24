@@ -1,0 +1,156 @@
+= Escalations
+
+A full run always has at least one reason. The plan prints all of them and stores them in `build/test-gate/selection.json`, each with a code, a subject, a sentence, and the path from the change to the subject.
+
+`decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch.
+
+Before you fight an escalation, look at the age of the baseline. If the reason is a file that was merged long ago, xref:ci-setup.adoc[record a new baseline].
+
+== Baseline
+
+[#BASELINE_MISSING]
+=== `BASELINE_MISSING`
+
+There is no baseline, or a part of it is absent. Record one, or check that CI restored all three files.
+
+[#BASELINE_INVALID]
+=== `BASELINE_INVALID`
+
+A file can't be read, or its content doesn't match the seal. The files were damaged or come from different recordings, or the HMAC key is a different one. Restore them or record again. If nobody can explain it, find out who can write to the storage.
+
+[#BASELINE_UNSEALED]
+=== `BASELINE_UNSEALED`
+
+There is no acceptable seal. Either the receipt has none, or `TEST_GATE_SEAL_KEY` is set and the baseline has only a plain seal, or the baseline has an HMAC and the key is not set. The last case is normal for pull requests from forks.
+
+[#BASELINE_COMMIT_UNAVAILABLE]
+=== `BASELINE_COMMIT_UNAVAILABLE`
+
+The clone doesn't contain the commit of the baseline. Fetch the complete history (`fetch-depth: 0`). After a rewritten history, record again.
+
+[#TOOLCHAIN_MISMATCH]
+=== `TOOLCHAIN_MISMATCH`
+
+Gradle, the plugin, Java, the operating system, or the architecture differs from the recording. Record with the same toolchain, and one baseline per combination.
+
+== Files
+
+[#POLICY_PATH]
+=== `POLICY_PATH`
+
+A changed file, under its old or new name, matches a rule: a xref:configuration.adoc[built-in one] or one of yours. This is intended for build files, configuration, migrations, security code, and layouts. If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file.
+
+[#UNMAPPED_FILE]
+=== `UNMAPPED_FILE`
+
+Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. If tests read it, declare it in `sourceReadingTests`, and if it can't affect any test, in `ignored`. Files of other Gradle projects in the repository end up here too.
+
+[#UNANALYZABLE_FILE]
+=== `UNANALYZABLE_FILE`
+
+A scanner gave up on the file, for example because a template chooses its fragment at run time. The message says why. Use a constant name if possible.
+
+== Tests
+
+[#TEST_WEAKENED]
+=== `TEST_WEAKENED`
+
+An existing test file changed in a way that is not a pure addition, or was deleted or renamed. New tests, new data rows, comments, and imports are fine. A changed assertion, helper, fixture method, or annotation is not. Kotlin and other languages without a verifier always escalate. If the edit is right, the full run is the price; it is over with the next baseline.
+
+[#NEW_TEST_TASK]
+=== `NEW_TEST_TASK`
+
+A test task has no results in the baseline. Record a baseline that contains it.
+
+== Startup Code
+
+These codes need the Spring Boot or Grails adapter, except for the last two. With `escalateOnBootSetTouch = false`, startup changes select all tests that use a context instead.
+
+[#BOOT_METHOD_CHANGED]
+=== `BOOT_METHOD_CHANGED`
+
+A method that ran while a Spring context started has a different body, or is gone. Every test with a context depends on it. Typical cases are `@Bean` methods, `@PostConstruct` methods, constructors, and runners.
+
+[#BOOT_SHAPE_CHANGED]
+=== `BOOT_SHAPE_CHANGED`
+
+The members, hierarchy, or annotations changed in a class that took part in the startup, in one of its supertypes, or in an interface or annotation that startup code uses. Spring sees that by reflection, without running a changed method.
+
+[#FRAMEWORK_CLASS_CHANGED]
+=== `FRAMEWORK_CLASS_CHANGED`
+
+A class with Spring or Jakarta annotations was added or deleted, or its shape changed. Component scanning and auto-configuration can react to it.
+
+[#BOOT_VIEW_CHANGED]
+=== `BOOT_VIEW_CHANGED`
+
+The changed view, or one that includes it, was rendered during startup, for example by code that warms a cache.
+
+[#DISCOVERABLE_CLASS]
+=== `DISCOVERABLE_CLASS`
+
+A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or no class refers to it at all. In both cases a framework can find it without a visible reference, so its effect is not known. For a new class that is not used yet, the escalation ends as soon as other code refers to it.
+
+[#INITIALIZER_CHANGED]
+=== `INITIALIZER_CHANGED`
+
+The static initializer of a class that was initialized during the recording has changed. It runs once per JVM, for the first test that needs the class. All later tests use its result without a trace in the recording. Compile-time constants are not affected.
+
+== Requested
+
+[#FORCED]
+=== `FORCED`
+
+Somebody asked for a full run with `-PtestGateForceFull=true`.
+
+[#SHADOW_MODE]
+=== `SHADOW_MODE`
+
+`mode = 'shadow'` always runs everything.
+
+[#KILLSWITCH_ACTIVE]
+=== `KILLSWITCH_ACTIVE`
+
+The kill-switch file exists. A file that can't be parsed counts too. See the next section.
+
+[#kill-switch]
+== When the Kill-Switch Trips
+
+A full run found a failing test that a scoped run would have skipped. From now on every run is a full run. The file names the missed test, the commit, and the changed files.
+
+. Keep the file for later runs. See xref:ci-setup.adoc#kill-switch[CI setup].
+. Find out why the test failed. If it also fails or passes by chance without the change, it is flaky: fix it. If it fails because of an external system that you can't control, consider `infrastructureFailures`.
+. Otherwise, find the missing connection with `testGateExplain`, once with the changed file and once with the test.
+. Close the gap: declare a file in `sourceReadingTests`, add a path to `alwaysFullRun`, or replace a dynamic call. If the gate should have known the connection, report it as a bug.
+. Clear the switch with the reason, which goes to the audit log:
++
+[source,bash]
+----
+./gradlew testGateClearKillSwitch --reason "OrderReportSpec reads reports/order.csv, now in sourceReadingTests"
+----
+
+Deleting the file has the same effect without a trace, so protect it by review.
+
+== Explain
+
+[source,bash]
+----
+# What does this file affect?
+./gradlew testGateExplain --file src/main/resources/templates/order.html
+# What does this test depend on?
+./gradlew testGateExplain --test com.example.OrderPageSpec
+# How are they connected?
+./gradlew testGateExplain --file src/main/resources/templates/order.html --test com.example.OrderPageSpec
+----
+
+`--file` is relative to the root of the Git repository.
+
+== When Verification Fails
+
+These are not escalations. `testGateVerify` fails and writes no receipt when
+
+* a planned test failed, did not run, or was skipped unexpectedly, or has fewer invocations than in the baseline
+* a file changed between plan and verification
+* a test task was excluded, or its reports belong to another plan
+
+Run `testGateVerify` again without changing files in the meantime.
