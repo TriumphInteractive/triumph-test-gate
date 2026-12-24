@@ -162,6 +162,38 @@ class RunVerifierTest {
     }
 
     @Test
+    void undecidedClassWithoutAReportIsAcceptedIfItsTaskRan() {
+        selected.put(":test", set("p.ATest", "p.Helper"));
+        problems("TEST_NOT_EXECUTED");
+        graph.test(":test", "p/Helper").undecided.add("p.Helper");
+        problems();
+        assertEquals(1, verify().notices().size());
+        fullRun();
+        selected.get(":test").add("p.Helper");
+        problems();
+
+        markers.put(":test", "other plan");
+        problems("STALE_EXECUTION", "TEST_NOT_EXECUTED");
+        markers.clear();
+        problems("TASK_NOT_EXECUTED", "TEST_NOT_EXECUTED");
+        markers.put(":test", "plan");
+        wouldSelect.put(":test", set("p.Helper"));
+        report("p.Helper", counts(1, "x()"));
+        problems("TEST_FAILED");
+        reports.get(":test").remove("p.Helper");
+        inventory.put(":slow", new TreeMap<>(Map.of("p.Helper", counts(0, "x()"))));
+        problems("TEST_NOT_EXECUTED");
+    }
+
+    @Test
+    void undecidedClassWithAnEmptyReportIsNotProvenEmpty() {
+        selected.put(":test", set("p.ATest", "p.Helper"));
+        graph.test(":test", "p/Helper").undecided.add("p.Helper");
+        report("p.Helper", counts(0));
+        problems("TEST_NOT_EXECUTED");
+    }
+
+    @Test
     void newTestInTasksThatShareClassesHasToRunInOneOfThem() {
         selected.put(":test", set("p.ATest", "p.New"));
         selected.put(":slow", set("p.New"));

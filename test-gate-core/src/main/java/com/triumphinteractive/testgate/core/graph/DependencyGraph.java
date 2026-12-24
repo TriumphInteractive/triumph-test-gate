@@ -11,6 +11,7 @@ import java.util.SortedSet;
  * @param sourcesDigest     {@link SourcesDigest} of the sources that the classes were compiled from
  * @param classes           by internal name
  * @param tests             test task path to the fully qualified names of its top-level test classes
+ * @param undecidedTests    those {@code tests} that may contain no test: only a run can tell
  * @param declaredFiles     repository-relative paths that contributors model
  * @param unanalyzableFiles repository-relative paths that could not be analyzed, with the reason
  */
@@ -20,18 +21,20 @@ public record DependencyGraph(
         SortedMap<String, ClassInfo> classes,
         SortedSet<Edge> edges,
         SortedMap<String, SortedSet<String>> tests,
+        SortedSet<String> undecidedTests,
         SortedSet<String> declaredFiles,
         SortedMap<String, String> unanalyzableFiles) {
 
     public static final int SCHEMA_VERSION = 1;
 
-    /** A graph without contributor files. */
+    /** A graph without undecided tests and contributor files. */
     public DependencyGraph(
             String commitSha,
             String sourcesDigest,
             SortedMap<String, ClassInfo> classes,
             SortedSet<Edge> edges,
             SortedMap<String, SortedSet<String>> tests) {
-        this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedMap());
+        this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedSet(),
+                Collections.emptySortedMap());
     }
 }

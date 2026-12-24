@@ -15,12 +15,19 @@ import java.util.TreeSet;
 /** Prints shortest paths between a file and the tests that depend on it. */
 final class Explanation {
 
+    private static final String UNDECIDED = " depends on a library, so it may contain no test. It is selected like a test.";
+
     private final List<DependencyGraph> graphs = new ArrayList<>();
     private final ImpactGraph impact;
+    private final Set<String> undecided;
 
     Explanation(DependencyGraph head, BaselineFiles.Loaded baseline) {
         graphs.add(head);
         CoverageBaseline coverage = baseline.coverage();
+        undecided = new TreeSet<>(head.undecidedTests());
+        if (coverage != null) {
+            coverage.inventory().values().forEach(tests -> undecided.removeAll(tests.keySet()));
+        }
         if (coverage != null) {
             graphs.add(baseline.graph());
         }
@@ -28,6 +35,9 @@ final class Explanation {
     }
 
     void print(String file, String test, PrintStream out) {
+        if (test != null && undecided.contains(test)) {
+            out.println(test + UNDECIDED);
+        }
         if (file == null) {
             Set<String> files = new TreeSet<>();
             for (String node : impact.dependenciesOf(NodeIds.testNode(test))) {
@@ -57,6 +67,8 @@ final class Explanation {
         List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
         out.println(path + " can affect " + tests.size() + " test classes");
         tests.forEach(node -> out.println("  " + String.join(" -> ", ImpactGraph.path(walk, node))));
+        tests.stream().map(node -> node.substring(NodeIds.TEST.length())).filter(undecided::contains)
+                .forEach(name -> out.println(name + UNDECIDED));
     }
 
     private Set<String> sources(String className) {

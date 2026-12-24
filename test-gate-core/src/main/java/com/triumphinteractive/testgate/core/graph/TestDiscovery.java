@@ -16,7 +16,7 @@ import org.objectweb.asm.Opcodes;
  * Finds the classes that JUnit Platform would run, from class files alone.
  *
  * <p>The scanner cannot read libraries, so some questions have no certain answer. Then a concrete class of a test source
- * set counts as a test, because a needless entry is visible (the run check misses its report) and an omitted one is not:
+ * set counts as a test, but as an undecided one: only a run can tell. These are the open questions:
  * <ul>
  *   <li>A superclass or interface from a library could declare tests. Only the JDK and the language runtimes in
  *       {@link #RUNTIMES}, which compilers add to every class, are known to declare none.
@@ -58,15 +58,39 @@ final class TestDiscovery {
         this.classes = classes;
     }
 
-    /** @return top-level class to the classes in it that run on their own, by internal name */
-    SortedMap<String, SortedSet<String>> find(Collection<ScannedClass> candidates) {
+    private enum Answer {
+        NO, UNDECIDED, YES;
+
+        Answer or(Answer other) {
+            return compareTo(other) >= 0 ? this : other;
+        }
+    }
+
+    /**
+     * All by internal name.
+     *
+     * @param containers top-level class to the classes in it that run on their own
+     * @param undecided  top-level classes in which no container certainly has a test
+     */
+    record Found(SortedMap<String, SortedSet<String>> containers, SortedSet<String> undecided) {
+    }
+
+    Found find(Collection<ScannedClass> candidates) {
         SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        Set<String> certain = new HashSet<>();
         for (ScannedClass candidate : candidates) {
-            if (runsOnItsOwn(candidate) && containsTests(candidate, new HashSet<>())) {
-                result.computeIfAbsent(topLevel(candidate), key -> new TreeSet<>()).add(candidate.name);
+            Answer answer = runsOnItsOwn(candidate) ? containsTests(candidate, new HashSet<>()) : Answer.NO;
+            if (answer != Answer.NO) {
+                String topLevel = topLevel(candidate);
+                result.computeIfAbsent(topLevel, key -> new TreeSet<>()).add(candidate.name);
+                if (answer == Answer.YES) {
+                    certain.add(topLevel);
+                }
             }
         }
-        return result;
+        SortedSet<String> undecided = new TreeSet<>(result.keySet());
+        undecided.removeAll(certain);
+        return new Found(result, undecided);
     }
 
     private static boolean runsOnItsOwn(ScannedClass candidate) {
@@ -84,9 +108,10 @@ final class TestDiscovery {
         return current.outerName == null ? current.name : current.outerName;
     }
 
-    private boolean containsTests(ScannedClass candidate, Set<String> visitedContainers) {
+    private Answer containsTests(ScannedClass candidate, Set<String> visitedContainers) {
+        Answer answer = Answer.NO;
         if (!visitedContainers.add(candidate.name)) {
-            return false;
+            return answer;
         }
         // Subclasses first, so that an override without an annotation hides the test method that it overrides.
         Set<String> supertypes = new LinkedHashSet<>();
@@ -95,26 +120,27 @@ final class TestDiscovery {
         for (String name : supertypes) {
             ScannedClass type = classes.get(name);
             if (type == null) {
-                if (!harmlessSupertype(name)) {
-                    return true;
-                }
-            } else if (type.classAnnotations.contains(SPEC_METADATA)
+                answer = answer.or(harmlessSupertype(name) ? Answer.NO : Answer.UNDECIDED);
+                continue;
+            }
+            if (type.classAnnotations.contains(SPEC_METADATA)
                     || type.classAnnotations.stream().anyMatch(this::testAnnotation)
-                    || type.fieldAnnotations.stream().anyMatch(this::testAnnotation)
-                    || hasTestMethod(type, overridden)) {
-                return true;
-            } else {
-                for (String member : type.memberClasses) {
-                    ScannedClass nested = classes.get(member);
-                    if (nested != null && !nested.staticMember && (nested.access & Opcodes.ACC_ABSTRACT) == 0
-                            && nested.classAnnotations.stream().anyMatch(this::nestedAnnotation)
-                            && containsTests(nested, visitedContainers)) {
-                        return true;
-                    }
+                    || type.fieldAnnotations.stream().anyMatch(this::testAnnotation)) {
+                return Answer.YES;
+            }
+            answer = answer.or(hasTestMethod(type, overridden));
+            for (String member : type.memberClasses) {
+                ScannedClass nested = classes.get(member);
+                if (nested != null && !nested.staticMember && (nested.access & Opcodes.ACC_ABSTRACT) == 0
+                        && nested.classAnnotations.stream().anyMatch(this::nestedAnnotation)) {
+                    answer = answer.or(containsTests(nested, visitedContainers));
                 }
             }
+            if (answer == Answer.YES) {
+                return answer;
+            }
         }
-        return false;
+        return answer;
     }
 
     private void collectSupertypes(String name, Set<String> result) {
@@ -132,7 +158,8 @@ final class TestDiscovery {
         }
     }
 
-    private boolean hasTestMethod(ScannedClass type, Set<String> overridden) {
+    private Answer hasTestMethod(ScannedClass type, Set<String> overridden) {
+        Answer answer = Answer.NO;
         for (ScannedClass.Method method : type.methods) {
             if ((method.access() & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) != 0) {
                 continue;
@@ -143,13 +170,17 @@ final class TestDiscovery {
             boolean hidden = overridden.contains(signature) && (visible || overridden.contains(packageName + signature));
             overridden.add(signature);
             overridden.add(packageName + signature);
-            if (!hidden && (method.access() & Opcodes.ACC_ABSTRACT) == 0
-                    && method.annotations().stream()
-                            .anyMatch(name -> testAnnotation(name) || unknownAnnotation(name))) {
-                return true;
+            if (hidden || (method.access() & Opcodes.ACC_ABSTRACT) != 0) {
+                continue;
+            }
+            if (method.annotations().stream().anyMatch(this::testAnnotation)) {
+                return Answer.YES;
+            }
+            if (method.annotations().stream().anyMatch(this::unknownAnnotation)) {
+                answer = Answer.UNDECIDED;
             }
         }
-        return false;
+        return answer;
     }
 
     private boolean testAnnotation(String name) {

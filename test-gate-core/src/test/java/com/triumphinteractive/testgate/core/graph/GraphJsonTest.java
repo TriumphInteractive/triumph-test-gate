@@ -25,8 +25,15 @@ class GraphJsonTest {
                     new TreeSet<>(List.of("java/lang/Object")), new TreeSet<>(List.of("p/X", "p/Y")), false, true))),
             new TreeSet<>(List.of(new Edge("test:p.A", "class:p/A", "test"), new Edge("class:p/A", "file:a", "k"))),
             new TreeMap<>(Map.of(":test", new TreeSet<>(List.of("p.A")), ":other", new TreeSet<>())),
+            new TreeSet<>(List.of("p.A")),
             new TreeSet<>(List.of("a")),
             new TreeMap<>(Map.of("b", "reason")));
+
+    @Test
+    void undecidedTestsMustBeTests() {
+        assertThrows(JsonException.class, () -> GraphJson.parse(
+                GraphJson.write(GRAPH).replaceFirst("(\"undecidedTests\": \\[\\s*)\"p.A\"", "$1\"p.B\"")));
+    }
 
     @TempDir
     Path directory;

@@ -75,7 +75,8 @@ public final class GraphBuilder {
 
         addClassEdges();
         addDocumentEdges();
-        SortedMap<String, SortedSet<String>> tests = addTests(testClasses);
+        SortedSet<String> undecidedTests = new TreeSet<>();
+        SortedMap<String, SortedSet<String>> tests = addTests(testClasses, undecidedTests);
 
         SortedSet<String> declared = new TreeSet<>();
         SortedMap<String, SortedSet<String>> unanalyzable = new TreeMap<>();
@@ -94,6 +95,7 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedMap(classes),
                 Collections.unmodifiableSortedSet(edges),
                 Collections.unmodifiableSortedMap(tests),
+                Collections.unmodifiableSortedSet(undecidedTests),
                 Collections.unmodifiableSortedSet(declared),
                 Collections.unmodifiableSortedMap(reasons));
     }
@@ -269,13 +271,18 @@ public final class GraphBuilder {
         return result;
     }
 
-    private SortedMap<String, SortedSet<String>> addTests(SortedMap<String, SortedSet<String>> testClasses) {
+    private SortedMap<String, SortedSet<String>> addTests(SortedMap<String, SortedSet<String>> testClasses,
+            SortedSet<String> undecidedTests) {
         TestDiscovery discovery = new TestDiscovery(scanned);
         SortedMap<String, SortedSet<String>> tests = new TreeMap<>();
         testClasses.forEach((task, names) -> {
             SortedSet<String> found = new TreeSet<>();
-            discovery.find(names.stream().map(scanned::get).toList()).forEach((topLevel, containers) -> {
+            TestDiscovery.Found result = discovery.find(names.stream().map(scanned::get).toList());
+            result.containers().forEach((topLevel, containers) -> {
                 String test = topLevel.replace('/', '.');
+                if (result.undecided().contains(topLevel)) {
+                    undecidedTests.add(test);
+                }
                 found.add(test);
                 edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(topLevel), EdgeKinds.TEST));
                 containers.forEach(container ->

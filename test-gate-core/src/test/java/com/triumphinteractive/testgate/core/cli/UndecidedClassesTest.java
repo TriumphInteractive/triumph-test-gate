@@ -1,6 +1,8 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.nio.file.Files;
@@ -39,6 +41,69 @@ public class UndecidedClassesTest {
                 + LibraryContract.class.getCanonicalName() + " {}");
         project.graph();
         assertSelectedAndExpected("p.NewTest");
+    }
+
+    @Test
+    void newHelperWithALibraryTypeNeedsNoNewBaseline() throws Exception {
+        project.createWithBaseline();
+        addHelper();
+        project.graph();
+        for (boolean full : new boolean[] {false, true}) {
+            Map<String, Object> request = project.planRequest();
+            request.put("forceFull", full);
+            project.expect(0, "plan", request);
+            Map<String, Object> plan = project.json("build/selection.json");
+            assertEquals(Map.of(":test", full ? List.of("p.AdderTest", "p.Helper", "p.UpperTest") : List.of("p.Helper")),
+                    plan.get("selectedTests"));
+            project.clearResults();
+            if (full) {
+                project.report("AdderTest", "one()");
+                project.expect(2, "verify", project.verifyRequest());
+                assertTrue(project.errors.contains("p.UpperTest") && !project.errors.contains("p.Helper"), project.errors);
+                project.report("UpperTest", "one()");
+            }
+            project.expect(0, "verify", project.verifyRequest());
+            assertTrue(project.output.contains("Note: p.Helper"), project.output);
+            assertTrue(project.json("build/receipt.json").get("notices").toString().contains("p.Helper"));
+
+            Files.delete(project.root.resolve("build/marker"));
+            project.expect(2, "verify", project.verifyRequest());
+            assertTrue(project.errors.contains("TEST_NOT_EXECUTED: p.Helper"), project.errors);
+        }
+        project.clearResults();
+        project.report("Helper", "!inherited()");
+        project.expect(2, "verify", project.verifyRequest());
+    }
+
+    @Test
+    void mergeAndExplainNameUndecidedClasses() throws Exception {
+        project.createWithBaseline();
+        addHelper();
+        project.repo.commit();
+        project.graph();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.shard("Adder", "Upper");
+        project.expect(0, "merge", project.mergeRequest());
+        assertTrue(project.output.contains("may be tests") && project.output.contains("p.Helper"), project.output);
+        assertFalse(project.output.contains("tags"), project.output);
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", "src/test/java/p/Helper.java");
+        request.put("test", null);
+        project.expect(0, "explain", request);
+        assertTrue(project.output.contains("p.Helper depends on a library"), project.output);
+        request.put("file", "src/main/java/p/Adder.java");
+        project.expect(0, "explain", request);
+        assertFalse(project.output.contains("library"), project.output);
+    }
+
+    /** A library type without tests, which the scanner cannot know. */
+    private void addHelper() throws Exception {
+        project.repo.write("src/test/java/p/Helper.java",
+                "package p; class Helper extends org.objectweb.asm.ClassVisitor { Helper() { super(0); } }");
     }
 
     @Test
