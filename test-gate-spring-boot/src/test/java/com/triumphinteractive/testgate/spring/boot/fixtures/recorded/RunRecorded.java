@@ -22,6 +22,9 @@ public final class RunRecorded {
         SummaryGeneratingListener summary = new SummaryGeneratingListener();
         LauncherFactory.create().execute(request.build(), summary);
         summary.getSummary().printFailuresTo(new PrintWriter(System.out, true));
-        System.out.println("succeeded=" + summary.getSummary().getTestsSucceededCount());
+        if (summary.getSummary().getTotalFailureCount() == 0
+                && summary.getSummary().getTestsSucceededCount() >= classes.length) {
+            System.out.println("all passed");
+        }
     }
 }

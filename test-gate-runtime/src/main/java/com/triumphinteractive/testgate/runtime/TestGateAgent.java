@@ -21,6 +21,8 @@ public final class TestGateAgent {
             }
             ProjectClasses project = ProjectClasses.read(Path.of(list));
             instrumentation.addTransformer(new ProjectClassTransformer(project, state.store(), state::uncertain), true);
+            // After the one above, which compares the bytes with the class file.
+            instrumentation.addTransformer(new ContextLoadTransformer(state::uncertain), true);
             for (Class<?> loaded : instrumentation.getAllLoadedClasses()) {
                 String name = loaded.getName().replace('.', '/');
                 if (loaded.getClassLoader() != null && !project.files(name).isEmpty()) {

@@ -26,15 +26,20 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.annotation.DirtiesContext.ClassMode;
 import org.springframework.test.annotation.DirtiesContext.HierarchyMode;
 import org.springframework.test.annotation.DirtiesContext.MethodMode;
+import org.springframework.test.context.BootstrapWith;
+import org.springframework.test.context.CacheAwareContextLoaderDelegate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ContextCustomizerFactories;
 import org.springframework.test.context.ContextHierarchy;
+import org.springframework.test.context.MergedContextConfiguration;
 import org.springframework.test.context.TestContext;
 import org.springframework.test.context.TestContextManager;
 import org.springframework.test.context.TestExecutionListener;
 import org.springframework.test.context.TestExecutionListeners;
+import org.springframework.test.context.cache.DefaultCacheAwareContextLoaderDelegate;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.test.context.support.DefaultTestContextBootstrapper;
 import org.springframework.test.context.support.DependencyInjectionTestExecutionListener;
 import org.springframework.test.context.web.WebAppConfiguration;
 
@@ -553,5 +558,93 @@ class ParallelMethods {
 
     @Test
     void d() {
+    }
+}
+
+@SpringJUnitConfig(NeedsResource.class)
+@TestExecutionListeners(listeners = LaterListenerUser.Starter.class,
+        mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS)
+class LaterListenerUser {
+    static final class Starter implements TestExecutionListener, org.springframework.core.Ordered {
+        @Override
+        public int getOrder() {
+            return 1900;
+        }
+
+        @Override
+        public void prepareTestInstance(TestContext testContext) {
+            Events.add("start resource");
+            NeedsResource.resourceUp = true;
+        }
+    }
+
+    @Test
+    void a() {
+        Named.body(this, "a");
+    }
+}
+
+/** A delegate that other code in a project may well have: it only adds something to the default one. */
+class CountingDelegate extends DefaultCacheAwareContextLoaderDelegate {
+
+    @Override
+    public ApplicationContext loadContext(MergedContextConfiguration configuration) {
+        Events.add("own load");
+        return super.loadContext(configuration);
+    }
+
+    static final class Bootstrapper extends DefaultTestContextBootstrapper {
+        @Override
+        protected CacheAwareContextLoaderDelegate getCacheAwareContextLoaderDelegate() {
+            return new CountingDelegate();
+        }
+    }
+}
+
+/** A delegate that shares no code with the default one. */
+class WrappingDelegate implements CacheAwareContextLoaderDelegate {
+
+    private final CacheAwareContextLoaderDelegate wrapped = new DefaultCacheAwareContextLoaderDelegate();
+
+    @Override
+    public boolean isContextLoaded(MergedContextConfiguration configuration) {
+        return wrapped.isContextLoaded(configuration);
+    }
+
+    @Override
+    public ApplicationContext loadContext(MergedContextConfiguration configuration) {
+        return wrapped.loadContext(configuration);
+    }
+
+    @Override
+    public void closeContext(MergedContextConfiguration configuration, HierarchyMode mode) {
+        wrapped.closeContext(configuration, mode);
+    }
+
+    static final class Bootstrapper extends DefaultTestContextBootstrapper {
+        @Override
+        protected CacheAwareContextLoaderDelegate getCacheAwareContextLoaderDelegate() {
+            return new WrappingDelegate();
+        }
+    }
+}
+
+@SpringJUnitConfig(One.class)
+@BootstrapWith(CountingDelegate.Bootstrapper.class)
+@TestExecutionListeners(DependencyInjectionTestExecutionListener.class)
+class SubclassedDelegate {
+    @Test
+    void a() {
+        Named.body(this, "a");
+    }
+}
+
+@SpringJUnitConfig(One.class)
+@BootstrapWith(WrappingDelegate.Bootstrapper.class)
+@TestExecutionListeners(DependencyInjectionTestExecutionListener.class)
+class WrappedDelegate {
+    @Test
+    void a() {
+        Named.body(this, "a");
     }
 }

@@ -120,7 +120,7 @@ final class ProjectClassTransformer implements ClassFileTransformer {
     }
 
     /** Not cached by loader: a loader can define its own equality. */
-    private static boolean seesRecorder(ClassLoader loader) {
+    static boolean seesRecorder(ClassLoader loader) {
         try {
             return loader == MethodEntry.class.getClassLoader()
                     || Class.forName(MethodEntry.class.getName(), false, loader) == MethodEntry.class;

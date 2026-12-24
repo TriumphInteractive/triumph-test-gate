@@ -139,14 +139,12 @@ class EndToEndTest {
 
     @Test
     void bootWindowsAreSeparatedByMethod() throws Exception {
-        run("SecondTest,BootTest,DetectedBootTest");
+        run("SecondTest,BootTest");
 
         Map<String, Object> shard = shard();
         assertComplete(shard);
-        assertEquals(Map.of("sample/InBoot", List.of("hit()V"), "sample/InDetectedBoot", List.of("hit()V"),
-                "sample/DetectedBootTest", List.of("<init>()V", "test()V")), boot(shard));
+        assertEquals(Map.of("sample/InBoot", List.of("hit()V")), boot(shard));
         assertEquals(Set.of("BootTest", "InBootTest"), covered(shard, "BootTest"));
-        assertEquals(Set.of("DetectedBootTest", "InDetectedBoot"), covered(shard, "DetectedBootTest"));
         assertEquals(List.of("sample.BootTest"), shard.get("contextTests"));
     }
 

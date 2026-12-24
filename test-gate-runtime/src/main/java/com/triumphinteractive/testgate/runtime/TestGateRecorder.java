@@ -10,7 +10,7 @@ import java.util.function.Consumer;
  * one. Code that runs in another process is not seen. State that tests share within one JVM leaves no trace beyond the
  * classes whose static initializer ran.
  */
-public final class TestGateRecorder {
+public final class TestGateRecorder implements BootRecorder {
 
     private static final class Holder {
         static final TestGateRecorder CURRENT =
@@ -28,6 +28,7 @@ public final class TestGateRecorder {
         return Holder.CURRENT;
     }
 
+    @Override
     public boolean enabled() {
         return state != null;
     }
@@ -42,55 +43,43 @@ public final class TestGateRecorder {
     }
 
     /** Ends the running segment. Everything until {@link #bootFinished} belongs to the boot set. */
+    @Override
     public void bootStarted(String contextId) {
         run(recorder -> recorder.bootStarted(contextId));
     }
 
-    /** Must also be called after a failed boot. Ends a boot reported by {@link #bootDetected} as well. */
+    /** Must also be called after a failed boot. */
+    @Override
     public void bootFinished(String contextId) {
         run(recorder -> recorder.bootFinished(contextId));
     }
 
-    /**
-     * A boot is already running: the current segment, from its start to its end, belongs to its test class and to the
-     * boot set.
-     */
-    public void bootDetected(String contextId) {
-        run(recorder -> recorder.bootDetected(contextId));
-    }
-
-    /**
-     * Ends the running segment and starts a new one with the same owner. After {@link #bootDetected}, the new segment no
-     * longer belongs to the boot set.
-     */
-    public void endSegment() {
-        run(RecorderState::endSegment);
-    }
-
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */
+    @Override
     public void contextBooted() {
         run(RecorderState::contextBooted);
     }
 
     /** The boot reported by {@link #contextBooted} was not the first one of its configuration. Only for the statistics. */
+    @Override
     public void contextRebooted() {
         run(RecorderState::contextRebooted);
     }
 
     /** The context cache closed a context because it was full. Only for the statistics. */
+    @Override
     public void contextEvicted() {
         run(RecorderState::contextEvicted);
     }
 
-    /**
-     * Marks a test class that uses a shared context. The running test class is marked too, because a test can use the
-     * configuration of another class.
-     */
-    public void contextUsed(String testClass) {
-        run(recorder -> recorder.contextUsed(testClass));
+    /** The running test class uses a shared context. Between two test classes, both neighbors count. */
+    @Override
+    public void contextUsed() {
+        run(RecorderState::contextUsed);
     }
 
     /** The recording cannot become a baseline. */
+    @Override
     public void uncertain(String reason) {
         run(recorder -> recorder.uncertain(String.valueOf(reason)));
     }

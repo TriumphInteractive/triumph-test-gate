@@ -2,7 +2,6 @@ package com.triumphinteractive.testgate.runtime;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,12 +30,12 @@ final class RecorderState {
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
-    private final Set<String> detectedBoots = new HashSet<>();
     private String lastTest;
     private int runningPlans;
     private int boots;
     private int reboots;
     private int evictions;
+    private boolean contextUsedInGap;
     private boolean agentAttached;
 
     RecorderState(String task, ShardFile shard) {
@@ -108,6 +107,10 @@ final class RecorderState {
             gap.next = testClass;
         }
         openGaps.clear();
+        if (contextUsedInGap) {
+            contextUsedInGap = false;
+            contextTests.add(testClass);
+        }
         startedTests.add(testClass);
         begin(store.next());
     }
@@ -134,23 +137,11 @@ final class RecorderState {
     }
 
     synchronized void bootFinished(String contextId) {
-        if (openBoots.remove(contextId) || detectedBoots.remove(contextId)) {
+        if (openBoots.remove(contextId)) {
             begin(store.next());
         } else {
             uncertain("Boot of context " + contextId + " finished but never started");
         }
-    }
-
-    synchronized void bootDetected(String contextId) {
-        if (openBoots.isEmpty()) {
-            detectedBoots.add(contextId);
-            store.current().boot = true;
-        }
-    }
-
-    synchronized void endSegment() {
-        detectedBoots.clear();
-        begin(store.next());
     }
 
     synchronized void contextBooted() {
@@ -165,8 +156,13 @@ final class RecorderState {
         evictions++;
     }
 
-    synchronized void contextUsed(String testClass) {
-        contextTests.add(testClass);
+    synchronized void contextUsed() {
+        if (openTests.isEmpty()) {
+            contextUsedInGap = true;
+            if (lastTest != null) {
+                contextTests.add(lastTest);
+            }
+        }
         contextTests.addAll(openTests.keySet());
     }
 
@@ -176,9 +172,6 @@ final class RecorderState {
         Map<String, Set<String>> tests = new TreeMap<>();
         Set<String> initialized = new TreeSet<>();
         startedTests.forEach(test -> tests.put(test, new TreeSet<>()));
-        // A class that only lends its configuration to another one is no test of this JVM.
-        Set<String> usedContexts = new TreeSet<>(contextTests);
-        usedContexts.retainAll(startedTests);
         int gapFlushes = 0;
         for (Segment segment : segments) {
             if (segment.gap && segment.next != null && !segment.entered.isEmpty()) {
@@ -211,7 +204,7 @@ final class RecorderState {
                 Map.entry("boot", boot),
                 Map.entry("initialized", initialized),
                 Map.entry("tests", tests),
-                Map.entry("contextTests", usedContexts),
+                Map.entry("contextTests", new TreeSet<>(contextTests)),
                 Map.entry("stats", Map.of(
                         "boots", boots,
                         "evictions", evictions,

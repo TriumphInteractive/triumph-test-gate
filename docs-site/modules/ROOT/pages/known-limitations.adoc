@@ -53,6 +53,7 @@ Each combination of operating system, Java runtime, and Gradle version needs a b
 * Tests that run in parallel within one JVM, while recording. Parallel forks are fine.
 * Recording that is distributed over several machines.
 * A gate or recording with `--tests` or without some of its compile tasks.
+* Recording of Spring tests in AOT mode.
 * Maven, Android, Kotlin Multiplatform, TestNG, and JUnit 4 without a JUnit Platform engine.
 * Spring Boot 3, Grails 7, and older.
 

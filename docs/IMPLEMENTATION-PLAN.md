@@ -35,7 +35,7 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 
 ## Milestone 3: Spring Boot Adapter
 
-- [ ] Boot windows on Spring's own cache state, cross-checked by `ContextCacheMirror`
+- [ ] Boot windows observed by the agent around Spring's own context loads and restarts
 - [ ] `@DirtiesContext`, eviction, paused contexts, failed startup, constructor injection, custom listeners
 - [ ] Thymeleaf, FreeMarker, and route graph with `route:controller-views/<controller>`
 - [ ] Default rules
