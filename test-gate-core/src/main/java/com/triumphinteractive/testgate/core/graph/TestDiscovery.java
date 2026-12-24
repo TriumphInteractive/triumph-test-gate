@@ -20,16 +20,18 @@ import org.objectweb.asm.Opcodes;
  * <ul>
  *   <li>A superclass or interface from a library could declare tests. Only the JDK and the language runtimes in
  *       {@link #RUNTIMES}, which compilers add to every class, are known to declare none.
- *   <li>An unknown library annotation on a method that JUnit could run could be a composed test annotation. Libraries
- *       below {@link #WITHOUT_TEST_ANNOTATIONS} are known to have none.
+ *   <li>An unknown library annotation on a class, a field, or a method that JUnit could run could be a composed test
+ *       annotation, also if it is only found on an annotation of the project. Libraries below
+ *       {@link #WITHOUT_TEST_ANNOTATIONS} are known to have none.
+ *   <li>A JUnit 4 runner decides on its own what the tests of a class are.
  * </ul>
- * An unknown annotation on a class or a field is not taken as a sign of a test.
  */
 final class TestDiscovery {
 
     /** Spock's compiler puts it on every specification, also if the base class comes from a library. */
     private static final String SPEC_METADATA = "org/spockframework/runtime/model/SpecMetadata";
     private static final String NESTED = "org/junit/jupiter/api/Nested";
+    private static final String RUN_WITH = "org/junit/runner/RunWith";
     private static final Set<String> TEST_ANNOTATIONS = Set.of(
             "org/junit/platform/commons/annotation/Testable",
             "org/junit/platform/suite/api/Suite",
@@ -50,7 +52,9 @@ final class TestDiscovery {
             "org/junit/", "org/spockframework/", "spock/", "org/springframework/", "grails/", "org/grails/",
             "org/mockito/", "org/hibernate/", "org/aspectj/", "org/jetbrains/", "org/jspecify/", "org/slf4j/",
             "org/assertj/", "org/hamcrest/", "org/testcontainers/", "org/openqa/selenium/", "geb/",
-            "com/fasterxml/jackson/", "tools/jackson/", "io/micrometer/", "net/bytebuddy/", "lombok/");
+            "com/fasterxml/jackson/", "tools/jackson/", "io/micrometer/", "net/bytebuddy/", "lombok/",
+            "org/apiguardian/", "org/checkerframework/", "com/google/errorprone/annotations/",
+            "edu/umd/cs/findbugs/annotations/");
 
     private final Map<String, ScannedClass> classes;
 
@@ -63,6 +67,10 @@ final class TestDiscovery {
 
         Answer or(Answer other) {
             return compareTo(other) >= 0 ? this : other;
+        }
+
+        Answer and(Answer other) {
+            return compareTo(other) <= 0 ? this : other;
         }
     }
 
@@ -123,17 +131,19 @@ final class TestDiscovery {
                 answer = answer.or(harmlessSupertype(name) ? Answer.NO : Answer.UNDECIDED);
                 continue;
             }
-            if (type.classAnnotations.contains(SPEC_METADATA)
-                    || type.classAnnotations.stream().anyMatch(this::testAnnotation)
-                    || type.fieldAnnotations.stream().anyMatch(this::testAnnotation)) {
+            if (type.classAnnotations.contains(SPEC_METADATA)) {
                 return Answer.YES;
             }
-            answer = answer.or(hasTestMethod(type, overridden));
+            answer = answer.or(carries(type.classAnnotations, TEST_ANNOTATIONS))
+                    .or(carries(type.fieldAnnotations, TEST_ANNOTATIONS))
+                    .or(hasTestMethod(type, overridden));
             for (String member : type.memberClasses) {
                 ScannedClass nested = classes.get(member);
-                if (nested != null && !nested.staticMember && (nested.access & Opcodes.ACC_ABSTRACT) == 0
-                        && nested.classAnnotations.stream().anyMatch(this::nestedAnnotation)) {
-                    answer = answer.or(containsTests(nested, visitedContainers));
+                if (nested != null && !nested.staticMember && (nested.access & Opcodes.ACC_ABSTRACT) == 0) {
+                    Answer runs = carries(nested.classAnnotations, Set.of(NESTED));
+                    if (runs != Answer.NO) {
+                        answer = answer.or(runs.and(containsTests(nested, visitedContainers)));
+                    }
                 }
             }
             if (answer == Answer.YES) {
@@ -173,35 +183,33 @@ final class TestDiscovery {
             if (hidden || (method.access() & Opcodes.ACC_ABSTRACT) != 0) {
                 continue;
             }
-            if (method.annotations().stream().anyMatch(this::testAnnotation)) {
-                return Answer.YES;
-            }
-            if (method.annotations().stream().anyMatch(this::unknownAnnotation)) {
-                answer = Answer.UNDECIDED;
-            }
+            answer = answer.or(carries(method.annotations(), TEST_ANNOTATIONS));
         }
         return answer;
     }
 
-    private boolean testAnnotation(String name) {
-        return carries(name, TEST_ANNOTATIONS, new HashSet<>());
+    /** Whether one of the annotations is a wanted one, or carries one at any depth. */
+    private Answer carries(Collection<String> annotations, Set<String> wanted) {
+        return carries(annotations, wanted, new HashSet<>());
     }
 
-    private boolean nestedAnnotation(String name) {
-        return carries(name, Set.of(NESTED), new HashSet<>());
-    }
-
-    private boolean carries(String name, Set<String> wanted, Set<String> visited) {
-        if (wanted.contains(name)) {
-            return true;
+    private Answer carries(Collection<String> annotations, Set<String> wanted, Set<String> visited) {
+        Answer answer = Answer.NO;
+        for (String name : annotations) {
+            if (wanted.contains(name)) {
+                return Answer.YES;
+            }
+            if (!visited.add(name)) {
+                continue;
+            }
+            ScannedClass annotation = classes.get(name);
+            if (annotation != null) {
+                answer = answer.or(carries(annotation.classAnnotations, wanted, visited));
+            } else if (name.equals(RUN_WITH) || WITHOUT_TEST_ANNOTATIONS.stream().noneMatch(name::startsWith)) {
+                answer = answer.or(Answer.UNDECIDED);
+            }
         }
-        ScannedClass annotation = classes.get(name);
-        return annotation != null && visited.add(name)
-                && annotation.classAnnotations.stream().anyMatch(meta -> carries(meta, wanted, visited));
-    }
-
-    private boolean unknownAnnotation(String name) {
-        return !classes.containsKey(name) && WITHOUT_TEST_ANNOTATIONS.stream().noneMatch(name::startsWith);
+        return answer;
     }
 
     private static boolean harmlessSupertype(String name) {

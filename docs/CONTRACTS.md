@@ -66,10 +66,12 @@ that depend on its owner class (dynamically or statically) are selected **withou
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
 - `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
   adds these two members to `DependencyGraph`.
-- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A class
-  that certainly has a test is never listed there. If the baseline graph lists a class as a test but the baseline inventory
-  has no report for it, the complete recording settled that it has nothing to run: it is neither selected nor expected by
-  `verify`, as long as its shape digest is unchanged.
+- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
+  class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
+  library annotation on the class, a field, or a method, at any depth of project annotations, and a JUnit 4 `@RunWith`.
+  If the baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording
+  settled that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is
+  unchanged.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
@@ -245,6 +247,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
 | `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
+| `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |

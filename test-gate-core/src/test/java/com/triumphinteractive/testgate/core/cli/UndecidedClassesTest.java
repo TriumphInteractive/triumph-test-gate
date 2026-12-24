@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,6 +27,12 @@ public class UndecidedClassesTest {
         }
     }
 
+    /** A composed test annotation on the class path. */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Test
+    public @interface LibraryTest {
+    }
+
     @TempDir
     Path directory;
     private EngineProject project;
@@ -41,6 +49,33 @@ public class UndecidedClassesTest {
                 + LibraryContract.class.getCanonicalName() + " {}");
         project.graph();
         assertSelectedAndExpected("p.NewTest");
+    }
+
+    @Test
+    void testComposedThroughALibraryAnnotationIsSelected() throws Exception {
+        project.createWithBaseline();
+        project.repo.write("src/test/java/p/LocalTest.java", "package p; @java.lang.annotation.Retention("
+                + "java.lang.annotation.RetentionPolicy.RUNTIME) @" + LibraryTest.class.getCanonicalName()
+                + " @interface LocalTest {}");
+        project.repo.write("src/test/java/p/NewTest.java",
+                "package p; class NewTest { @LocalTest void added() { throw new AssertionError(); } }");
+        project.graph();
+        assertSelectedAndExpected("p.NewTest");
+    }
+
+    @Test
+    void changedModuleDescriptorRunsEverything() throws Exception {
+        String path = "src/main/java/module-info.java";
+        project.repo.write(path, "module sample { exports p; }");
+        project.createWithBaseline();
+        project.repo.write(path, "/* the same */ module sample { exports p; }");
+        project.graph();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.repo.write(path, "module sample { }");
+        project.graph();
+        Map<String, Object> plan = project.plan();
+        assertEquals("FULL", plan.get("decision"));
+        assertTrue(plan.get("escalations").toString().contains("MODULE_CHANGED"), plan.toString());
     }
 
     @Test
