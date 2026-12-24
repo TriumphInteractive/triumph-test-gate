@@ -32,9 +32,10 @@ public record WorkingTree(
     public static WorkingTree capture(Path root, GitRepository git, String baseCommit, Collection<String> sourceDirs,
             Predicate<String> excluded, Predicate<String> gateFiles) throws IOException {
         String head = git.head();
-        List<ChangedFile> uncommitted = git.changes(head, sourceDirs);
+        GitRepository.Listing listing = git.listFiles(sourceDirs);
+        List<ChangedFile> uncommitted = git.changes(head, listing);
         List<ChangedFile> all = baseCommit == null || baseCommit.equals(head)
-                ? uncommitted : git.changes(baseCommit, sourceDirs);
+                ? uncommitted : git.changes(baseCommit, listing);
         List<ChangedFile> changes = all.stream().filter(change -> !excluded.test(change.path())).toList();
         boolean dirty = uncommitted.stream().anyMatch(change -> change.status() != ChangedFile.Status.GIT_IGNORED
                 && !excluded.test(change.path()) && !gateFiles.test(change.path()));

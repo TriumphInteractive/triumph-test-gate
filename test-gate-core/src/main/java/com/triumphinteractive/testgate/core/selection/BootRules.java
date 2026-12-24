@@ -17,12 +17,17 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** Finds changes that can alter a shared context boot, or state that all tests of a JVM share. */
 final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
+
+    /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
+    private static final Pattern WIRING = Pattern.compile("(<init>|<clinit>|[$]|(get|set)MetaClass\\().*"
+            + "|set[^a-z(][^(]*\\((\\[*[BCDFIJSZ]|\\[*L[^;]+;)\\)V");
 
     private final CoverageBaseline baseline;
     private final List<DependencyGraph> graphs;
@@ -89,9 +94,8 @@ final class BootRules {
                 continue;
             }
             String name = node.substring(NodeIds.CLASS.length());
-            if (isBoot(name) && (isView(name) || baseline.bootMethods().get(name).stream()
-                    .anyMatch(method -> !method.startsWith("<init>") && !method.startsWith("<clinit>"))
-                    || baseline.bootMethods().get(name).isEmpty())) {
+            if (isBoot(name) && (isView(name) || baseline.bootMethods().get(name).isEmpty()
+                    || baseline.bootMethods().get(name).stream().anyMatch(method -> !WIRING.matcher(method).matches()))) {
                 reasons.put(name, new Reason("BOOT_VIEW_CHANGED", node,
                         dotted(name) + " depends on a changed file and ran while a shared context booted.",
                         ImpactGraph.path(fromFiles, node)));

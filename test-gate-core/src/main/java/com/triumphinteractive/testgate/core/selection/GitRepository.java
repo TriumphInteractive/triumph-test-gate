@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
 
 /**
@@ -86,6 +87,30 @@ public final class GitRepository {
      *                   (generated sources)
      */
     public List<ChangedFile> changes(String commit, Collection<String> sourceDirs) {
+        return changes(commit, listFiles(sourceDirs));
+    }
+
+    /** Names of the files on disk. They do not depend on a commit, so one listing serves several comparisons. */
+    Listing listFiles(Collection<String> sourceDirs) {
+        CompletableFuture<Set<String>> tracked = CompletableFuture.supplyAsync(
+                () -> names(run(Map.of(), null, "ls-files", "-z").checked()));
+        CompletableFuture<Set<String>> untracked = CompletableFuture.supplyAsync(
+                () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
+        List<String> visibleDirs = withoutIgnored(sourceDirs);
+        Set<String> inSources = Set.of();
+        if (!visibleDirs.isEmpty()) {
+            List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
+            command.addAll(visibleDirs);
+            inSources = names(run(Map.of(), null, command.toArray(String[]::new)).checked());
+        }
+        try {
+            return new Listing(tracked.join(), untracked.join(), inSources);
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof GitException cause ? cause : e;
+        }
+    }
+
+    List<ChangedFile> changes(String commit, Listing listing) {
         Path scratch = null;
         try {
             scratch = Files.createTempDirectory("test-gate-git");
@@ -99,18 +124,10 @@ public final class GitRepository {
                 changes.put(fields.get(i + 1), fields.get(i).equals("D") ? Status.DELETED : Status.MODIFIED);
             }
 
-            Set<String> tracked = names(run(Map.of(), null, "ls-files", "-z").checked());
-            Set<String> present = new TreeSet<>(tracked);
-            present.addAll(names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
-            add(changes, present, before, Status.ADDED);
-            List<String> visibleDirs = withoutIgnored(sourceDirs);
-            if (!visibleDirs.isEmpty()) {
-                List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
-                command.addAll(visibleDirs);
-                add(changes, names(run(Map.of(), null, command.toArray(String[]::new)).checked()), before,
-                        Status.GIT_IGNORED);
-            }
-            addCaseOnlyRenames(changes, before, tracked);
+            add(changes, listing.tracked(), before, Status.ADDED);
+            add(changes, listing.untracked(), before, Status.ADDED);
+            add(changes, listing.inSources(), before, Status.GIT_IGNORED);
+            addCaseOnlyRenames(changes, before, listing.tracked());
             return changes.entrySet().stream().map(entry -> new ChangedFile(entry.getKey(), entry.getValue())).toList();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -235,6 +252,10 @@ public final class GitRepository {
         } catch (IOException e) {
             scratch.toFile().deleteOnExit();
         }
+    }
+
+    /** @param inSources untracked files below source directories, whether Git ignores them or not */
+    record Listing(Set<String> tracked, Set<String> untracked, Set<String> inSources) {
     }
 
     private record Result(String command, int exitCode, byte[] output, String error) {

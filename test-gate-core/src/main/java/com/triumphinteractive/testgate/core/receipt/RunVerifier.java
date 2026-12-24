@@ -24,8 +24,10 @@ public final class RunVerifier {
     /**
      * @param problems       why the run does not pass; empty if it passes
      * @param missedFailures test task to failed classes that the selector would not have chosen
+     * @param notices        what the check cannot rule out; for humans
      */
-    public record Result(List<Reason> problems, SortedMap<String, SortedSet<String>> missedFailures) {
+    public record Result(List<Reason> problems, SortedMap<String, SortedSet<String>> missedFailures,
+            List<String> notices) {
 
         public boolean passed() {
             return problems.isEmpty();
@@ -35,6 +37,7 @@ public final class RunVerifier {
     private final RunInput input;
     private final Selection selection;
     private final List<Reason> problems = new ArrayList<>();
+    private final SortedSet<String> notices = new TreeSet<>();
 
     private RunVerifier(RunInput input) {
         this.input = input;
@@ -49,15 +52,12 @@ public final class RunVerifier {
         boolean sameSources = checkInputs();
         checkMarkers();
         checkExecution();
-        input.reports().forEach((task, reports) -> reports.counts().forEach((test, counts) -> checkResult(
-                task, test, counts, reports.failed().contains(test))));
-        input.reports().forEach((task, reports) -> reports.failed().stream()
-                .filter(test -> !reports.counts().containsKey(test))
-                .forEach(test -> problem("TEST_FAILED", test, test + " failed in " + task + ".")));
+        input.reports().forEach((task, reports) -> reports.forEach(
+                (test, counts) -> checkResult(task, test, counts)));
         SortedMap<String, SortedSet<String>> missed = sameSources ? missedFailures() : new TreeMap<>();
         missed.forEach((task, tests) -> tests.forEach(test -> problem("MISSED_FAILURE", test, test + " failed in "
                 + task + ", but the selector would not have chosen it.")));
-        return new Result(List.copyOf(problems), missed);
+        return new Result(List.copyOf(problems), missed, List.copyOf(notices));
     }
 
     private boolean checkInputs() {
@@ -120,7 +120,7 @@ public final class RunVerifier {
             if (selected == null) {
                 problem("UNSELECTED_TEST_EXECUTED", task, "The plan does not know the test task " + task + ".");
             } else if (selection.decision() == Decision.SCOPED) {
-                for (String test : reports.counts().keySet()) {
+                for (String test : reports.keySet()) {
                     if (!selected.contains(test)) {
                         problem("UNSELECTED_TEST_EXECUTED", test, test + " ran in " + task + " but was not selected.");
                     }
@@ -139,12 +139,17 @@ public final class RunVerifier {
     }
 
     private boolean executed(String task, String test) {
-        TestReports reports = input.reports().get(task);
-        return reports != null && reports.counts().containsKey(test) && reports.counts().get(test).tests() > 0;
+        SortedMap<String, TestCounts> reports = input.reports().get(task);
+        return reports != null && reports.containsKey(test) && reports.get(test).tests() > 0;
     }
 
-    private void checkResult(String task, String test, TestCounts counts, boolean failed) {
-        if (failed || counts.failed() > 0) {
+    /**
+     * Counts are compared per reported name. Gradle reports an invocation of a parameterized test as {@code [1] value},
+     * without its method, so methods with equal values share a count. The sum still shows a missing invocation unless a
+     * new one with the same value takes its place, which needs an edit of the test; then the result has a notice.
+     */
+    private void checkResult(String task, String test, TestCounts counts) {
+        if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
         }
         if (input.baseline() == null || !input.baseline().inventory().containsKey(task)) {
@@ -170,6 +175,15 @@ public final class RunVerifier {
             problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
                     + before.tests() + " in the baseline.");
         }
+        if (sourceChanged(test) && before.methods().keySet().stream().anyMatch(name -> name.startsWith("[#]"))) {
+            notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
+                    + "changed: an invocation of a new method could stand in for a missing one of an old method.");
+        }
+    }
+
+    private boolean sourceChanged(String test) {
+        return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
+                .anyMatch(selection.changedFiles()::contains);
     }
 
     /**
@@ -194,8 +208,8 @@ public final class RunVerifier {
             return missed;
         }
         input.reports().forEach((task, reports) -> {
-            SortedSet<String> failed = new TreeSet<>(reports.failed());
-            reports.counts().forEach((test, counts) -> {
+            SortedSet<String> failed = new TreeSet<>();
+            reports.forEach((test, counts) -> {
                 if (counts.failed() > 0) {
                     failed.add(test);
                 }

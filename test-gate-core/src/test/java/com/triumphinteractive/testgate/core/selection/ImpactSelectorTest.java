@@ -586,11 +586,14 @@ class ImpactSelectorTest {
     void templateUsedByBootClassEscalatesUnlessOnlyItsConstructorRan() {
         base.files.add("templates/mail.html");
         base.edge("class:p/A", "file:templates/mail.html", "view");
-        boot.put("p/A", set("<init>()V", "<clinit>()V"));
+        boot.put("p/A", set("<init>()V", "<clinit>()V", "setMailer(Lp/B;)V", "setMetaClass(Lgroovy/lang/MetaClass;)V",
+                "getMetaClass()Lgroovy/lang/MetaClass;", "$getStaticMetaClass()Lgroovy/lang/MetaClass;"));
         changed("templates/mail.html");
         scoped("p.ATest");
-        boot.put("p/A", set("<init>()V", "warmUp()V"));
-        full("BOOT_VIEW_CHANGED");
+        for (String method : List.of("warmUp()V", "setUp()V", "settle(I)V", "setBoth(II)V", "*")) {
+            boot.put("p/A", set("<init>()V", method));
+            full("BOOT_VIEW_CHANGED");
+        }
     }
 
     @Test

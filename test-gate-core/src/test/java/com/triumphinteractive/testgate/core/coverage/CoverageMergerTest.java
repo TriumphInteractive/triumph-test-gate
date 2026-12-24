@@ -1,0 +1,160 @@
+package com.triumphinteractive.testgate.core.coverage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.json.JsonException;
+
+/** The merge of shards from a real recording is tested in the runtime module, which writes them. */
+class CoverageMergerTest {
+
+    @TempDir
+    Path directory;
+
+    private Path shards;
+    private Path reports;
+
+    @BeforeEach
+    void createProject() throws IOException {
+        shards = Files.createDirectories(directory.resolve("shards"));
+        reports = Files.createDirectories(directory.resolve("reports"));
+        Files.createDirectories(directory.resolve("main/p"));
+        Files.createDirectories(directory.resolve("test/p"));
+        Files.writeString(directory.resolve("main/p/A.class"), "A");
+        Files.writeString(directory.resolve("test/p/ATest.class"), "ATest");
+        report("p.ATest", "");
+    }
+
+    @Test
+    void shardsAreCombined() throws IOException {
+        Map<String, Object> second = shard();
+        second.put("boot", Map.of("p/A", List.of("run()V")));
+        second.put("initialized", List.of("p/ATest"));
+        write(1, shard());
+        write(2, second);
+        Files.writeString(shards.resolve("worker-3-1.json.tmp"), "left behind");
+
+        CoverageBaseline baseline = merge();
+        assertEquals(Map.of("p/A", new TreeSet<>(List.of("<init>()V", "run()V"))), baseline.bootMethods());
+        assertEquals(new TreeSet<>(List.of("p/A", "p/ATest")), baseline.initialized());
+        assertEquals(Map.of("p.ATest", new TreeSet<>(List.of("p/A", "p/ATest"))), baseline.testCoverage());
+        assertEquals(1, baseline.inventory().get(":test").get("p.ATest").tests());
+
+        Path file = directory.resolve("coverage.json");
+        CoverageJson.writeFile(file, baseline);
+        assertEquals(baseline, CoverageJson.readFile(file));
+        String text = Files.readString(file);
+        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 1", "\"schemaVersion\": 2"),
+                text.replace("\"tests\": 1", "\"tests\": -1"), text.replace("\"commitSha\"", "\"commit\""),
+                text.replace("\"initialized\": [\n    \"p/A\"", "\"initialized\": [\n    \"p/Z\""))) {
+            Files.writeString(file, other);
+            assertThrows(JsonException.class, () -> CoverageJson.readFile(file), other);
+        }
+    }
+
+    @Test
+    void anUnreliableShardIsAProblem() throws IOException {
+        Map<String, Object> shard = shard();
+        shard.put("complete", false);
+        shard.put("uncertain", List.of("Test classes overlapped: a, b"));
+        shard.put("task", ":other");
+        write(1, shard);
+        Files.writeString(shards.resolve("worker-2-1.json"), "");
+        List<String> problems = problems();
+        assertEquals(5, problems.size(), problems.toString());
+        assertTrue(problems.contains(":other: Test classes overlapped: a, b"));
+        assertTrue(problems.contains("Test class p.ATest of :test ran but is in no shard"));
+    }
+
+    @Test
+    void classesMustMatchTheirFiles() throws IOException {
+        write(1, shard());
+        Files.writeString(directory.resolve("main/p/A.class"), "changed");
+        assertEquals(List.of("Class p/A differs from its class file"), problems());
+        Files.delete(directory.resolve("main/p/A.class"));
+        assertEquals(List.of("Class p/A has no class file"), problems());
+    }
+
+    @Test
+    void pagesCompiledAtRunTimeNeedNoFile() throws IOException {
+        for (int i = 1; i < 3; i++) {
+            Map<String, Object> shard = shard();
+            shard.put("classes", Map.of("p/A", Digests.sha256("A"), "p/ATest", Digests.sha256("ATest"),
+                    "app/gsp_orders_show", Digests.sha256("compiled at " + i)));
+            shard.put("tests", Map.of("p.ATest", List.of("app/gsp_orders_show", "p/A")));
+            write(i, shard);
+        }
+        assertTrue(merge().testCoverage().get("p.ATest").contains("app/gsp_orders_show"));
+    }
+
+    @Test
+    void aClassWithoutADigestIsRejected() throws IOException {
+        Map<String, Object> shard = shard();
+        shard.put("boot", Map.of("p/B", List.of("run()V")));
+        write(1, shard);
+        assertTrue(problems().contains("worker-1-1.json is not a valid shard: no digest for [p/B]"));
+    }
+
+    @Test
+    void theRunMustBeGreenAndReported() throws IOException {
+        write(1, shard());
+        report("p.ATest", "<failure/>");
+        assertEquals(List.of("Test class p.ATest of :test failed"), problems());
+        report("p.ATest", "<skipped/>");
+        assertEquals(1, merge().inventory().get(":test").get("p.ATest").skipped());
+        Files.delete(reports.resolve("TEST-p.ATest.xml"));
+        Files.delete(reports);
+        assertEquals(List.of("The test reports of :test are missing"), problems());
+    }
+
+    private List<String> problems() {
+        return assertThrows(CoverageException.class, this::merge).problems();
+    }
+
+    private CoverageBaseline merge() throws IOException {
+        ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
+                new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")))), List.of(), List.of(), List.of(),
+                List.of(), new TreeSet<>());
+        return CoverageMerger.merge(layout, shards, Map.of(":test", reports), "0".repeat(40),
+                new TreeMap<>(Map.of("java", "21")));
+    }
+
+    private void write(int pid, Map<String, Object> shard) throws IOException {
+        CanonicalJson.writeFile(shards.resolve("worker-" + pid + "-1.json"), shard);
+    }
+
+    private void report(String name, String result) throws IOException {
+        Files.writeString(reports.resolve("TEST-" + name + ".xml"), "<testsuite name='" + name + "'><testcase name='a' "
+                + "classname='" + name + "'>" + result + "</testcase></testsuite>");
+    }
+
+    private static Map<String, Object> shard() {
+        return new TreeMap<>(Map.of(
+                "schemaVersion", 1,
+                "task", ":test",
+                "complete", true,
+                "uncertain", List.of(),
+                "classes", Map.of("p/A", Digests.sha256("A"), "p/ATest", Digests.sha256("ATest")),
+                "boot", Map.of("p/A", List.of("<init>()V")),
+                "initialized", List.of("p/A"),
+                "tests", Map.of("p.ATest", List.of("p/A", "p/ATest")),
+                "contextTests", List.of("p.ATest"),
+                "stats", Map.of("boots", 1)));
+    }
+}

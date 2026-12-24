@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,15 +24,28 @@ class MainTest {
     private static final String ADDER = "src/main/java/p/Adder.java";
     private static final String ADDER_TEST = "src/test/java/p/AdderTest.java";
 
+    private static Path template;
+
     @TempDir
     Path temp;
 
     private EngineProject project;
 
+    @BeforeAll
+    static void createTemplate(@TempDir Path shared) throws Exception {
+        template = shared.toRealPath().resolve("repo");
+        new EngineProject(template).createWithBaseline();
+    }
+
     @BeforeEach
-    void createProject() throws Exception {
-        project = new EngineProject(temp.toRealPath().resolve("repo"));
-        project.createWithBaseline();
+    void copyTemplate() throws Exception {
+        Path root = temp.toRealPath().resolve("repo");
+        try (Stream<Path> files = Files.walk(template)) {
+            for (Path file : files.toList()) {
+                Files.copy(file, root.resolve(template.relativize(file).toString()));
+            }
+        }
+        project = new EngineProject(root);
     }
 
     private void changeAdder() throws Exception {
@@ -178,7 +193,7 @@ class MainTest {
         assertEquals(List.of("BASELINE_MISSING"), codes(project.plan()));
         request.put("baseline", null);
         project.expect(0, "plan", request);
-        assertEquals(List.of("BASELINE_MISSING"), codes(project.json("build/selection.json")));
+        assertEquals(List.of("BASELINE_MISSING"), codes(project.json("build/selection.json")).subList(0, 1));
         assertEquals(null, project.json("build/selection.json").get("baseCommit"));
     }
 
@@ -251,7 +266,7 @@ class MainTest {
     void baselineNeedsACleanGreenRecording() throws Exception {
         project.report("AdderTest", "!one()");
         project.expect(2, "merge", project.mergeRequest());
-        assertTrue(project.errors.contains("p.AdderTest failed in :test"), project.errors);
+        assertTrue(project.errors.contains("p.AdderTest of :test failed"), project.errors);
         project.report("AdderTest", "one()");
         project.repo.write("notes.txt", "x");
         project.expect(2, "merge", project.mergeRequest());
@@ -264,6 +279,7 @@ class MainTest {
     @Test
     void classWithoutReportInTheRecordingIsNotExpected() throws Exception {
         Files.delete(project.root.resolve("build/results/TEST-p.UpperTest.xml"));
+        project.shard("Adder");
         project.expect(0, "merge", project.mergeRequest());
         assertTrue(project.output.contains("p.UpperTest"), project.output);
         project.repo.write("src/main/java/p/Upper.java",

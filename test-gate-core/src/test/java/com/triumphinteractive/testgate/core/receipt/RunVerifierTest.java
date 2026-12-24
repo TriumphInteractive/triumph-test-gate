@@ -35,7 +35,7 @@ class RunVerifierTest {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, String> plannedFiles = new TreeMap<>();
     private final SortedMap<String, String> files = new TreeMap<>();
-    private final SortedMap<String, TestReports> reports = new TreeMap<>();
+    private final SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
     private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
     private final SortedMap<String, String> toolchain = new TreeMap<>(Map.of("java", "21"));
     private final Set<String> infrastructure = new HashSet<>();
@@ -66,8 +66,7 @@ class RunVerifierTest {
     }
 
     private void report(String task, String test, TestCounts counts) {
-        reports.computeIfAbsent(task, key -> new TestReports(new TreeMap<>(), new TreeSet<>())).counts()
-                .put(test, counts);
+        reports.computeIfAbsent(task, key -> new TreeMap<>()).put(test, counts);
     }
 
     private void fullRun() {
@@ -165,7 +164,7 @@ class RunVerifierTest {
         problems();
         selected.get(":slow").add("p.ATest");
         report(":slow", "p.ATest", counts(0, 0, "x()"));
-        reports.get(":test").counts().remove("p.ATest");
+        reports.get(":test").remove("p.ATest");
         problems("TEST_NOT_EXECUTED");
     }
 
@@ -174,11 +173,8 @@ class RunVerifierTest {
         report("p.ATest", counts(0, 1, "one()", "two()"));
         problems("TEST_FAILED");
         report("p.ATest", counts(0, 0, "one()", "two()"));
-        reports.get(":test").failed().add("p.ATest");
-        problems("TEST_FAILED");
-        reports.get(":test").failed().clear();
-        reports.get(":test").failed().add("p.Unreported");
-        problems("TEST_FAILED");
+        report("p.Unreported", new TestCounts(0, 0, 1, new TreeMap<>()));
+        problems("UNSELECTED_TEST_EXECUTED", "TEST_FAILED");
     }
 
     @Test
@@ -216,6 +212,20 @@ class RunVerifierTest {
         inventory.get(":test").put("p.ATest", counts(0, 0, "row #", "row #", "row #"));
         report("p.ATest", counts(0, 0, "row #", "row #", "other()"));
         problems("FEWER_TESTS");
+    }
+
+    @Test
+    void collidingNamesOfParameterizedTestsAreSummed() {
+        inventory.get(":test").put("p.ATest", counts(0, 0, "[#] x", "[#] x", "[#] y"));
+        report("p.ATest", counts(0, 0, "[#] x", "[#] y", "[#] z"));
+        problems("FEWER_TESTS");
+        report("p.ATest", counts(0, 0, "[#] x", "[#] x", "[#] y"));
+        problems();
+        assertEquals(List.of(), verify().notices());
+        plannedFiles.put(A_SOURCE, "1");
+        files.put(A_SOURCE, "1");
+        problems();
+        assertEquals(1, verify().notices().size());
     }
 
     @Test

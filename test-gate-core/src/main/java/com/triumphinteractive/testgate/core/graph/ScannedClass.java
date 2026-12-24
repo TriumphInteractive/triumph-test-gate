@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.graph;
 
 import java.io.IOException;
+import java.lang.invoke.LambdaMetafactory;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.MethodRemapper;
 import org.objectweb.asm.commons.Remapper;
@@ -58,6 +60,8 @@ final class ScannedClass {
     final SortedSet<String> uses;
     final SortedSet<String> nest;
     final SortedSet<String> strings;
+    /** Types that lambdas, method references, and coerced closures of this class implement. */
+    final SortedSet<String> implemented;
 
     private ScannedClass(Path file, ClassNode node, References references) {
         this.file = file;
@@ -111,6 +115,7 @@ final class ScannedClass {
         this.uses = references.uses;
         this.nest = references.nest;
         this.strings = references.strings;
+        this.implemented = references.implemented;
     }
 
     /** @throws IOException also if the file is not a valid class file */
@@ -153,6 +158,7 @@ final class ScannedClass {
         private final SortedSet<String> uses = new TreeSet<>();
         private final SortedSet<String> nest = new TreeSet<>();
         private final SortedSet<String> strings = new TreeSet<>();
+        private final SortedSet<String> implemented = new TreeSet<>();
 
         References() {
             super(API);
@@ -174,8 +180,6 @@ final class ScannedClass {
     }
 
     private static final class Scanner extends ClassRemapper {
-
-        private static final Set<String> GROOVY_CALL_TABLES = Set.of("$createCallSiteArray", "$getCallSiteArray");
 
         private final References references;
         private String name;
@@ -234,16 +238,6 @@ final class ScannedClass {
         }
 
         @Override
-        public MethodVisitor visitMethod(int access, String methodName, String descriptor, String signature,
-                String[] exceptions) {
-            MethodVisitor visitor = super.visitMethod(access, methodName, descriptor, signature, exceptions);
-            if (GROOVY_CALL_TABLES.stream().anyMatch(methodName::startsWith)) {
-                ((MethodScanner) visitor).callNames = true;
-            }
-            return visitor;
-        }
-
-        @Override
         protected MethodVisitor createMethodRemapper(MethodVisitor visitor) {
             return new MethodScanner(visitor, references);
         }
@@ -252,8 +246,8 @@ final class ScannedClass {
     private static final class MethodScanner extends MethodRemapper {
 
         private final References references;
-        /** The strings of this method are names of dynamic calls, never class names. */
-        private boolean callNames;
+        /** Operand of a coercion with {@code as}: the last constant if it is a class, else {@code null}. */
+        private Type lastType;
 
         MethodScanner(MethodVisitor visitor, References references) {
             super(API, visitor, references);
@@ -262,11 +256,8 @@ final class ScannedClass {
 
         @Override
         public void visitLdcInsn(Object value) {
-            if (callNames && value instanceof String) {
-                mv.visitLdcInsn(value);
-            } else {
-                super.visitLdcInsn(value);
-            }
+            super.visitLdcInsn(value);
+            lastType = value instanceof Type type && type.getSort() == Type.OBJECT ? type : null;
         }
 
         @Override
@@ -282,7 +273,25 @@ final class ScannedClass {
 
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
+            String implemented = Type.getReturnType(descriptor).getDescriptor();
+            if (bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory")) {
+                addImplemented(implemented);
+                if (bootstrap.getName().equals("altMetafactory")
+                        && ((Integer) arguments[3] & LambdaMetafactory.FLAG_MARKERS) != 0) {
+                    int count = (Integer) arguments[4];
+                    for (int i = 0; i < count; i++) {
+                        addImplemented(((Type) arguments[5 + i]).getDescriptor());
+                    }
+                }
+            }
             if (bootstrap.getOwner().startsWith("org/codehaus/groovy/")) {
+                // Only where the static type of the operand is Closure: casts of other values create nothing.
+                if (name.equals("cast") && descriptor.startsWith("(Lgroovy/lang/Closure;)")) {
+                    addImplemented(implemented);
+                } else if (lastType != null && descriptor.startsWith("(Lgroovy/lang/Closure;Ljava/lang/Class;)")
+                        && arguments.length > 0 && arguments[0].equals("asType")) {
+                    addImplemented(lastType.getDescriptor());
+                }
                 references.mapMethodDesc(descriptor);
                 for (Object argument : arguments) {
                     if (!(argument instanceof String)) {
@@ -292,6 +301,12 @@ final class ScannedClass {
                 mv.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
             } else {
                 super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+            }
+        }
+
+        private void addImplemented(String descriptor) {
+            if (descriptor.startsWith("L")) {
+                references.implemented.add(descriptor.substring(1, descriptor.length() - 1));
             }
         }
     }

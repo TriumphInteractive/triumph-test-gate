@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
@@ -27,7 +28,7 @@ public record RunInput(
         String baselineSha256,
         SortedMap<String, String> toolchain,
         SortedMap<String, String> executions,
-        SortedMap<String, TestReports> reports,
+        SortedMap<String, SortedMap<String, TestCounts>> reports,
         Set<String> infrastructureFailures,
         boolean killSwitchActive) {
 }

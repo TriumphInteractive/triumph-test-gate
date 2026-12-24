@@ -1,99 +1,80 @@
 # Triumph Test Gate
 
-> **Run fewer tests. Prove it's safe.**
->
-> Deterministic, fail-closed test impact selection and authoritative release gating for Gradle JVM, Spring Boot, and Grails projects.
+Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot, and Grails projects. It runs the tests that a Git diff can affect, and the complete suite whenever it can't be sure.
 
----
+> **Status:** in development. Nothing is released, and no version combination is verified yet. See [COMPATIBILITY.md](COMPATIBILITY.md).
 
-## What It Is
+## What It Does
 
-**Triumph Test Gate** (`com.triumphinteractive.test-gate`) is an open-source, self-hosted Gradle plugin suite that narrows large unit, integration, and browser test suites to the exact tests affected by a Git diff—**without guessing, without paid SaaS servers, and without sacrificing release-gate rigor.**
+1. **Records** which project methods each test class enters, in one complete run on a clean commit. The result is a sealed baseline.
+2. **Plans**: compares the working tree with the baseline commit, and combines the recording with a static dependency graph of the compiled classes, templates, tag libraries, and routes.
+3. **Runs** the selected tests, or everything if a rule escalates. Every escalation has a [reason code](docs-site/modules/ROOT/pages/escalations.adoc).
+4. **Verifies** that exactly the planned tests ran and passed on the sources that were planned, and writes a receipt.
 
-Unlike probabilistic/ML test-selection products (which trade completeness for speed) or basic PR-loop plugins (which break down on shared Spring contexts or disclaim release-gate use), Triumph Test Gate is designed from day one to:
+Three properties set the design apart from a fast pull request filter:
 
-1. **Preserve shared-context speed on Spring Boot & Grails suites** — isolates `@SpringBootTest` context startup, `@DirtiesContext` reboots, LRU context-cache evictions, and in-flight async servlet traffic into a separate `bootSet` without forcing `forkEvery = 1`.
-2. **Combine static bytecode graphs + framework view/route graphs + per-test dynamic JaCoCo coverage** — catching compile-time references, dynamic/reflection dispatch, template partials, tag libraries, and URL routes alike.
-3. **Fail closed for authoritative release gates** — cryptographically seals coverage baselines and selection receipts, verifies exact test-execution inventory reconciliation, escalates risky diffs (boot-touched classes, SQL/migrations, security, layouts, build/config changes, weakened test suites) to a full run automatically, and enforces a durable shadow-mode kill-switch whenever a full run catches an unselected failure.
+- **Shared Spring contexts stay shared while recording.** Code that runs while a context starts is recorded separately, by method, so there is no need for one JVM per test class.
+- **Views are part of the graph.** Thymeleaf and FreeMarker templates, GSPs, layouts, tag libraries, and URL mappings lead to the tests that use them.
+- **It fails closed.** A missing or damaged baseline, an unknown file, a weakened test, or a changed boot method means a full run. There is no option to turn that off.
 
----
+It is honest about the cost: configuration, migrations, security code, layouts, and code that ran at context startup escalate on purpose. It is fast when a change is really local. Read the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc) before you rely on a scoped run for a release.
 
-## Target Compatibility Baseline
+## Targets
 
-Keeping a modern baseline eliminates legacy compatibility shims (`JUnit 4`, `javax.*`, pre-configuration-cache Gradle 6/7 APIs, old Groovy 3/4 internals) while serving the active enterprise JVM ecosystem:
+| Dimension | Target |
+| --- | --- |
+| Spring Boot | 4.1 and 4.2 |
+| Grails | 8 and 9 |
+| Gradle | 9.x, with the configuration cache |
+| Java | 21 and 25 |
+| Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
+| Languages | Java and Groovy. Kotlin classes are mapped too, but edits of Kotlin tests always escalate, and no fixture application covers Kotlin |
 
-| Dimension | Baseline Target |
-|---|---|
-| **Namespace / Group** | `com.triumphinteractive.testgate` |
-| **Plugin IDs** | `com.triumphinteractive.test-gate`, `com.triumphinteractive.test-gate.spring-boot`, `com.triumphinteractive.test-gate.grails` |
-| **Java** | Java 21+ (tested on Java 21 LTS and Java 25 LTS) |
-| **Gradle** | Gradle 9.x+ (Gradle 8.14+ on Java 21 where compatible; configuration-cache clean) |
-| **JVM Languages** | Java, Kotlin, Groovy |
-| **Test Engines** | JUnit Platform (JUnit Jupiter 5/6) & Spock 2.4+ |
-| **Spring Boot Adapter** | Spring Boot 3.4+ & Spring Boot 4.x (Spring Framework 6 & 7 `TestContext`) |
-| **Grails Adapter** | Grails 8.x+ |
-| **License** | Apache-2.0 |
+Spring Boot 3 and Grails 7 are not supported. A target is not a verified version.
 
----
-
-## Quick DSL Preview
+## Setup
 
 ```groovy
 plugins {
-    id 'com.triumphinteractive.test-gate' version '0.1.0'
-    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0'
-    // Optional for Grails applications:
-    // id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
+    id 'com.triumphinteractive.test-gate' version '0.1.0' // not released yet
+    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0' // Spring Boot
+    // id 'com.triumphinteractive.test-gate.grails' version '0.1.0' // Grails, instead of spring-boot
 }
 
 testGate {
-    mode = 'authoritative' // 'preflight' | 'shadow' | 'authoritative'
-    baseRef = 'origin/main'
-
-    baseline {
-        coverageFile = layout.projectDirectory.file('.test-gate/baseline/coverage.json')
-        receiptFile = layout.projectDirectory.file('.test-gate/baseline/receipt.json')
-        requireSealed = true
-    }
+    mode = 'shadow' // 'preflight' | 'shadow' | 'authoritative' (default)
 
     policy {
-        failClosed = true
         alwaysFullRun {
-            paths(
-                'build.gradle*',
-                'settings.gradle*',
-                'gradle/**',
-                '**/migrations/**',
-                '**/db/changelog/**',
-                '**/security/**',
-                '**/application*.yml',
-                '**/application*.properties',
-            )
-            // Any edit touching a class loaded during Spring context bootstrap escalates to FULL:
-            escalateOnBootSetTouch = true
-            // Any non-additive edit to an existing test file escalates to FULL:
-            enforceAppendOnlyTestEdits = true
+            paths '**/pricing/rules/**'
         }
-        canaries = [
-            'com.example.HealthEndpointSpec',
-            'com.example.LoginFlowSpec',
-        ]
-    }
-
-    shadow {
-        killSwitchFile = layout.buildDirectory.file('test-gate/killswitch.json')
-        tripOnMissedFailure = true
+        canaries = ['com.example.LoginFlowSpec']
     }
 }
 ```
 
----
+All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
 
-## Planning & Design Documents
+```bash
+# On the main branch, with a clean checkout: record a baseline
+./gradlew testGateMergeCoverage -PtestGateCollect=true
 
-This directory contains the complete specification and implementation plan for building **Triumph Test Gate** from scratch:
+# On a change: select, run, verify, and write build/test-gate/receipt.json
+./gradlew testGateVerify
 
-- [`AGENTS.md`](AGENTS.md) — Engineering conventions, namespace rules, clean-room OSS rules, and quality gates for implementing agents.
-- [`docs/MARKET-LANDSCAPE.md`](docs/MARKET-LANDSCAPE.md) — Verified open-source & commercial competitor analysis, exact market gap, and pitfalls to avoid.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Modular architecture, static/dynamic graph algorithms, Spring `ContextCacheMirror` boot-isolation design, Grails adapter design, fail-closed policy, AST test verifier, sealed receipts, and shadow kill-switch.
-- [`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTATION-PLAN.md) — Phased implementation roadmap, TestKit & fixture-repo proof harness, mutation-kill verification requirements, and publishing checklist.
+# Why does this file affect this test?
+./gradlew testGateExplain --file src/main/java/com/example/OrderService.java --test com.example.OrderSpec
+```
+
+A plain `./gradlew test` is not changed by the plugin. Start in `shadow` mode, which runs everything and reports what a selection would have missed. Refresh the baseline often: the diff always starts at the baseline commit, so a changed migration or configuration file keeps escalating until there is a newer baseline. See [CI setup](docs-site/modules/ROOT/pages/ci-setup.adoc).
+
+## Documentation
+
+- [Getting started](docs-site/modules/ROOT/pages/getting-started.adoc), [CI setup](docs-site/modules/ROOT/pages/ci-setup.adoc), [escalations](docs-site/modules/ROOT/pages/escalations.adoc), [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc)
+- [Setup skill for coding agents](skills/triumph-test-gate-setup/SKILL.md)
+- [Architecture](docs/ARCHITECTURE.md), [module contracts](docs/CONTRACTS.md), [implementation plan](docs/IMPLEMENTATION-PLAN.md), [market landscape](docs/MARKET-LANDSCAPE.md)
+- [Contributing](CONTRIBUTING.md), [security and threat model](SECURITY.md), [releasing](RELEASING.md), [changelog](CHANGELOG.md)
+
+## License
+
+[Apache License 2.0](LICENSE)

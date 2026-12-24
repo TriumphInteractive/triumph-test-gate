@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
@@ -56,7 +57,7 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         }
     }
 
-    Loaded load(EngineParts parts, Seal seal, GitRepository git, SortedMap<String, String> toolchain) {
+    Loaded load(Seal seal, GitRepository git, SortedMap<String, String> toolchain) {
         if (coverage == null || graph == null || !Files.exists(coverage) || !Files.exists(graph)) {
             return failed("BASELINE_MISSING", "There is no complete baseline.");
         }
@@ -71,7 +72,7 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
             if (receiptProblem.isPresent()) {
                 return failed(receiptProblem.get().code(), receiptProblem.get().message());
             }
-            recorded = parts.readCoverage(coverage);
+            recorded = CoverageJson.readFile(coverage);
             base = GraphJson.readFile(graph);
         } catch (IOException | RuntimeException e) {
             return failed("BASELINE_INVALID", "The baseline cannot be read: " + e.getMessage());

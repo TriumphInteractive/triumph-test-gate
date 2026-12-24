@@ -1,10 +1,7 @@
 package com.triumphinteractive.testgate.core.cli;
 
-import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
-import com.triumphinteractive.testgate.core.coverage.TestCounts;
-import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import com.triumphinteractive.testgate.core.receipt.TestReports;
+import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
 import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
 import java.io.ByteArrayOutputStream;
@@ -23,10 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.SortedMap;
-import java.util.SortedSet;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
@@ -64,7 +58,23 @@ final class EngineProject {
         graph();
         report("AdderTest", "one()");
         report("UpperTest", "one()");
+        shard("Adder", "Upper");
         expect(0, "merge", mergeRequest());
+    }
+
+    /** Writes what the recorder would: every test ran the class that it is named after. */
+    void shard(String... subjects) throws IOException {
+        Map<String, Object> classes = new TreeMap<>();
+        Map<String, Object> tests = new TreeMap<>();
+        for (String subject : subjects) {
+            classes.put("p/" + subject, Digests.sha256(root.resolve("build/classes/main/p/" + subject + ".class")));
+            tests.put("p." + subject + "Test", List.of("p/" + subject));
+        }
+        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", ":test", "complete", true,
+                "uncertain", List.of(), "classes", classes, "boot", Map.of(), "initialized", List.of(), "tests", tests));
+        shard.put("contextTests", List.of());
+        shard.put("stats", Map.of("boots", 0, "evictions", 0, "reboots", 0, "gapFlushes", 0, "millis", 1));
+        CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
     }
 
     static String adder(String expression) {
@@ -163,7 +173,7 @@ final class EngineProject {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int exitCode = Main.run(arguments, environment, new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), new Parts(),
+                new PrintStream(err, true, StandardCharsets.UTF_8), path -> path.endsWith(".java") ? Optional.of(new LineVerifier()) : Optional.empty(),
                 Clock.fixed(Instant.parse("2030-01-02T03:04:05Z"), ZoneOffset.UTC));
         output = out.toString(StandardCharsets.UTF_8);
         errors = err.toString(StandardCharsets.UTF_8);
@@ -224,47 +234,6 @@ final class EngineProject {
                     .call()) {
                 throw new IllegalStateException(messages.toString());
             }
-        }
-    }
-
-    /** Stands in for the coverage and verify packages: every test covers the class that it is named after. */
-    private static final class Parts implements EngineParts {
-
-        private final EngineParts real = new TemporaryEngineParts();
-
-        @Override
-        public CoverageBaseline readCoverage(Path file) throws IOException {
-            return real.readCoverage(file);
-        }
-
-        @Override
-        public void writeCoverage(Path file, CoverageBaseline coverage) throws IOException {
-            real.writeCoverage(file, coverage);
-        }
-
-        @Override
-        public CoverageBaseline mergeCoverage(DependencyGraph head, Path shards, SortedMap<String, Path> junitXml,
-                SortedMap<String, String> toolchain) throws IOException {
-            SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
-            SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
-            for (var entry : junitXml.entrySet()) {
-                TestReports reports = readReports(entry.getValue());
-                inventory.put(entry.getKey(), reports.counts());
-                reports.counts().keySet().forEach(test -> coverage.put(test, new TreeSet<>(List.of(
-                        test.replace('.', '/').replaceAll("Test$", "")))));
-            }
-            return new CoverageBaseline(head.commitSha(), toolchain, new TreeMap<>(), new TreeSet<>(), coverage,
-                    new TreeSet<>(), inventory);
-        }
-
-        @Override
-        public TestReports readReports(Path junitXmlDir) throws IOException {
-            return real.readReports(junitXmlDir);
-        }
-
-        @Override
-        public Optional<TestSourceVerifier> verifier(String path) {
-            return path.endsWith(".java") ? Optional.of(new LineVerifier()) : Optional.empty();
         }
     }
 

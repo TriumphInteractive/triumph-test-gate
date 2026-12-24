@@ -27,6 +27,7 @@ public final class RunReceipt {
         json.put("type", TYPE);
         json.put("outcome", result.passed() ? "PASSED" : "FAILED");
         json.put("problems", result.problems().stream().map(SelectionDocument::toJson).toList());
+        json.put("notices", result.notices());
         json.put("missedFailures", result.missedFailures());
         json.put("commitSha", selection.headCommit());
         json.put("dirty", selection.dirty());
@@ -45,7 +46,7 @@ public final class RunReceipt {
         Map<String, Object> inventory = new TreeMap<>();
         input.reports().forEach((task, reports) -> {
             Map<String, Object> tests = new TreeMap<>();
-            reports.counts().forEach((test, counts) -> tests.put(test, Map.of("tests", counts.tests(),
+            reports.forEach((test, counts) -> tests.put(test, Map.of("tests", counts.tests(),
                     "skipped", counts.skipped(), "failed", counts.failed())));
             inventory.put(task, tests);
         });

@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.SortedMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
 
 class ClassDigestsTest {
 
@@ -125,8 +128,26 @@ class ClassDigestsTest {
         assertNotEquals(method(base, "p/A", "f"), method(head, "p/A", "f"));
     }
 
-    @Test
-    void recursiveLambdaTerminates() throws IOException {
+@Test
+void callOfASyntheticMethodContainsItsBody() throws IOException {
+    assertEquals(callerOfSynthetic(1), callerOfSynthetic(1));
+    assertNotEquals(callerOfSynthetic(1), callerOfSynthetic(2));
+}
+
+private String callerOfSynthetic(int result) {
+    ClassNode node = new ClassNode();
+    node.visit(Opcodes.V21, 0, "p/A", null, "java/lang/Object", null);
+    MethodVisitor synthetic = node.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, "s", "()I", null, null);
+    synthetic.visitIntInsn(Opcodes.BIPUSH, result);
+    synthetic.visitInsn(Opcodes.IRETURN);
+    MethodVisitor caller = node.visitMethod(Opcodes.ACC_STATIC, "f", "()I", null, null);
+    caller.visitMethodInsn(Opcodes.INVOKESTATIC, "p/A", "s", "()I", false);
+    caller.visitInsn(Opcodes.IRETURN);
+    return new ClassDigests(node).methods().get("f()I");
+}
+
+@Test
+void recursiveLambdaTerminates() throws IOException {
         String source = "class A { static Runnable r; void f() { r = () -> { Runnable s = () -> { r.run(); f(); }; s.run(); }; } }";
         assertEquals(java(source), java(source));
     }

@@ -1,8 +1,132 @@
-description = 'Per-test coverage recorder for test JVMs. No Gradle, Groovy, or third-party runtime dependency.'
+plugins {
+    id 'groovy'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+description = 'Per-test coverage recorder for test JVMs: agent and JUnit Platform listener in one jar, without dependencies.'
+
+configurations {
+    bundled
+    compileOnly.extendsFrom bundled
+    testImplementation.extendsFrom bundled
+    jacocoAgent
+}
+
+sourceSets {
+    // Run by EndToEndTest in a JVM of their own, never by the test task itself.
+    samples
+}
+
+configurations {
+    samplesNextJunitClasspath {
+        extendsFrom samplesRuntimeClasspath
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        }
+    }
+}
 
 dependencies {
-    // Everything here is supplied by the test JVM. This module must not put a library on a user test classpath.
+    bundled(libs.asm) {
+        transitive = false
+    }
+    // Supplied by the test JVM. This module must not put a library on a user test classpath.
     compileOnly platform(libs.junit.bom)
     compileOnly libs.junit.platform.launcher
+    compileOnly 'org.spockframework:spock-core:2.4-groovy-5.0'
+
+    testImplementation project(':test-gate-core')
     testImplementation libs.junit.platform.launcher
+
+    samplesImplementation platform(libs.junit.bom)
+    samplesImplementation libs.junit.jupiter
+    samplesImplementation libs.junit.platform.launcher
+    samplesImplementation 'org.junit.platform:junit-platform-reporting'
+    samplesCompileOnly sourceSets.main.output
+    samplesImplementation 'org.spockframework:spock-core:2.4-groovy-5.0'
+    samplesNextJunitClasspath enforcedPlatform('org.junit:junit-bom:6.1.3')
+    jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.16:runtime'
+}
+
+tasks.named('jar') {
+    archiveClassifier = 'plain'
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    configurations = [project.configurations.bundled]
+    relocate 'org.objectweb.asm', 'com.triumphinteractive.testgate.runtime.asm'
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+    }
+    exclude 'module-info.class', 'META-INF/versions/**/module-info.class'
+    manifest {
+        attributes 'Premain-Class': 'com.triumphinteractive.testgate.runtime.TestGateAgent',
+                'Can-Retransform-Classes': 'true'
+    }
+}
+
+shadow {
+    addShadowVariantIntoJavaComponent = false
+}
+
+// Other modules and the publication get the agent jar; the plain one would need ASM on the class path.
+['apiElements', 'runtimeElements'].each { name ->
+    configurations.named(name) {
+        outgoing {
+            artifacts.clear()
+            variants.clear()
+            artifact(tasks.named('shadowJar'))
+        }
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn 'shadowJar'
+}
+
+tasks.named('compileSamplesJava') {
+    options.compilerArgs << '-Xlint:-auxiliaryclass'
+}
+
+tasks.named('compileSamplesGroovy') {
+    // Specifications use the Java samples.
+    classpath += files(sourceSets.samples.java.classesDirectory)
+}
+
+abstract class SamplePaths implements CommandLineArgumentProvider {
+    @Classpath
+    abstract ConfigurableFileCollection getAgent()
+
+    @Classpath
+    abstract ConfigurableFileCollection getClasses()
+
+    @Classpath
+    abstract ConfigurableFileCollection getLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getNextLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getJacoco()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dsample.agent=$agent.asPath", "-Dsample.classes=$classes.asPath", "-Dsample.libraries=$libraries.asPath",
+         "-Dsample.nextLibraries=$nextLibraries.asPath", "-Dsample.jacoco=$jacoco.asPath"].collect { it.toString() }
+    }
+}
+
+tasks.named('test') {
+    def paths = objects.newInstance(SamplePaths)
+    paths.agent.from(tasks.named('shadowJar'))
+    paths.classes.from(sourceSets.samples.output.classesDirs)
+    paths.libraries.from(configurations.samplesRuntimeClasspath)
+    paths.nextLibraries.from(configurations.samplesNextJunitClasspath)
+    paths.jacoco.from(configurations.jacocoAgent)
+    jvmArgumentProviders.add(paths)
+    // Only EndToEndTest opts in: its tests wait for other JVMs. The others share static state.
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'
+    systemProperty 'junit.jupiter.execution.parallel.config.strategy', 'fixed'
+    systemProperty 'junit.jupiter.execution.parallel.config.fixed.parallelism', '4'
 }

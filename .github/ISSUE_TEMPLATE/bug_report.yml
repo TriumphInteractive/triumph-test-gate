@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a missed test, a needless full run, or a reproducible failure.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: "For security issues, use private vulnerability reporting, not this form. Remove credentials, local absolute paths, and private data from logs and JSON files."
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - A test that should have been selected was not (missed test)
+        - A full run that was not necessary
+        - Recording or merging a baseline failed
+        - Verification failed or passed incorrectly
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Triumph Test Gate version
+      placeholder: "<version>, or <version>-SNAPSHOT with revision"
+    validations:
+      required: true
+  - type: input
+    id: toolchain
+    attributes:
+      label: Gradle and Java versions
+      description: Name both if Gradle and the test JVM use different Java versions.
+    validations:
+      required: true
+  - type: input
+    id: frameworks
+    attributes:
+      label: Grails, Spring Boot, Groovy, Kotlin, JUnit, and Spock versions
+      placeholder: "Only the ones that you use"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and architecture
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Link a small public project, or give the source, the edit, and exact commands. For a missed test, name the test that fails in a full run.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: selection
+    attributes:
+      label: Sanitized selection.json and testGateExplain output
+      description: Include the decision, the escalation codes, and the test configuration (forks, parallel execution).
+      render: text

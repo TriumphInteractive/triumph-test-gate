@@ -1,0 +1,13 @@
+# Changelog
+
+This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`, minor releases can break the DSL and the file formats.
+
+## Unreleased
+
+Nothing has been released yet. The first planned version is `0.1.0`:
+
+- Test selection from a static bytecode graph and method-entry recordings per test class.
+- Spring Boot adapter: method-level boot isolation with shared contexts, and view graphs.
+- Grails adapter: GSP, layout, tag library, and URL mapping graphs.
+- Fail-closed policy with reason codes, append-only test verification, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.
+- Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25. See [COMPATIBILITY.md](COMPATIBILITY.md) for what is verified.
