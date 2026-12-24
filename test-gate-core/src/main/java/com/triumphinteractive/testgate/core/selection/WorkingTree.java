@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * State of the checkout at one moment.
@@ -22,6 +24,8 @@ import java.util.function.Predicate;
  */
 public record WorkingTree(
         String headCommit, boolean dirty, List<ChangedFile> changes, SortedMap<String, String> digests) {
+
+    private static final Pattern BUILD_OUTPUT = Pattern.compile("^(?:[^/]+/)*?(?:\\.gradle|build)/");
 
     /**
      * @param baseCommit available commit, or {@code null} to compare with HEAD
@@ -41,7 +45,12 @@ public record WorkingTree(
                 && !excluded.test(change.path()) && !gateFiles.test(change.path()));
         SortedMap<String, String> digests = new TreeMap<>();
         for (ChangedFile change : changes) {
-            digests.put(change.path(), digest(root, change));
+            try {
+                digests.put(change.path(), digest(root, change));
+            } catch (IOException e) {
+                String advice = listing.untracked().contains(change.path()) ? advice(change.path(), sourceDirs) : "";
+                throw new IOException(e.getMessage() + advice, e);
+            }
         }
         return new WorkingTree(head, dirty, changes, digests);
     }
@@ -49,6 +58,16 @@ public record WorkingTree(
     /** One digest for the whole change set. */
     public static String changeSetDigest(SortedMap<String, String> digests) {
         return Digests.sha256(CanonicalJson.write(digests));
+    }
+
+    /** An untracked file in the way is mostly output of the build. Below a source directory it is not. */
+    private static String advice(String path, Collection<String> sourceDirs) {
+        if (sourceDirs.stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"))) {
+            return "";
+        }
+        Matcher output = BUILD_OUTPUT.matcher(path);
+        return output.find() ? " Add " + output.group() + " to .gitignore."
+                : " If a build writes it, add it to .gitignore.";
     }
 
     private static String digest(Path root, ChangedFile change) throws IOException {

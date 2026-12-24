@@ -238,8 +238,11 @@ public final class TestGateRecorder {
 ```
 
 Ownership is per top-level test class; `@BeforeAll`, `setupSpec`, `cleanupSpec`, and `@AfterAll` belong to it. A JUnit
-Platform `TestExecutionListener` drives it for Jupiter and Spock alike. A separate Spock global extension is only added if a
-test proves that the platform listener is not enough (**Changed**).
+Platform `TestExecutionListener` drives it for Jupiter and Spock alike. One case needs a Spock global
+extension (`TestGateSpockExtension`, **Changed**): Spock runs the initializers of `@Shared` fields before it reports the start of
+the specification. Without the extension, those of the first specification in a JVM go to the boot set. The tests
+`initializersOfSharedFieldsBelongToTheSpecificationOnly` and `spockLifecycleBelongsToTheSpecification` of `EndToEndTest` fail
+without it. The extension does nothing else.
 
 Hits between two test classes go to both neighbors, or to the boot set if there is no preceding test. Overlapping test
 classes (parallel execution in one JVM) call `uncertain`.

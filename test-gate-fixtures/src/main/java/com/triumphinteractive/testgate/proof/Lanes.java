@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.SortedMap;
@@ -20,16 +21,24 @@ final class Lanes {
         try (InputStream in = Files.newInputStream(root.resolve("test-gate-fixtures/lanes.properties"))) {
             lanes.load(in);
         }
-        boolean grails = app.equals("grails-app");
-        SortedMap<String, String> result = new TreeMap<>();
-        // A Grails application takes all other versions from the Grails BOM.
-        for (String name : grails ? List.of("grails") : List.of("groovy", "spock", "junit", "springBoot")) {
-            String value = lanes.getProperty(lane + "." + name);
-            if (value == null) {
-                throw new IllegalArgumentException("Missing in lanes.properties: " + lane + "." + name);
-            }
-            result.put(name + "Version", value);
+        List<String> names = new ArrayList<>(List.of("groovy", "spock", "junit"));
+        if (app.equals("grails-app")) {
+            names.add("grails");
         }
+        SortedMap<String, String> result = new TreeMap<>();
+        for (String name : names) {
+            result.put(name + "Version", required(lanes, lane + "." + name));
+        }
+        result.put("springBootVersion",
+                required(lanes, lane + (app.equals("grails-app") ? ".grailsSpringBoot" : ".springBoot")));
         return result;
+    }
+
+    private static String required(Properties properties, String key) {
+        String value = properties.getProperty(key);
+        if (value == null) {
+            throw new IllegalArgumentException("Missing in lanes.properties: " + key);
+        }
+        return value;
     }
 }

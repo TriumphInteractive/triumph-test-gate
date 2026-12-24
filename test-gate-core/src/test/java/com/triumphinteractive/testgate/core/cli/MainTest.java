@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -455,6 +458,33 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
+    }
+
+    @Test
+    void untrackedFileThatCannotBeReadIsNamed() throws Exception {
+        project.repo.write(".gitignore", "");
+        project.repo.commit();
+        failsToRead(".gradle/9.9.4/fileHashes/fileHashes.lock", " Add .gradle/ to .gitignore.");
+        failsToRead("sub/build/tmp/x.bin", " Add sub/build/ to .gitignore.");
+        failsToRead("cache/x.lock", " If a build writes it, add it to .gitignore.");
+        failsToRead("src/main/resources/build/x.txt", "");
+    }
+
+    private void failsToRead(String path, String advice) throws Exception {
+        Path file = project.repo.write(path, "x");
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+                channel.lock();
+                project.expect(3, "graph", project.graphRequest());
+            }
+        } else {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+            project.expect(3, "graph", project.graphRequest());
+        }
+        assertTrue(project.errors.contains("Cannot read " + file + " ("), project.errors);
+        assertTrue(project.errors.strip().endsWith(")." + advice), project.errors);
+        assertFalse(Files.exists(project.root.resolve("build/graph.json")));
+        Files.delete(file);
     }
 
     @Test

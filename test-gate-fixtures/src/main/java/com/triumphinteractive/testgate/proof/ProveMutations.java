@@ -2,13 +2,11 @@ package com.triumphinteractive.testgate.proof;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
@@ -73,7 +71,8 @@ public final class ProveMutations {
         Workspace.delete(work);
         Files.createDirectories(logs);
         Workspace template =
-                Workspace.fromFixture(root, app, work.resolve("template"), versions(lane, app), options.version());
+                Workspace.fromFixture(root, app, work.resolve("template"), Lanes.versions(root, lane, app),
+                        options.version());
         List<Mutant> all = options.generated()
                 ? MutantGenerator.generate(template.file("")) : Mutant.read(fixture.resolve("mutants.json"));
         List<Mutant> mutants = options.choose(all);
@@ -100,7 +99,7 @@ public final class ProveMutations {
         document.put("schemaVersion", 1);
         document.put("app", app);
         document.put("lane", lane);
-        document.put("versions", versions(lane, app));
+        document.put("versions", Lanes.versions(root, lane, app));
         document.put("generated", options.generated());
         document.put("crossCheck", options.crossCheck());
         document.put("available", all.size());
@@ -344,28 +343,6 @@ public final class ProveMutations {
             }
         }
         return result;
-    }
-
-    private Map<String, String> versions(String lane, String app) throws IOException {
-        Properties lanes = new Properties();
-        try (InputStream in = Files.newInputStream(root.resolve("test-gate-fixtures/lanes.properties"))) {
-            lanes.load(in);
-        }
-        SortedMap<String, String> result = new TreeMap<>();
-        for (String name : List.of("grails", "groovy", "spock", "junit")) {
-            result.put(name + "Version", required(lanes, lane + "." + name));
-        }
-        result.put("springBootVersion",
-                required(lanes, lane + (app.equals("grails-app") ? ".grailsSpringBoot" : ".springBoot")));
-        return result;
-    }
-
-    private static String required(Properties properties, String key) {
-        String value = properties.getProperty(key);
-        if (value == null) {
-            throw new IllegalArgumentException("Missing in lanes.properties: " + key);
-        }
-        return value;
     }
 
     private void require(int exit, String log) {
