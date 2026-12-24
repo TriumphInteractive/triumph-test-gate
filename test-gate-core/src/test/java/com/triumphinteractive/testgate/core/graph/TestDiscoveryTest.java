@@ -165,4 +165,26 @@ class TestDiscoveryTest {
         java("Inherits", "class Inherits extends Base { }");
         assertEquals(Set.of("t.Features", "t.Inherits"), project.compile().graph().undecidedTests());
     }
+
+    /** Everything that the builders of the vintage engine accept without {@code @Test}. */
+    @Test
+    void otherEntryPointsOfTheVintageEngineAreUndecided() throws IOException {
+        project.library("junit/framework/Test.java", "package junit.framework; public interface Test { }")
+                .library("junit/framework/TestCase.java",
+                        "package junit.framework; public abstract class TestCase implements Test { }")
+                .library("org/junit/Ignore.java", "package org.junit; " + RUNTIME + "public @interface Ignore { }");
+        java("AllTests", "public class AllTests { public static junit.framework.Test suite() { return null; } }");
+        java("Untyped", "public class Untyped { public static Object suite() { return null; } }");
+        java("Broken", "public class Broken { public Object suite() { return null; } }");
+        java("Inherits", "public class Inherits extends Base { }");
+        java("Base", "public abstract class Base { public static junit.framework.Test suite() { return null; } }");
+        java("Old", "public class Old extends junit.framework.TestCase { public void testIt() { } }");
+        java("Ignored", "@org.junit.Ignore public class Ignored { }");
+        java("Hidden", "public class Hidden { static Object suite() { return null; } }");
+        java("Argument", "public class Argument { public static Object suite(int i) { return null; } }");
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(Set.of("t.AllTests", "t.Untyped", "t.Broken", "t.Inherits", "t.Old", "t.Ignored"),
+                graph.undecidedTests());
+        assertEquals(graph.undecidedTests(), graph.tests().get(":test"));
+    }
 }

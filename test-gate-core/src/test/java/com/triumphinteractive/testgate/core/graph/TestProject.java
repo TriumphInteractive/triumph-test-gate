@@ -46,7 +46,7 @@ final class TestProject {
     }
 
     TestProject compile(String... javacOptions) throws IOException {
-        for (String set : List.of("main", "test")) {
+        for (String set : List.of("main", "test", "integrationTest")) {
             java(root.resolve("src/" + set + "/java"), classes("java", set), javacOptions);
             groovy(root.resolve("src/" + set + "/groovy"), classes("groovy", set));
         }
@@ -60,12 +60,16 @@ final class TestProject {
     ProjectLayout layout() {
         TreeMap<String, List<Path>> tests = new TreeMap<>();
         tests.put(":test", List.of(classes("java", "test"), classes("groovy", "test")));
+        List<Path> testSources = new ArrayList<>(List.of(root.resolve("src/test/java"), root.resolve("src/test/groovy")));
+        if (Files.exists(root.resolve("src/integrationTest"))) {
+            tests.put(":integrationTest", List.of(classes("java", "integrationTest")));
+            testSources.add(root.resolve("src/integrationTest/java"));
+        }
         return new ProjectLayout(root, root,
                 List.of(classes("java", "main"), classes("groovy", "main")),
                 tests,
                 List.of(root.resolve("src/main/java"), root.resolve("src/main/groovy")),
-                List.of(root.resolve("src/test/java"), root.resolve("src/test/groovy")),
-                List.of(), List.of(), adapters);
+                testSources, List.of(), List.of(), adapters);
     }
 
     DependencyGraph graph(GraphContributor... contributors) throws IOException {

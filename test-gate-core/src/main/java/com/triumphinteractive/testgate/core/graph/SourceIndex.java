@@ -43,15 +43,17 @@ final class SourceIndex {
      * @return {@code null} if there is no such file or more than one
      */
     Path find(String internalName, String sourceName) throws IOException {
+        SortedSet<Path> found = findAll(internalName, sourceName);
+        return found.size() == 1 ? found.first() : null;
+    }
+
+    SortedSet<Path> findAll(String internalName, String sourceName) throws IOException {
         int slash = internalName.lastIndexOf('/');
         String packageName = slash < 0 ? "" : internalName.substring(0, slash).replace('/', '.');
-        Path found = null;
+        SortedSet<Path> found = new TreeSet<>();
         for (Path file : byName.getOrDefault(sourceName, new TreeSet<>())) {
             if (packageOf(file).equals(packageName)) {
-                if (found != null) {
-                    return null;
-                }
-                found = file;
+                found.add(file);
             }
         }
         return found;

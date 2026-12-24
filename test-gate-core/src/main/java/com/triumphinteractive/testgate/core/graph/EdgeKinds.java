@@ -11,6 +11,8 @@ public final class EdgeKinds {
     public static final String NEST = "nest";
     /** Class to the annotated {@code package-info} of its package. */
     public static final String PACKAGE = "package";
+    /** Class to its source file: pages, and further definitions of a {@code package-info} or {@code module-info}. */
+    public static final String SOURCE = "source";
     /** A string constant or annotation value names the class. */
     public static final String NAME = "name";
     /** Test class to a documentation file that one of its string constants names. */

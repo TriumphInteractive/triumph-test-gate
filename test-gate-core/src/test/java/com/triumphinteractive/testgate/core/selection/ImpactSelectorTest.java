@@ -547,6 +547,17 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void everySourceOfAnInfoClassIsMapped() {
+        String second = "src/test/java/p/package-info.java";
+        base.production("p/package-info").uses("p/A", "p/package-info")
+                .edge("class:p/package-info", "file:" + second, "source");
+        changed(second);
+        scoped();
+        head().shape("p/package-info", "other");
+        scoped("p.ATest");
+    }
+
+    @Test
     void contextTestsReplaceTheFullRunIfConfigured() {
         escalateOnBoot = false;
         boot.put("p/A", set("boot()V"));
