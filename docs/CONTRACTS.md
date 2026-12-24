@@ -218,8 +218,8 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
 `SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. Names are kept as they are, except `@<hex>` (identity hash codes) and digit runs inside a trailing `[...]` (invocation
-indexes), which become `#`. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+form. Names are kept as they are, except `@<hex>` (identity hash codes) and an invocation index
+at the end (`[3]`, or `#3` in `[x: 1, #3]`), which become `#`. Values in the brackets stay. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
 old one. Test names with other volatile parts, such as a time, fail the check.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the

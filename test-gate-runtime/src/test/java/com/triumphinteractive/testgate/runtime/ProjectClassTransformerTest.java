@@ -6,12 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,10 +60,46 @@ class ProjectClassTransformerTest {
     }
 
     @Test
-    void instrumentsRuntimePagesOfAnyContent() {
-        assertNotNull(transform("app/gsp_orders_show", classFile("app/gsp_orders_show", 1)));
-        assertNotNull(transform("app/gsp_orders_show", classFile("app/gsp_orders_show", 2)));
+    void instrumentsPagesCompiledAtRunTime() throws Exception {
+        ProtectionDomain script = domain("file:/groovy/script");
+        String page = "C__work_shop_grails_app_views_order__row_gsp";
+        for (String name : List.of(page, page + "$_run_closure1", "gsp_script_1")) {
+            // The time of compilation is a part of the class.
+            assertNotNull(transform(name, script, classFile(name, 1)));
+            assertNotNull(transform(name, script, classFile(name, 2)));
+        }
+        assertNull(transform(page, domain("file:/groovy/shell"), classFile(page, 1)));
+        assertNull(transform(page, null, classFile(page, 1)));
+        assertNull(transform("Script1", script, classFile("Script1", 1)));
         assertEquals(List.of(), uncertain);
+    }
+
+    @Test
+    void takesAMissingNameFromTheClassFile() {
+        assertNotNull(transform(null, small));
+        assertNull(transform(null, classFile("q/Library", 1)));
+        assertEquals(List.of(), uncertain);
+    }
+
+    @Test
+    void onlyTheMethodsOfJacocoAreExpected() throws Exception {
+        Files.write(classes.resolve("p/Face.class"), classFile("p/Face", true, "run"));
+        Files.write(classes.resolve("p/Type.class"), classFile("p/Type", false, "run"));
+        transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
+        ProtectionDomain project = domain(classes.toUri().toString());
+
+        transform("p/Face", project, classFile("p/Face", true, "run", "$jacocoInit", "<clinit>"));
+        transform("p/Type", project, classFile("p/Type", false, "run", "$jacocoInit"));
+        assertEquals(List.of(), uncertain);
+        assertEquals(Set.of("$jacocoInit()V", "<clinit>()V"), EntryInstrumenter.addedByJacoco(
+                classFile("p/Face", true, "run", "$jacocoInit", "<clinit>"), classFile("p/Face", true, "run")));
+
+        for (String[] methods : new String[][] {{"run", "<clinit>"}, {"run", "woven"}, {"woven", "$jacocoInit"},
+            {"run", "$jacocoInit", "<clinit>"}}) {
+            uncertain.clear();
+            assertNotNull(transform("p/Type", project, classFile("p/Type", false, methods)));
+            assertEquals(List.of("Class p/Type was loaded with other methods than its class file has"), uncertain);
+        }
     }
 
     @Test
@@ -83,7 +124,30 @@ class ProjectClassTransformerTest {
     }
 
     private byte[] transform(String name, byte[] bytes) {
-        return transformer.transform(getClass().getClassLoader(), name, null, null, bytes);
+        return transform(name, null, bytes);
+    }
+
+    private byte[] transform(String name, ProtectionDomain domain, byte[] bytes) {
+        return transformer.transform(getClass().getClassLoader(), name, null, domain, bytes);
+    }
+
+    private static ProtectionDomain domain(String location) throws Exception {
+        return new ProtectionDomain(new CodeSource(URI.create(location).toURL(), (Certificate[]) null), null);
+    }
+
+    private static byte[] classFile(String name, boolean isInterface, String... methods) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT
+                | (isInterface ? Opcodes.ACC_INTERFACE : Opcodes.ACC_SUPER), name, null, "java/lang/Object", null);
+        for (String method : methods) {
+            MethodVisitor visitor = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, method, "()V", null, null);
+            visitor.visitCode();
+            visitor.visitInsn(Opcodes.RETURN);
+            visitor.visitMaxs(0, 0);
+            visitor.visitEnd();
+        }
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     private static byte[] classFile(String name, int codeSize) {

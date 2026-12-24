@@ -26,7 +26,10 @@ import org.xml.sax.helpers.DefaultHandler;
 /** Reads the JUnit XML reports ({@code TEST-*.xml}) of one test task. */
 public final class JunitXmlReports {
 
-    private static final Pattern VOLATILE = Pattern.compile("@[0-9a-fA-F]+|[0-9]+");
+    /** Follows the name or array suffix of a class, as in {@code p.Row@1fa3c}, and not a word as in an address. */
+    private static final Pattern IDENTITY = Pattern.compile("(?<=[\\w$;])@[0-9a-f]{1,8}(?!\\w)");
+    /** {@code [3]} or {@code [x: 1, #3]} at the end; values in the brackets stay. */
+    private static final Pattern INDEX = Pattern.compile("(?<=[\\[#])[0-9]+(?=\\]$)");
 
     private JunitXmlReports() {
     }
@@ -60,13 +63,14 @@ public final class JunitXmlReports {
         }
         SortedMap<String, TestCounts> result = new TreeMap<>();
         handler.classes.forEach((name, counter) -> result.put(name, new TestCounts(counter.tests, counter.skipped,
-                counter.failed, Collections.unmodifiableSortedMap(counter.methods))));
+                counter.failed, Collections.unmodifiableSortedMap(counter.methods),
+                Collections.unmodifiableSortedMap(counter.skippedMethods))));
         return result;
     }
 
-    /** Replaces what differs between two runs of the same test. */
+    /** Replaces what differs between two runs of the same test. Other numbers can tell two tests apart. */
     static String normalize(String testName) {
-        return VOLATILE.matcher(testName).replaceAll("#");
+        return INDEX.matcher(IDENTITY.matcher(testName).replaceAll("#")).replaceAll("#");
     }
 
     private static final class Counter {
@@ -74,6 +78,7 @@ public final class JunitXmlReports {
         private int skipped;
         private int failed;
         private final SortedMap<String, Integer> methods = new TreeMap<>();
+        private final SortedMap<String, Integer> skippedMethods = new TreeMap<>();
     }
 
     private static final class Suite {
@@ -93,6 +98,7 @@ public final class JunitXmlReports {
         private final Deque<String> path = new ArrayDeque<>();
         private final Deque<Suite> suites = new ArrayDeque<>();
         private Counter testClass;
+        private String testName;
         private boolean failed;
         private boolean skipped;
 
@@ -125,7 +131,7 @@ public final class JunitXmlReports {
                     String className = attributes.getValue("classname");
                     testClass = counter(className == null ? suites.peek().name : className);
                     testClass.tests++;
-                    testClass.methods.merge(normalize(name), 1, Integer::sum);
+                    testName = normalize(name);
                     failed = false;
                     skipped = false;
                 }
@@ -154,6 +160,7 @@ public final class JunitXmlReports {
                 } else if (skipped) {
                     testClass.skipped++;
                 }
+                (skipped && !failed ? testClass.skippedMethods : testClass.methods).merge(testName, 1, Integer::sum);
             } else if (element.equals("testsuite")) {
                 Suite suite = suites.pop();
                 int missing = suite.reportedFailures - suite.failures;

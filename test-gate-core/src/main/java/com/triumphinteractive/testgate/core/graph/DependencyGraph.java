@@ -8,6 +8,7 @@ import java.util.SortedSet;
  * Static graph of one commit.
  *
  * @param commitSha         commit that the classes were compiled from, or {@code null} for a dirty working tree
+ * @param sourcesDigest     {@link SourcesDigest} of the sources that the classes were compiled from
  * @param classes           by internal name
  * @param tests             test task path to the fully qualified names of its top-level test classes
  * @param declaredFiles     repository-relative paths that contributors model
@@ -15,6 +16,7 @@ import java.util.SortedSet;
  */
 public record DependencyGraph(
         String commitSha,
+        String sourcesDigest,
         SortedMap<String, ClassInfo> classes,
         SortedSet<Edge> edges,
         SortedMap<String, SortedSet<String>> tests,
@@ -26,9 +28,10 @@ public record DependencyGraph(
     /** A graph without contributor files. */
     public DependencyGraph(
             String commitSha,
+            String sourcesDigest,
             SortedMap<String, ClassInfo> classes,
             SortedSet<Edge> edges,
             SortedMap<String, SortedSet<String>> tests) {
-        this(commitSha, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedMap());
+        this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedMap());
     }
 }

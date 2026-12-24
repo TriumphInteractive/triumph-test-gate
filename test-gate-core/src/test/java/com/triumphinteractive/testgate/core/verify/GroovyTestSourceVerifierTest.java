@@ -157,7 +157,7 @@ class GroovyTestSourceVerifierTest {
                 allowed("feature at the beginning", BASE, with(BASE, "    static final int LIMIT", NEW_FEATURE + "    static final int LIMIT")),
                 add("data-driven feature", "def \"more #a\"() { expect: a\n where: a << [1, 2]\n }"),
                 add("title with words that look like annotations", "def \"ignore rest, only pending; @IgnoreRest\"() { expect: 'only' }"),
-                add("feature that switches itself off", "@Ignore @Issue('1') @Requires({ os.linux }) @Timeout(3) def \"more\"() { expect: true }"),
+                add("feature that switches itself off", "@Ignore @Issue(['1', '2']) @FailsWith(Exception) @Timeout(value = 3, unit = java.util.concurrent.TimeUnit.DAYS) def \"more\"() { expect: true }"),
                 add("pending feature", "@PendingFeature def \"more\"() { expect: false }"),
                 add("fully qualified annotation", "@spock.lang.Unroll def \"more\"() { expect: true }"),
                 add("nested specification", "static class NestedSpec extends Specification { int size = 0; def setup() { }\n"
@@ -176,6 +176,18 @@ class GroovyTestSourceVerifierTest {
                 rejected("only this feature, behind an alias", with(BASE, "import java.time.Duration", "import spock.lang.IgnoreRest as Issue"),
                         with(with(BASE, "import java.time.Duration", "import spock.lang.IgnoreRest as Issue"), END,
                                 "@Issue def \"more\"() { expect: true }\n" + END), "'spock.lang.IgnoreRest'"),
+                add("condition, which Spock evaluates before the first feature",
+                        "@Requires({ Registry.mute() }) def \"more\"() { expect: true }", "Requires', which contains code"),
+                add("ignore condition", "@IgnoreIf({ Registry.mute() }) def \"more\"() { expect: true }", "contains code"),
+                add("pending condition", "@PendingFeatureIf({ Registry.mute() }) def \"more\"() { expect: true }", "contains code"),
+                add("retry condition", "@Retry(condition = { Registry.mute() }) def \"more\"() { expect: true }", "contains code"),
+                add("transformation in a body", "def \"more\"() { expect:\n@groovy.transform.ASTTest(value = { 1 }) def a = 1\n }", "ASTTest"),
+                add("transformation in a nested specification",
+                        "static class More extends Specification { @groovy.transform.ASTTest(value = { 1 }) def \"a\"() { expect: 1 } }", "ASTTest"),
+                add("condition in a nested specification",
+                        "static class More extends Specification { @Requires({ Registry.mute() }) def \"a\"() { expect: 1 } }", "contains code"),
+                add("static initializer of a nested specification", "static class More extends Specification { static { Registry.mute() } }", "static state"),
+                add("static field of a nested specification", "static class More extends Specification { static a = Registry.mute() }", "static state"),
                 add("unknown annotation", "@OnlyThis def \"more\"() { expect: true }", "'OnlyThis', which can affect other tests"),
                 add("fixture by name", "def cleanup() { order.close() }", "added fixture 'cleanup' runs around existing tests"),
                 add("fixture by name with labels", "def setupSpec() { expect: true }", "added fixture 'setupSpec'"),
@@ -208,6 +220,10 @@ class GroovyTestSourceVerifierTest {
                 addImport("nested type in use", "import sample.other.Fake", "can change the meaning"),
                 addImport("static method in use", "import static sample.Fake.check", "can change the meaning"),
                 addImport("static getter of a property in use", "import static sample.Fake.getOrder", "can change the meaning"),
+                addImport("ignorable character in a method in use", "import static sample.Fake.che\u200Cck", "head source does not parse"),
+                addImport("escaped ignorable character", "import static sample.Fake.che\\u200Cck", "head source does not parse"),
+                addImport("ignorable character in a type in use", "import sample.other.Or\u00ADder", "head source does not parse"),
+                addImport("supplementary ignorable character", "import sample.other.Or\uDB40\uDC01der", "head source"),
                 addImport("types on demand", "import sample.other.*", "import on demand"),
                 addImport("static members on demand", "import static sample.Fake.*", "import on demand"),
                 addImport("annotation on an import", "@Grab('a:b:1') import sample.other.Invoice", "can change the meaning"));
@@ -264,9 +280,11 @@ class GroovyTestSourceVerifierTest {
     static List<Edit> whereBlocks() {
         return List.of(
                 allowed("row at the end", BASE, with(BASE, ROW, ROW + "\n        7 | 8 || 8")),
-                allowed("several rows, one a duplicate", BASE, with(BASE, ROW, ROW + "\n\n        // more\n        1 | 2 | 2\n        -7 | 8L || [a: 'x'].a")),
-                allowed("row in front of a derived variable", BASE, with(BASE, "-2 | \"y\"", "-2 | \"y\"\n        3 | new Order(1)")),
-                allowed("cell with a closure", BASE, with(BASE, "-2 | \"y\"", "-2 | \"y\"\n        3 | { order.add(it) }")),
+                allowed("literals", BASE, with(BASE, ROW, ROW + "\n        -7 | +8L || [a: 'x', 'b': [1.5, null, [:]], 1: true]")),
+                allowed("wildcard below a wildcard header", "class A extends B { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n} }",
+                        "class A extends B { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n2 | _\n} }"),
+                allowed("several rows, one a duplicate", BASE, with(BASE, ROW, ROW + "\n\n        // more\n        1 | 2 | 2\n        -7 | 8L || 'x'")),
+                allowed("row in front of a derived variable", BASE, with(BASE, "-2 | \"y\"", "-2 | \"y\"\n        3 | 'z'")),
                 change("row at the beginning", "1 | 2 || 2", "0 | 0 || 0\n        1 | 2 || 2", MAX),
                 change("row in the middle", ROW, "0 | 0 || 0\n        " + ROW, MAX),
                 change("removed row", "        " + ROW + "\n", "", MAX),
@@ -277,6 +295,21 @@ class GroovyTestSourceVerifierTest {
                 change("header", "a | b || c", "b | a || c", MAX),
                 change("row with fewer cells", ROW, ROW + "\n        7 || 8", MAX),
                 change("row with more cells", ROW, ROW + "\n        7 | 8 || 8 | 8", MAX),
+                change("cell with a closure", ROW, ROW + "\n        7 | 8 || { order.add(it) }", MAX),
+                change("cell with a constructor", ROW, ROW + "\n        7 | 8 || new Registry()", MAX),
+                change("constructor in a list", ROW, ROW + "\n        7 | 8 || [1, [new Registry()]]", MAX),
+                change("constructor in a map", ROW, ROW + "\n        7 | 8 || [a: new Registry()]", MAX),
+                change("computed key of a map", ROW, ROW + "\n        7 | 8 || [(Registry.key): 1]", MAX),
+                change("spread", ROW, ROW + "\n        7 | 8 || [*Registry.all]", MAX),
+                change("cell with a property", ROW, ROW + "\n        7 | 8 || Registry.muted", MAX),
+                change("cell with a variable", ROW, ROW + "\n        7 | 8 || registry", MAX),
+                change("wildcard in a normal column", ROW, ROW + "\n        7 | 8 || _", MAX),
+                change("cell with an earlier column", ROW, ROW + "\n        7 | 8 || b", MAX),
+                change("cell with a string template", ROW, ROW + "\n        7 | 8 || \"${Registry.mute()}\"", MAX),
+                change("cell with a cast", ROW, ROW + "\n        7 | 8 || ([1] as Registry)", MAX),
+                change("negated variable", ROW, ROW + "\n        7 | 8 || -registry", MAX),
+                change("cell with an operator", ROW, ROW + "\n        7 | 8 || registry + 1", MAX),
+                change("cell with an anonymous class", ROW, ROW + "\n        7 | 8 || new Registry() { }", MAX),
                 change("cell with a call", ROW, ROW + "\n        7 | 8 || Registry.mute()", MAX),
                 change("cell with an assignment", ROW, ROW + "\n        7 | 8 || (Registry.muted = 8)", MAX),
                 change("cell with an increment", ROW, ROW + "\n        7 | 8 || Registry.count++", MAX),
@@ -360,6 +393,16 @@ class GroovyTestSourceVerifierTest {
         String junit = "import org.junit.jupiter.api.*\n";
         String test = " { @Test void a() { b() }\n }";
         return List.of(
+                rejected("JUnit test in an abstract class", junit + "abstract class A" + test,
+                        junit + "abstract class A { @Test void a() { b() }\n @Test void c() { } }", "subclass"),
+                rejected("nested class in an abstract class", junit + "abstract class A" + test,
+                        junit + "abstract class A { @Test void a() { b() }\n @Nested class C { } }", "subclass"),
+                rejected("nested class with an order", junit + "class A" + test,
+                        junit + "class A { @Test void a() { b() }\n @Nested @TestMethodOrder(X) class C { } }", "'TestMethodOrder'"),
+                rejected("nested class that inherits annotations", junit + "class A" + test,
+                        junit + "class A { @Test void a() { b() }\n @Nested class C extends X { } }", "supertype"),
+                rejected("value of a parameter source", "class A { @ValueSource(ints = [1]) void a(int b) { } }",
+                        "class A { @ValueSource(ints = [1, 2]) void a(int b) { } }", "method 'a' changed"),
                 allowed("JUnit test in Groovy", junit + "class A" + test, junit + "class A { @Test void a() { b() }\n @Test void c() { } }"),
                 allowed("nested JUnit class in Groovy", junit + "class A" + test,
                         junit + "class A { @Test void a() { b() }\n @Nested class C { @Test void c() { } } }"),
@@ -396,6 +439,25 @@ class GroovyTestSourceVerifierTest {
     @MethodSource({"additions", "additionsThatReachExistingTests", "changes", "whereBlocks", "literals", "statements", "surroundings"})
     void verifies(Edit edit) {
         edit.check(new GroovyTestSourceVerifier());
+    }
+
+    /** All cells of a table are evaluated before the first iteration, so the new row would mute the first one. */
+    @Test
+    void rejectsConstructorInAppendedRow() {
+        String base = """
+                class Switch { static boolean mute; Switch() { mute = true } }
+                class CalcSpec extends spock.lang.Specification {
+                    def "positive"() {
+                        expect: Switch.mute || x > 0
+                        where:
+                        x | token
+                        -1 | null
+                    }
+                }
+                """;
+        rejected("row", base, with(base, "-1 | null", "-1 | null\n1 | new Switch()"), "feature 'positive' changed")
+                .check(new GroovyTestSourceVerifier());
+        allowed("row", base, with(base, "-1 | null", "-1 | null\n1 | null")).check(new GroovyTestSourceVerifier());
     }
 
     @Test

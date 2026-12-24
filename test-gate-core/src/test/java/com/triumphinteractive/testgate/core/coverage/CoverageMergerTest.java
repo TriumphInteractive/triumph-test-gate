@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
@@ -29,6 +30,7 @@ class CoverageMergerTest {
 
     private Path shards;
     private Path reports;
+    private DependencyGraph graph = RuntimePagesTest.graph(List.of());
 
     @BeforeEach
     void createProject() throws IOException {
@@ -92,15 +94,26 @@ class CoverageMergerTest {
     }
 
     @Test
-    void pagesCompiledAtRunTimeNeedNoFile() throws IOException {
+    void pagesCompiledAtRunTimeGetTheNameOfTheirPrecompiledClass() throws IOException {
+        graph = RuntimePagesTest.graph(List.of(), "a.gsp", "gsp_a_gsp");
+        String page = RuntimePages.className(directory.resolve("shop/grails-app/views/a.gsp"));
         for (int i = 1; i < 3; i++) {
             Map<String, Object> shard = shard();
             shard.put("classes", Map.of("p/A", Digests.sha256("A"), "p/ATest", Digests.sha256("ATest"),
-                    "app/gsp_orders_show", Digests.sha256("compiled at " + i)));
-            shard.put("tests", Map.of("p.ATest", List.of("app/gsp_orders_show", "p/A")));
+                    page, Digests.sha256("compiled at " + i), page + "$_run_closure1", "", "test_123", ""));
+            shard.put("boot", Map.of(page, List.of("run()Ljava/lang/Object;")));
+            shard.put("initialized", List.of(page));
+            shard.put("tests", Map.of("p.ATest", List.of(page, page + "$_run_closure1", "p/A", "test_123")));
             write(i, shard);
         }
-        assertTrue(merge().testCoverage().get("p.ATest").contains("app/gsp_orders_show"));
+        CoverageBaseline baseline = merge();
+        assertEquals(new TreeSet<>(List.of("gsp_a_gsp", "gsp_a_gsp$_run_closure1", "p/A")),
+                baseline.testCoverage().get("p.ATest"));
+        assertEquals(new TreeSet<>(List.of("gsp_a_gsp")), baseline.bootMethods().keySet());
+        assertEquals(new TreeSet<>(List.of("gsp_a_gsp")), baseline.initialized());
+
+        graph = RuntimePagesTest.graph(List.of());
+        assertEquals(List.of("Page class " + page + " belongs to no known .gsp file"), problems());
     }
 
     @Test
@@ -108,7 +121,7 @@ class CoverageMergerTest {
         Map<String, Object> shard = shard();
         shard.put("boot", Map.of("p/B", List.of("run()V")));
         write(1, shard);
-        assertTrue(problems().contains("worker-1-1.json is not a valid shard: no digest for [p/B]"));
+        assertTrue(problems().contains("worker-1-1.json is not a valid shard: no digest for p/B"));
     }
 
     @Test
@@ -119,6 +132,7 @@ class CoverageMergerTest {
         report("p.ATest", "<skipped/>");
         assertEquals(1, merge().inventory().get(":test").get("p.ATest").skipped());
         Files.delete(reports.resolve("TEST-p.ATest.xml"));
+        assertEquals(List.of("Test class p.ATest of :test is in a shard but has no report"), problems());
         Files.delete(reports);
         assertEquals(List.of("The test reports of :test are missing"), problems());
     }
@@ -131,7 +145,7 @@ class CoverageMergerTest {
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
                 new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")))), List.of(), List.of(), List.of(),
                 List.of(), new TreeSet<>());
-        return CoverageMerger.merge(layout, shards, Map.of(":test", reports), "0".repeat(40),
+        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), "0".repeat(40),
                 new TreeMap<>(Map.of("java", "21")));
     }
 

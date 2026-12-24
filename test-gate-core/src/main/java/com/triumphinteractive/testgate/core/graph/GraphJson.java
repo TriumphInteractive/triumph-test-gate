@@ -23,7 +23,7 @@ import java.util.TreeSet;
 public final class GraphJson {
 
     private static final Set<String> MEMBERS =
-            Set.of("schemaVersion", "commitSha", "classes", "edges", "tests", "declaredFiles", "unanalyzableFiles");
+            Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "declaredFiles", "unanalyzableFiles");
     private static final Set<String> CLASS_MEMBERS = Set.of("sourceFile", "shapeDigest", "methodDigests",
             "supertypes", "annotations", "interfaceType", "testClass");
 
@@ -74,6 +74,7 @@ public final class GraphJson {
         Map<String, Object> json = new TreeMap<>();
         json.put("schemaVersion", DependencyGraph.SCHEMA_VERSION);
         json.put("commitSha", graph.commitSha());
+        json.put("sourcesDigest", graph.sourcesDigest());
         json.put("classes", classes);
         json.put("edges", edges);
         json.put("tests", tests);
@@ -122,6 +123,7 @@ public final class GraphJson {
 
         return new DependencyGraph(
                 nullableString(json.get("commitSha"), "commitSha"),
+                CanonicalJson.string(json.get("sourcesDigest"), "sourcesDigest"),
                 Collections.unmodifiableSortedMap(classes),
                 Collections.unmodifiableSortedSet(new TreeSet<>(edges)),
                 Collections.unmodifiableSortedMap(tests),
