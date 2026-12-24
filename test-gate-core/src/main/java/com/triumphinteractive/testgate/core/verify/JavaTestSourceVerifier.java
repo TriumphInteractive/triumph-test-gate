@@ -20,6 +20,9 @@ import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.LiteralExpr;
 import com.github.javaparser.ast.expr.LiteralStringValueExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
@@ -27,6 +30,7 @@ import com.github.javaparser.ast.expr.Name;
 import com.github.javaparser.ast.expr.SimpleName;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr;
+import com.github.javaparser.ast.expr.UnaryExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
 import com.github.javaparser.metamodel.PropertyMetaModel;
 import com.triumphinteractive.testgate.core.verify.SourceModel.MemberModel;
@@ -39,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Compares JavaParser syntax trees. Names are never resolved outside of the file, so doubt means rejection. */
@@ -46,6 +51,9 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
 
     /** Marks a name in a {@link SourceModel} that is called as a method; Java keeps methods and variables apart. */
     private static final String METHOD = "()";
+
+    /** The compiler may stop reading here, the parser does not. */
+    private static final Pattern END_OF_INPUT = Pattern.compile("\\x1A|\\\\u+001a", Pattern.CASE_INSENSITIVE);
 
     private static final Set<String> OBJECT_METHODS =
             Set.of("clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait");
@@ -57,6 +65,9 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
 
     @Override
     CompilationUnit parseSource(String fileName, String source) {
+        if (END_OF_INPUT.matcher(source).find()) {
+            throw new Rejection("it contains the end of input character U+001A");
+        }
         ParserConfiguration configuration = new ParserConfiguration()
                 .setLanguageLevel(newestLanguageLevel())
                 .setPreprocessUnicodeEscapes(true)
@@ -129,10 +140,28 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         for (PropertyMetaModel property : node.getMetaModel().getAllPropertyMetaModels()) {
             if (!property.getName().equals("comment") && !without.contains(property.getName())) {
                 shape.property(property.getName());
-                appendValue(shape, property.getValue(node));
+                Object value = property.getValue(node);
+                if (value instanceof String name && !(node instanceof LiteralStringValueExpr)
+                        && name.codePoints().anyMatch(Character::isIdentifierIgnorable)) {
+                    // The compiler drops these characters, so the name is equal to one that looks different here.
+                    throw new Rejection("an identifier contains an ignorable character: '" + printable(name) + "'");
+                }
+                appendValue(shape, value);
             }
         }
         shape.close();
+    }
+
+    private static String printable(String name) {
+        StringBuilder text = new StringBuilder();
+        name.codePoints().forEach(character -> {
+            if (Character.isIdentifierIgnorable(character)) {
+                text.append("<U+%04X>".formatted(character));
+            } else {
+                text.appendCodePoint(character);
+            }
+        });
+        return text.toString();
     }
 
     private static void appendValue(ShapeBuilder shape, Object value) {
@@ -241,6 +270,7 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             throw new Rejection(label + " is not a test");
         }
         requireKnown(label, annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnTest(it)).toList());
+        requireKnownInside(label, method);
         boolean plain = method.getModifiers().stream().map(Modifier::getKeyword).allMatch(keyword ->
                 keyword == Modifier.Keyword.PUBLIC || keyword == Modifier.Keyword.PROTECTED
                         || keyword == Modifier.Keyword.FINAL);
@@ -248,6 +278,7 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             throw new Rejection(label + " has modifiers that a test cannot have");
         }
         ClassOrInterfaceDeclaration owner = (ClassOrInterfaceDeclaration) addition.owner().node();
+        rejectAbstractOwner(label, owner);
         if (!owner.getExtendedTypes().isEmpty() || !owner.getImplementedTypes().isEmpty()) {
             throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
         }
@@ -271,6 +302,9 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             throw new Rejection(label + " is not a nested test class");
         }
         requireKnown(label, annotations.stream().filter(it -> !KnownAnnotations.isAllowedOnType(it)).toList());
+        requireKnownInside(label, type);
+        checkContents(label, type);
+        rejectAbstractOwner(label, (ClassOrInterfaceDeclaration) addition.owner().node());
         if (addition.base().names().contains(type.getNameAsString())) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
@@ -278,6 +312,47 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
                 .flatMap(outer -> annotations(outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
         }
+    }
+
+    private static void rejectAbstractOwner(String label, ClassOrInterfaceDeclaration owner) {
+        if (owner.isAbstract()) {
+            throw new Rejection(label + " can change the meaning of a name in a subclass of '" + owner.getNameAsString() + "'");
+        }
+    }
+
+    /** Rejects what could run before the tests of the new class: inherited annotations and static state. */
+    private static void checkContents(String label, TypeDeclaration<?> type) {
+        if (type instanceof ClassOrInterfaceDeclaration declaration
+                && annotations(type).contains(KnownAnnotations.NESTED)
+                && !(declaration.getExtendedTypes().isEmpty() && declaration.getImplementedTypes().isEmpty())) {
+            throw new Rejection(label + " could inherit annotations from a supertype of '" + type.getNameAsString() + "'");
+        }
+        boolean allStatic = type instanceof ClassOrInterfaceDeclaration declaration && declaration.isInterface();
+        for (BodyDeclaration<?> member : type.getMembers()) {
+            boolean initializes = switch (member) {
+                case InitializerDeclaration initializer -> initializer.isStatic();
+                case FieldDeclaration field -> (allStatic || field.isStatic()) && !field.getVariables().stream()
+                        .allMatch(variable -> variable.getInitializer().map(JavaTestSourceVerifier::isLiteral).orElse(true));
+                default -> false;
+            };
+            if (initializes) {
+                throw new Rejection(label + " initializes static state in '" + type.getNameAsString() + "'");
+            }
+            if (member instanceof TypeDeclaration<?> nested) {
+                checkContents(label, nested);
+            }
+        }
+    }
+
+    private static boolean isLiteral(Expression value) {
+        return value instanceof LiteralExpr || value instanceof UnaryExpr unary && unary.getExpression() instanceof LiteralExpr;
+    }
+
+    private static void requireKnownInside(String label, Node added) {
+        CompilationUnit unit = added.findCompilationUnit().orElseThrow();
+        requireKnown(label, added.findAll(AnnotationExpr.class).stream()
+                .map(annotation -> resolve(unit, annotation.getNameAsString()))
+                .filter(it -> !KnownAnnotations.isAllowedInside(it)).toList());
     }
 
     private static void requireKnown(String label, List<String> unknown) {
