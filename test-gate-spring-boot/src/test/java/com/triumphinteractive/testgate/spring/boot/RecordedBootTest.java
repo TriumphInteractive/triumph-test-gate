@@ -60,6 +60,52 @@ class RecordedBootTest {
         assertStatistics(shard, 1, 0, 0);
     }
 
+    @Test
+    void aLoadInAConstructorWithoutCustomizersIsABoot() throws Exception {
+        Map<String, Object> shard = record(List.of(), "EarlyLoad");
+
+        assertEquals(List.of("<init>()V", "load()V"), members(shard, "boot").get("Warmer"));
+        assertEquals(List.of("<init>()V", "warmUp()V"), members(shard, "boot").get("Orders"));
+        assertEquals(List.of("EarlyLoad", "Orders"), members(shard, "tests").get("EarlyLoad"));
+        assertStatistics(shard, 1, 0, 0);
+    }
+
+    @Test
+    void theTestBodyStaysOutOfTheBootSetWithOwnListeners() throws Exception {
+        Map<String, Object> shard = record(List.of(), "CustomLoad");
+
+        assertEquals(List.of("<init>()V", "warmUp()V"), members(shard, "boot").get("Orders"));
+        assertEquals(List.of("CustomLoad", "Orders"), members(shard, "tests").get("CustomLoad"));
+    }
+
+    @Test
+    void aHierarchyWithOwnListenersIsAContextTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "Primed", "Hierarchy");
+
+        assertStatistics(shard, 2, 0, 0);
+        assertEquals(List.of("Hierarchy", "Orders"), members(shard, "tests").get("Hierarchy"));
+        assertEquals(List.of("Hierarchy", "Primed"), strings(shard.get("contextTests")));
+    }
+
+    @Test
+    void closingADirtyContextBelongsToTheTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "DirtyRecorded");
+
+        assertEquals(List.of("<init>()V", "open()V"), members(shard, "boot").get("Connection"));
+        assertEquals(List.of("Connection", "DirtyRecorded"), members(shard, "tests").get("DirtyRecorded"));
+        assertStatistics(shard, 2, 1, 0);
+    }
+
+    @Test
+    void aFailedBootIsInTheBootSetAndEndsItsWindow() throws Exception {
+        Map<String, Object> shard = record(List.of(), "FailedBootRecorded");
+
+        assertEquals(new TreeMap<>(Map.of("FailingConfiguration", List.of("<init>()V", "failing()Ljava/lang/Object;"))),
+                members(shard, "boot"));
+        assertEquals(List.of("Connection", "FailedBootRecorded"), members(shard, "tests").get("FailedBootRecorded"));
+        assertEquals(List.of("FailedBootRecorded"), strings(shard.get("contextTests")));
+    }
+
     private Map<String, Object> record(List<String> options, String... classes) throws Exception {
         Path agent = Path.of(TestGateRecorder.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path fixtures = Path.of(RunRecorded.class.getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -81,7 +127,7 @@ class RecordedBootTest {
         assertTrue(process.waitFor(2, TimeUnit.MINUTES), "The recorded JVM did not finish");
         String output = Files.readString(log);
         assertEquals(0, process.exitValue(), output);
-        assertTrue(output.contains("succeeded=" + classes.length), output);
+        assertTrue(output.contains("all passed"), output);
 
         List<Path> files;
         try (Stream<Path> entries = Files.list(shards)) {

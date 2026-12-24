@@ -93,7 +93,7 @@ class RecorderStateTest {
         run("a/Child");
         recorder.bootFinished("child");
         run("a/After");
-        recorder.contextUsed("a.One");
+        recorder.contextUsed();
         recorder.bootStarted("child");
         recorder.bootFinished("child");
         recorder.testFinished("a.One");
@@ -102,34 +102,6 @@ class RecorderStateTest {
         assertEquals(Map.of("a.One", Set.of("a/Before", "a/After")), shard().get("tests"));
         assertEquals(Set.of("a.One"), shard().get("contextTests"));
         assertEquals(0, stats().get("boots"));
-    }
-
-    @Test
-    void aDetectedBootCreditsTheWholeSegmentToBoth() {
-        recorder.testStarted("a.One");
-        run("a/Before");
-        recorder.bootDetected("late");
-        run("a/After");
-        recorder.testFinished("a.One");
-        recorder.testStarted("a.Two");
-        run("a/Two");
-        recorder.testFinished("a.Two");
-
-        assertEquals(Set.of("a/Before", "a/After"), boot().keySet());
-        assertEquals(Map.of("a.One", Set.of("a/Before", "a/After"), "a.Two", Set.of("a/Two")), shard().get("tests"));
-    }
-
-    @Test
-    void aDetectedBootEndsWithTheSegment() {
-        recorder.testStarted("a.One");
-        recorder.bootDetected("late");
-        run("a/Boot");
-        recorder.endSegment();
-        run("a/After");
-        recorder.testFinished("a.One");
-
-        assertEquals(Set.of("a/Boot"), boot().keySet());
-        assertEquals(Map.of("a.One", Set.of("a/Boot", "a/After")), shard().get("tests"));
     }
 
     @Test
@@ -145,15 +117,18 @@ class RecorderStateTest {
     }
 
     @Test
-    void theRunningTestClassUsesTheContextOfTheNamedOne() {
-        recorder.contextUsed("a.Discovered");
+    void aContextUsedBetweenTestClassesCountsForBothNeighbors() {
         recorder.testStarted("a.One");
-        recorder.contextUsed("a.NeverRuns");
         recorder.testFinished("a.One");
-        recorder.testStarted("a.Discovered");
-        recorder.testFinished("a.Discovered");
+        recorder.testStarted("a.Two");
+        recorder.testFinished("a.Two");
+        recorder.contextUsed();
+        recorder.testStarted("a.Three");
+        recorder.testFinished("a.Three");
+        recorder.testStarted("a.Four");
+        recorder.testFinished("a.Four");
 
-        assertEquals(Set.of("a.One", "a.Discovered"), shard().get("contextTests"));
+        assertEquals(Set.of("a.Two", "a.Three"), shard().get("contextTests"));
     }
 
     @Test
@@ -202,7 +177,7 @@ class RecorderStateTest {
         TestGateRecorder disabled = TestGateRecorder.current();
         assertFalse(disabled.enabled());
         disabled.testStarted(null);
-        disabled.bootDetected("x");
+        disabled.bootStarted("x");
         disabled.uncertain(null);
         disabled.planFinished();
     }

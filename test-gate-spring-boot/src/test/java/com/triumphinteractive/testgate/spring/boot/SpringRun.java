@@ -9,10 +9,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.TreeMap;
 
+import com.triumphinteractive.testgate.runtime.RecorderCalls;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestExecutionResult;
@@ -34,18 +33,20 @@ import org.springframework.test.context.cache.DefaultContextCache;
  * Runs real test classes with the real TestContext framework, first without and then with recording. Everything that is
  * not a call of the recorder must be the same both times: contexts, tests, and the order of all of them.
  *
- * <p>Notation: {@code ->} and {@code <-} open and close a boot window, {@code !!} is a detected boot,
- * {@code --} ends a segment. A context test is reported once.
+ * <p>The JVM of these tests has the recording agent, but the calls of the observed classes go to a log. Notation:
+ * {@code ->} and {@code <-} open and close a boot window. A class that uses a context is reported at its first use.
  */
 final class SpringRun {
 
     private static final String PACKAGE = "com.triumphinteractive.testgate.spring.boot.fixtures.";
-    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "!! ", "--", "context test ", "uncertain ");
+    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "context test ", "uncertain ");
 
     private final Map<String, String> springProperties = new LinkedHashMap<>();
     private final Map<String, String> junitProperties = new LinkedHashMap<>();
     private boolean lifecycle;
-    private ContextCacheMirror.Statistics statistics;
+    private final Map<String, Integer> statistics = new TreeMap<>();
+    private volatile String running;
+    private String reported;
 
     SpringRun() {
         springProperties.put(ContextCache.CONTEXT_CACHE_PAUSE_PROPERTY_NAME, "never");
@@ -72,8 +73,10 @@ final class SpringRun {
         return this;
     }
 
-    ContextCacheMirror.Statistics statistics() {
-        return statistics;
+    /** Boots, reboots, and evictions of the last run with recording. */
+    List<Integer> statistics() {
+        return List.of(statistics.getOrDefault("booted", 0), statistics.getOrDefault("rebooted", 0),
+                statistics.getOrDefault("evicted", 0));
     }
 
     List<String> run(String... classes) {
@@ -92,15 +95,10 @@ final class SpringRun {
             resetSpringCache();
             Events.LOG.clear();
             Events.NeedsResource.resourceUp = false;
-            LoggingRecorder recorder = new LoggingRecorder(recording);
-            BootIsolation isolation = BootIsolation.create(recorder);
-            BootIsolation.install(isolation);
+            statistics.clear();
+            reported = null;
+            RecorderCalls.install(recording, this::log);
             launch(classes);
-            statistics = isolation.mirror().statistics();
-            if (recording) {
-                assertEquals(List.of(statistics.boots(), statistics.reboots(), statistics.evictions()),
-                        List.of(recorder.boots.get(), recorder.reboots.get(), recorder.evictions.get()));
-            }
             List<String> events = new ArrayList<>(Events.LOG);
             if (!lifecycle) {
                 events.removeIf(event -> event.startsWith("start ") && !event.equals("start resource")
@@ -109,8 +107,21 @@ final class SpringRun {
             return events;
         }
         finally {
-            BootIsolation.install(null);
+            RecorderCalls.uninstall();
             springProperties.keySet().forEach(System::clearProperty);
+        }
+    }
+
+    private synchronized void log(String call) {
+        switch (call) {
+            case "booted", "rebooted", "evicted" -> statistics.merge(call, 1, Integer::sum);
+            case "context used" -> {
+                if (!running.equals(reported)) {
+                    reported = running;
+                    Events.add("context test " + running);
+                }
+            }
+            default -> Events.add(call);
         }
     }
 
@@ -158,7 +169,7 @@ final class SpringRun {
         return className.substring(className.lastIndexOf('.') + 1);
     }
 
-    private static final class Boundaries implements TestExecutionListener {
+    private final class Boundaries implements TestExecutionListener {
 
         private TestPlan plan;
 
@@ -170,7 +181,8 @@ final class SpringRun {
         @Override
         public void executionStarted(TestIdentifier test) {
             if (isTopLevelClass(test)) {
-                Events.add("[ " + simple(((ClassSource) test.getSource().get()).getClassName()));
+                running = simple(((ClassSource) test.getSource().get()).getClassName());
+                Events.add("[ " + running);
             }
         }
 
@@ -187,71 +199,6 @@ final class SpringRun {
         private boolean isTopLevelClass(TestIdentifier test) {
             return test.getType() == TestDescriptor.Type.CONTAINER
                     && plan.getParent(test).filter(parent -> parent.getParentId().isEmpty()).isPresent();
-        }
-    }
-
-    private static final class LoggingRecorder implements BootRecorder {
-
-        private final boolean enabled;
-        private final Set<String> contextTests = ConcurrentHashMap.newKeySet();
-        private final AtomicInteger boots = new AtomicInteger();
-        private final AtomicInteger reboots = new AtomicInteger();
-        private final AtomicInteger evictions = new AtomicInteger();
-
-        private LoggingRecorder(boolean enabled) {
-            this.enabled = enabled;
-        }
-
-        @Override
-        public boolean enabled() {
-            return enabled;
-        }
-
-        @Override
-        public void endSegment() {
-            Events.add("--");
-        }
-
-        @Override
-        public void contextBooted() {
-            boots.incrementAndGet();
-        }
-
-        @Override
-        public void contextRebooted() {
-            reboots.incrementAndGet();
-        }
-
-        @Override
-        public void contextEvicted() {
-            evictions.incrementAndGet();
-        }
-
-        @Override
-        public void bootStarted(String contextId) {
-            Events.add("-> " + contextId);
-        }
-
-        @Override
-        public void bootFinished(String contextId) {
-            Events.add("<- " + contextId);
-        }
-
-        @Override
-        public void bootDetected(String contextId) {
-            Events.add("!! " + contextId);
-        }
-
-        @Override
-        public void contextUsed(String testClass) {
-            if (contextTests.add(testClass)) {
-                Events.add("context test " + simple(testClass));
-            }
-        }
-
-        @Override
-        public void uncertain(String reason) {
-            Events.add("uncertain " + reason);
         }
     }
 }

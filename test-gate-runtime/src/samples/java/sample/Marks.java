@@ -91,12 +91,6 @@ final class InBoot {
     static void hit() {
     }
 }
-
-final class InDetectedBoot {
-    static void hit() {
-    }
-}
-
 final class InBootTest {
     static void hit() {
     }

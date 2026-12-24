@@ -16,7 +16,9 @@ Classes are compared by content, not by date or debug information. A changed com
 
 == Shared Spring Contexts
 
-The first test of a JVM starts the application context, and later tests reuse it. The Spring adapter records that startup in a window of its own, the _boot set_, instead of crediting it to the first test. This includes reboots after `@DirtiesContext`, after an eviction from the context cache, and after a pause.
+The first test of a JVM starts the application context, and later tests reuse it. The recorder puts that startup into a set of its own, the _boot set_, instead of crediting it to the first test. This includes reboots after `@DirtiesContext` or an eviction from the context cache, and the restart of a paused context.
+
+The agent observes the method through which Spring loads contexts for tests. The gate adds no test listener and no context customizer, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
 
 The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed request method therefore stays a local change, while a changed `@PostConstruct` method escalates.
 

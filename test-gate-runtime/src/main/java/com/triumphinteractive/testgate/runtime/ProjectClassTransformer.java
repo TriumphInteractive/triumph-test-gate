@@ -109,7 +109,7 @@ final class ProjectClassTransformer implements ClassFileTransformer {
         }
     }
 
-    private static boolean seesRecorder(ClassLoader loader) {
+    static boolean seesRecorder(ClassLoader loader) {
         try {
             return loader == MethodEntry.class.getClassLoader()
                     || Class.forName(MethodEntry.class.getName(), false, loader) == MethodEntry.class;

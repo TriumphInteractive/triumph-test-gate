@@ -1,0 +1,277 @@
+package com.triumphinteractive.testgate.runtime;
+
+import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Receives the calls that {@link ContextLoadTransformer} puts into the Spring TestContext framework, and opens a boot
+ * window while a context boots or restarts. Public only because the callers are the observed classes.
+ *
+ * <p>The cache itself says at the start of a load whether it is a hit. A load that misses is a window from its start to
+ * its end: that includes evictions, parent contexts, and what Spring Boot runs after the refresh. A hit runs application
+ * code only if it pauses unused contexts or restarts paused ones, so only that is a window, and a thread that works in
+ * the background of a test is not disturbed by ordinary hits. Pausing or closing outside of a load, for example because
+ * of {@code @DirtiesContext}, belongs to the running test.
+ */
+public final class ContextLoads {
+
+    private static final String DELEGATE = "org.springframework.test.context.CacheAwareContextLoaderDelegate";
+    private static final String CONFIGURATION = "org.springframework.test.context.MergedContextConfiguration";
+    private static final String CONTEXT = "org.springframework.context.ConfigurableApplicationContext";
+
+    private static final Set<String> OBSERVED_RESTARTS = ConcurrentHashMap.newKeySet();
+    private static volatile boolean delegateObserved;
+
+    static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
+
+    private enum Kind { MISS, HIT, SWITCH, IGNORED }
+
+    /** @param window id of the window that this call opened, or null */
+    private record Call(Kind kind, Object key, String window, List<Object> activeBefore) {
+
+        private static final Call IGNORED = new Call(Kind.IGNORED, null, null, null);
+    }
+
+    private final BootRecorder recorder;
+    /** The open calls of a thread, innermost first. */
+    private final ThreadLocal<Deque<Call>> calls = ThreadLocal.withInitial(ArrayDeque::new);
+    private final Map<Object, String> ids = new HashMap<>();
+    private final Set<Object> booted = new HashSet<>();
+    private final List<WeakReference<Object>> contexts = new ArrayList<>();
+
+    ContextLoads(BootRecorder recorder) {
+        this.recorder = recorder;
+    }
+
+    static void delegateObserved() {
+        delegateObserved = true;
+    }
+
+    static void restartObserved(String className) {
+        OBSERVED_RESTARTS.add(className);
+    }
+
+    /** {@code loadContext} of a delegate, or of a context loader, begins. */
+    public static void loadStarted(Object delegate, Object key) {
+        ContextLoads loads = current;
+        loads.push(() -> loads.startLoad(delegate, key));
+    }
+
+    /** @param context the result, or null if the load failed */
+    public static void loadFinished(Object context) {
+        ContextLoads loads = current;
+        loads.pop(call -> loads.finishLoad(call, context));
+    }
+
+    /** {@code pause} or {@code restart} of a context begins. */
+    public static void switchStarted() {
+        ContextLoads loads = current;
+        loads.push(loads::startSwitch);
+    }
+
+    public static void switchFinished() {
+        current.pop(call -> { });
+    }
+
+    /** A {@code TestContextManager} was created, and with it the delegate that will load its context. */
+    public static void managerCreated(Object manager) {
+        current.checkManager(manager, delegateObserved);
+    }
+
+    void checkManager(Object manager, boolean observed) {
+        if (!recorder.enabled()) {
+            return;
+        }
+        if (!observed) {
+            recorder.uncertain("A test uses the Spring TestContext framework, but this version of Spring has no known "
+                    + "method that loads its contexts");
+        }
+        try {
+            requireNoGeneratedContexts(manager.getClass().getClassLoader());
+        } catch (Throwable e) {
+            recorder.uncertain("Internal error at the creation of a test context: " + e);
+        }
+    }
+
+    private interface Start {
+        Call run() throws Exception;
+    }
+
+    private interface Finish {
+        void run(Call call) throws Exception;
+    }
+
+    private void push(Start start) {
+        if (!recorder.enabled()) {
+            return;
+        }
+        Call call = Call.IGNORED;
+        try {
+            call = start.run();
+        } catch (Throwable e) {
+            recorder.uncertain("Internal error at the start of a context load: " + e);
+        }
+        calls.get().push(call);
+        if (call.window != null) {
+            recorder.bootStarted(call.window);
+        }
+    }
+
+    private void pop(Finish finish) {
+        if (!recorder.enabled()) {
+            return;
+        }
+        Call call = calls.get().poll();
+        if (call == null) {
+            recorder.uncertain("A context load finished but never started");
+            return;
+        }
+        if (calls.get().isEmpty()) {
+            calls.remove();
+        }
+        try {
+            finish.run(call);
+        } catch (Throwable e) {
+            recorder.uncertain("Internal error at the end of a context load: " + e);
+        }
+        if (call.window != null) {
+            recorder.bootFinished(call.window);
+        }
+    }
+
+    private Call startLoad(Object delegate, Object key) throws Exception {
+        ClassLoader loader = delegate.getClass().getClassLoader();
+        if (!isInstance(delegate, DELEGATE)) {
+            return Call.IGNORED;
+        }
+        recorder.contextUsed();
+        if (isCached(delegate, key, loader)) {
+            return new Call(Kind.HIT, key, null, null);
+        }
+        return new Call(Kind.MISS, key, id(key), outermost() ? activeContexts() : null);
+    }
+
+    private Call startSwitch() {
+        Call outer = calls.get().peek();
+        return outer == null || outer.kind != Kind.HIT ? Call.IGNORED : new Call(Kind.SWITCH, null, id(outer.key), null);
+    }
+
+    private void finishLoad(Call call, Object context) throws Exception {
+        if (call.activeBefore != null) {
+            for (Object earlier : call.activeBefore) {
+                if (!isActive(earlier)) {
+                    recorder.contextEvicted();
+                }
+            }
+        }
+        if (context == null || call.kind == Kind.IGNORED) {
+            return;
+        }
+        // A delegate that calls another one finishes twice with the same context.
+        if (isNew(context)) {
+            requireObservedRestart(context);
+            if (call.kind == Kind.HIT) {
+                // For example dirtied by another thread just after the cache was asked.
+                recorder.uncertain("A context booted although it was cached when its load began");
+            }
+            recorder.contextBooted();
+            if (!firstBoot(call.key)) {
+                recorder.contextRebooted();
+            }
+        }
+    }
+
+    private boolean outermost() {
+        return calls.get().stream().noneMatch(call -> call.kind == Kind.MISS);
+    }
+
+    /** A delegate without a cache cannot answer; then every load counts as a boot. */
+    private static boolean isCached(Object delegate, Object key, ClassLoader loader) throws ReflectiveOperationException {
+        try {
+            return (boolean) Class.forName(DELEGATE, false, loader)
+                    .getMethod("isContextLoaded", Class.forName(CONFIGURATION, false, loader)).invoke(delegate, key);
+        } catch (InvocationTargetException e) {
+            return false;
+        }
+    }
+
+    private void requireNoGeneratedContexts(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> detector;
+        try {
+            detector = Class.forName("org.springframework.aot.AotDetector", false, loader);
+        } catch (ClassNotFoundException e) {
+            return;
+        }
+        if ((boolean) detector.getMethod("useGeneratedArtifacts").invoke(null)) {
+            recorder.uncertain("Spring AOT mode is not supported: contexts come from generated code");
+        }
+    }
+
+    /** Spring restarts a paused context during a hit. Without a bracket around that, it would look like test code. */
+    private void requireObservedRestart(Object context) {
+        if (!isInstance(context, CONTEXT)) {
+            return;
+        }
+        try {
+            String declaring = context.getClass().getMethod("restart").getDeclaringClass().getName();
+            if (!OBSERVED_RESTARTS.contains(declaring)) {
+                recorder.uncertain("Restarts of the application context class " + declaring + " cannot be observed");
+            }
+        } catch (NoSuchMethodException e) {
+            // This version of Spring does not pause contexts.
+        }
+    }
+
+    private synchronized String id(Object key) {
+        return ids.computeIfAbsent(key, k -> "context-" + (ids.size() + 1));
+    }
+
+    private synchronized boolean firstBoot(Object key) {
+        return booted.add(key);
+    }
+
+    private synchronized boolean isNew(Object context) {
+        contexts.removeIf(known -> known.get() == null);
+        for (WeakReference<Object> known : contexts) {
+            if (known.get() == context) {
+                return false;
+            }
+        }
+        contexts.add(new WeakReference<>(context));
+        return true;
+    }
+
+    private synchronized List<Object> activeContexts() throws ReflectiveOperationException {
+        List<Object> result = new ArrayList<>();
+        for (WeakReference<Object> known : contexts) {
+            Object context = known.get();
+            if (context != null && isActive(context)) {
+                result.add(context);
+            }
+        }
+        return result;
+    }
+
+    private static boolean isActive(Object context) throws ReflectiveOperationException {
+        return !isInstance(context, CONTEXT)
+                || (boolean) Class.forName(CONTEXT, false, context.getClass().getClassLoader())
+                        .getMethod("isActive").invoke(context);
+    }
+
+    private static boolean isInstance(Object object, String type) {
+        try {
+            return Class.forName(type, false, object.getClass().getClassLoader()).isInstance(object);
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+}
