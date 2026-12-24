@@ -13,6 +13,14 @@ interface BootRecorder {
 
     void bootDetected(String contextId);
 
+    void endSegment();
+
+    void contextBooted();
+
+    void contextRebooted();
+
+    void contextEvicted();
+
     void contextUsed(String testClass);
 
     void uncertain(String reason);
@@ -39,6 +47,26 @@ interface BootRecorder {
         @Override
         public void bootDetected(String contextId) {
             TestGateRecorder.current().bootDetected(contextId);
+        }
+
+        @Override
+        public void endSegment() {
+            TestGateRecorder.current().endSegment();
+        }
+
+        @Override
+        public void contextBooted() {
+            TestGateRecorder.current().contextBooted();
+        }
+
+        @Override
+        public void contextRebooted() {
+            TestGateRecorder.current().contextRebooted();
+        }
+
+        @Override
+        public void contextEvicted() {
+            TestGateRecorder.current().contextEvicted();
         }
 
         @Override

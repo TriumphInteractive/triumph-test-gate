@@ -246,10 +246,8 @@ class BootIsolationTest {
         String name = "ConstructorInjectedDirty";
         expect("""
                 [ NAME | context test NAME
-                !! context-1 | create 1 | NAME.<init> | -> context-1 | <- context-1 | NAME.a | NAME.afterEach | destroy 1
-                -> context-1 | <- context-1
-                !! context-1 | create 1 | NAME.<init> | -> context-1 | <- context-1 | NAME.b | NAME.afterEach | destroy 1
-                -> context-1 | <- context-1 | afterAll | ] NAME
+                !! context-1 | create 1 | NAME.<init> | -> context-1 | <- context-1 | NAME.a | NAME.afterEach | destroy 1 | --
+                !! context-1 | create 1 | NAME.<init> | -> context-1 | <- context-1 | NAME.b | NAME.afterEach | destroy 1 | -- | afterAll | ] NAME
                 """.replace("NAME", name), name);
     }
 
@@ -426,6 +424,22 @@ class BootIsolationTest {
             @Override
             public void bootDetected(String contextId) {
                 reasons.add("detected");
+            }
+
+            @Override
+            public void endSegment() {
+            }
+
+            @Override
+            public void contextBooted() {
+            }
+
+            @Override
+            public void contextRebooted() {
+            }
+
+            @Override
+            public void contextEvicted() {
             }
 
             @Override

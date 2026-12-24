@@ -59,7 +59,33 @@ public final class TestGateRecorder {
         run(recorder -> recorder.bootDetected(contextId));
     }
 
-    /** Marks a test class that uses a shared context. */
+    /**
+     * Ends the running segment and starts a new one with the same owner. After {@link #bootDetected}, the new segment no
+     * longer belongs to the boot set.
+     */
+    public void endSegment() {
+        run(RecorderState::endSegment);
+    }
+
+    /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */
+    public void contextBooted() {
+        run(RecorderState::contextBooted);
+    }
+
+    /** The boot reported by {@link #contextBooted} was not the first one of its configuration. Only for the statistics. */
+    public void contextRebooted() {
+        run(RecorderState::contextRebooted);
+    }
+
+    /** The context cache closed a context because it was full. Only for the statistics. */
+    public void contextEvicted() {
+        run(RecorderState::contextEvicted);
+    }
+
+    /**
+     * Marks a test class that uses a shared context. The running test class is marked too, because a test can use the
+     * configuration of another class.
+     */
     public void contextUsed(String testClass) {
         run(recorder -> recorder.contextUsed(testClass));
     }
