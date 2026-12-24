@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Milestones of the first release. The exact contracts are in [CONTRACTS.md](CONTRACTS.md). A box is ticked only when its exit gate has passed in hosted CI.
+Milestones of the first release. **Status:** the modules, the plugins, the fixtures, and the proof harness exist on `0.1.x`. This plan is not updated in detail: [CONTRACTS.md](CONTRACTS.md) describes what was built and wins where the two differ. A box is ticked only when its exit gate has passed in hosted CI.
 
 Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25, on Linux and Windows.
 

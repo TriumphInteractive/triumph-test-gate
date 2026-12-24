@@ -1,6 +1,6 @@
 = Getting Started
 
-You need Gradle 9, Java 21 or 25, a Git checkout, and tests on the JUnit Platform. The versions below are the first planned release, which is *not published yet*.
+You need Gradle 9, Java 21 or 25, a Git checkout, and tests on the JUnit Platform. Git must ignore the `.gradle` and `build` directories, because untracked files count as changes. The versions below are the first planned release, which is *not published yet*.
 
 [#agent-prompt]
 == With a Coding Agent
@@ -19,7 +19,7 @@ Set up Triumph Test Gate in this Gradle project:
 
 == Apply the Plugin
 
-Apply it to the Gradle project that contains the tests. One gate covers one project.
+Apply it to the Gradle project that contains the tests. One gate covers one project. The plugin resolves its engine and its recorder from the repositories of that project, so `mavenCentral()` must be one of them. The engine needs a Java toolchain of version 21 or later.
 
 === Java or Groovy
 
@@ -34,10 +34,22 @@ repositories {
     mavenCentral()
 }
 
+dependencies {
+    testImplementation platform('org.junit:junit-bom:6.0.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
 testGate {
     mode = 'shadow'
 }
 ----
+
+A `Test` task without `useJUnitPlatform()` fails the gate and the recording. If a project has such a task, name the others in `testGate.testTasks`.
 
 === Spring Boot
 
@@ -49,6 +61,8 @@ plugins {
     id 'com.triumphinteractive.test-gate' version '0.1.0'
     id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0'
 }
+
+// keep the existing repositories, dependencies, and useJUnitPlatform()
 
 testGate {
     mode = 'shadow'
@@ -94,7 +108,14 @@ Make a change and run:
 ./gradlew testGateVerify
 ----
 
-In shadow mode everything runs, and the output shows what would have been selected. `build/test-gate/selection.json` has the details, and `build/test-gate/receipt.json` the result.
+In shadow mode everything runs, and the output shows what would have been selected:
+
+[source,text]
+----
+FULL: Shadow mode runs everything and checks the selection.
+  The selector alone would have chosen 1 of 2 test classes (50.0%)
+----
+ `build/test-gate/selection.json` has the details, and `build/test-gate/receipt.json` the result.
 
 Ask why a file and a test are connected:
 

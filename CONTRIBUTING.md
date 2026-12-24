@@ -30,6 +30,8 @@ pwsh ./.github/scripts/check-dashes.ps1
 pwsh ./.github/scripts/check-languages.ps1
 ```
 
+`check` runs the tests on Java 21; `-PtestJavaVersion=25` selects Java 25. CI runs both, and the proof for every lane and application. Generated mutants run nightly in a workflow of their own.
+
 The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app` and `grails-app`. Fixtures are standalone builds that resolve the plugins from `build/test-maven-repo`.
 
 `-PcrossCheck=true` also runs all tests after each scoped mutant, and `-Pgenerated=true -Psample=20` uses mutants derived from the main sources. All options are described in `docs-site/modules/ROOT/pages/contributing.adoc`.

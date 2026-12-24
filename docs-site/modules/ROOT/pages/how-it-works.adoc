@@ -49,7 +49,7 @@ After the tests, `testGateVerify` checks that
 * the reports belong to this plan and not to an earlier run
 * the sources and the graph are still those that were planned
 
-The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If the check fails, the build fails and there is no receipt.
+The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If the check fails, the build fails, and the receipt has the outcome `FAILED`.
 
 [#modes]
 == Modes

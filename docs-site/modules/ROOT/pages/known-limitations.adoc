@@ -26,7 +26,13 @@ Library internals::
 Only project classes are recorded. Changed dependencies are covered by the escalation of build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis.
 
 Unusual build logic::
-A task that a condition skips is noticed if it declares the class or resource directory as an output. A task that writes there without declaring it, or that ends early with `StopExecutionException`, is not.
+A task that a condition skips is noticed if it declares the class or resource directory as an output. A task that writes there without declaring it, that ends early with `StopExecutionException`, or that gets its condition very late from a `whenReady` hook, is not. Neither is an edit in the moments between compilation and `testGateGraph`.
+
+Additions that hide something::
+An addition to a test file stays scoped, but the check of such edits reads only the edited file and the project's own classes. It does not see a native method of a project supertype, a fixed test order that comes from a library, or a base class that finds test methods by reflection. A class of a library in a package of the project, or a member class inherited from a library, can hide an imported name.
+
+New classes that hide a name::
+Only edited test files are checked. A new class in the package of a test can hide a name that an unedited test imports with a wildcard. The gate does not report that as a changed test.
 
 Flaky tests::
 A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.
@@ -51,12 +57,19 @@ Selection works by test class, not by test method.
 Unknown files::
 Any file that is neither compiled, known to an adapter, nor ignored escalates. Front-end sources are a typical case.
 
+Volatile test names::
+Test names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. The same happens rarely with xref:escalations.adoc[short identity hash codes]. Use stable display names.
+
 Toolchain::
 Each combination of operating system, Java runtime, and Gradle version needs a baseline of its own.
 
 == Not Supported
 
 * Tests that run in parallel within one JVM, while recording. Parallel forks are fine.
+* Recording with load-time weaving or another Java agent that changes project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes makes the recording uncertain.
+* Recording of a test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures.
+* `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), with `dryRun` or `testDefinitionDirs`, or with a report directory that they share.
+* Compilers with `failOnError = false`.
 * Recording that is distributed over several machines.
 * A gate or recording with `--tests` or without some of its compile tasks.
 * Recording of Spring tests in AOT mode.
