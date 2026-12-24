@@ -24,10 +24,8 @@ import org.objectweb.asm.Type;
 final class ContextLoadTransformer implements ClassFileTransformer {
 
     private static final String CONFIGURATION = "org/springframework/test/context/MergedContextConfiguration";
-    private static final String DELEGATE = "org/springframework/test/context/CacheAwareContextLoaderDelegate";
     private static final String MANAGER = "org/springframework/test/context/TestContextManager";
     private static final String LOAD = "(L" + CONFIGURATION + ";)Lorg/springframework/context/ApplicationContext;";
-    private static final String CACHED = "(L" + CONFIGURATION + ";)Z";
     private static final List<byte[]> MARKERS =
             List.of(bytes("L" + CONFIGURATION + ";"), bytes("org/springframework/context/"));
 
@@ -38,13 +36,20 @@ final class ContextLoadTransformer implements ClassFileTransformer {
     }
 
     @Override
-    public byte[] transform(ClassLoader loader, String className, Class<?> redefined, ProtectionDomain domain,
+    public byte[] transform(ClassLoader loader, String givenName, Class<?> redefined, ProtectionDomain domain,
             byte[] classFile) {
-        if (loader == null || className == null
-                || !className.equals(MANAGER) && MARKERS.stream().noneMatch(marker -> contains(classFile, marker))) {
+        if (loader == null) {
             return null;
         }
+        String className = givenName;
         try {
+            if (className == null) {
+                // The caller of defineClass may leave the name out.
+                className = EntryInstrumenter.className(classFile);
+            }
+            if (!className.equals(MANAGER) && MARKERS.stream().noneMatch(marker -> contains(classFile, marker))) {
+                return null;
+            }
             ClassReader reader = new ClassReader(classFile);
             // Without a common superclass lookup, which would load classes: existing frames stay, and ours name no type.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -57,11 +62,11 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
                 return null;
             }
-            if (brackets.delegate) {
-                ContextLoads.delegateObserved();
+            if (brackets.load) {
+                ContextLoads.loadObserved(loader, className.replace('/', '.'));
             }
             if (brackets.restart) {
-                ContextLoads.restartObserved(className.replace('/', '.'));
+                ContextLoads.restartObserved(loader, className.replace('/', '.'));
             }
             return writer.toByteArray();
         } catch (Throwable e) {
@@ -90,7 +95,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
     private static final class Brackets extends ClassVisitor {
 
         private boolean changed;
-        private boolean delegate;
+        private boolean load;
         private boolean restart;
         private boolean manager;
 
@@ -101,7 +106,6 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         @Override
         public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
             manager = name.equals(MANAGER);
-            delegate = (access & Opcodes.ACC_INTERFACE) == 0 && List.of(interfaces).contains(DELEGATE);
             super.visit(version, access, name, signature, superName, interfaces);
         }
 
@@ -112,10 +116,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_STATIC)) != 0) {
                 return next;
             }
-            if (name.equals("isContextLoaded") && descriptor.equals(CACHED)) {
-                delegate = true;
-            } else if (name.equals("loadContext") && descriptor.equals(LOAD)) {
+            if (name.equals("loadContext") && descriptor.equals(LOAD)) {
                 changed = true;
+                load = true;
                 return new Bracket(next, true);
             } else if ((name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
                 changed = true;

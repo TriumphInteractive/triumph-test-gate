@@ -132,8 +132,10 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
 
-`uncertain` is called if a `TestContextManager` was created but no delegate was observed, if a context class has a `restart()`
-that was not observed, if a context booted during a load that began as a hit, and in Spring AOT mode.
+`uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
+delegate's `loadContext` was not observed, if a context class has a `restart()` that was not observed, if a context
+booted during a load that began as a hit, and in Spring AOT mode. "Observed" means the class of this name and this class
+loader, so another delegate says nothing about the one in use. Hidden classes cannot be observed.
 
 While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
 
@@ -168,8 +170,13 @@ neither lines nor branches, only "was this method entered", so the recorder is a
 - The transformer inserts one static call at the entry of every method with code, including `<clinit>`, constructors, and
   synthetic methods. It adds no member, so reflection, Spring, and serialization see unchanged classes, and it coexists with
   the `jacoco` plugin.
-- Only project classes are instrumented: code source is one of the project class directories, or a page compiled at run time
-  (`gsp_*`). A project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
+- Only project classes are instrumented: a class with the name of a project class file, or a page compiled at run time. A
+  project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
+- The bytes that the JVM defines must be those of a class file. Nothing else counts, neither the code source nor what the class
+  loader returns as a resource. One difference is accepted: the probes of JaCoCo, if the rest of the class is equal and the code
+  does the same in every step after they are taken out (tested with 0.8.13 and 0.8.16, for class files of Java 8 and later).
+  Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
+  Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
   written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
 - `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts (section 6). They use reflection and names, so

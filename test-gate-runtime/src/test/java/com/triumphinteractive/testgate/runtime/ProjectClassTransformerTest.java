@@ -16,7 +16,6 @@ import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -81,31 +80,22 @@ class ProjectClassTransformerTest {
         assertEquals(List.of(), uncertain);
     }
 
+    /** The probes of JaCoCo itself are the subject of ClassComparisonTest. */
     @Test
-    void onlyTheMethodsOfJacocoAreExpected() throws Exception {
-        Files.write(classes.resolve("p/Face.class"), classFile("p/Face", true, "run"));
+    void aClassWithOtherCodeIsUncertainAndStillInstrumented() throws Exception {
         Files.write(classes.resolve("p/Type.class"), classFile("p/Type", false, "run"));
         transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
-        ProtectionDomain project = domain(classes.toUri().toString());
 
-        transform("p/Face", project, classFile("p/Face", true, "run", "$jacocoInit", "<clinit>"));
-        transform("p/Type", project, classFile("p/Type", false, "run", "$jacocoInit"));
-        assertEquals(List.of(), uncertain);
-        assertEquals(Set.of("$jacocoInit()V", "<clinit>()V"), EntryInstrumenter.addedByJacoco(
-                classFile("p/Face", true, "run", "$jacocoInit", "<clinit>"), classFile("p/Face", true, "run")));
-
-        for (String[] methods : new String[][] {{"run", "<clinit>"}, {"run", "woven"}, {"woven", "$jacocoInit"},
-            {"run", "$jacocoInit", "<clinit>"}}) {
+        for (byte[] loaded : List.of(classFile("p/Type", false, "run", "<clinit>"),
+                classFile("p/Type", false, "run", "woven"), classFile("p/Type", false, "woven", "$jacocoInit"),
+                classFile("p/Type", false), classFile("p/Type", true, "run"))) {
             uncertain.clear();
-            assertNotNull(transform("p/Type", project, classFile("p/Type", false, methods)));
-            assertEquals(List.of("Class p/Type was loaded with other methods than its class file has"), uncertain);
+            byte[] result = transform("p/Type", domain(classes.toUri().toString()), loaded);
+            assertEquals(EntryInstrumenter.methods(loaded).isEmpty(), result == null);
+            assertEquals(List.of("Class p/Type was loaded with other code than its class file has"), uncertain);
         }
-    }
-
-    @Test
-    void aClassWithOtherContentIsUncertain() {
-        assertNull(transform("p/Small", classFile("p/Small", 2)));
-        assertEquals(List.of("Class p/Small was not loaded from the class files of the project"), uncertain);
+        assertNotNull(transform("p/Small", classFile("p/Small", 2)));
+        assertTrue(uncertain.contains("Class p/Small was loaded with other code than its class file has"));
     }
 
     @Test
