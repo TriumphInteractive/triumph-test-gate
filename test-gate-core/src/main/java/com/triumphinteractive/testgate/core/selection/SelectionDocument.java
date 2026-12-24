@@ -58,7 +58,8 @@ public record SelectionDocument(
                 in.list("escalations", SelectionDocument::reason),
                 in.setMap("selectedTests"),
                 in.setMap("wouldSelect"),
-                in.map("testReasons", SelectionDocument::reason));
+                in.map("testReasons", SelectionDocument::reason),
+                in.setMap("mayNotRun"));
         SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
@@ -83,6 +84,7 @@ public record SelectionDocument(
         Map<String, Object> reasons = new TreeMap<>();
         selection.testReasons().forEach((test, reason) -> reasons.put(test, toJson(reason)));
         json.put("testReasons", reasons);
+        json.put("mayNotRun", selection.mayNotRun());
         json.put("planId", planId);
         json.put("mode", mode);
         json.put("baseRef", baseRef);

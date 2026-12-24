@@ -1,0 +1,262 @@
+package com.triumphinteractive.testgate.core.receipt;
+
+import static com.triumphinteractive.testgate.core.selection.GraphFixture.set;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.selection.Decision;
+import com.triumphinteractive.testgate.core.selection.GraphFixture;
+import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.Selection;
+import com.triumphinteractive.testgate.core.selection.SelectionDocument;
+import com.triumphinteractive.testgate.core.selection.WorkingTree;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import org.junit.jupiter.api.Test;
+
+class RunVerifierTest {
+
+    private static final String A_SOURCE = "src/test/java/p/ATest.java";
+
+    private final GraphFixture graph = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")
+            .put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/ATest", "p/Base");
+    private final SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+    private final SortedMap<String, SortedSet<String>> selected = new TreeMap<>(Map.of(":test", set("p.ATest")));
+    private final SortedMap<String, SortedSet<String>> wouldSelect = new TreeMap<>(Map.of(":test", set("p.ATest")));
+    private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
+    private final List<Reason> escalations = new ArrayList<>();
+    private final SortedMap<String, String> plannedFiles = new TreeMap<>();
+    private final SortedMap<String, String> files = new TreeMap<>();
+    private final SortedMap<String, TestReports> reports = new TreeMap<>();
+    private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
+    private final SortedMap<String, String> toolchain = new TreeMap<>(Map.of("java", "21"));
+    private final Set<String> infrastructure = new HashSet<>();
+    private Decision decision = Decision.SCOPED;
+    private Decision natural = Decision.SCOPED;
+    private boolean appendOnly = true;
+    private boolean killSwitch;
+    private String head = "h";
+    private String graphDigest = "g";
+    private String baselineDigest = "c";
+
+    RunVerifierTest() {
+        inventory.put(":test", new TreeMap<>(Map.of(
+                "p.ATest", counts(0, 0, "one()", "two()"), "p.BTest", counts(0, 0, "x()"))));
+        report("p.ATest", counts(0, 0, "one()", "two()"));
+    }
+
+    private static TestCounts counts(int skipped, int failed, String... methods) {
+        SortedMap<String, Integer> byName = new TreeMap<>();
+        for (String method : methods) {
+            byName.merge(method, 1, Integer::sum);
+        }
+        return new TestCounts(methods.length, skipped, failed, byName);
+    }
+
+    private void report(String test, TestCounts counts) {
+        report(":test", test, counts);
+    }
+
+    private void report(String task, String test, TestCounts counts) {
+        reports.computeIfAbsent(task, key -> new TestReports(new TreeMap<>(), new TreeSet<>())).counts()
+                .put(test, counts);
+    }
+
+    private void fullRun() {
+        decision = Decision.FULL;
+        selected.put(":test", set("p.ATest", "p.BTest"));
+        report("p.BTest", counts(0, 0, "x()"));
+    }
+
+    private RunVerifier.Result verify() {
+        Selection selection = new Selection(decision, natural, "b", "h", false, List.copyOf(plannedFiles.keySet()),
+                escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
+        SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
+                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles);
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
+                new TreeMap<>(), new TreeSet<>(), inventory);
+        return RunVerifier.verify(new RunInput(plan, new WorkingTree(head, false, List.of(), files), graph.data(null),
+                graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure, killSwitch));
+    }
+
+    private void problems(String... codes) {
+        List<Reason> problems = verify().problems();
+        assertEquals(List.of(codes), problems.stream().map(Reason::code).toList(), problems::toString);
+    }
+
+    @Test
+    void passesWhenEverythingRanAsPlanned() {
+        problems();
+        fullRun();
+        problems();
+    }
+
+    @Test
+    void emptySelectionNeedsNoRun() {
+        selected.put(":test", set());
+        reports.clear();
+        markers.clear();
+        problems();
+    }
+
+    @Test
+    void changedInputsFail() {
+        head = "other";
+        problems("HEAD_CHANGED");
+        head = "h";
+        graphDigest = "other";
+        problems("HEAD_GRAPH_CHANGED");
+        graphDigest = "g";
+        baselineDigest = null;
+        problems("BASELINE_CHANGED");
+        baselineDigest = "c";
+        toolchain.put("java", "25");
+        problems("TOOLCHAIN_CHANGED");
+    }
+
+    @Test
+    void changedFilesFail() {
+        plannedFiles.put("a", "1");
+        plannedFiles.put("deleted", null);
+        files.putAll(plannedFiles);
+        problems();
+        files.put("a", "2");
+        problems("WORKING_TREE_CHANGED");
+        files.put("a", "1");
+        files.put("b", "1");
+        problems("WORKING_TREE_CHANGED");
+        files.remove("b");
+        files.remove("deleted");
+        problems("WORKING_TREE_CHANGED");
+    }
+
+    @Test
+    void missingAndForeignMarkersFail() {
+        markers.clear();
+        problems("TASK_NOT_EXECUTED");
+        markers.put(":test", "earlier plan");
+        problems("STALE_EXECUTION");
+    }
+
+    @Test
+    void selectedTestThatDidNotRunFails() {
+        reports.clear();
+        problems("TEST_NOT_EXECUTED");
+        mayNotRun.put(":test", set("p.ATest"));
+        problems();
+    }
+
+    @Test
+    void newTestInTasksThatShareClassesHasToRunInOneOfThem() {
+        selected.put(":test", set("p.ATest", "p.New"));
+        selected.put(":slow", set("p.New"));
+        markers.put(":slow", "plan");
+        inventory.put(":slow", new TreeMap<>());
+        problems("TEST_NOT_EXECUTED", "TEST_NOT_EXECUTED");
+        report(":slow", "p.New", counts(0, 0, "x()"));
+        problems();
+        selected.get(":slow").add("p.ATest");
+        report(":slow", "p.ATest", counts(0, 0, "x()"));
+        reports.get(":test").counts().remove("p.ATest");
+        problems("TEST_NOT_EXECUTED");
+    }
+
+    @Test
+    void failureFails() {
+        report("p.ATest", counts(0, 1, "one()", "two()"));
+        problems("TEST_FAILED");
+        report("p.ATest", counts(0, 0, "one()", "two()"));
+        reports.get(":test").failed().add("p.ATest");
+        problems("TEST_FAILED");
+        reports.get(":test").failed().clear();
+        reports.get(":test").failed().add("p.Unreported");
+        problems("TEST_FAILED");
+    }
+
+    @Test
+    void newSkipFailsAndOldSkipDoesNot() {
+        report("p.ATest", counts(1, 0, "one()", "two()"));
+        problems("NEW_SKIP");
+        inventory.get(":test").put("p.ATest", counts(1, 0, "one()", "two()"));
+        problems();
+    }
+
+    @Test
+    void newTestCannotStandInForAMissingOne() {
+        report("p.ATest", counts(0, 0, "one()", "three()"));
+        problems("FEWER_TESTS");
+        plannedFiles.put(A_SOURCE, "1");
+        files.put(A_SOURCE, "1");
+        problems("FEWER_TESTS");
+    }
+
+    @Test
+    void editThatIsKnownToRemoveTestsExplainsFewer() {
+        report("p.ATest", counts(0, 0, "one()"));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/Base.java", "", List.of()));
+        problems();
+        escalations.clear();
+        appendOnly = false;
+        plannedFiles.put(A_SOURCE, "1");
+        files.put(A_SOURCE, "1");
+        problems();
+    }
+
+    @Test
+    void fewerInvocationsOfOneMethodFail() {
+        inventory.get(":test").put("p.ATest", counts(0, 0, "row #", "row #", "row #"));
+        report("p.ATest", counts(0, 0, "row #", "row #", "other()"));
+        problems("FEWER_TESTS");
+    }
+
+    @Test
+    void unselectedTestFailsTheGateOnlyInAScopedRun() {
+        report("p.BTest", counts(0, 0, "x()"));
+        problems("UNSELECTED_TEST_EXECUTED");
+        decision = Decision.FULL;
+        problems();
+        report(":other", "p.BTest", counts(0, 0, "x()"));
+        problems("UNSELECTED_TEST_EXECUTED");
+    }
+
+    @Test
+    void killSwitchTrippedInTheMeantimeStopsAScopedRun() {
+        killSwitch = true;
+        problems("KILLSWITCH_ACTIVE");
+        fullRun();
+        problems();
+    }
+
+    @Test
+    void failureOutsideOfTheSelectionIsAMiss() {
+        fullRun();
+        report("p.BTest", counts(0, 1, "x()"));
+        assertEquals(Map.of(":test", set("p.BTest")), verify().missedFailures());
+        problems("TEST_FAILED", "MISSED_FAILURE");
+        infrastructure.add("p.BTest");
+        problems("TEST_FAILED");
+        infrastructure.clear();
+        natural = Decision.FULL;
+        problems("TEST_FAILED");
+        natural = Decision.SCOPED;
+        wouldSelect.put(":test", set("p.ATest", "p.BTest"));
+        problems("TEST_FAILED");
+    }
+
+    @Test
+    void failureProvesNothingIfTheSourcesChanged() {
+        fullRun();
+        report("p.BTest", counts(0, 1, "x()"));
+        files.put("new", "1");
+        problems("WORKING_TREE_CHANGED", "TEST_FAILED");
+    }
+}

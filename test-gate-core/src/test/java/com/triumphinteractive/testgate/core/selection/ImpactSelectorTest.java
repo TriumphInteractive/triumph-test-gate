@@ -323,9 +323,41 @@ class ImpactSelectorTest {
     }
 
     @Test
-    void testKnownToTheGraphButNeverRecordedIsSelected() {
-        base.test(":test", "p/Unrecorded");
-        assertEquals("NEW_TEST", scoped("p.Unrecorded").testReasons().get("p.Unrecorded").code());
+    void classThatTheRecordingProvedToBeNoTestIsNotSelectedUntilItsShapeChanges() {
+        base.put("p/Base", "src/test/java/p/Base.java", true).test(":test", "p/Undecided", "p/A")
+                .supertypes("p/Undecided", "p/Base");
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest");
+        forceFull = true;
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
+        forceFull = false;
+        head().shape("p/Undecided", "2");
+        assertEquals(new TreeMap<>(), scoped("p.ATest", "p.Undecided").mayNotRun());
+        head().shape("p/Undecided", "shape").shape("p/Base", "2");
+        assertEquals(new TreeMap<>(), scoped("p.ATest", "p.Undecided").mayNotRun());
+    }
+
+    @Test
+    void bodyChangeOfAClassWithoutTestsSelectsItButDoesNotExpectIt() {
+        base.test(":test", "p/Factory");
+        head().body("p/Factory", "test()V", "2");
+        assertEquals(set("p.Factory"), scoped("p.Factory").mayNotRun().get(":test"));
+    }
+
+    @Test
+    void declaredSourceFileStartsTheWalkAlthoughItsClassesAreTheSame() {
+        base.edge("class:p/BTest", "file:" + A, "view");
+        changed(A);
+        scoped();
+        base.files.add(A);
+        scoped("p.BTest");
+    }
+
+    @Test
+    void unusedNestedClassIsDiscoverable() {
+        head().production("p/A$Extra").edge("class:p/A", "class:p/A$Extra", "nest");
+        full("DISCOVERABLE_CLASS");
     }
 
     @Test
@@ -464,7 +496,7 @@ class ImpactSelectorTest {
                 .uses("p/New$1", "p/New");
         full("DISCOVERABLE_CLASS");
         head().uses("p/B", "p/New");
-        scoped();
+        scoped("p.BTest");
     }
 
     @Test

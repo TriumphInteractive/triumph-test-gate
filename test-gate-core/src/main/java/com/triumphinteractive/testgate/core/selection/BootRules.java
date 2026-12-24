@@ -4,7 +4,9 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,9 +29,10 @@ final class BootRules {
     private final FrameworkTypes frameworkTypes;
     private final Set<String> testClasses = new HashSet<>();
     private final Set<String> ranDuringRecording = new HashSet<>();
-    private final Map<String, TreeSet<String>> subtypes = new HashMap<>();
-    private final Map<String, TreeSet<String>> annotated = new HashMap<>();
+    private final ReverseClosure subtypes;
+    private final ReverseClosure annotated;
     private final Map<String, TreeSet<String>> users = new HashMap<>();
+    private final Map<String, TreeSet<String>> references = new HashMap<>();
     private final Map<String, TreeSet<String>> namedBy = new HashMap<>();
 
     BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head) {
@@ -39,19 +42,31 @@ final class BootRules {
         frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot);
         baseline.testCoverage().values().forEach(ranDuringRecording::addAll);
         ranDuringRecording.addAll(baseline.bootMethods().keySet());
+        List<Edge> supertypeEdges = new ArrayList<>();
+        List<Edge> annotationEdges = new ArrayList<>();
         for (DependencyGraph graph : graphs) {
             graph.tests().values().forEach(testClasses::addAll);
             for (ClassInfo info : graph.classes().values()) {
-                info.supertypes().forEach(type -> add(subtypes, type, info.name()));
-                info.annotations().forEach(type -> add(annotated, type, info.name()));
+                info.supertypes().forEach(type -> supertypeEdges.add(new Edge(info.name(), type, "")));
+                info.annotations().forEach(type -> annotationEdges.add(new Edge(info.name(), type, "")));
             }
             for (Edge edge : graph.edges()) {
                 if (edge.source().startsWith(NodeIds.CLASS) && edge.target().startsWith(NodeIds.CLASS)) {
-                    add(edge.kind().equals("name") ? namedBy : users, edge.target().substring(NodeIds.CLASS.length()),
-                            edge.source().substring(NodeIds.CLASS.length()));
+                    String source = edge.source().substring(NodeIds.CLASS.length());
+                    String target = edge.target().substring(NodeIds.CLASS.length());
+                    if (edge.kind().equals(EdgeKinds.NAME)) {
+                        add(namedBy, target, source);
+                        continue;
+                    }
+                    add(users, target, source);
+                    if (!edge.kind().equals(EdgeKinds.NEST) && !edge.kind().equals(EdgeKinds.PACKAGE)) {
+                        add(references, target, source);
+                    }
                 }
             }
         }
+        subtypes = new ReverseClosure(List.of(supertypeEdges), Set.of());
+        annotated = new ReverseClosure(List.of(annotationEdges), Set.of());
     }
 
     List<Reason> check(ChangedClass changed) {
@@ -67,9 +82,9 @@ final class BootRules {
     }
 
     /** Views and other files that are not classes. */
-    List<Reason> check(DependencyWalk fromFiles) {
+    List<Reason> check(ReverseClosure.Reached fromFiles) {
         SortedMap<String, Reason> reasons = new TreeMap<>();
-        for (String node : fromFiles.reached()) {
+        for (String node : fromFiles.nodes()) {
             if (!node.startsWith(NodeIds.CLASS)) {
                 continue;
             }
@@ -79,7 +94,7 @@ final class BootRules {
                     || baseline.bootMethods().get(name).isEmpty())) {
                 reasons.put(name, new Reason("BOOT_VIEW_CHANGED", node,
                         dotted(name) + " depends on a changed file and ran while a shared context booted.",
-                        fromFiles.path(node)));
+                        ImpactGraph.path(fromFiles, node)));
             }
         }
         return List.copyOf(reasons.values());
@@ -105,12 +120,12 @@ final class BootRules {
     }
 
     private void bootShapeChanged(ChangedClass changed, List<Reason> reasons) {
-        DependencyWalk below = new DependencyWalk(subtypes, List.of(changed.name()));
-        for (String name : below.reached()) {
+        ReverseClosure.Reached below = subtypes.from(List.of(changed.name()));
+        for (String name : below.nodes()) {
             if (isBoot(name)) {
                 reasons.add(reason("BOOT_SHAPE_CHANGED", changed, "The members, hierarchy, or annotations of "
                         + dotted(changed.name()) + " changed, and " + dotted(name)
-                        + " ran while a shared context booted.", below.path(name)));
+                        + " ran while a shared context booted.", ImpactGraph.path(below, name)));
                 return;
             }
         }
@@ -118,14 +133,19 @@ final class BootRules {
             return;
         }
         // An annotation also takes effect through the annotations that it is put on.
-        DependencyWalk composed = new DependencyWalk(annotated, List.of(changed.name()));
-        for (String type : composed.reached()) {
-            Set<String> direct = new TreeSet<>(users.getOrDefault(type, new TreeSet<>()));
-            direct.addAll(annotated.getOrDefault(type, new TreeSet<>()));
-            for (String user : direct) {
+        ReverseClosure.Reached composed = annotated.from(List.of(changed.name()));
+        for (String type : composed.nodes()) {
+            Set<String> affected = new TreeSet<>();
+            if (type.equals(changed.name()) || isInterface(type)) {
+                affected.addAll(users.getOrDefault(type, new TreeSet<>()));
+            }
+            affected.add(type);
+            for (String user : affected) {
                 if (isBoot(user)) {
-                    List<String> path = new ArrayList<>(composed.path(type));
-                    path.add(user);
+                    List<String> path = ImpactGraph.path(composed, type);
+                    if (!user.equals(type)) {
+                        path.add(user);
+                    }
                     reasons.add(reason("BOOT_SHAPE_CHANGED", changed, dotted(changed.name()) + " changed, and "
                             + dotted(user) + ", which uses it, ran while a shared context booted.", path));
                     return;
@@ -154,7 +174,7 @@ final class BootRules {
         if (naming != null) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb + ", and "
                     + dotted(naming.first()) + " has its name in a string.", List.of(name, naming.first())));
-        } else if (users.getOrDefault(name, new TreeSet<>()).stream()
+        } else if (references.getOrDefault(name, new TreeSet<>()).stream()
                 .allMatch(user -> user.equals(name) || user.startsWith(name + "$"))) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb
                     + ", and no class refers to it: it can only be found by discovery.", null));
@@ -175,6 +195,11 @@ final class BootRules {
 
     private boolean isBoot(String name) {
         return baseline.bootMethods().containsKey(name);
+    }
+
+    private boolean isInterface(String name) {
+        return graphs.stream().map(graph -> graph.classes().get(name))
+                .anyMatch(info -> info != null && info.interfaceType());
     }
 
     private boolean isView(String name) {

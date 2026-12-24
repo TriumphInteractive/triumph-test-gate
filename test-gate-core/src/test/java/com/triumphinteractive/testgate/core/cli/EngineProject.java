@@ -1,0 +1,286 @@
+package com.triumphinteractive.testgate.core.cli;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.receipt.TestReports;
+import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
+import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+import javax.tools.JavaCompiler;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
+
+/** A compiled Java project in a Git repository, and requests for it. */
+final class EngineProject {
+
+    final TemporaryRepository repo;
+    final Path root;
+    final Map<String, String> environment = new HashMap<>();
+    final Map<String, Object> toolchain = new TreeMap<>(Map.of("java", "21"));
+    final Map<String, Object> policy = new TreeMap<>();
+    String output;
+    String errors;
+
+    EngineProject(Path root) throws Exception {
+        this.root = root;
+        this.repo = new TemporaryRepository(root);
+        policy.putAll(Map.of("alwaysFullRun", List.of(), "disabledRules", List.of(), "ignored", List.of(),
+                "escalateOnBootSetTouch", true, "enforceAppendOnlyTestEdits", true, "canaries", List.of(),
+                "sourceReadingTests", Map.of()));
+    }
+
+    /** Two production classes with one test each, and a recorded baseline that is not committed yet. */
+    void createWithBaseline() throws Exception {
+        repo.write(".gitignore", "build/\n");
+        repo.write("README.md", "# Sample\n");
+        repo.write("src/main/java/p/Adder.java", adder("a + b"));
+        repo.write("src/main/java/p/Upper.java",
+                "package p;\npublic class Upper { public String of(String s) { return s.toUpperCase(); } }\n");
+        repo.write("src/test/java/p/AdderTest.java", test("Adder", "one", "new Adder().add(1, 2);"));
+        repo.write("src/test/java/p/UpperTest.java", test("Upper", "one", "new Upper().of(\"x\");"));
+        repo.commit();
+        graph();
+        report("AdderTest", "one()");
+        report("UpperTest", "one()");
+        expect(0, "merge", mergeRequest());
+    }
+
+    static String adder(String expression) {
+        return "package p;\npublic class Adder {\n    public int add(int a, int b) { return " + expression + "; }\n}\n";
+    }
+
+    static String test(String subject, String method, String body) {
+        return "package p;\nimport org.junit.jupiter.api.Test;\nclass " + subject + "Test {\n    @Test void " + method
+                + "() { " + body + " }\n}\n";
+    }
+
+    void graph() throws Exception {
+        compile();
+        expect(0, "graph", with("output", path("build/graph.json")));
+    }
+
+    Map<String, Object> planRequest() {
+        Map<String, Object> request = with("mode", "authoritative");
+        request.put("forceFull", false);
+        request.put("baseRef", "origin/main");
+        request.put("headGraph", path("build/graph.json"));
+        request.put("baseline", new TreeMap<>(Map.of("coverage", path(".test-gate/baseline/coverage.json"), "graph",
+                path(".test-gate/baseline/graph.json"), "receipt", path(".test-gate/baseline/receipt.json"),
+                "requireSealed", true)));
+        request.put("toolchain", toolchain);
+        request.put("policy", policy);
+        request.put("killSwitch", path(".test-gate/killswitch.json"));
+        request.put("output", path("build/selection.json"));
+        return request;
+    }
+
+    Map<String, Object> mergeRequest() {
+        Map<String, Object> request = with("headGraph", path("build/graph.json"));
+        request.put("shards", path("build/shards"));
+        request.put("junitXml", Map.of(":test", path("build/results")));
+        request.put("toolchain", toolchain);
+        request.put("outputCoverage", path(".test-gate/baseline/coverage.json"));
+        request.put("outputGraph", path(".test-gate/baseline/graph.json"));
+        request.put("outputReceipt", path(".test-gate/baseline/receipt.json"));
+        return request;
+    }
+
+    Map<String, Object> verifyRequest() {
+        Map<String, Object> request = with("selection", path("build/selection.json"));
+        request.put("headGraph", path("build/graph.json"));
+        request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
+        request.put("junitXml", Map.of(":test", path("build/results")));
+        request.put("executions", Map.of(":test", path("build/marker")));
+        request.put("toolchain", toolchain);
+        request.put("killSwitch", path(".test-gate/killswitch.json"));
+        request.put("tripOnMissedFailure", true);
+        request.put("infrastructureFailures", List.of());
+        request.put("output", path("build/receipt.json"));
+        return request;
+    }
+
+    /** Plans, and returns the selection. */
+    Map<String, Object> plan() throws Exception {
+        expect(0, "plan", planRequest());
+        return json("build/selection.json");
+    }
+
+    /** Pretends that the test task ran for the current plan; the results come from {@link #report}. */
+    void clearResults() throws Exception {
+        Path results = root.resolve("build/results");
+        if (Files.exists(results)) {
+            try (Stream<Path> files = Files.list(results)) {
+                for (Path file : files.toList()) {
+                    Files.delete(file);
+                }
+            }
+        }
+        repo.write("build/marker", json("build/selection.json").get("planId") + "\n");
+    }
+
+    void report(String test, String... methods) throws IOException {
+        StringBuilder xml = new StringBuilder("<testsuite name=\"p." + test + "\">\n");
+        for (String method : methods) {
+            boolean failed = method.startsWith("!");
+            xml.append("<testcase name=\"").append(failed ? method.substring(1) : method).append("\" classname=\"p.")
+                    .append(test).append("\">").append(failed ? "<failure/>" : "").append("</testcase>\n");
+        }
+        repo.write("build/results/TEST-p." + test + ".xml", xml.append("</testsuite>\n").toString());
+    }
+
+    void expect(int exitCode, String command, Map<String, Object> request) throws Exception {
+        Path file = root.resolve("build/request.json");
+        CanonicalJson.writeFile(file, request);
+        int actual = run(command, "--request", file.toString());
+        if (actual != exitCode) {
+            throw new AssertionError(command + " returned " + actual + "\n" + output + errors);
+        }
+    }
+
+    int run(String... arguments) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exitCode = Main.run(arguments, environment, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), new Parts(),
+                Clock.fixed(Instant.parse("2030-01-02T03:04:05Z"), ZoneOffset.UTC));
+        output = out.toString(StandardCharsets.UTF_8);
+        errors = err.toString(StandardCharsets.UTF_8);
+        return exitCode;
+    }
+
+    Map<String, Object> json(String path) throws IOException {
+        return CanonicalJson.readFile(root.resolve(path));
+    }
+
+    String path(String relative) {
+        return root.resolve(relative).toString();
+    }
+
+    Map<String, Object> with(String member, Object value) {
+        Map<String, Object> request = new TreeMap<>();
+        request.put("schemaVersion", 1);
+        request.put(member, value);
+        Map<String, Object> project = new TreeMap<>();
+        project.put("repoRoot", root.toString());
+        project.put("projectDir", root.toString());
+        project.put("mainClassDirs", List.of(path("build/classes/main")));
+        project.put("testClassDirs", Map.of(":test", List.of(path("build/classes/test"))));
+        project.put("mainSourceDirs", List.of(path("src/main/java")));
+        project.put("testSourceDirs", List.of(path("src/test/java")));
+        project.put("mainResourceDirs", List.of(path("src/main/resources")));
+        project.put("testResourceDirs", List.of(path("src/test/resources")));
+        project.put("adapters", List.of());
+        request.put("project", project);
+        return request;
+    }
+
+    private void compile() throws IOException {
+        Path classes = root.resolve("build/classes");
+        if (Files.exists(classes)) {
+            try (Stream<Path> files = Files.walk(classes)) {
+                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(file);
+                }
+            }
+        }
+        String classPath = System.getProperty("java.class.path");
+        compile("main", classPath);
+        compile("test", classes.resolve("main") + System.getProperty("path.separator") + classPath);
+    }
+
+    private void compile(String set, String classPath) throws IOException {
+        List<Path> sources;
+        try (Stream<Path> files = Files.walk(root.resolve("src/" + set + "/java"))) {
+            sources = files.filter(file -> file.toString().endsWith(".java")).toList();
+        }
+        Path output = Files.createDirectories(root.resolve("build/classes/" + set));
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        StringWriter messages = new StringWriter();
+        try (StandardJavaFileManager manager = compiler.getStandardFileManager(null, null, null)) {
+            List<String> options = List.of("-proc:none", "-d", output.toString(), "-cp", classPath);
+            if (!compiler.getTask(messages, manager, null, options, null, manager.getJavaFileObjectsFromPaths(sources))
+                    .call()) {
+                throw new IllegalStateException(messages.toString());
+            }
+        }
+    }
+
+    /** Stands in for the coverage and verify packages: every test covers the class that it is named after. */
+    private static final class Parts implements EngineParts {
+
+        private final EngineParts real = new TemporaryEngineParts();
+
+        @Override
+        public CoverageBaseline readCoverage(Path file) throws IOException {
+            return real.readCoverage(file);
+        }
+
+        @Override
+        public void writeCoverage(Path file, CoverageBaseline coverage) throws IOException {
+            real.writeCoverage(file, coverage);
+        }
+
+        @Override
+        public CoverageBaseline mergeCoverage(DependencyGraph head, Path shards, SortedMap<String, Path> junitXml,
+                SortedMap<String, String> toolchain) throws IOException {
+            SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+            SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
+            for (var entry : junitXml.entrySet()) {
+                TestReports reports = readReports(entry.getValue());
+                inventory.put(entry.getKey(), reports.counts());
+                reports.counts().keySet().forEach(test -> coverage.put(test, new TreeSet<>(List.of(
+                        test.replace('.', '/').replaceAll("Test$", "")))));
+            }
+            return new CoverageBaseline(head.commitSha(), toolchain, new TreeMap<>(), new TreeSet<>(), coverage,
+                    new TreeSet<>(), inventory);
+        }
+
+        @Override
+        public TestReports readReports(Path junitXmlDir) throws IOException {
+            return real.readReports(junitXmlDir);
+        }
+
+        @Override
+        public Optional<TestSourceVerifier> verifier(String path) {
+            return path.endsWith(".java") ? Optional.of(new LineVerifier()) : Optional.empty();
+        }
+    }
+
+    /** Append-only if no line is missing. */
+    private static final class LineVerifier implements TestSourceVerifier {
+
+        @Override
+        public String extension() {
+            return "java";
+        }
+
+        @Override
+        public Verdict verify(String fileName, String baseSource, String headSource) {
+            List<String> missing = new ArrayList<>(baseSource.lines().toList());
+            missing.removeAll(headSource.lines().toList());
+            return missing.isEmpty() ? Verdict.passed() : Verdict.rejected("lines are missing.");
+        }
+    }
+}

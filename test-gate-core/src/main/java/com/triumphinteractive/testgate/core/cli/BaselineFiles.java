@@ -6,7 +6,8 @@ import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
-import com.triumphinteractive.testgate.core.selection.GraphData;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.GraphJson;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
 import java.io.IOException;
@@ -43,7 +44,7 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
      *
      * @param coverage {@code null} if there is nothing to compare with; {@code problems} is then not empty
      */
-    record Loaded(CoverageBaseline coverage, GraphData graph, String coverageSha256, String graphSha256,
+    record Loaded(CoverageBaseline coverage, DependencyGraph graph, String coverageSha256, String graphSha256,
             List<Reason> problems) {
 
         String commit() {
@@ -60,7 +61,7 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
             return failed("BASELINE_MISSING", "There is no complete baseline.");
         }
         CoverageBaseline recorded;
-        GraphData base;
+        DependencyGraph base;
         String coverageSha256;
         String graphSha256;
         try {
@@ -71,11 +72,11 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
                 return failed(receiptProblem.get().code(), receiptProblem.get().message());
             }
             recorded = parts.readCoverage(coverage);
-            base = parts.readGraph(graph);
+            base = GraphJson.readFile(graph);
         } catch (IOException | RuntimeException e) {
             return failed("BASELINE_INVALID", "The baseline cannot be read: " + e.getMessage());
         }
-        if (!recorded.commitSha().equals(base.graph().commitSha())) {
+        if (!recorded.commitSha().equals(base.commitSha())) {
             return failed("BASELINE_INVALID", "Coverage and graph of the baseline are not from the same clean commit.");
         }
         boolean red = recorded.inventory().values().stream().flatMap(tests -> tests.values().stream())

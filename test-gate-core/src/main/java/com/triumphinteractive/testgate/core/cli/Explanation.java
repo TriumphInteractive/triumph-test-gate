@@ -4,7 +4,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
-import com.triumphinteractive.testgate.core.selection.DependencyWalk;
+import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.selection.ImpactGraph;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -22,16 +22,15 @@ final class Explanation {
         graphs.add(head);
         CoverageBaseline coverage = baseline.coverage();
         if (coverage != null) {
-            graphs.add(baseline.graph().graph());
+            graphs.add(baseline.graph());
         }
         impact = new ImpactGraph(graphs, coverage);
     }
 
     void print(String file, String test, PrintStream out) {
         if (file == null) {
-            DependencyWalk walk = impact.dependenciesOf(NodeIds.testNode(test));
             Set<String> files = new TreeSet<>();
-            for (String node : walk.reached()) {
+            for (String node : impact.dependenciesOf(NodeIds.testNode(test))) {
                 if (node.startsWith(NodeIds.FILE)) {
                     files.add(node.substring(NodeIds.FILE.length()));
                 } else if (node.startsWith(NodeIds.CLASS)) {
@@ -48,16 +47,16 @@ final class Explanation {
             graph.classes().values().stream().filter(info -> path.equals(info.sourceFile()))
                     .map(ClassInfo::name).map(NodeIds::classNode).forEach(starts::add);
         }
-        DependencyWalk walk = impact.withOwners(starts);
+        ReverseClosure.Reached walk = impact.withOwners(starts);
         if (test != null) {
             String node = NodeIds.testNode(test);
-            out.println(walk.reaches(node) ? String.join(" -> ", walk.path(node))
+            out.println(walk.contains(node) ? String.join(" -> ", ImpactGraph.path(walk, node))
                     : "No path from " + path + " to " + test);
             return;
         }
-        List<String> tests = walk.reached().stream().filter(node -> node.startsWith(NodeIds.TEST)).sorted().toList();
+        List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
         out.println(path + " can affect " + tests.size() + " test classes");
-        tests.forEach(node -> out.println("  " + String.join(" -> ", walk.path(node))));
+        tests.forEach(node -> out.println("  " + String.join(" -> ", ImpactGraph.path(walk, node))));
     }
 
     private Set<String> sources(String className) {

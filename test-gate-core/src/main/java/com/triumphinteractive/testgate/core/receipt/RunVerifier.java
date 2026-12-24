@@ -6,7 +6,7 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
-import java.util.ArrayDeque;
+import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -109,7 +109,8 @@ public final class RunVerifier {
     private void checkExecution() {
         selection.selectedTests().forEach((task, tests) -> {
             for (String test : tests) {
-                if (!executed(task, test) && !excludedFrom(task, test)) {
+                if (!executed(task, test) && !excludedFrom(task, test)
+                        && !selection.mayNotRun().getOrDefault(task, new TreeSet<>()).contains(test)) {
                     problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run.");
                 }
             }
@@ -183,22 +184,8 @@ public final class RunVerifier {
         } else {
             selection.changedFiles().forEach(path -> editedSources.add(NodeIds.fileNode(path)));
         }
-        String name = test.replace('.', '/');
-        ArrayDeque<ClassInfo> open = new ArrayDeque<>();
-        input.head().classes().values().stream()
-                .filter(info -> info.name().equals(name) || info.name().startsWith(name + "$")).forEach(open::add);
-        Set<String> seen = new HashSet<>();
-        while (!open.isEmpty()) {
-            ClassInfo info = open.remove();
-            if (!seen.add(info.name())) {
-                continue;
-            }
-            if (info.sourceFile() != null && editedSources.contains(NodeIds.fileNode(info.sourceFile()))) {
-                return true;
-            }
-            info.supertypes().stream().map(input.head().classes()::get).filter(Objects::nonNull).forEach(open::add);
-        }
-        return false;
+        return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
+                .filter(Objects::nonNull).map(NodeIds::fileNode).anyMatch(editedSources::contains);
     }
 
     private SortedMap<String, SortedSet<String>> missedFailures() {

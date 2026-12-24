@@ -1,14 +1,11 @@
 package com.triumphinteractive.testgate.core.cli;
 
-import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
-import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
-import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.TestReports;
-import com.triumphinteractive.testgate.core.selection.GraphData;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
 import com.triumphinteractive.testgate.core.verify.TestSourceVerifier;
 import java.io.IOException;
@@ -28,19 +25,13 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 /**
- * TEMPORARY: replaced by {@code GraphBuilder}, {@code GraphJson}, {@code CoverageMerger}, {@code CoverageJson},
- * {@code JunitXmlReports}, and {@code TestSourceVerifiers} at integration. Until then it cannot build a graph or merge
- * shards, and rejects every edit of an existing test.
+ * TEMPORARY: replaced by {@code CoverageMerger}, {@code CoverageJson},
+ * {@code JunitXmlReports}, and {@code TestSourceVerifiers} at integration. Until then it cannot merge shards, and rejects every edit of an existing test.
  */
 final class TemporaryEngineParts implements EngineParts {
 
     @Override
-    public GraphData buildGraph(ProjectLayout layout, String commitSha) {
-        throw new UnsupportedOperationException("The graph builder is not integrated yet");
-    }
-
-    @Override
-    public CoverageBaseline mergeCoverage(GraphData head, Path shards, SortedMap<String, Path> junitXml,
+    public CoverageBaseline mergeCoverage(DependencyGraph head, Path shards, SortedMap<String, Path> junitXml,
             SortedMap<String, String> toolchain) {
         throw new UnsupportedOperationException("The coverage merger is not integrated yet");
     }
@@ -48,45 +39,6 @@ final class TemporaryEngineParts implements EngineParts {
     @Override
     public Optional<TestSourceVerifier> verifier(String path) {
         return Optional.empty();
-    }
-
-    @Override
-    public GraphData readGraph(Path file) throws IOException {
-        StrictObject in = new StrictObject(CanonicalJson.readFile(file), "graph");
-        in.schemaVersion(DependencyGraph.SCHEMA_VERSION);
-        GraphData data = new GraphData(new DependencyGraph(in.nullableString("commitSha"),
-                in.map("classes", TemporaryEngineParts::classInfo),
-                new TreeSet<>(in.list("edges", TemporaryEngineParts::edge)), in.setMap("tests")),
-                in.set("files"), in.stringMap("unanalyzable"));
-        in.end();
-        return data;
-    }
-
-    @Override
-    public void writeGraph(Path file, GraphData data) throws IOException {
-        DependencyGraph graph = data.graph();
-        Map<String, Object> json = new TreeMap<>();
-        json.put("schemaVersion", DependencyGraph.SCHEMA_VERSION);
-        json.put("commitSha", graph.commitSha());
-        Map<String, Object> classes = new TreeMap<>();
-        graph.classes().forEach((name, info) -> {
-            Map<String, Object> item = new TreeMap<>();
-            item.put("sourceFile", info.sourceFile());
-            item.put("shapeDigest", info.shapeDigest());
-            item.put("methodDigests", info.methodDigests());
-            item.put("supertypes", info.supertypes());
-            item.put("annotations", info.annotations());
-            item.put("interfaceType", info.interfaceType());
-            item.put("testClass", info.testClass());
-            classes.put(name, item);
-        });
-        json.put("classes", classes);
-        json.put("edges", graph.edges().stream()
-                .map(edge -> List.of(edge.source(), edge.target(), edge.kind())).toList());
-        json.put("tests", graph.tests());
-        json.put("files", data.files());
-        json.put("unanalyzable", data.unanalyzable());
-        CanonicalJson.writeFile(file, json);
     }
 
     @Override
@@ -162,20 +114,6 @@ final class TemporaryEngineParts implements EngineParts {
         } catch (ParserConfigurationException | SAXException e) {
             throw new IOException("Cannot parse " + file + ": " + e.getMessage(), e);
         }
-    }
-
-    private static ClassInfo classInfo(Object value, String name) {
-        StrictObject in = new StrictObject(value, name);
-        ClassInfo info = new ClassInfo(name, in.nullableString("sourceFile"), in.string("shapeDigest"),
-                in.stringMap("methodDigests"), in.set("supertypes"), in.set("annotations"),
-                in.bool("interfaceType"), in.bool("testClass"));
-        in.end();
-        return info;
-    }
-
-    private static Edge edge(Object value, String name) {
-        List<String> parts = CanonicalJson.strings(value, name);
-        return new Edge(parts.get(0), parts.get(1), parts.get(2));
     }
 
     private static TestCounts counts(Object value, String name) {

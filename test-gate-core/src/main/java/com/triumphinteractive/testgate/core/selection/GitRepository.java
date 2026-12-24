@@ -181,7 +181,10 @@ public final class GitRepository {
     }
 
     private Result run(Map<String, String> environment, byte[] input, String... arguments) {
-        List<String> command = new ArrayList<>(List.of("git", "--no-pager", "--literal-pathspecs"));
+        List<String> command = new ArrayList<>(List.of("git", "--no-pager"));
+        if (!arguments[0].equals("check-ignore")) {
+            command.add("--literal-pathspecs");
+        }
         for (String setting : SETTINGS) {
             command.add("-c");
             command.add(setting);

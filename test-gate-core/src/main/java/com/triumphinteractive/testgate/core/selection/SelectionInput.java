@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import java.util.List;
 import java.util.SortedMap;
 
@@ -17,8 +18,8 @@ import java.util.SortedMap;
  */
 public record SelectionInput(
         CoverageBaseline baseline,
-        GraphData base,
-        GraphData head,
+        DependencyGraph base,
+        DependencyGraph head,
         List<Reason> baselineProblems,
         String baseCommit,
         WorkingTree tree,

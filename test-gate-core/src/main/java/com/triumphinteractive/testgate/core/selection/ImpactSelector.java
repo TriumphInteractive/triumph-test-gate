@@ -5,7 +5,9 @@ import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRule;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
@@ -33,10 +35,11 @@ public final class ImpactSelector {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
+    private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
 
     private ImpactSelector(SelectionInput input) {
         this.input = input;
-        this.head = input.head().graph();
+        this.head = input.head();
     }
 
     /** @throws IllegalArgumentException for a canary or a source-reading test that does not exist */
@@ -83,7 +86,7 @@ public final class ImpactSelector {
         Decision decision = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
         return new Selection(decision, natural, input.baseCommit(), input.tree().headCommit(), input.tree().dirty(),
                 input.tree().changes().stream().map(ChangedFile::path).toList(), List.copyOf(escalations),
-                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen);
+                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun);
     }
 
     /**
@@ -104,12 +107,36 @@ public final class ImpactSelector {
                 String name = test.replace('.', '/');
                 if (head.classes().containsKey(name)) {
                     inTask.add(test);
-                } else if (!inTask.contains(test) && !input.base().graph().classes().containsKey(name)) {
+                } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
                     escalations.add(new Reason("UNMAPPED_TEST", NodeIds.testNode(test), "The baseline of " + task
                             + " has the test " + test + ", which is not a class of this project.", List.of()));
                 }
             }
+            dropProvenNonTests(task, inTask, tests.keySet());
         });
+    }
+
+    /**
+     * The scanner lists a class that it cannot decide on, and a task can exclude tests by tag. The complete recording
+     * settled both: a class without a report has nothing to run in that task, until something changes that decides
+     * what its tests are.
+     */
+    private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
+        SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
+        SortedSet<String> undecided = new TreeSet<>();
+        inTask.removeIf(test -> {
+            if (recorded.contains(test) || !before.contains(test)) {
+                return false;
+            }
+            TestFamily family = new TestFamily(test, input.base(), head);
+            if (family.sameShapes() && !family.sameBodies()) {
+                undecided.add(test);
+            }
+            return family.sameShapes() && family.sameBodies();
+        });
+        if (!undecided.isEmpty()) {
+            mayNotRun.put(task, undecided);
+        }
     }
 
     private void requireKnown(String kind, Set<String> tests) {
@@ -135,20 +162,20 @@ public final class ImpactSelector {
     }
 
     private void checkFiles(List<ChangedFile> changes) {
-        List<GraphData> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
+        List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
         Set<String> headSources = sources(head);
         Set<String> modeled = new HashSet<>();
-        for (GraphData data : graphs) {
-            modeled.addAll(data.files());
-            modeled.addAll(sources(data.graph()));
+        for (DependencyGraph graph : graphs) {
+            modeled.addAll(graph.declaredFiles());
+            modeled.addAll(sources(graph));
         }
         List<Glob> userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
         for (ChangedFile change : changes) {
             String path = change.path();
             String node = NodeIds.fileNode(path);
             boolean unanalyzable = false;
-            for (GraphData data : graphs) {
-                String why = data.unanalyzable().get(path);
+            for (DependencyGraph graph : graphs) {
+                String why = graph.unanalyzableFiles().get(path);
                 if (why != null && !unanalyzable) {
                     unanalyzable = true;
                     escalations.add(new Reason("UNANALYZABLE_FILE", node, path + " cannot be analyzed: " + why,
@@ -194,7 +221,7 @@ public final class ImpactSelector {
     }
 
     private void followChanges(List<ChangedFile> changes) {
-        DependencyGraph base = input.base().graph();
+        DependencyGraph base = input.base();
         CoverageBaseline baseline = input.baseline();
         List<ChangedClass> changedClasses = ChangedClass.between(base, head);
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
@@ -203,8 +230,8 @@ public final class ImpactSelector {
 
         // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed.
         SortedSet<String> opaque = new TreeSet<>();
-        input.base().unanalyzable().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
-        input.head().unanalyzable().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
+        input.base().unanalyzableFiles().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
+        input.head().unanalyzableFiles().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
         if (!starts.isEmpty()) {
             starts.addAll(opaque);
         }
@@ -218,16 +245,16 @@ public final class ImpactSelector {
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
         boot.addAll(rules.check(graph.withoutOwners(fileNodes)));
 
-        DependencyWalk walk = graph.withOwners(starts);
+        ReverseClosure.Reached walk = graph.withOwners(starts);
         Set<String> changedNames = new HashSet<>();
         changedClasses.forEach(changed -> changedNames.add(ImpactGraph.topLevel(changed.name())));
         for (SortedSet<String> tests : known.values()) {
             for (String test : tests) {
                 String node = NodeIds.testNode(test);
                 if (changedNames.contains(test)) {
-                    choose(test, "TEST_CHANGED", "The test itself changed.", walk.path(node));
-                } else if (walk.reaches(node)) {
-                    List<String> path = walk.path(node);
+                    choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(walk, node));
+                } else if (walk.contains(node)) {
+                    List<String> path = ImpactGraph.path(walk, node);
                     choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst()
                             + (opaque.contains(path.getFirst()) ? ", which cannot be analyzed." : ", which changed."),
                             path);
@@ -255,8 +282,8 @@ public final class ImpactSelector {
     }
 
     /**
-     * Files that can matter in themselves. A source file matters through its classes: if they are all the same, only
-     * comments or formatting changed, which nothing but a test that reads the file can see.
+     * Files that can matter in themselves. An undeclared source file matters through its classes: if they are all the
+     * same, only comments or formatting changed, which nothing but a test that reads the file can see.
      */
     private Set<String> changedFileNodes(List<ChangedFile> changes, List<ChangedClass> changedClasses,
             DependencyGraph base) {
@@ -264,11 +291,12 @@ public final class ImpactSelector {
         withClasses.addAll(sources(head));
         Set<String> withChangedClasses = new HashSet<>();
         changedClasses.forEach(changed -> withChangedClasses.addAll(changed.sources()));
-        Set<String> read = new HashSet<>();
+        Set<String> modeled = new HashSet<>();
         for (DependencyGraph graph : List.of(base, head)) {
+            graph.declaredFiles().forEach(path -> modeled.add(NodeIds.fileNode(path)));
             for (Edge edge : graph.edges()) {
-                if (edge.kind().equals("reads")) {
-                    read.add(edge.target());
+                if (edge.kind().equals(EdgeKinds.READS)) {
+                    modeled.add(edge.target());
                 }
             }
         }
@@ -276,7 +304,7 @@ public final class ImpactSelector {
         for (ChangedFile change : changes) {
             String node = NodeIds.fileNode(change.path());
             if (!ImpactGraph.isJvmSource(change.path()) || !withClasses.contains(change.path())
-                    || withChangedClasses.contains(change.path()) || read.contains(node)) {
+                    || withChangedClasses.contains(change.path()) || modeled.contains(node)) {
                 nodes.add(node);
             }
         }
@@ -285,9 +313,8 @@ public final class ImpactSelector {
 
     private void addTestsWithoutHistory() {
         CoverageBaseline baseline = input.baseline();
-        Set<String> recorded = new HashSet<>();
-        baseline.inventory().values().forEach(tests -> recorded.addAll(tests.keySet()));
-        for (SortedSet<String> tests : known.values()) {
+        known.forEach((task, tests) -> {
+            Set<String> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>()).keySet();
             for (String test : tests) {
                 if (!recorded.contains(test)) {
                     choose(test, "NEW_TEST", "The baseline has no result of it.", List.of(NodeIds.testNode(test)));
@@ -296,7 +323,7 @@ public final class ImpactSelector {
                             List.of(NodeIds.testNode(test)));
                 }
             }
-        }
+        });
     }
 
     private void choose(String test, String code, String message, List<String> path) {
