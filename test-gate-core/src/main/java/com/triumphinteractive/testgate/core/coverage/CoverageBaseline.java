@@ -10,6 +10,7 @@ import java.util.SortedSet;
  * @param toolchain    fingerprint of the recording toolchain
  * @param bootMethods  class internal name to the methods ({@code name + descriptor}) that ran while a shared context
  *                     booted; {@link #ALL_METHODS} if they could not be determined
+ * @param initialized  classes whose static initializer ran during the recording
  * @param testCoverage top-level test class name to the internal names of the project classes that ran
  * @param contextTests tests that used a shared application context
  * @param inventory    test task path to test class to its counts
@@ -18,6 +19,7 @@ public record CoverageBaseline(
         String commitSha,
         SortedMap<String, String> toolchain,
         SortedMap<String, SortedSet<String>> bootMethods,
+        SortedSet<String> initialized,
         SortedMap<String, SortedSet<String>> testCoverage,
         SortedSet<String> contextTests,
         SortedMap<String, SortedMap<String, TestCounts>> inventory) {

@@ -1,0 +1,246 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
+
+/**
+ * Read-only access to a repository through the {@code git} executable.
+ *
+ * <p>Differences are found with a temporary index that is filled from the commit. The index of the user is not
+ * trusted, because its flags {@code assume-unchanged} and {@code skip-worktree} hide edits.
+ */
+public final class GitRepository {
+
+    private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    private static final List<String> SETTINGS = List.of(
+            "core.quotepath=false", "core.fsmonitor=false", "core.untrackedCache=false", "core.sparseCheckout=false",
+            "core.splitIndex=false", "core.safecrlf=false", "core.hooksPath=/dev/null", "diff.autoRefreshIndex=true");
+
+    private final Path root;
+
+    private GitRepository(Path root) {
+        this.root = root;
+    }
+
+    /** @param root top level of the working tree */
+    public static GitRepository open(Path root) {
+        GitRepository git = new GitRepository(root);
+        String prefix = git.text(git.run(Map.of(), null, "rev-parse", "--show-prefix").checked()).strip();
+        if (!prefix.isEmpty()) {
+            throw new GitException(root + " is not the top level of a Git working tree");
+        }
+        return git;
+    }
+
+    public String head() {
+        return text(run(Map.of(), null, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}").checked())
+                .strip();
+    }
+
+    /** False for a commit that a shallow clone does not have. */
+    public boolean hasCommit(String commit) {
+        return COMMIT.matcher(commit).matches()
+                && run(Map.of(), null, "cat-file", "-e", commit + "^{commit}").exitCode() == 0;
+    }
+
+    /** Content of a file in a commit, without any conversion; empty if the commit does not have it. */
+    public Optional<byte[]> content(String commit, String path) {
+        Result result = run(Map.of(), null, "cat-file", "blob", requireCommit(commit) + ":" + path);
+        if (result.exitCode() == 0) {
+            return Optional.of(result.output());
+        }
+        String listed = text(run(Map.of(), null, "ls-tree", "-z", "--full-tree", "--name-only", commit, "--", path)
+                .checked());
+        if (listed.isEmpty()) {
+            return Optional.empty();
+        }
+        throw new GitException("Cannot read " + path + " at " + commit + ": " + result.error());
+    }
+
+    /**
+     * Everything that differs between a commit and the files on disk, sorted by path.
+     *
+     * @param sourceDirs repository-relative source and resource directories. Files in them take part in the build even
+     *                   if Git ignores them, so ignored ones are reported, unless the whole directory is ignored
+     *                   (generated sources)
+     */
+    public List<ChangedFile> changes(String commit, Collection<String> sourceDirs) {
+        Path scratch = null;
+        try {
+            scratch = Files.createTempDirectory("test-gate-git");
+            Map<String, String> index = Map.of("GIT_INDEX_FILE", scratch.resolve("index").toString());
+            run(index, null, "read-tree", requireCommit(commit)).checked();
+            Set<String> before = names(run(index, null, "ls-files", "-z").checked());
+            TreeMap<String, Status> changes = new TreeMap<>();
+            List<String> fields = split(run(index, null, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+                    "--no-textconv", "--no-color", "--no-relative", "--ignore-submodules=none").checked());
+            for (int i = 0; i < fields.size(); i += 2) {
+                changes.put(fields.get(i + 1), fields.get(i).equals("D") ? Status.DELETED : Status.MODIFIED);
+            }
+
+            Set<String> tracked = names(run(Map.of(), null, "ls-files", "-z").checked());
+            Set<String> present = new TreeSet<>(tracked);
+            present.addAll(names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
+            add(changes, present, before, Status.ADDED);
+            List<String> visibleDirs = withoutIgnored(sourceDirs);
+            if (!visibleDirs.isEmpty()) {
+                List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
+                command.addAll(visibleDirs);
+                add(changes, names(run(Map.of(), null, command.toArray(String[]::new)).checked()), before,
+                        Status.GIT_IGNORED);
+            }
+            addCaseOnlyRenames(changes, before, tracked);
+            return changes.entrySet().stream().map(entry -> new ChangedFile(entry.getKey(), entry.getValue())).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            deleteScratch(scratch);
+        }
+    }
+
+    private void add(Map<String, Status> changes, Set<String> present, Set<String> before, Status status) {
+        for (String path : present) {
+            if (!before.contains(path) && Files.exists(root.resolve(path), LinkOption.NOFOLLOW_LINKS)) {
+                changes.putIfAbsent(path, status);
+            }
+        }
+    }
+
+    /** On a case-insensitive file system the old name still opens the renamed file. */
+    private static void addCaseOnlyRenames(Map<String, Status> changes, Set<String> before, Set<String> tracked) {
+        Set<String> added = new HashSet<>();
+        changes.forEach((path, status) -> {
+            if (status == Status.ADDED) {
+                added.add(path.toLowerCase(Locale.ROOT));
+            }
+        });
+        for (String path : before) {
+            if (!tracked.contains(path) && added.contains(path.toLowerCase(Locale.ROOT))) {
+                changes.put(path, Status.DELETED);
+            }
+        }
+    }
+
+    private List<String> withoutIgnored(Collection<String> dirs) {
+        List<String> candidates = dirs.stream().distinct().sorted().toList();
+        if (candidates.isEmpty()) {
+            return candidates;
+        }
+        byte[] input = (String.join("\0", candidates) + "\0").getBytes(StandardCharsets.UTF_8);
+        Result result = run(Map.of(), input, "check-ignore", "-z", "--stdin", "--no-index");
+        if (result.exitCode() != 0 && result.exitCode() != 1) {
+            result.checked();
+        }
+        Set<String> ignored = names(result.output());
+        return candidates.stream().filter(dir -> !ignored.contains(dir)).toList();
+    }
+
+    private static String requireCommit(String commit) {
+        if (!COMMIT.matcher(commit).matches()) {
+            throw new GitException("Not a full commit id: " + commit);
+        }
+        return commit;
+    }
+
+    private Set<String> names(byte[] output) {
+        return new TreeSet<>(split(output));
+    }
+
+    private List<String> split(byte[] output) {
+        String text = text(output);
+        return text.isEmpty() ? List.of() : List.of(text.substring(0, text.length() - 1).split("\0", -1));
+    }
+
+    private String text(byte[] output) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(output)).toString();
+        } catch (CharacterCodingException e) {
+            throw new GitException("The repository has a file name that is not valid UTF-8");
+        }
+    }
+
+    private Result run(Map<String, String> environment, byte[] input, String... arguments) {
+        List<String> command = new ArrayList<>(List.of("git", "--no-pager", "--literal-pathspecs"));
+        for (String setting : SETTINGS) {
+            command.add("-c");
+            command.add(setting);
+        }
+        command.addAll(List.of(arguments));
+        ProcessBuilder builder = new ProcessBuilder(command).directory(root.toFile());
+        builder.environment().keySet().removeIf(name -> name.toUpperCase(Locale.ROOT).startsWith("GIT_"));
+        builder.environment().putAll(Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_TERMINAL_PROMPT", "0",
+                "GIT_NO_REPLACE_OBJECTS", "1", "LC_ALL", "C"));
+        builder.environment().putAll(environment);
+        try {
+            Process process = builder.start();
+            CompletableFuture<byte[]> error = CompletableFuture.supplyAsync(() -> readAll(process.getErrorStream()));
+            try (OutputStream stdin = process.getOutputStream()) {
+                if (input != null) {
+                    stdin.write(input);
+                }
+            }
+            byte[] output = readAll(process.getInputStream());
+            int exitCode = process.waitFor();
+            return new Result(arguments[0], exitCode, output,
+                    new String(error.join(), StandardCharsets.UTF_8).strip());
+        } catch (IOException e) {
+            throw new GitException("Cannot run git: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new GitException("Interrupted while git was running");
+        }
+    }
+
+    private static byte[] readAll(InputStream stream) {
+        try (stream) {
+            return stream.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void deleteScratch(Path scratch) {
+        if (scratch == null) {
+            return;
+        }
+        try (var files = Files.list(scratch)) {
+            for (Path file : files.toList()) {
+                Files.deleteIfExists(file);
+            }
+            Files.deleteIfExists(scratch);
+        } catch (IOException e) {
+            scratch.toFile().deleteOnExit();
+        }
+    }
+
+    private record Result(String command, int exitCode, byte[] output, String error) {
+
+        byte[] checked() {
+            if (exitCode != 0) {
+                throw new GitException("git " + command + " failed with exit code " + exitCode + ": " + error);
+            }
+            return output;
+        }
+    }
+}

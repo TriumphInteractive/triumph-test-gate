@@ -1,0 +1,33 @@
+package com.triumphinteractive.testgate.core.receipt;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.selection.SelectionDocument;
+import com.triumphinteractive.testgate.core.selection.WorkingTree;
+import java.util.Set;
+import java.util.SortedMap;
+
+/**
+ * What {@link RunVerifier} compares.
+ *
+ * @param tree                   working tree after the run, compared with the same commit as in the plan
+ * @param headGraphSha256        digest of the head graph file now
+ * @param baseline               {@code null} if the plan had no usable baseline
+ * @param baselineSha256         digest of the coverage file now, {@code null} if the plan had no usable baseline
+ * @param executions             test task to the plan id in its execution marker; no entry without a marker
+ * @param reports                test task to its results; no entry without results
+ * @param infrastructureFailures test classes whose failures do not trip the kill-switch
+ */
+public record RunInput(
+        SelectionDocument plan,
+        WorkingTree tree,
+        DependencyGraph head,
+        String headGraphSha256,
+        CoverageBaseline baseline,
+        String baselineSha256,
+        SortedMap<String, String> toolchain,
+        SortedMap<String, String> executions,
+        SortedMap<String, TestReports> reports,
+        Set<String> infrastructureFailures,
+        boolean killSwitchActive) {
+}

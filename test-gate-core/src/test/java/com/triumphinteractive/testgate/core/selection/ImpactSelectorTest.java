@@ -1,0 +1,580 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import static com.triumphinteractive.testgate.core.selection.GraphFixture.set;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.policy.PolicyRules;
+import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import org.junit.jupiter.api.Test;
+
+class ImpactSelectorTest {
+
+    private static final String A = "src/main/java/p/A.java";
+    private static final String CONTROLLER = "p/OrderController";
+    private static final String SHOW = "grails-app/views/order/show.gsp";
+    private static final String ROW = "grails-app/views/order/_row.gsp";
+
+    private final GraphFixture base = new GraphFixture()
+            .production("p/A", "<init>()V=1", "run()V=1", "boot()V=1")
+            .production("p/B", "run()V=1")
+            .test(":test", "p/ATest", "p/A")
+            .test(":test", "p/BTest", "p/B")
+            .test(":it", "p/WebTest");
+    private GraphFixture head;
+
+    private final SortedMap<String, SortedSet<String>> boot = new TreeMap<>();
+    private final SortedSet<String> initialized = new TreeSet<>();
+    private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
+    private final SortedSet<String> contextTests = set("p.WebTest");
+    private final SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+    private final List<ChangedFile> changes = new ArrayList<>();
+    private final List<Reason> baselineProblems = new ArrayList<>();
+    private final SortedMap<String, String> weakened = new TreeMap<>();
+    private final List<String> alwaysFull = new ArrayList<>();
+    private final List<String> ignored = new ArrayList<>();
+    private final SortedSet<String> canaries = new TreeSet<>();
+    private final SortedMap<String, List<String>> readers = new TreeMap<>();
+    private boolean escalateOnBoot = true;
+    private boolean noBaseline;
+    private String killSwitch;
+    private boolean forceFull;
+    private boolean shadow;
+
+    ImpactSelectorTest() {
+        ran(":test", "p.ATest");
+        ran(":test", "p.BTest");
+        ran(":it", "p.WebTest");
+        coverage.put("p.ATest", set("p/A", "p/ATest"));
+        coverage.put("p.BTest", set("p/B", "p/BTest"));
+        coverage.put("p.WebTest", set("p/WebTest"));
+    }
+
+    private void ran(String task, String test) {
+        inventory.computeIfAbsent(task, key -> new TreeMap<>())
+                .put(test, new TestCounts(1, 0, 0, new TreeMap<>(java.util.Map.of("test()", 1))));
+    }
+
+    private GraphFixture head() {
+        if (head == null) {
+            head = base.copy();
+        }
+        return head;
+    }
+
+    private void changed(String path) {
+        changes.add(new ChangedFile(path, Status.MODIFIED));
+    }
+
+    private Selection select() {
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
+                contextTests, inventory);
+        return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
+                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, "b",
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), weakened,
+                List.of("src/main/java", "src/test/java", "src/main/resources"),
+                new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
+                        canaries, readers, ".test-gate/baseline/graph.json"::equals),
+                killSwitch, forceFull, shadow));
+    }
+
+    private Selection scoped(String... tests) {
+        Selection selection = select();
+        assertEquals(List.of(), selection.escalations());
+        assertEquals(Decision.SCOPED, selection.decision());
+        assertEquals(Decision.SCOPED, selection.naturalDecision());
+        assertEquals(selection.wouldSelect(), selection.selectedTests());
+        assertEquals(set(tests), selected(selection));
+        assertEquals(selected(selection), new TreeSet<>(selection.testReasons().keySet()));
+        return selection;
+    }
+
+    private Selection full(String... codes) {
+        Selection selection = select();
+        assertEquals(set(codes), codes(selection), () -> selection.escalations().toString());
+        assertEquals(Decision.FULL, selection.decision());
+        return selection;
+    }
+
+    private static SortedSet<String> selected(Selection selection) {
+        SortedSet<String> result = new TreeSet<>();
+        selection.selectedTests().values().forEach(result::addAll);
+        return result;
+    }
+
+    private static SortedSet<String> codes(Selection selection) {
+        SortedSet<String> codes = new TreeSet<>();
+        selection.escalations().forEach(reason -> codes.add(reason.code()));
+        return codes;
+    }
+
+    @Test
+    void nothingChanged() {
+        Selection selection = scoped();
+        assertEquals(Set.of(":it", ":test"), selection.selectedTests().keySet());
+    }
+
+    @Test
+    void bodyChangeSelectsDependentTestsWithShortestPath() {
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Reason reason = scoped("p.ATest").testReasons().get("p.ATest");
+        assertEquals("DEPENDENCY_CHANGED", reason.code());
+        assertEquals(List.of("class:p/A", "test:p.ATest"), reason.path());
+    }
+
+    @Test
+    void coverageFindsWhatTheStaticGraphDoesNot() {
+        coverage.put("p.WebTest", set("p/A"));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest", "p.WebTest");
+    }
+
+    @Test
+    void commentChangeAffectsNothing() {
+        changed(A);
+        scoped();
+    }
+
+    @Test
+    void edgesOfTheBaseGraphCountForDeletedCode() {
+        base.production("p/Gone", "x()V=1").uses("p/BTest", "p/Gone");
+        head().remove("p/Gone");
+        base.uses("p/B", "p/Gone");
+        changes.add(new ChangedFile("src/main/java/p/Gone.java", Status.DELETED));
+        assertEquals(set("p.BTest"), selectedByImpact(select()));
+    }
+
+    private static SortedSet<String> selectedByImpact(Selection selection) {
+        return new TreeSet<>(selection.testReasons().keySet());
+    }
+
+    @Test
+    void newImplementationReachesCallersOfItsInterface() {
+        base.production("p/Port").interfaceType("p/Port").uses("p/B", "p/Port")
+                .edge("class:p/B", "dispatch:p/Port", "dispatch");
+        head().production("p/Impl", "run()V=1").uses("p/A", "p/Impl")
+                .edge("dispatch:p/Port", "class:p/Impl", "dispatch");
+        changes.add(new ChangedFile("src/main/java/p/Impl.java", Status.ADDED));
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void killSwitchDoesNotAffectNaturalDecision() {
+        killSwitch = "Tripped.";
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Selection selection = full("KILLSWITCH_ACTIVE");
+        assertEquals(Decision.SCOPED, selection.naturalDecision());
+        assertEquals(set("p.ATest", "p.BTest", "p.WebTest"), selected(selection));
+        assertEquals(set("p.ATest"), selection.wouldSelect().get(":test"));
+        assertEquals(set(), selection.wouldSelect().get(":it"));
+    }
+
+    @Test
+    void forcedAndShadowRunsKeepTheNaturalDecision() {
+        forceFull = true;
+        shadow = true;
+        assertEquals(Decision.SCOPED, full("FORCED", "SHADOW_MODE").naturalDecision());
+    }
+
+    @Test
+    void baselineProblemsRunEverything() {
+        noBaseline = true;
+        baselineProblems.add(new Reason("BASELINE_UNSEALED", "", "No seal.", List.of()));
+        Selection selection = full("BASELINE_UNSEALED");
+        assertEquals(Decision.FULL, selection.naturalDecision());
+        assertEquals(selection.selectedTests(), selection.wouldSelect());
+        assertEquals(set("p.ATest", "p.BTest", "p.WebTest"), selected(selection));
+        baselineProblems.clear();
+        full("BASELINE_MISSING");
+    }
+
+    @Test
+    void policyPathEscalatesForOldAndNewName() {
+        changes.add(new ChangedFile("build.gradle", Status.DELETED));
+        assertEquals("file:build.gradle", full("POLICY_PATH", "UNMAPPED_FILE").escalations().getFirst().subject());
+        changes.clear();
+        changed(A);
+        alwaysFull.add("**/p/A.java");
+        full("POLICY_PATH");
+        alwaysFull.set(0, "**/p/Z.java");
+        scoped();
+    }
+
+    @Test
+    void baselineFilesAreExemptFromEveryRule() {
+        changed(".test-gate/baseline/graph.json");
+        alwaysFull.add("**/*.json");
+        scoped();
+        changed(".test-gate/other.json");
+        full("POLICY_PATH", "UNMAPPED_FILE");
+    }
+
+    @Test
+    void unmappedFileEscalatesUnlessDeclaredOrIgnored() {
+        changed("data/x.bin");
+        full("UNMAPPED_FILE");
+        ignored.add("data/**");
+        scoped();
+        ignored.clear();
+        head().files.add("data/x.bin");
+        scoped();
+    }
+
+    @Test
+    void documentationIsIgnoredOutsideOfSourceDirectories() {
+        changed("README.md");
+        changed("docs/guide.adoc");
+        changed("LICENSE");
+        changed(".gitignore");
+        scoped();
+        changed("src/main/resources/help.md");
+        full("UNMAPPED_FILE");
+    }
+
+    @Test
+    void gitIgnoredFileInSourceDirectoryIsUnmapped() {
+        changes.add(new ChangedFile("src/main/resources/x.local", Status.GIT_IGNORED));
+        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("ignored by Git"));
+    }
+
+    @Test
+    void staleClassesOfDeletedSourceEscalate() {
+        changes.add(new ChangedFile(A, Status.DELETED));
+        full("UNMAPPED_FILE");
+    }
+
+    @Test
+    void testThatReadsAnIgnoredFileIsSelected() {
+        base.edge("class:p/BTest", "file:README.md", "reads");
+        changed("README.md");
+        scoped("p.BTest");
+    }
+
+    @Test
+    void sourceReadingTestIsSelectedForWatchedPaths() {
+        readers.put("p.WebTest", List.of("docs/**"));
+        changed("docs/guide.md");
+        assertEquals("SOURCE_READING_TEST", scoped("p.WebTest").testReasons().get("p.WebTest").code());
+        changes.clear();
+        changed("README.md");
+        scoped();
+        readers.put("p.Typo", List.of("**"));
+        assertThrows(IllegalArgumentException.class, this::select);
+    }
+
+    @Test
+    void unanalyzableFileEscalatesWhenItChanges() {
+        base.unanalyzable.put("views/x.gsp", "bad syntax");
+        changed("views/x.gsp");
+        full("UNANALYZABLE_FILE");
+    }
+
+    @Test
+    void unchangedUnanalyzableFileMayDependOnAnyChange() {
+        base.unanalyzable.put("views/x.gsp", "bad syntax");
+        base.edge("class:p/BTest", "file:views/x.gsp", "view");
+        scoped();
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        assertTrue(scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").message().contains("cannot be analyzed"));
+    }
+
+    @Test
+    void weakenedTestEscalates() {
+        weakened.put("src/test/java/p/ATest.java", "test() changed.");
+        full("TEST_WEAKENED");
+    }
+
+    @Test
+    void appendedTestIsSelected() {
+        head().shape("p/ATest", "2").body("p/ATest", "more()V", "1");
+        changed("src/test/java/p/ATest.java");
+        assertEquals("TEST_CHANGED", scoped("p.ATest").testReasons().get("p.ATest").code());
+    }
+
+    @Test
+    void changedNestedClassAndBaseClassSelectTheTest() {
+        base.put("p/ATest$Inner", "src/test/java/p/ATest.java", true, "t()V=1");
+        base.put("p/Base", "src/test/java/p/Base.java", true, "t()V=1").uses("p/BTest", "p/Base");
+        head().body("p/ATest$Inner", "t()V", "2").body("p/Base", "t()V", "2");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void newTestIsSelectedAndDeletedTestIsNot() {
+        head().test(":test", "p/NewTest").remove("p/BTest");
+        Selection selection = scoped("p.NewTest");
+        assertEquals("NEW_TEST", selection.testReasons().get("p.NewTest").code().replace("TEST_CHANGED", "NEW_TEST"));
+        coverage.remove("p.WebTest");
+        assertEquals("NO_COVERAGE", scoped("p.NewTest", "p.WebTest").testReasons().get("p.WebTest").code());
+    }
+
+    @Test
+    void testKnownToTheGraphButNeverRecordedIsSelected() {
+        base.test(":test", "p/Unrecorded");
+        assertEquals("NEW_TEST", scoped("p.Unrecorded").testReasons().get("p.Unrecorded").code());
+    }
+
+    @Test
+    void testThatOnlyTheRecordingKnowsCanBeSelected() {
+        base.put("p/Feature", "src/test/java/p/Feature.java", true, "x()V=1");
+        ran(":test", "p.Feature");
+        coverage.put("p.Feature", set("p/A"));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest", "p.Feature");
+        ran(":test", "some scenario");
+        full("UNMAPPED_TEST");
+    }
+
+    @Test
+    void newTestTaskEscalatesAndSoDoesAMissingOne() {
+        head().test(":smoke", "p/ATest");
+        full("NEW_TEST_TASK");
+        head = base.copy();
+        head.tests.remove(":it");
+        full("TEST_TASK_MISSING");
+    }
+
+    @Test
+    void emptyNewTaskIsFine() {
+        head().tests.put(":smoke", new TreeSet<>());
+        scoped();
+    }
+
+    @Test
+    void canaryIsAlwaysSelectedAndMustExist() {
+        canaries.add("p.WebTest");
+        assertEquals("CANARY", scoped("p.WebTest").testReasons().get("p.WebTest").code());
+        canaries.add("p.Typo");
+        assertThrows(IllegalArgumentException.class, this::select);
+    }
+
+    @Test
+    void changedBootMethodEscalatesAndOtherMethodDoesNot() {
+        boot.put("p/A", set("<init>()V", "boot()V"));
+        head().body("p/A", "run()V", "2");
+        scoped("p.ATest");
+        head().body("p/A", "boot()V", "2");
+        Reason reason = full("BOOT_METHOD_CHANGED").escalations().getFirst();
+        assertEquals(List.of("file:" + A, "class:p/A"), reason.path());
+    }
+
+    @Test
+    void unknownBootMethodsEscalateOnAnyChange() {
+        boot.put("p/A", set("*"));
+        head().body("p/A", "run()V", "2");
+        full("BOOT_METHOD_CHANGED");
+    }
+
+    @Test
+    void bootMethodWithoutDigestEscalates() {
+        boot.put("p/A", set("unknown()V"));
+        head().body("p/A", "run()V", "2");
+        full("BOOT_METHOD_CHANGED");
+    }
+
+    @Test
+    void shapeChangeEscalatesForBootClassAndItsSubtypes() {
+        head().shape("p/A", "2");
+        scoped("p.ATest");
+        boot.put("p/B", set("<init>()V"));
+        base.supertypes("p/B", "p/Middle").production("p/Middle").supertypes("p/Middle", "p/A");
+        head = base.copy().shape("p/A", "2");
+        Reason reason = full("BOOT_SHAPE_CHANGED").escalations().getFirst();
+        assertEquals(List.of("file:" + A, "class:p/A", "class:p/Middle", "class:p/B"), reason.path());
+    }
+
+    @Test
+    void shapeOfInterfaceUsedByBootClassEscalates() {
+        boot.put("p/B", set("<init>()V"));
+        base.production("p/Port").uses("p/B", "p/Port").uses("p/ATest", "p/Port");
+        head().shape("p/Port", "2");
+        scoped("p.ATest", "p.BTest");
+        base.interfaceType("p/Port");
+        head = base.copy().shape("p/Port", "2");
+        full("BOOT_SHAPE_CHANGED");
+    }
+
+    @Test
+    void shapeOfMetaAnnotationOnBootClassEscalates() {
+        boot.put("p/B", set("<init>()V"));
+        base.production("p/Meta").interfaceType("p/Meta").production("p/Composed").interfaceType("p/Composed")
+                .annotate("p/Composed", "p/Meta").annotate("p/B", "p/Composed");
+        head().shape("p/Meta", "2");
+        full("BOOT_SHAPE_CHANGED");
+    }
+
+    @Test
+    void frameworkVisibleClassEscalatesOnShapeOnly() {
+        base.annotate("p/A", "org/springframework/stereotype/Service");
+        head().body("p/A", "run()V", "2");
+        scoped("p.ATest");
+        head().shape("p/A", "2");
+        full("FRAMEWORK_CLASS_CHANGED");
+    }
+
+    @Test
+    void composedAnnotationAndFrameworkSupertypeAreVisible() {
+        base.production("p/UseCase").annotate("p/UseCase", "org/springframework/stereotype/Component")
+                .annotate("p/A", "p/UseCase");
+        head().shape("p/A", "2");
+        full("FRAMEWORK_CLASS_CHANGED");
+        base.annotate("p/A").supertypes("p/A", "org/springframework/data/repository/Repository");
+        head = base.copy().shape("p/A", "2");
+        full("FRAMEWORK_CLASS_CHANGED");
+    }
+
+    @Test
+    void annotationOfUnknownLibraryIsVisibleOnlyIfThereIsABoot() {
+        base.annotate("p/A", "com/example/lib/Handler");
+        head().shape("p/A", "2");
+        full("FRAMEWORK_CLASS_CHANGED");
+        contextTests.clear();
+        scoped("p.ATest");
+    }
+
+    @Test
+    void newSpringTestDoesNotEscalateButNewComponentInTestSourcesDoes() {
+        head().test(":it", "p/NewWebTest").annotate("p/NewWebTest",
+                "org/springframework/boot/test/context/SpringBootTest",
+                "org/springframework/beans/factory/annotation/Autowired");
+        scoped("p.NewWebTest");
+        head().put("p/FakeClock", "src/test/java/p/FakeClock.java", true)
+                .annotate("p/FakeClock", "org/springframework/stereotype/Component");
+        full("FRAMEWORK_CLASS_CHANGED");
+    }
+
+    @Test
+    void addedClassWithoutUsersIsDiscoverable() {
+        head().production("p/New", "run()V=1").production("p/New$1", "x()V=1").uses("p/New", "p/New$1")
+                .uses("p/New$1", "p/New");
+        full("DISCOVERABLE_CLASS");
+        head().uses("p/B", "p/New");
+        scoped();
+    }
+
+    @Test
+    void deletedClassThatAStringNamesIsDiscoverable() {
+        base.production("p/Feature").uses("p/B", "p/Feature");
+        head().remove("p/Feature");
+        scoped("p.BTest");
+        base.edge("class:p/A", "class:p/Feature", "name");
+        full("DISCOVERABLE_CLASS");
+    }
+
+    @Test
+    void addedTestHelperIsNotDiscoverable() {
+        head().put("p/Helper", "src/test/java/p/Helper.java", true);
+        scoped();
+    }
+
+    @Test
+    void changedStaticInitializerEscalatesIfItRan() {
+        base.body("p/A", "<clinit>()V", "1");
+        head().body("p/A", "<clinit>()V", "2");
+        scoped("p.ATest");
+        initialized.add("p/A");
+        full("INITIALIZER_CHANGED");
+        escalateOnBoot = false;
+        full("INITIALIZER_CHANGED");
+    }
+
+    @Test
+    void newStaticInitializerOfAUsedClassEscalates() {
+        head().body("p/A", "<clinit>()V", "1");
+        full("INITIALIZER_CHANGED");
+        coverage.put("p.ATest", set("p/ATest"));
+        scoped("p.ATest");
+    }
+
+    @Test
+    void contextTestsReplaceTheFullRunIfConfigured() {
+        escalateOnBoot = false;
+        boot.put("p/A", set("boot()V"));
+        head().body("p/A", "boot()V", "2");
+        assertEquals("BOOT_METHOD_CHANGED",
+                scoped("p.ATest", "p.WebTest").testReasons().get("p.WebTest").code());
+    }
+
+    private void addViews() {
+        base.production(CONTROLLER, "<init>()V=1", "show()V=1")
+                .annotate(CONTROLLER, "grails/artefact/Artefact")
+                .put("gsp_order_show", SHOW, false, "run()V=1")
+                .edge("class:gsp_order_show", "file:" + SHOW, "view")
+                .edge("file:" + SHOW, "file:" + ROW, "render")
+                .edge("route:controller-views/order", "file:" + SHOW, "view")
+                .edge("route:controller-views/order", "class:" + CONTROLLER, "route-owner")
+                .production("p/UrlMappings", "run()V=1").uses("p/UrlMappings", CONTROLLER);
+        base.files.addAll(List.of(SHOW, ROW));
+        boot.put(CONTROLLER, set("<init>()V", "show()V"));
+        boot.put("p/UrlMappings", set("run()V"));
+        coverage.put("p.WebTest", set(CONTROLLER));
+    }
+
+    @Test
+    void leafViewSelectsTestsOfItsControllerAlthoughTheControllerBooted() {
+        addViews();
+        changed(ROW);
+        assertEquals(List.of("file:" + ROW, "file:" + SHOW, "route:controller-views/order", "class:" + CONTROLLER,
+                "test:p.WebTest"), scoped("p.WebTest").testReasons().get("p.WebTest").path());
+    }
+
+    @Test
+    void routeOwnerEdgeIsIgnoredWhenTheControllerChanges() {
+        addViews();
+        base.edge("class:p/B", "route:controller-views/order", "link");
+        head().body(CONTROLLER, "other()V", "2");
+        scoped("p.WebTest");
+    }
+
+    @Test
+    void viewThatRanAtBootEscalates() {
+        addViews();
+        boot.put("gsp_order_show", set("<init>()V"));
+        changed(ROW);
+        Reason reason = full("BOOT_VIEW_CHANGED").escalations().getFirst();
+        assertEquals(List.of("file:" + ROW, "file:" + SHOW, "class:gsp_order_show"), reason.path());
+    }
+
+    @Test
+    void templateUsedByBootClassEscalatesUnlessOnlyItsConstructorRan() {
+        base.files.add("templates/mail.html");
+        base.edge("class:p/A", "file:templates/mail.html", "view");
+        boot.put("p/A", set("<init>()V", "<clinit>()V"));
+        changed("templates/mail.html");
+        scoped("p.ATest");
+        boot.put("p/A", set("<init>()V", "warmUp()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void staticTextOfAPageCountsAlthoughItsClassIsTheSame() {
+        base.put("gsp_x", "views/x.gsp", false, "run()V=1");
+        coverage.put("p.BTest", set("gsp_x"));
+        changed("views/x.gsp");
+        scoped("p.BTest");
+    }
+
+    @Test
+    void reasonsAreCollectedAndNotCutOffAtTheFirst() {
+        changed("build.gradle");
+        weakened.put("src/test/java/p/ATest.java", "x");
+        killSwitch = "Tripped.";
+        forceFull = true;
+        full("POLICY_PATH", "UNMAPPED_FILE", "TEST_WEAKENED", "KILLSWITCH_ACTIVE", "FORCED");
+    }
+}

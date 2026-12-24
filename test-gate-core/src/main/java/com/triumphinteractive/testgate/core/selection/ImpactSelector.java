@@ -1,0 +1,331 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.policy.Glob;
+import com.triumphinteractive.testgate.core.policy.PolicyRule;
+import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * Decides which tests a change can affect, or that everything has to run. A pure function: it reads no files.
+ *
+ * <p>Every check runs, also after the first escalation, so that a report is complete.
+ */
+public final class ImpactSelector {
+
+    private static final List<Glob> DEFAULT_IGNORED = List.of("**/*.md", "**/*.adoc", "LICENSE", "NOTICE",
+            ".gitignore", ".gitattributes", ".editorconfig").stream().map(Glob::of).toList();
+
+    private final SelectionInput input;
+    private final DependencyGraph head;
+    private final List<Reason> escalations = new ArrayList<>();
+    private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
+    private final SortedMap<String, Reason> chosen = new TreeMap<>();
+
+    private ImpactSelector(SelectionInput input) {
+        this.input = input;
+        this.head = input.head().graph();
+    }
+
+    /** @throws IllegalArgumentException for a canary or a source-reading test that does not exist */
+    public static Selection select(SelectionInput input) {
+        return new ImpactSelector(input).select();
+    }
+
+    private Selection select() {
+        escalations.addAll(input.baselineProblems());
+        collectKnownTests();
+        requireKnown("canary", input.policy().canaries());
+        requireKnown("source-reading test", input.policy().sourceReadingTests().keySet());
+        List<ChangedFile> changes = input.tree().changes().stream()
+                .filter(change -> !input.policy().gateFiles().test(change.path())).toList();
+        checkPolicy(changes);
+        checkFiles(changes);
+        input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
+                NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
+
+        boolean comparable = input.baseline() != null && input.base() != null;
+        if (comparable) {
+            checkTasks();
+            followChanges(changes);
+            addTestsWithoutHistory();
+        } else if (escalations.isEmpty()) {
+            escalations.add(new Reason("BASELINE_MISSING", "", "There is no baseline to compare with.", List.of()));
+        }
+        for (String canary : input.policy().canaries()) {
+            choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
+        }
+
+        SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
+        Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
+        if (input.killSwitch() != null) {
+            escalations.add(new Reason("KILLSWITCH_ACTIVE", "", input.killSwitch(), List.of()));
+        }
+        if (input.forceFull()) {
+            escalations.add(new Reason("FORCED", "", "A full run was requested.", List.of()));
+        }
+        if (input.shadow()) {
+            escalations.add(new Reason("SHADOW_MODE", "", "Shadow mode runs everything and checks the selection.",
+                    List.of()));
+        }
+        Decision decision = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
+        return new Selection(decision, natural, input.baseCommit(), input.tree().headCommit(), input.tree().dirty(),
+                input.tree().changes().stream().map(ChangedFile::path).toList(), List.copyOf(escalations),
+                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen);
+    }
+
+    /**
+     * Tests that the graph found, and tests that the recording ran although the graph does not recognize them, for
+     * example those of another test engine.
+     */
+    private void collectKnownTests() {
+        head.tests().forEach((task, tests) -> known.put(task, new TreeSet<>(tests)));
+        if (input.baseline() == null || input.base() == null) {
+            return;
+        }
+        input.baseline().inventory().forEach((task, tests) -> {
+            SortedSet<String> inTask = known.get(task);
+            if (inTask == null) {
+                return;
+            }
+            for (String test : tests.keySet()) {
+                String name = test.replace('.', '/');
+                if (head.classes().containsKey(name)) {
+                    inTask.add(test);
+                } else if (!inTask.contains(test) && !input.base().graph().classes().containsKey(name)) {
+                    escalations.add(new Reason("UNMAPPED_TEST", NodeIds.testNode(test), "The baseline of " + task
+                            + " has the test " + test + ", which is not a class of this project.", List.of()));
+                }
+            }
+        });
+    }
+
+    private void requireKnown(String kind, Set<String> tests) {
+        for (String test : tests) {
+            if (known.values().stream().noneMatch(inTask -> inTask.contains(test))) {
+                throw new IllegalArgumentException("The configured " + kind + " " + test + " does not exist");
+            }
+        }
+    }
+
+    private void checkPolicy(List<ChangedFile> changes) {
+        for (ChangedFile change : changes) {
+            for (PolicyRule rule : input.policy().rules()) {
+                if (Glob.of(rule.glob()).matches(change.path())) {
+                    String node = NodeIds.fileNode(change.path());
+                    escalations.add(new Reason("POLICY_PATH", node,
+                            change.path() + " matches the rule " + rule.id() + " (" + rule.glob() + "): "
+                                    + rule.reason(), List.of(node)));
+                    break;
+                }
+            }
+        }
+    }
+
+    private void checkFiles(List<ChangedFile> changes) {
+        List<GraphData> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
+        Set<String> headSources = sources(head);
+        Set<String> modeled = new HashSet<>();
+        for (GraphData data : graphs) {
+            modeled.addAll(data.files());
+            modeled.addAll(sources(data.graph()));
+        }
+        List<Glob> userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
+        for (ChangedFile change : changes) {
+            String path = change.path();
+            String node = NodeIds.fileNode(path);
+            boolean unanalyzable = false;
+            for (GraphData data : graphs) {
+                String why = data.unanalyzable().get(path);
+                if (why != null && !unanalyzable) {
+                    unanalyzable = true;
+                    escalations.add(new Reason("UNANALYZABLE_FILE", node, path + " cannot be analyzed: " + why,
+                            List.of(node)));
+                }
+            }
+            if (unanalyzable) {
+                continue;
+            }
+            String problem = null;
+            if (change.status() == Status.DELETED && headSources.contains(path)) {
+                problem = path + " was deleted, but compiled classes still come from it.";
+            } else if (!modeled.contains(path) && !matches(userIgnored, path)
+                    && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
+                problem = change.status() == Status.GIT_IGNORED
+                        ? path + " is ignored by Git but below a source directory, so it is unknown whether it changed."
+                        : "Nothing is known about what depends on " + path + ".";
+            }
+            if (problem != null) {
+                escalations.add(new Reason("UNMAPPED_FILE", node, problem, List.of(node)));
+            }
+        }
+    }
+
+    private boolean belowSourceDir(String path) {
+        return input.sourceDirs().stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"));
+    }
+
+    private void checkTasks() {
+        SortedMap<String, SortedMap<String, TestCounts>> inventory = input.baseline().inventory();
+        known.forEach((task, tests) -> {
+            if (!tests.isEmpty() && !inventory.containsKey(task)) {
+                escalations.add(new Reason("NEW_TEST_TASK", task, "The baseline has no results of the test task "
+                        + task + ".", List.of()));
+            }
+        });
+        inventory.forEach((task, tests) -> {
+            if (!tests.isEmpty() && !known.containsKey(task)) {
+                escalations.add(new Reason("TEST_TASK_MISSING", task, "The baseline has results of the test task "
+                        + task + ", which does not take part any more.", List.of()));
+            }
+        });
+    }
+
+    private void followChanges(List<ChangedFile> changes) {
+        DependencyGraph base = input.base().graph();
+        CoverageBaseline baseline = input.baseline();
+        List<ChangedClass> changedClasses = ChangedClass.between(base, head);
+        Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
+        Set<String> starts = new TreeSet<>(fileNodes);
+        changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
+
+        // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed.
+        SortedSet<String> opaque = new TreeSet<>();
+        input.base().unanalyzable().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
+        input.head().unanalyzable().keySet().forEach(path -> opaque.add(NodeIds.fileNode(path)));
+        if (!starts.isEmpty()) {
+            starts.addAll(opaque);
+        }
+        if (!fileNodes.isEmpty()) {
+            fileNodes.addAll(opaque);
+        }
+
+        ImpactGraph graph = new ImpactGraph(List.of(base, head), baseline);
+        BootRules rules = new BootRules(baseline, base, head);
+        List<Reason> boot = new ArrayList<>();
+        changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
+        boot.addAll(rules.check(graph.withoutOwners(fileNodes)));
+
+        DependencyWalk walk = graph.withOwners(starts);
+        Set<String> changedNames = new HashSet<>();
+        changedClasses.forEach(changed -> changedNames.add(ImpactGraph.topLevel(changed.name())));
+        for (SortedSet<String> tests : known.values()) {
+            for (String test : tests) {
+                String node = NodeIds.testNode(test);
+                if (changedNames.contains(test)) {
+                    choose(test, "TEST_CHANGED", "The test itself changed.", walk.path(node));
+                } else if (walk.reaches(node)) {
+                    List<String> path = walk.path(node);
+                    choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst()
+                            + (opaque.contains(path.getFirst()) ? ", which cannot be analyzed." : ", which changed."),
+                            path);
+                }
+            }
+        }
+        input.policy().sourceReadingTests().forEach((test, globs) -> {
+            List<Glob> watched = globs.stream().map(Glob::of).toList();
+            changes.stream().filter(change -> matches(watched, change.path())).findFirst()
+                    .ifPresent(change -> choose(test, "SOURCE_READING_TEST", "It reads " + change.path() + ".",
+                            List.of(NodeIds.fileNode(change.path()), NodeIds.testNode(test))));
+        });
+        for (Reason reason : boot) {
+            // State of a static initializer is shared by all tests in a JVM, not only by those with a context.
+            if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)) {
+                escalations.add(reason);
+            } else {
+                for (String test : baseline.contextTests()) {
+                    List<String> path = new ArrayList<>(reason.path());
+                    path.add(NodeIds.testNode(test));
+                    choose(test, reason.code(), "It uses a shared context. " + reason.message(), List.copyOf(path));
+                }
+            }
+        }
+    }
+
+    /**
+     * Files that can matter in themselves. A source file matters through its classes: if they are all the same, only
+     * comments or formatting changed, which nothing but a test that reads the file can see.
+     */
+    private Set<String> changedFileNodes(List<ChangedFile> changes, List<ChangedClass> changedClasses,
+            DependencyGraph base) {
+        Set<String> withClasses = sources(base);
+        withClasses.addAll(sources(head));
+        Set<String> withChangedClasses = new HashSet<>();
+        changedClasses.forEach(changed -> withChangedClasses.addAll(changed.sources()));
+        Set<String> read = new HashSet<>();
+        for (DependencyGraph graph : List.of(base, head)) {
+            for (Edge edge : graph.edges()) {
+                if (edge.kind().equals("reads")) {
+                    read.add(edge.target());
+                }
+            }
+        }
+        Set<String> nodes = new TreeSet<>();
+        for (ChangedFile change : changes) {
+            String node = NodeIds.fileNode(change.path());
+            if (!ImpactGraph.isJvmSource(change.path()) || !withClasses.contains(change.path())
+                    || withChangedClasses.contains(change.path()) || read.contains(node)) {
+                nodes.add(node);
+            }
+        }
+        return nodes;
+    }
+
+    private void addTestsWithoutHistory() {
+        CoverageBaseline baseline = input.baseline();
+        Set<String> recorded = new HashSet<>();
+        baseline.inventory().values().forEach(tests -> recorded.addAll(tests.keySet()));
+        for (SortedSet<String> tests : known.values()) {
+            for (String test : tests) {
+                if (!recorded.contains(test)) {
+                    choose(test, "NEW_TEST", "The baseline has no result of it.", List.of(NodeIds.testNode(test)));
+                } else if (!baseline.testCoverage().containsKey(test)) {
+                    choose(test, "NO_COVERAGE", "The baseline does not say what it depends on.",
+                            List.of(NodeIds.testNode(test)));
+                }
+            }
+        }
+    }
+
+    private void choose(String test, String code, String message, List<String> path) {
+        if (known.values().stream().anyMatch(tests -> tests.contains(test))) {
+            chosen.putIfAbsent(test, new Reason(code, NodeIds.testNode(test), message, path));
+        }
+    }
+
+    private SortedMap<String, SortedSet<String>> restrictToChosen() {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        known.forEach((task, tests) -> {
+            SortedSet<String> selected = new TreeSet<>(tests);
+            selected.retainAll(chosen.keySet());
+            result.put(task, selected);
+        });
+        return result;
+    }
+
+    private static Set<String> sources(DependencyGraph graph) {
+        Set<String> result = new HashSet<>();
+        for (ClassInfo info : graph.classes().values()) {
+            if (info.sourceFile() != null) {
+                result.add(info.sourceFile());
+            }
+        }
+        return result;
+    }
+
+    private static boolean matches(List<Glob> globs, String path) {
+        return globs.stream().anyMatch(glob -> glob.matches(path));
+    }
+}
