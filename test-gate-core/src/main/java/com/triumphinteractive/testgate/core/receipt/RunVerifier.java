@@ -10,7 +10,6 @@ import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
@@ -23,7 +22,7 @@ import java.util.regex.Pattern;
 public final class RunVerifier {
 
     /** Gradle reports an invocation of a parameterized test without its method. */
-    private static final Pattern UNNAMED = Pattern.compile("^\\[[0-9#]+\\]");
+    private static final Pattern UNNAMED = Pattern.compile("^\\[[0-9]+\\]");
 
     /**
      * @param problems       why the run does not pass; empty if it passes
@@ -165,7 +164,7 @@ public final class RunVerifier {
     }
 
     /**
-     * Counts are compared per reported name. Gradle reports an invocation of a parameterized test as {@code [1] value},
+     * Counts are compared per reported class and name. Gradle reports an invocation of a parameterized test as {@code [1] value},
      * without its method, so methods with equal indexes and values share a count. The sum still shows a missing invocation unless a
      * new one with the same value takes its place, which needs an edit of the test; then the result has a notice.
      */
@@ -177,32 +176,37 @@ public final class RunVerifier {
             return;
         }
         TestCounts before = baselineCounts(task, test);
-        SortedMap<String, Integer> skippedBefore = before == null ? new TreeMap<>() : before.skippedMethods();
-        counts.skippedMethods().forEach((method, now) -> {
-            int then = skippedBefore.getOrDefault(method, 0);
+        counts.skippedMethods().forEach((reportedClass, methods) -> methods.forEach((method, now) -> {
+            int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
-                problem("NEW_SKIP", test, test + " skipped '" + method + "' " + now + " times in " + task + ", and "
-                        + then + " times in the baseline.");
+                problem("NEW_SKIP", test, reportedClass + " skipped '" + method + "' " + now + " times in " + task
+                        + ", and " + then + " times in the baseline.");
             }
-        });
+        }));
         if (before == null || mayLoseTests(test)) {
             return;
         }
-        for (Map.Entry<String, Integer> method : before.methods().entrySet()) {
-            int now = counts.methods().getOrDefault(method.getKey(), 0);
-            if (now < method.getValue()) {
-                problem("FEWER_TESTS", test, test + " ran '" + method.getKey() + "' " + now + " times in " + task
-                        + ", and " + method.getValue() + " times in the baseline.");
+        before.methods().forEach((reportedClass, methods) -> methods.forEach((method, then) -> {
+            int now = count(counts.methods(), reportedClass, method);
+            if (now < then) {
+                problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times in " + task
+                        + ", and " + then + " times in the baseline.");
             }
-        }
+        }));
         if (counts.tests() < before.tests()) {
             problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
                     + before.tests() + " in the baseline.");
         }
-        if (sourceChanged(test) && before.methods().keySet().stream().anyMatch(name -> UNNAMED.matcher(name).find())) {
+        if (sourceChanged(test) && before.methods().values().stream().flatMap(methods -> methods.keySet().stream())
+                .anyMatch(name -> UNNAMED.matcher(name).find())) {
             notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
                     + "changed: an invocation of a new method could stand in for a missing one of an old method.");
         }
+    }
+
+    private static int count(SortedMap<String, SortedMap<String, Integer>> methods, String reportedClass,
+            String method) {
+        return methods.getOrDefault(reportedClass, new TreeMap<>()).getOrDefault(method, 0);
     }
 
     private boolean sourceChanged(String test) {

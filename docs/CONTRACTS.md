@@ -66,14 +66,19 @@ that depend on its owner class (dynamically or statically) are selected **withou
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
 - `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
   adds these two members to `DependencyGraph`.
-- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A class
-  that certainly has a test is never listed there. If the baseline graph lists a class as a test but the baseline inventory
-  has no report for it, the complete recording settled that it has nothing to run: it is neither selected nor expected by
-  `verify`, as long as its shape digest is unchanged.
+- A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
+  class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
+  library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit
+  vintage engine takes: `@RunWith`, `@Ignore` on the class, or a public method `suite()` without parameters. If the
+  baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording settled
+  that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is unchanged.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
   finds no test at all, because the only selected class can be an undecided one.
+- Every source set can have its own `package-info` and `module-info`. One node stands for all definitions of a name: its shape
+  digest covers the class directory and digest of each, `sourceFile` is the first source, and the others are edges of kind
+  `source`. Two different ordinary classes with one name are an error that names both files.
 - Precompiled pages have no source file, and an edit of static HTML may leave their digest equal. The walk always starts at
   the `file:` node of a changed declared file too, not only at changed classes.
 
@@ -108,6 +113,8 @@ Escalate a changed class `C` when one of these holds:
    for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
 6. The body of a `<clinit>` that ran during the recording changed. A static initializer runs once per JVM, so later tests
    depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
+   A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
+   shape: the digests of the methods that use the literals contain their values.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
@@ -115,6 +122,17 @@ the parts that reflection sees are the same. With `escalateOnBootSetTouch = fals
 For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
 static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access) do not count as
 boot methods for this walk: injection runs them on every bean. A precompiled view class with any boot method escalates.
+
+**GSP files (Changed): evidence instead of references.** The recorder sees each page run. The walk therefore does not start at a
+changed GSP file that has a page class in both the base and the head graph (`gsp-class` edge), unless that class or a nested
+class of it has a boot method. It does not matter then what refers to the file: a tag library that was only created at boot, a
+class that ran at boot, or a page that ran at boot and skipped a conditional include. A partial or layout that was rendered as
+part of another page at boot has boot methods of its own, and a page that gets a new include is itself changed.
+References still decide for added, deleted, renamed, and unanalyzable pages, for pages that a class may read as text, and for all
+other template engines. The Grails adapter adds `class:X -> file:<page>` of kind `reads` next to `renders` if `X` or a nested
+class has a string constant with `.gsp` or `grails-app/views`; rendering needs neither. Known limit: code at boot that reads the
+text of a page without such a constant, for example through a page locator, is not seen.
+Precompiled (`gsp_*`) and run-time compiled pages are the same here, because the merger translates the names.
 
 **Context detection (Changed).** The agent observes Spring itself; there are no listeners, customizers, or `spring.factories` of
 ours, because tests can replace and reorder those. `ContextLoadTransformer` brackets, by signature and not by class name:
@@ -130,8 +148,10 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
 
-`uncertain` is called if a `TestContextManager` was created but no delegate was observed, if a context class has a `restart()`
-that was not observed, if a context booted during a load that began as a hit, and in Spring AOT mode.
+`uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
+delegate's `loadContext` was not observed, if a context class has a `restart()` that was not observed, if a context
+booted during a load that began as a hit, and in Spring AOT mode. "Observed" means the class of this name and this class
+loader, so another delegate says nothing about the one in use. Hidden classes cannot be observed.
 
 While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
 
@@ -146,7 +166,7 @@ by `_`; the code source is `file:/groovy/script`.
   contains no machine paths. A page class that matches no declared file fails the merge, except inline test templates
   (`test_<millis>`).
 - Selector: a page class (source of a `gsp-class` edge) is judged only through its file and the boot view rule. Rules 1 to 6 of
-  section 6 do not apply to it, nor do its digests. The walk crosses `gsp-class` edges in both directions.
+  section 6 do not apply to it, nor do its digests. The boot view rule needs a boot method of the page itself (section 6). The walk crosses `gsp-class` edges in both directions.
 - `route:grails-artefacts -> class:X`, kind `name`, marks artefacts that Grails finds by convention: an added or deleted `X` is
   `DISCOVERABLE_CLASS` even if other classes refer to it.
 - Digests: drop the field `SOURCE_CHECKSUM` of pages. Classic Groovy call sites (Grails 8.x application classes): ignore
@@ -166,8 +186,17 @@ neither lines nor branches, only "was this method entered", so the recorder is a
 - The transformer inserts one static call at the entry of every method with code, including `<clinit>`, constructors, and
   synthetic methods. It adds no member, so reflection, Spring, and serialization see unchanged classes, and it coexists with
   the `jacoco` plugin.
-- Only project classes are instrumented: code source is one of the project class directories, or a page compiled at run time
-  (`gsp_*`). A project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
+- Only project classes are instrumented: a class with the name of a project class file, or a page compiled at run time. A
+  project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
+- The bytes that the JVM defines must be those of a class file. Nothing else counts, neither the code source nor what the class
+  loader returns as a resource. The same steps in another encoding are the same code. One difference is accepted: the probes
+  of JaCoCo.
+  Their members and instructions must be literally those that JaCoCo writes, and every other step of the code must be the same,
+  apart from the moved jumps and local variables. No instruction is accepted because it seems to have no effect. Tested with
+  the agents 0.8.13 and 0.8.16, and with the instrumentation of 0.8.16 on libraries, including interfaces from before Java 8.
+  Another version of JaCoCo that writes something else makes the recording uncertain.
+  Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
+  Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
   written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
 - `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts (section 6). They use reflection and names, so
@@ -222,10 +251,21 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
-`SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. Names are kept as they are, except `@<hex>` (identity hash codes) and an invocation index
-at the end (`[3]`, or `#3` in `[x: 1, #3]`), which become `#`. Values in the brackets stay. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
-old one. Test names with other volatile parts, such as a time, fail the check.
+`SortedMap<String, SortedMap<String, Integer>> methods`, the number of executed invocations by reported class and by test name, and
+`skippedMethods` with the same form, for example `{"p.ATest": {"a()": 1}, "p.ATest$Inner": {"a()": 1}}`. The class is a member of
+its own, also in JSON, because a display name can contain any text.
+Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified class name or an
+array type becomes `#` (`p.Row@1fa3c`). It has 5 to 8 hexadecimal digits without a leading zero, and the end of the name, a blank,
+`,`, `]`, `)`, or `}` follows. Indexes are stable, because the test verifiers accept only appended rows as an addition.
+The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+old one. Test names with other volatile parts, such as a time or the hash code of a class without a package, fail the check.
+
+Hash codes with fewer than 5 digits are kept on purpose: `lib.core@12` and `lib.core@13` can be labels, and a skip could
+move between them unnoticed. On HotSpot (31 random bits) one printed object in 32768 has such a hash code. The check of an
+unchanged test then fails with `FEWER_TESTS` (or `NEW_SKIP`). If it came up in the checked run, a rerun fixes it; if it is in the baseline, a new
+recording does. A test avoids both with a display name or a `toString()`.
+
+Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.
@@ -243,15 +283,38 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
 | `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
+| `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
 
 Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
-whose classes all have equal digests (comments, formatting) affects nothing. Selected tests: backwards closure over base
+whose classes all have equal digests (comments, formatting) affects nothing. A changed GSP file escalates as
+`BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage; plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+
+**Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
+use, and literal rows at the end of the only table of a Spock feature. Everything else is `TEST_WEAKENED`. The rules
+depend on what an annotation or superclass means. Names are resolved in this order: types of the file, single imports, classes of the
+same package in the base or head graph, imports on demand. A name that any class of the project declares for a member
+class, a name that belongs to a project class, and in Groovy a name that another import on demand of a library or
+module could bring, stay unknown and escalate. A new feature, quoted or not, and a new row need a proven
+specification, because an ordinary method can override an inherited one: the class has Spock's `@SpecMetadata` in the head
+graph (this covers base classes of the project and of libraries), or, without a compiled class, it extends `spock.lang.Specification`
+itself. A new JUnit test in a Java class with a superclass or interface needs a proof from the base and head graphs: all
+supertypes, at any depth, are project classes or `java.lang.Object`, are in both graphs with an equal shape, and
+have no method with the name of the test, whatever its signature or visibility. Every other supertype of a library, the JDK, or Groovy
+escalates, and so does every new JUnit test in a Groovy class with a superclass or interface. A new JUnit test or nested class
+also escalates if its class is abstract or has a subclass in either graph, and a nested class if a project supertype declares a
+member class with its name. A fixed order of methods or classes counts for the class and all enclosing classes, also
+if a project supertype or an annotation of the project brings it.
+Known limits: a `native` method of a project supertype and an order that a library class or a composed annotation of a library brings
+are not visible; a base class that looks up test methods by reflection can see a new test;
+a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
+imported name. The verifier checks only edited files, so it does not report a new class that hides a
+name in an unedited test.
 
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, `.editorconfig`, unless
 they are below a source or resource directory of the project. `sourceReadingTests` are evaluated before that, and so

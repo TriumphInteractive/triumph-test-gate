@@ -27,6 +27,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
@@ -209,9 +210,9 @@ class EndToEndTest {
 
     /** JaCoCo identifies a class by the bytes that it is given, so its report only works if it sees the original. */
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void worksTogetherWithJacoco(boolean jacocoFirst) throws Exception {
-        String agent = "-javaagent:" + System.getProperty("sample.jacoco") + "=output=file,classdumpdir="
+    @CsvSource({"true, 0.8.13", "true, 0.8.16", "false, 0.8.16"})
+    void worksTogetherWithJacoco(boolean jacocoFirst, String version) throws Exception {
+        String agent = "-javaagent:" + jacoco(version) + "=output=file,classdumpdir="
                 + directory.resolve("dump") + ",destfile=" + directory.resolve("jacoco.exec");
         if (jacocoFirst) {
             jvmOptions.add(agent);
@@ -220,7 +221,7 @@ class EndToEndTest {
             jvmOptions.add("-javaagent:" + System.getProperty("sample.agent"));
             jvmOptions.add(agent);
         }
-        run("FirstTest,SecondTest,FirstSpec,ExceptionTest");
+        run("FirstTest,SecondTest,FirstSpec,ExceptionTest,BranchesTest");
 
         Map<String, Object> shard = shard();
         assertComplete(shard);
@@ -254,8 +255,37 @@ class EndToEndTest {
 
         assertPassed();
         assertTrue(covered(shard(), "LoaderTest").contains("InSecond"));
-        assertEquals(List.of("Class sample/InSecond was loaded with other methods than its class file has"),
+        assertEquals(List.of("Class sample/InSecond was loaded with other code than its class file has"),
                 shard().get("uncertain"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aChangedBodyWithTheOriginalResourceIsUncertain(boolean codeSource) throws Exception {
+        jvmOptions.add("-Dsample.domain=" + codeSource);
+        run("ChangedBodyTest");
+
+        assertPassed();
+        assertTrue(covered(shard(), "ChangedBodyTest").contains("ChangedBodyTest$Value"));
+        assertEquals(List.of("Class sample/ChangedBodyTest$Value was loaded with other code than its class file has"),
+                shard().get("uncertain"));
+        assertThrows(CoverageException.class, this::merge);
+    }
+
+    /** Inline mocks change classes after the recorder has. JaCoCo has changed them before. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void worksTogetherWithInlineMocks(boolean jacoco) throws Exception {
+        if (jacoco) {
+            jvmOptions.add("-javaagent:" + jacoco("0.8.16") + "=destfile="
+                    + directory.resolve("jacoco.exec"));
+        }
+        run("InlineMockTest");
+
+        assertComplete(shard());
+        assertEquals(Set.of("InlineMockTest", "InlineMockTest$Greeting", "InlineMockTest$Base", "InlineMockTest$Person"),
+                covered(shard(), "InlineMockTest"));
+        merge();
     }
 
     @Test
@@ -327,6 +357,11 @@ class EndToEndTest {
                 new DependencyGraph("0".repeat(40), "sources", new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
                 directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
                 "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
+    }
+
+    private static Path jacoco(String version) {
+        return paths("sample.jacoco").stream().filter(path -> path.getFileName().toString().contains(version))
+                .findFirst().orElseThrow();
     }
 
     private void run(String... plans) throws Exception {

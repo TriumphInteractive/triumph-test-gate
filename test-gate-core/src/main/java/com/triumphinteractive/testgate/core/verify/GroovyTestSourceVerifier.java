@@ -33,12 +33,16 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Compares Groovy syntax trees after the conversion phase, with the rules of Spock and JUnit. No class is resolved and
@@ -63,6 +67,17 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
             "multiply", "negative", "next", "notify", "notifyAll", "or", "plus", "positive", "power", "previous",
             "propertyMissing", "putAt", "remainder", "rightShift", "rightShiftUnsigned", "run", "setMetaClass", "setProperty",
             "toString", "wait", "xor", "$static_methodMissing", "$static_propertyMissing");
+
+    private final ProjectClasses projectClasses;
+
+    public GroovyTestSourceVerifier() {
+        this(null);
+    }
+
+    /** @param projectClasses {@code null} if they are not known */
+    public GroovyTestSourceVerifier(ProjectClasses projectClasses) {
+        this.projectClasses = projectClasses;
+    }
 
     @Override
     public String extension() {
@@ -111,7 +126,11 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         }
         module.getImports().forEach(it -> names.add(it.getAlias()));
         module.getStaticImports().values().forEach(it -> names.add(it.getAlias()));
-        return new SourceModel<>(new GroovyShapes(new HashSet<>()).shape(module.getPackage()), types, names);
+        // Groovy resolves the types of imports like other names, so an import can capture the package of another one.
+        Stream.of(singleImports(module), module.getStaticStarImports().values()).flatMap(Collection::stream)
+                .forEach(it -> names.add(it.getClassName().split("\\.")[0]));
+        module.getStarImports().forEach(it -> names.add(it.getPackageName().split("\\.")[0]));
+        return new SourceModel<>(shapes.shape(module.getPackage()), types, names);
     }
 
     private TypeModel<ASTNode> type(GroovyShapes shapes, ClassNode type) {
@@ -247,7 +266,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
     boolean isExtension(ModuleNode head, TypeModel<ASTNode> headType, MemberModel<ASTNode> base,
                         MemberModel<ASTNode> changed) {
         if (!(base.node() instanceof MethodNode before) || !(changed.node() instanceof MethodNode after)
-                || !hasFeatureLabel(before) || isFixture(before)
+                || !isSpecification(head, (ClassNode) headType.node()) || !isFeature(after) || isFixture(before)
                 || !(before.getCode() instanceof BlockStatement oldCode)
                 || !(after.getCode() instanceof BlockStatement newCode)) {
             return false;
@@ -256,7 +275,9 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         WhereBlock oldWhere = WhereBlock.of(oldCode.getStatements());
         WhereBlock newWhere = WhereBlock.of(newCode.getStatements());
         boolean ordered = annotations(head, (ClassNode) headType.node()).stream()
-                .anyMatch(KnownAnnotations::fixesMethodOrder);
+                .anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, List.of(((ClassNode) headType.node()).getName()),
+                KnownAnnotations::fixesMethodOrder);
         return !ordered && annotations(head, after).stream().allMatch(KnownAnnotations::isRowNeutral)
                 && shapes.methodHeader(before).equals(shapes.methodHeader(after))
                 && shapes.shape(oldCode.getStatementLabels()).equals(shapes.shape(newCode.getStatementLabels()))
@@ -302,15 +323,15 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         requireInert(label, head, shapes.annotations());
         if (!feature) {
             rejectAbstractOwner(label, owner);
+            requireNoSubclass(label, projectClasses, binaryNames(addition));
         }
         if ((method.getModifiers() & ~(Modifier.PUBLIC | Modifier.FINAL)) != 0
                 || !(method.getCode() instanceof BlockStatement)) {
             throw new Rejection(label + " has modifiers that a test cannot have");
         }
-        // Spock renames features, so they override nothing. That needs a class that is known to be a specification,
-        // or at least a title that no other class can declare as an ordinary method.
-        boolean specification = !plain && resolve(head, supertype.getUnresolvedName()).equals(KnownAnnotations.SPECIFICATION);
-        boolean overrides = feature ? !specification && CapturableNames.isIdentifier(name)
+        // Spock renames the features of a specification, so they override nothing. A quoted name alone does not help:
+        // any class can declare and call an ordinary method with such a name.
+        boolean overrides = feature ? !isSpecification(head, owner)
                 : !plain || owner.getUnresolvedInterfaces(false).length > 0;
         if (overrides) {
             throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
@@ -325,7 +346,8 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
             throw new Rejection(label + " could be called by existing code or overloads an existing method");
         }
         boolean ordered = addition.enclosing().stream().map(TypeModel::node)
-                .flatMap(type -> annotations(head, (ClassNode) type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder);
+                .flatMap(type -> annotations(head, (ClassNode) type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, binaryNames(addition), KnownAnnotations::fixesMethodOrder);
         if (ordered && !(feature && addition.last())) {
             throw new Rejection(label + " changes the fixed test order of '" + addition.owner().name() + "'");
         }
@@ -335,9 +357,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         ModuleNode head = addition.head();
         List<String> annotations = annotations(head, type);
         boolean isStatic = Modifier.isStatic(type.getModifiers());
-        ClassNode supertype = type.getUnresolvedSuperClass(false);
-        boolean specification = isStatic && supertype != null
-                && resolve(head, supertype.getUnresolvedName()).equals(KnownAnnotations.SPECIFICATION);
+        boolean specification = isStatic && isSpecification(head, type);
         boolean nested = !isStatic && annotations.contains(KnownAnnotations.NESTED);
         if (type.isInterface() || type.isEnum() || type.isAbstract() || !specification && !nested) {
             throw new Rejection(label + " is not a nested test class");
@@ -350,13 +370,21 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         requireInert(label, head, shapes.annotations());
         checkContents(label, head, type);
         rejectAbstractOwner(label, (ClassNode) addition.owner().node());
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        requireNoInheritedClass(label, projectClasses, enclosing, GroovyShapes.simpleName(type));
         if (addition.base().names().contains(GroovyShapes.simpleName(type))) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
         if (addition.enclosing().stream().map(TypeModel::node)
-                .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
+                .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
         }
+    }
+
+    private static List<String> binaryNames(Addition<ModuleNode, ASTNode> addition) {
+        return addition.enclosing().stream().map(type -> ((ClassNode) type.node()).getName()).toList();
     }
 
     private static void rejectAbstractOwner(String label, ClassNode owner) {
@@ -370,7 +398,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
      * Annotations at any depth: a transformation changes the whole class during compilation, and Spock evaluates
      * conditions before the first feature of the specification.
      */
-    private static void requireInert(String label, ModuleNode head, List<AnnotationNode> annotations) {
+    private void requireInert(String label, ModuleNode head, List<AnnotationNode> annotations) {
         for (AnnotationNode annotation : annotations) {
             String name = resolve(head, annotation.getClassNode().getUnresolvedName());
             if (!KnownAnnotations.isAllowedInside(name)) {
@@ -398,7 +426,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
     }
 
     /** Rejects what could run before the tests of the new class: inherited annotations and static state. */
-    private static void checkContents(String label, ModuleNode head, ClassNode type) {
+    private void checkContents(String label, ModuleNode head, ClassNode type) {
         ClassNode supertype = type.getUnresolvedSuperClass(false);
         boolean inherits = supertype != null && !supertype.getUnresolvedName().equals("java.lang.Object")
                 || type.getUnresolvedInterfaces(false).length > 0;
@@ -421,24 +449,56 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         }
     }
 
-    private static List<String> annotations(ModuleNode module, AnnotatedNode node) {
+    private List<String> annotations(ModuleNode module, AnnotatedNode node) {
         return node.getAnnotations().stream()
                 .map(annotation -> resolve(module, annotation.getClassNode().getUnresolvedName())).toList();
     }
 
-    private static String resolve(ModuleNode module, String name) {
-        if (name.contains(".")) {
-            return name;
+    /**
+     * Whether Spock certainly treats the class as a specification. Its compiled form says so, also if the base class
+     * comes from the project or a library. Without that, only {@code spock.lang.Specification} itself as the superclass is
+     * a proof, and an import on demand needs the classes of the project: one in the same package comes first.
+     */
+    private boolean isSpecification(ModuleNode module, ClassNode type) {
+        Optional<Boolean> compiled = projectClasses == null ? Optional.empty()
+                : projectClasses.isSpecification(type.getName());
+        if (compiled.isPresent()) {
+            return compiled.get() && !mentionsSpecMetadata(module, type);
         }
-        for (ImportNode declaration : singleImports(module)) {
-            if (name.equals(declaration.getAlias())) {
-                return text(declaration);
-            }
-        }
-        if (module.getClasses().stream().anyMatch(type -> GroovyShapes.simpleName(type).equals(name))) {
-            return name;
-        }
-        return KnownAnnotations.resolveOnDemand(name, module.getStarImports().stream()
-                .map(declaration -> declaration.getPackageName().replaceAll("\\.$", "")).toList());
+        ClassNode supertype = type.getUnresolvedSuperClass(false);
+        return supertype != null && names(module).proves(supertype.getUnresolvedName(), KnownAnnotations.SPECIFICATION);
+    }
+
+    /** The annotation proves nothing if it can come from the source instead of from Spock. */
+    private boolean mentionsSpecMetadata(ModuleNode module, ClassNode type) {
+        Set<String> names = new HashSet<>();
+        type(new GroovyShapes(names), type);
+        singleImports(module).forEach(it -> names.add(KnownAnnotations.simpleName(it.getClassName())));
+        return names.contains("SpecMetadata");
+    }
+
+    /** Whether Spock turns a method of a specification into a feature and its {@code where:} block into data. */
+    private static boolean isFeature(MethodNode method) {
+        return (method.getModifiers() & ~(Modifier.PUBLIC | Modifier.FINAL)) == 0
+                && WhereBlock.of(statements(method)).body().stream().map(Statement::getStatementLabels)
+                .anyMatch(labels -> labels != null && (labels.contains("expect") || labels.contains("then")));
+    }
+
+    private NameResolution names(ModuleNode module) {
+        Map<String, String> imports = new HashMap<>();
+        singleImports(module).forEach(it -> imports.putIfAbsent(it.getAlias(), text(it)));
+        Set<String> declared = module.getClasses().stream().map(GroovyShapes::simpleName).collect(Collectors.toSet());
+        return new NameResolution(projectClasses, withoutDot(module.getPackageName()), imports, declared,
+                module.getStarImports().stream().map(it -> withoutDot(it.getPackageName())).toList(),
+                module.getStaticStarImports().values().stream().map(ImportNode::getClassName).toList(),
+                !module.getModuleStarImports().isEmpty(), true);
+    }
+
+    private static String withoutDot(String packageName) {
+        return packageName == null ? "" : packageName.replaceAll("[.]$", "");
+    }
+
+    private String resolve(ModuleNode module, String name) {
+        return names(module).resolve(name);
     }
 }

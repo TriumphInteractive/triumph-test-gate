@@ -11,6 +11,7 @@ import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.Node.Parsedness;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.PackageDeclaration;
 import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.CallableDeclaration;
@@ -37,6 +38,7 @@ import com.triumphinteractive.testgate.core.verify.SourceModel.MemberModel;
 import com.triumphinteractive.testgate.core.verify.SourceModel.TypeModel;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +59,17 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
 
     private static final Set<String> OBJECT_METHODS =
             Set.of("clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait");
+
+    private final ProjectClasses projectClasses;
+
+    public JavaTestSourceVerifier() {
+        this(null);
+    }
+
+    /** @param projectClasses {@code null} if they are not known */
+    public JavaTestSourceVerifier(ProjectClasses projectClasses) {
+        this.projectClasses = projectClasses;
+    }
 
     @Override
     public String extension() {
@@ -189,6 +202,8 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
                 names.add(declaration.getName().getIdentifier() + METHOD);
             }
         }
+        unit.getPackageDeclaration().ifPresent(declaration -> declaration.getAnnotations()
+                .forEach(annotation -> annotation.walk(node -> addNames(names, node))));
         for (TypeDeclaration<?> type : unit.getTypes()) {
             type.walk(node -> addNames(names, node));
         }
@@ -227,15 +242,12 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             }
         }
         base.getImports().forEach(declaration -> added.remove(shape(declaration, Set.of())));
-        boolean moduleImports = base.getImports().stream().anyMatch(ImportDeclaration::isModule);
         for (ImportDeclaration declaration : added.values()) {
             String name = declaration.getName().getIdentifier();
-            // A type import on demand never wins silently: single-type imports, the package, and members come first, and
-            // a clash with another import on demand does not compile. Only module imports rank lower.
-            // A static one can add an overload that fits an existing call better.
-            boolean safe = !declaration.isModule() && (declaration.isAsterisk()
-                    ? !declaration.isStatic() && !moduleImports
-                    : !baseNames.contains(name) && !(declaration.isStatic() && baseNames.contains(name + METHOD)));
+            // What an import on demand brings is unknown here: a type can hide the first part of a package-qualified
+            // name, and a static method can fit an existing call better.
+            boolean safe = !declaration.isModule() && !declaration.isAsterisk() && !baseNames.contains(name)
+                    && !(declaration.isStatic() && baseNames.contains(name + METHOD));
             if (!safe) {
                 throw new Rejection("added import '" + declaration.getNameAsString()
                         + "' can change the meaning of an existing name");
@@ -279,7 +291,10 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         }
         ClassOrInterfaceDeclaration owner = (ClassOrInterfaceDeclaration) addition.owner().node();
         rejectAbstractOwner(label, owner);
-        if (!owner.getExtendedTypes().isEmpty() || !owner.getImplementedTypes().isEmpty()) {
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        boolean inherits = !owner.getExtendedTypes().isEmpty() || !owner.getImplementedTypes().isEmpty();
+        if (inherits && (projectClasses == null || !projectClasses.inheritsNoMethod(enclosing.getLast(), name))) {
             throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
         }
         if (OBJECT_METHODS.contains(name)) {
@@ -290,7 +305,8 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             throw new Rejection(label + " could be called by existing code or overloads an existing method");
         }
         if (addition.enclosing().stream().map(type -> (NodeWithAnnotations<?>) type.node())
-                .flatMap(type -> annotations(type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)) {
+                .flatMap(type -> annotations(type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesMethodOrder)) {
             throw new Rejection(label + " changes the fixed test order of '" + addition.owner().name() + "'");
         }
     }
@@ -305,13 +321,27 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         requireKnownInside(label, type);
         checkContents(label, type);
         rejectAbstractOwner(label, (ClassOrInterfaceDeclaration) addition.owner().node());
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        requireNoInheritedClass(label, projectClasses, enclosing, type.getNameAsString());
         if (addition.base().names().contains(type.getNameAsString())) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
         if (addition.enclosing().stream().map(outer -> (NodeWithAnnotations<?>) outer.node())
-                .flatMap(outer -> annotations(outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
+                .flatMap(outer -> annotations(outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
         }
+    }
+
+    private static List<String> binaryNames(Addition<CompilationUnit, Node> addition) {
+        List<String> names = new ArrayList<>();
+        String prefix = addition.head().getPackageDeclaration().map(it -> it.getNameAsString() + ".").orElse("");
+        for (TypeModel<Node> type : addition.enclosing()) {
+            names.add(prefix + type.name());
+            prefix = names.getLast() + "$";
+        }
+        return names;
     }
 
     private static void rejectAbstractOwner(String label, ClassOrInterfaceDeclaration owner) {
@@ -321,7 +351,7 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
     }
 
     /** Rejects what could run before the tests of the new class: inherited annotations and static state. */
-    private static void checkContents(String label, TypeDeclaration<?> type) {
+    private void checkContents(String label, TypeDeclaration<?> type) {
         if (type instanceof ClassOrInterfaceDeclaration declaration
                 && annotations(type).contains(KnownAnnotations.NESTED)
                 && !(declaration.getExtendedTypes().isEmpty() && declaration.getImplementedTypes().isEmpty())) {
@@ -348,7 +378,7 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         return value instanceof LiteralExpr || value instanceof UnaryExpr unary && unary.getExpression() instanceof LiteralExpr;
     }
 
-    private static void requireKnownInside(String label, Node added) {
+    private void requireKnownInside(String label, Node added) {
         CompilationUnit unit = added.findCompilationUnit().orElseThrow();
         requireKnown(label, added.findAll(AnnotationExpr.class).stream()
                 .map(annotation -> resolve(unit, annotation.getNameAsString()))
@@ -361,26 +391,31 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         }
     }
 
-    private static List<String> annotations(NodeWithAnnotations<?> node) {
+    private List<String> annotations(NodeWithAnnotations<?> node) {
         CompilationUnit unit = ((Node) node).findCompilationUnit().orElseThrow();
         List<String> names = new ArrayList<>();
         node.getAnnotations().forEach(annotation -> names.add(resolve(unit, annotation.getNameAsString())));
         return names;
     }
 
-    private static String resolve(CompilationUnit unit, String name) {
-        if (name.contains(".")) {
-            return name;
-        }
+    private String resolve(CompilationUnit unit, String name) {
+        Map<String, String> imports = new HashMap<>();
+        List<String> packages = new ArrayList<>();
         for (ImportDeclaration declaration : unit.getImports()) {
-            if (!declaration.isAsterisk() && !declaration.isModule() && declaration.getName().getIdentifier().equals(name)) {
-                return declaration.getNameAsString();
+            if (!declaration.isAsterisk() && !declaration.isModule()) {
+                imports.putIfAbsent(declaration.getName().getIdentifier(), declaration.getNameAsString());
+            } else if (declaration.isAsterisk() && !declaration.isStatic()) {
+                packages.add(declaration.getNameAsString());
             }
         }
-        if (unit.findFirst(TypeDeclaration.class, type -> type.getNameAsString().equals(name)).isPresent()) {
-            return name;
-        }
-        return KnownAnnotations.resolveOnDemand(name, unit.getImports().stream()
-                .filter(it -> it.isAsterisk() && !it.isStatic()).map(ImportDeclaration::getNameAsString).toList());
+        Set<String> declared = new HashSet<>();
+        unit.walk(node -> {
+            if (node instanceof TypeDeclaration<?> type) {
+                declared.add(type.getNameAsString());
+            }
+        });
+        String packageName = unit.getPackageDeclaration().map(PackageDeclaration::getNameAsString).orElse("");
+        return new NameResolution(projectClasses, packageName, imports, declared, packages, List.of(), false, false)
+                .resolve(name);
     }
 }

@@ -94,7 +94,9 @@ A class with Spring or Jakarta annotations was added or deleted, or its shape ch
 [#BOOT_VIEW_CHANGED]
 === `BOOT_VIEW_CHANGED`
 
-The changed view, or one that includes it, was rendered during startup, for example by code that warms a cache.
+The changed view was rendered during startup, for example by code that warms a cache.
+
+For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file.
 
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`
@@ -166,5 +168,7 @@ These are not escalations. `testGateVerify` fails when
 The receipt then has the outcome `FAILED` and lists the problems. A pipeline that passes receipts on has to check the outcome, not only that the file exists.
 
 The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
+
+Object identity hash codes such as `com.example.Row@1fa3c` differ in every run and are ignored in names. About one object in 32768 has a hash code with fewer than five digits, which could also be a label and is therefore not ignored. If an unchanged test fails the check for that reason, repeat the run, or record a new baseline if the short hash code is in the baseline. Give parameterized values a `toString()` or a display name to avoid it.
 
 Run `testGateVerify` again without changing files in the meantime.

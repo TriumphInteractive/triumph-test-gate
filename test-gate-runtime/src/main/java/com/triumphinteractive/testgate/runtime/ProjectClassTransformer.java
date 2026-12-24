@@ -1,19 +1,18 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.CodeSource;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
@@ -55,19 +54,16 @@ final class ProjectClassTransformer implements ClassFileTransformer {
                 uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
                 return null;
             }
-            byte[] original = page ? classFile : original(files, loader, className, domain, classFile);
-            if (original == null) {
-                uncertain.accept("Class " + className + " was not loaded from the class files of the project");
-                return null;
+            byte[] original = page ? classFile : original(files, classFile);
+            Collection<String> methods;
+            if (original != null) {
+                methods = EntryInstrumenter.methods(original);
+            } else {
+                uncertain.accept("Class " + className + " was loaded with other code than its class file has");
+                original = Files.readAllBytes(files.getFirst());
+                methods = EntryInstrumenter.methods(classFile);
             }
-            Set<String> methods = new TreeSet<>(EntryInstrumenter.methods(classFile));
-            if (!page) {
-                methods.removeAll(EntryInstrumenter.addedByJacoco(classFile, original));
-                if (!methods.equals(new TreeSet<>(EntryInstrumenter.methods(original)))) {
-                    uncertain.accept("Class " + className + " was loaded with other methods than its class file has");
-                }
-            }
-            Map<String, Integer> ids = store.register(className, sha256(original), methods, page);
+            Map<String, Integer> ids = store.register(className, sha256(original), new TreeSet<>(methods), page);
             return ids.isEmpty() ? null : EntryInstrumenter.instrument(classFile, ids);
         } catch (Throwable e) {
             uncertain.accept("Class " + className + " could not be instrumented: " + e);
@@ -75,48 +71,25 @@ final class ProjectClassTransformer implements ClassFileTransformer {
         }
     }
 
-    /** The class file as the compiler wrote it; another agent may already have changed the bytes given to us. */
-    private static byte[] original(List<Path> files, ClassLoader loader, String className, ProtectionDomain domain,
-            byte[] given) throws IOException {
+    /**
+     * The class file that has the code of the loaded class, or null. Only the loaded bytes count: where they come from,
+     * or what the class loader returns as a resource, says nothing about them.
+     */
+    private static byte[] original(List<Path> files, byte[] loaded) throws IOException {
+        List<byte[]> candidates = new ArrayList<>();
         for (Path file : files) {
             byte[] bytes = Files.readAllBytes(file);
-            if (Arrays.equals(bytes, given)) {
+            if (Arrays.equals(bytes, loaded)) {
+                return bytes;
+            }
+            candidates.add(bytes);
+        }
+        for (byte[] bytes : candidates) {
+            if (ClassComparison.sameApartFromProbes(bytes, loaded)) {
                 return bytes;
             }
         }
-        Path location = location(domain);
-        if (location != null) {
-            Path loaded = location.resolve(className + ".class");
-            for (Path file : files) {
-                if (file.equals(loaded)) {
-                    return Files.readAllBytes(file);
-                }
-            }
-        }
-        // For example from the jar of the project.
-        try (InputStream resource = loader.getResourceAsStream(className + ".class")) {
-            if (resource != null) {
-                byte[] bytes = resource.readAllBytes();
-                for (Path file : files) {
-                    if (Arrays.equals(bytes, Files.readAllBytes(file))) {
-                        return bytes;
-                    }
-                }
-            }
-        }
         return null;
-    }
-
-    private static Path location(ProtectionDomain domain) {
-        CodeSource source = domain == null ? null : domain.getCodeSource();
-        if (source == null || source.getLocation() == null || !"file".equals(source.getLocation().getProtocol())) {
-            return null;
-        }
-        try {
-            return Path.of(source.getLocation().toURI()).toRealPath();
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     /** Not cached by loader: a loader can define its own equality. */

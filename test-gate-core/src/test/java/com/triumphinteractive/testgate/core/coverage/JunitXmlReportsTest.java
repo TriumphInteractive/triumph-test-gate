@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.SortedMap;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,9 @@ class JunitXmlReportsTest {
                 """);
         Files.writeString(directory.resolve("other.xml"), "not a report");
 
-        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of("[1] 1", 1, "[2] 22", 1, "test()", 2, "shows p.Row#", 1), Map.of())),
+        assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of(
+                "p.FirstTest", Map.of("[1] 1", 1, "[2] 22", 1, "test()", 1, "shows p.Row#", 1),
+                "p.FirstTest$Inner", Map.of("test()", 1)), Map.of())),
                 JunitXmlReports.read(directory));
     }
 
@@ -54,23 +57,36 @@ class JunitXmlReportsTest {
                   <testcase name="iteration 22" classname="p.FirstSpec" time="0.001"/>
                 </testsuite>
                 """);
-        assertEquals(Map.of("p.FirstSpec", counts(3, 0, 0, Map.of("a feature", 1, "iteration 1", 1, "iteration 22", 1), Map.of())),
+        assertEquals(Map.of("p.FirstSpec", counts(3, 0, 0,
+                Map.of("p.FirstSpec", Map.of("a feature", 1, "iteration 1", 1, "iteration 22", 1)), Map.of())),
                 JunitXmlReports.read(directory));
     }
 
     @ParameterizedTest
     @CsvSource({
         "case1(), case1()",
-        "a feature [x: 1; #12], a feature [x: 1; ##]",
-        "test(int)[3], test(int)[#]",
+        "a feature [x: 1; #12], a feature [x: 1; #12]",
+        "test(int)[3], test(int)[3]",
         "[3] value, [3] value",
         "[I@1fa3c, [I#",
-        "p.Row@1fa3c and p.Row@2, p.Row# and p.Row#",
+        "[[I@1fa3c2b, [[I#",
+        "p.Row@1fa3c and p.q.Row$A@2bbbb, p.Row# and p.q.Row$A#",
         "[Lp.Row;@1fa3c, [Lp.Row;#",
         "me@example.org, me@example.org",
+        "order [item#12], order [item#12]",
+        "item@12345, item@12345",
+        "p.item@12, p.item@12",
+        "p.item@1234, p.item@1234",
+        "p.item@01234, p.item@01234",
+        "p.item@123456789, p.item@123456789",
+        "jane.doe@12345.example, jane.doe@12345.example",
+        "jane.doe@12345-a, jane.doe@12345-a",
+        "p.Row@1fa3c: x, p.Row@1fa3c: x",
+        "'[p.Row@1fa3c, p.Row@2bbbb]', '[p.Row#, p.Row#]'",
+        "{a=p.Row@1fa3c}(p.Row@2bbbb), {a=p.Row#}(p.Row#)",
         "a [1] b, a [1] b"
     })
-    void onlyIndexesAndIdentityHashCodesAreReplaced(String name, String expected) {
+    void onlyIdentityHashCodesAreReplaced(String name, String expected) {
         assertEquals(expected, JunitXmlReports.normalize(name));
     }
 
@@ -85,7 +101,8 @@ class JunitXmlReportsTest {
                 </testsuite>
                 """);
         assertEquals(Map.of("p.CrashTest", counts(4, 1, 3,
-                Map.of("bad()", 1, "error()", 1, "initializationError", 1), Map.of("aborted()", 1))),
+                Map.of("p.CrashTest", Map.of("bad()", 1, "error()", 1, "initializationError", 1)),
+                Map.of("p.CrashTest", Map.of("aborted()", 1)))),
                 JunitXmlReports.read(directory));
     }
 
@@ -123,8 +140,14 @@ class JunitXmlReportsTest {
         Files.writeString(directory.resolve("TEST-" + name + ".xml"), content);
     }
 
-    private static TestCounts counts(int tests, int skipped, int failed, Map<String, Integer> methods,
-            Map<String, Integer> skippedMethods) {
-        return new TestCounts(tests, skipped, failed, new TreeMap<>(methods), new TreeMap<>(skippedMethods));
+    private static TestCounts counts(int tests, int skipped, int failed,
+            Map<String, Map<String, Integer>> methods, Map<String, Map<String, Integer>> skippedMethods) {
+        return new TestCounts(tests, skipped, failed, sorted(methods), sorted(skippedMethods));
+    }
+
+    private static SortedMap<String, SortedMap<String, Integer>> sorted(Map<String, Map<String, Integer>> counts) {
+        SortedMap<String, SortedMap<String, Integer>> result = new TreeMap<>();
+        counts.forEach((className, names) -> result.put(className, new TreeMap<>(names)));
+        return result;
     }
 }

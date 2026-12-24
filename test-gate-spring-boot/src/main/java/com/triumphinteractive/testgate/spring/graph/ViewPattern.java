@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.spring.graph;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -43,6 +44,18 @@ record ViewPattern(String text) implements Comparable<ViewPattern> {
             }
         }
         return String.join("/", path);
+    }
+
+    /**
+     * Adds this name of a template that the application really looks up. A variable part can contain {@code ..} or a
+     * path of its own, so a computed name can lead to any template: {@code parts/*}{@code /slot} to {@code slot}, for
+     * example. The pattern itself stays, because it tells which templates are meant.
+     */
+    void addTo(Set<ViewPattern> names) {
+        names.add(this);
+        if (!literal()) {
+            names.add(ANY);
+        }
     }
 
     /** Nothing about the name is known, so it could be any template. */

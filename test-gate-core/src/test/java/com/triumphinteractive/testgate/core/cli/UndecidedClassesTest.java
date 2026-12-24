@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,6 +27,18 @@ public class UndecidedClassesTest {
         }
     }
 
+    /** A composed test annotation on the class path. */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Test
+    public @interface LibraryTest {
+    }
+
+    /** An annotation of a package. */
+    public @interface LibraryMark {
+
+        int value() default 0;
+    }
+
     @TempDir
     Path directory;
     private EngineProject project;
@@ -41,6 +55,51 @@ public class UndecidedClassesTest {
                 + LibraryContract.class.getCanonicalName() + " {}");
         project.graph();
         assertSelectedAndExpected("p.NewTest");
+    }
+
+    @Test
+    void testComposedThroughALibraryAnnotationIsSelected() throws Exception {
+        project.createWithBaseline();
+        project.repo.write("src/test/java/p/LocalTest.java", "package p; @java.lang.annotation.Retention("
+                + "java.lang.annotation.RetentionPolicy.RUNTIME) @" + LibraryTest.class.getCanonicalName()
+                + " @interface LocalTest {}");
+        project.repo.write("src/test/java/p/NewTest.java",
+                "package p; class NewTest { @LocalTest void added() { throw new AssertionError(); } }");
+        project.graph();
+        assertSelectedAndExpected("p.NewTest");
+    }
+
+    @Test
+    void changedModuleDescriptorRunsEverything() throws Exception {
+        String path = "src/main/java/module-info.java";
+        project.repo.write(path, "module sample { exports p; }");
+        project.createWithBaseline();
+        project.repo.write(path, "/* the same */ module sample { exports p; }");
+        project.graph();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.repo.write(path, "module sample { }");
+        project.graph();
+        Map<String, Object> plan = project.plan();
+        assertEquals("FULL", plan.get("decision"));
+        assertTrue(plan.get("escalations").toString().contains("MODULE_CHANGED"), plan.toString());
+    }
+
+    @Test
+    void differentPackageAnnotationsInMainAndTestAreAnOrdinaryLayout() throws Exception {
+        String path = "src/test/java/p/package-info.java";
+        project.repo.write("src/main/java/p/package-info.java", "@Deprecated package p;");
+        project.repo.write(path, "@" + LibraryMark.class.getCanonicalName() + " package p;");
+        project.createWithBaseline();
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+        project.repo.write(path, "/** Same. */ @" + LibraryMark.class.getCanonicalName() + " package p;");
+        project.graph();
+        Map<String, Object> plan = project.plan();
+        assertEquals("SCOPED", plan.get("decision"), plan.toString());
+        assertEquals(Map.of(":test", List.of()), plan.get("selectedTests"));
+        project.repo.write(path, "@" + LibraryMark.class.getCanonicalName() + "(1) package p;");
+        project.policy.put("enforceAppendOnlyTestEdits", false);
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), project.plan().get("selectedTests"));
     }
 
     @Test

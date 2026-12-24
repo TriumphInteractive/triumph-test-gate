@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
+    static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
 
     /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
@@ -41,6 +42,9 @@ final class BootRules {
     private final Map<String, TreeSet<String>> namedBy = new HashMap<>();
     private final Set<String> foundByConvention = new HashSet<>();
     private final Set<String> pages;
+    /** For each graph, the page classes of each GSP file node. */
+    private final List<Map<String, TreeSet<String>>> pagesOfFiles = new ArrayList<>();
+    private final Set<String> readAsText = new HashSet<>();
 
     BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head) {
         this.baseline = baseline;
@@ -53,12 +57,19 @@ final class BootRules {
         List<Edge> supertypeEdges = new ArrayList<>();
         List<Edge> annotationEdges = new ArrayList<>();
         for (DependencyGraph graph : graphs) {
+            Map<String, TreeSet<String>> pagesOfFile = new HashMap<>();
+            pagesOfFiles.add(pagesOfFile);
             graph.tests().values().forEach(testClasses::addAll);
             for (ClassInfo info : graph.classes().values()) {
                 info.supertypes().forEach(type -> supertypeEdges.add(new Edge(info.name(), type, "")));
                 info.annotations().forEach(type -> annotationEdges.add(new Edge(info.name(), type, "")));
             }
             for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    add(pagesOfFile, edge.target(), edge.source().substring(NodeIds.CLASS.length()));
+                } else if (edge.kind().equals(EdgeKinds.READS)) {
+                    readAsText.add(edge.target());
+                }
                 if (edge.source().equals(NodeIds.GRAILS_ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
                     foundByConvention.add(edge.target().substring(NodeIds.CLASS.length()));
                 }
@@ -81,6 +92,10 @@ final class BootRules {
     }
 
     List<Reason> check(ChangedClass changed) {
+        if (changed.name().equals("module-info")) {
+            return List.of(reason(MODULE_CHANGED, changed, "The module descriptor was added, was deleted, or changed. "
+                    + "It decides what every class can access and which services it finds.", null));
+        }
         List<Reason> reasons = new ArrayList<>();
         bootMethodChanged(changed, reasons);
         if (changed.shapeChanged()) {
@@ -90,6 +105,33 @@ final class BootRules {
         discoverableClass(changed, reasons);
         initializerChanged(changed, reasons);
         return reasons;
+    }
+
+    /**
+     * The changed files that may have had an effect at boot. The recorder sees each page run, so a page that existed all
+     * along and did not run at boot had none, whatever refers to it. Without that evidence the references decide: for
+     * added, deleted, and unanalyzable pages, pages that a class can read as text, and files of all other kinds.
+     */
+    Set<String> mayMatterAtBoot(Set<String> fileNodes) {
+        Set<String> result = new TreeSet<>(fileNodes);
+        result.removeIf(this::provenUnusedAtBoot);
+        return result;
+    }
+
+    private boolean provenUnusedAtBoot(String fileNode) {
+        if (readAsText.contains(fileNode)) {
+            return false;
+        }
+        for (int i = 0; i < graphs.size(); i++) {
+            Set<String> classes = pagesOfFiles.get(i).get(fileNode);
+            if (classes == null
+                    || graphs.get(i).unanalyzableFiles().containsKey(fileNode.substring(NodeIds.FILE.length()))
+                    || baseline.bootMethods().keySet().stream().anyMatch(ran -> classes.stream()
+                            .anyMatch(page -> ran.equals(page) || ran.startsWith(page + "$")))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Views and other files that are not classes. */
@@ -197,9 +239,7 @@ final class BootRules {
     private void initializerChanged(ChangedClass changed, List<Reason> reasons) {
         String name = changed.name();
         boolean ran = baseline.initialized().contains(name) && !changed.sameBody(STATIC_INITIALIZER);
-        boolean isNew = !changed.addedOrDeleted() && ranDuringRecording.contains(name)
-                && !changed.base().methodDigests().containsKey(STATIC_INITIALIZER)
-                && changed.head().methodDigests().containsKey(STATIC_INITIALIZER);
+        boolean isNew = ranDuringRecording.contains(name) && changed.gained(STATIC_INITIALIZER);
         if (ran || isNew) {
             reasons.add(reason(INITIALIZER_CHANGED, changed, "The static initializer of " + dotted(name)
                     + " changed. It runs once per JVM, so any test can depend on it.", null));

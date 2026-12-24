@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
@@ -62,7 +63,7 @@ class ImpactSelectorTest {
 
     private void ran(String task, String test) {
         inventory.computeIfAbsent(task, key -> new TreeMap<>())
-                .put(test, new TestCounts(1, 0, 0, new TreeMap<>(java.util.Map.of("test()", 1)), new TreeMap<>()));
+                .put(test, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>()));
     }
 
     private GraphFixture head() {
@@ -534,6 +535,53 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void moduleDescriptorEscalatesAlsoWithoutBootRules() {
+        escalateOnBoot = false;
+        head().production("module-info");
+        full("MODULE_CHANGED");
+        base.production("module-info");
+        scoped();
+        head().shape("module-info", "other");
+        full("MODULE_CHANGED");
+        head().remove("module-info");
+        full("MODULE_CHANGED");
+    }
+
+    @Test
+    void everySourceOfAnInfoClassIsMapped() {
+        String second = "src/test/java/p/package-info.java";
+        base.production("p/package-info").uses("p/A", "p/package-info")
+                .edge("class:p/package-info", "file:" + second, "source");
+        changed(second);
+        scoped();
+        head().shape("p/package-info", "other");
+        scoped("p.ATest");
+    }
+
+    @Test
+    void generatedInitializerCountsAsAbsent() {
+        String generated = ClassInfo.GENERATED_BODY;
+        coverage.put("p.ATest", set("p/A", "p/ATest"));
+        initialized.add("p/A");
+        boot.put("p/A", set("<clinit>()V", "__$swapInit()V", "boot()V"));
+        base.body("p/A", "<clinit>()V", generated).body("p/A", "__$swapInit()V", generated);
+        head().production("p/A", "<init>()V=1", "run()V=2", "boot()V=1");
+        scoped("p.ATest");
+
+        head().body("p/A", "<clinit>()V", "real");
+        full("INITIALIZER_CHANGED", "BOOT_METHOD_CHANGED");
+        base.body("p/A", "<clinit>()V", "real");
+        head().body("p/A", "<clinit>()V", generated);
+        full("INITIALIZER_CHANGED", "BOOT_METHOD_CHANGED");
+    }
+
+    @Test
+    void firstGeneratedInitializerOfAUsedClassIsNotAnInitializer() {
+        head().body("p/A", "<clinit>()V", ClassInfo.GENERATED_BODY).body("p/A", "run()V", "2");
+        scoped("p.ATest");
+    }
+
+    @Test
     void contextTestsReplaceTheFullRunIfConfigured() {
         escalateOnBoot = false;
         boot.put("p/A", set("boot()V"));
@@ -621,9 +669,82 @@ class ImpactSelectorTest {
     void viewThatRanAtBootEscalates() {
         addViews();
         boot.put("gsp_order_show", set("<init>()V"));
-        changed(ROW);
+        changed(SHOW);
         Reason reason = full("BOOT_VIEW_CHANGED").escalations().getFirst();
-        assertEquals(List.of("file:" + ROW, "file:" + SHOW, "class:gsp_order_show"), reason.path());
+        assertEquals(List.of("file:" + SHOW, "class:gsp_order_show"), reason.path());
+        boot.remove("gsp_order_show");
+        boot.put("gsp_order_show$_run_closure1", set("doCall()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    /** A class that did something at boot refers to the partial. */
+    private void addBootRenderer() {
+        addViews();
+        base.edge("class:p/A", "file:" + ROW, "renders");
+        boot.put("p/A", set("warmUp()V"));
+        changed(ROW);
+    }
+
+    @Test
+    void pageThatDidNotRunAtBootStaysScopedAlthoughBootClassesReferToIt() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        scoped("p.ATest", "p.WebTest");
+    }
+
+    @Test
+    void partialThatABootPageRenderedEscalates() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        boot.put("gsp_order_row", set("run()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void newIncludeInABootPageEscalatesThroughThatPage() {
+        addBootRenderer();
+        boot.put("gsp_order_show", set("run()V"));
+        changed(SHOW);
+        assertEquals("class:gsp_order_show", full("BOOT_VIEW_CHANGED").escalations().getFirst().subject());
+    }
+
+    @Test
+    void addedAndDeletedPagesHaveNoEvidence() {
+        addBootRenderer();
+        GraphFixture with = base.copy();
+        base.remove("gsp_order_row");
+        head = with;
+        full("BOOT_VIEW_CHANGED");
+        base.edges.addAll(with.edges);
+        base.classes.putAll(with.classes);
+        head = base.copy().remove("gsp_order_row");
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void unanalyzablePageHasNoEvidence() {
+        addBootRenderer();
+        base.unanalyzable.put(ROW, "x");
+        full("BOOT_VIEW_CHANGED", "UNANALYZABLE_FILE");
+    }
+
+    @Test
+    void pageThatABootClassCanReadAsTextEscalates() {
+        addBootRenderer();
+        base.edge("class:p/A", "file:" + ROW, "reads");
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    @Test
+    void otherFileThatABootPageMayIncludeEscalates() {
+        addViews();
+        base.files.add("templates/part.html");
+        base.edge("file:" + ROW, "file:templates/part.html", "renders");
+        base.edge("class:p/A", "file:" + ROW, "renders");
+        boot.put("p/A", set("warmUp()V"));
+        changed("templates/part.html");
+        changed(ROW);
+        full("BOOT_VIEW_CHANGED");
     }
 
     @Test

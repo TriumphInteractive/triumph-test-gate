@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.core.graph;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.json.Digests;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +38,9 @@ public final class GraphBuilder {
     private final ProjectLayout layout;
     private final Path repoRoot;
     private final SortedMap<String, ScannedClass> scanned = new TreeMap<>();
+    /** Name of a {@code package-info} or {@code module-info} to its definitions by class directory. */
+    private final SortedMap<String, SortedMap<String, ScannedClass>> infoClasses = new TreeMap<>();
+    private final SortedMap<String, SortedSet<String>> infoSources = new TreeMap<>();
     private final SortedMap<String, ClassInfo> classes = new TreeMap<>();
     private final SortedSet<Edge> edges = new TreeSet<>();
 
@@ -49,7 +54,8 @@ public final class GraphBuilder {
      *
      * @param commitSha    commit that the classes were compiled from, or {@code null} for a dirty working tree
      * @param contributors those of adapters that the layout does not enable are ignored
-     * @throws IOException if a class file is corrupt, or if two directories contain different classes of one name
+     * @throws IOException if a class file is corrupt, or if two directories contain different classes of one name.
+     *                     A {@code package-info} or {@code module-info} can differ: one node stands for all of them
      */
     public static DependencyGraph build(ProjectLayout layout, String commitSha, List<GraphContributor> contributors)
             throws IOException {
@@ -126,6 +132,10 @@ public final class GraphBuilder {
                 throw new IOException("Class " + type.name + " is in the wrong file: " + file);
             }
             names.add(type.name);
+            if (isInfoClass(type.name)) {
+                addInfoClass(type, root, sources, testClass);
+                continue;
+            }
             ScannedClass other = scanned.get(type.name);
             if (other != null) {
                 if (Files.mismatch(other.file, file) != -1) {
@@ -134,10 +144,7 @@ public final class GraphBuilder {
                 continue;
             }
             scanned.put(type.name, type);
-            SortedSet<String> supertypes = new TreeSet<>(type.interfaces);
-            if (type.superName != null) {
-                supertypes.add(type.superName);
-            }
+            SortedSet<String> supertypes = supertypes(type);
             Path source = sources.find(type.name, type.sourceName);
             classes.put(type.name, new ClassInfo(
                     type.name,
@@ -152,8 +159,63 @@ public final class GraphBuilder {
         return names;
     }
 
+    private static boolean isInfoClass(String name) {
+        return name.equals("module-info") || name.substring(name.lastIndexOf('/') + 1).equals("package-info");
+    }
+
+    /** Each source set can have its own. The digest names the directories, so that a swap is a change too. */
+    private void addInfoClass(ScannedClass type, Path dir, SourceIndex sources, boolean testClass) throws IOException {
+        SortedMap<String, ScannedClass> definitions = infoClasses.computeIfAbsent(type.name, key -> new TreeMap<>());
+        String place = dir.startsWith(repoRoot) ? forwardSlashes(repoRoot.relativize(dir))
+                : forwardSlashes(dir.subpath(Math.max(0, dir.getNameCount() - 2), dir.getNameCount()));
+        ScannedClass other = definitions.putIfAbsent(place, type);
+        if (other != null && Files.mismatch(other.file, type.file) != -1) {
+            throw new IOException("Different classes with the same name: " + other.file + " and " + type.file);
+        }
+        scanned.putIfAbsent(type.name, type);
+        SortedSet<String> files = infoSources.computeIfAbsent(type.name, key -> new TreeSet<>());
+        for (Path source : sources.findAll(type.name, type.sourceName)) {
+            if (source.startsWith(repoRoot)) {
+                files.add(forwardSlashes(repoRoot.relativize(source)));
+            }
+        }
+
+        StringBuilder shapes = new StringBuilder();
+        SortedMap<String, String> methods = new TreeMap<>();
+        SortedSet<String> supertypes = new TreeSet<>();
+        SortedSet<String> annotations = new TreeSet<>();
+        definitions.forEach((from, definition) -> {
+            shapes.append(from).append('\n').append(definition.shapeDigest).append('\n');
+            definition.methodDigests.forEach((method, digest) -> methods.merge(method, digest, String::concat));
+            supertypes.addAll(supertypes(definition));
+            annotations.addAll(definition.annotations);
+        });
+        ClassInfo known = classes.get(type.name);
+        classes.put(type.name, new ClassInfo(
+                type.name,
+                files.isEmpty() ? null : files.first(),
+                Digests.sha256(shapes.toString().getBytes(StandardCharsets.UTF_8)),
+                Collections.unmodifiableSortedMap(methods),
+                Collections.unmodifiableSortedSet(supertypes),
+                Collections.unmodifiableSortedSet(annotations),
+                (type.access & Opcodes.ACC_INTERFACE) != 0,
+                testClass && (known == null || known.testClass())));
+    }
+
+    private static SortedSet<String> supertypes(ScannedClass type) {
+        SortedSet<String> supertypes = new TreeSet<>(type.interfaces);
+        if (type.superName != null) {
+            supertypes.add(type.superName);
+        }
+        return supertypes;
+    }
+
     private void addClassEdges() {
-        for (ScannedClass type : scanned.values()) {
+        infoSources.forEach((name, files) -> files.stream().skip(1).forEach(file ->
+                edges.add(new Edge(NodeIds.classNode(name), NodeIds.fileNode(file), EdgeKinds.SOURCE))));
+        List<ScannedClass> definitions = new ArrayList<>(scanned.values());
+        infoClasses.values().forEach(all -> definitions.addAll(all.values()));
+        for (ScannedClass type : definitions) {
             String source = NodeIds.classNode(type.name);
             Set<String> supertypes = classes.get(type.name).supertypes();
             for (String used : type.uses) {

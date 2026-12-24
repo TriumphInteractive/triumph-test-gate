@@ -36,6 +36,7 @@ class GroovyTestSourceVerifierTest {
 
             import java.time.Duration
             import spock.lang.*
+            import spock.lang.Specification
             import static java.lang.Math.max
 
             @Title("Orders")
@@ -281,8 +282,8 @@ class GroovyTestSourceVerifierTest {
         return List.of(
                 allowed("row at the end", BASE, with(BASE, ROW, ROW + "\n        7 | 8 || 8")),
                 allowed("literals", BASE, with(BASE, ROW, ROW + "\n        -7 | +8L || [a: 'x', 'b': [1.5, null, [:]], 1: true]")),
-                allowed("wildcard below a wildcard header", "class A extends B { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n} }",
-                        "class A extends B { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n2 | _\n} }"),
+                allowed("wildcard below a wildcard header", "class A extends spock.lang.Specification { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n} }",
+                        "class A extends spock.lang.Specification { def \"x\"() { expect: a\nwhere:\na | _\n1 | _\n2 | _\n} }"),
                 allowed("several rows, one a duplicate", BASE, with(BASE, ROW, ROW + "\n\n        // more\n        1 | 2 | 2\n        -7 | 8L || 'x'")),
                 allowed("row in front of a derived variable", BASE, with(BASE, "-2 | \"y\"", "-2 | \"y\"\n        3 | 'z'")),
                 change("row at the beginning", "1 | 2 || 2", "0 | 0 || 0\n        1 | 2 || 2", MAX),
@@ -336,6 +337,20 @@ class GroovyTestSourceVerifierTest {
                         "@spock.lang.Stepwise class A extends spock.lang.Specification { def \"x\"() { expect: true } }",
                         "@spock.lang.Stepwise class A extends spock.lang.Specification { def \"y\"() { expect: true }\n def \"x\"() { expect: true } }",
                         "fixed test order of 'A'"),
+                rows("full name of the superclass", "", "spock.lang.Specification", null),
+                rows("imported superclass", "import spock.lang.Specification", "Specification", null),
+                rows("alias of the superclass", "import spock.lang.Specification as Spec", "Spec", null),
+                rows("superclass imported on demand, which a class of the package can hide", "import spock.lang.*", "Specification", "'x' changed"),
+                rows("superclass of the package", "", "Specification", "'x' changed"),
+                rows("superclass with the same simple name", "import a.Specification", "Specification", "'x' changed"),
+                rows("indirect superclass", "", "BaseSpec", "'x' changed"),
+                rows("import that captures the full name", "import a.spock", "spock.lang.Specification", "'x' changed"),
+                rows("no superclass", "", "Object", "'x' changed"),
+                helperRows("rows in a helper of a JUnit class", "class A", "boolean valid()", "where:"),
+                helperRows("rows in a helper with a condition of a JUnit class", "class A", "boolean valid()", "expect: 1\nwhere:"),
+                helperRows("rows of a method without a condition", "class A extends spock.lang.Specification", "boolean valid()", "where:"),
+                helperRows("rows of a static method", "class A extends spock.lang.Specification", "static valid()", "expect: 1\nwhere:"),
+                helperRows("rows of a private method", "class A extends spock.lang.Specification", "private valid()", "expect: 1\nwhere:"),
                 rejected("rows in a fixture", "class A extends B { def setup() { where:\n a | b\n 1 | 2\n } }",
                         "class A extends B { def setup() { where:\n a | b\n 1 | 2\n 3 | 4\n } }", "fixture 'setup' changed"));
     }
@@ -345,8 +360,18 @@ class GroovyTestSourceVerifierTest {
         return new Edit(name, spec.formatted(base), spec.formatted(head), reason);
     }
 
+    private static Edit rows(String name, String line, String supertype, String reason) {
+        String spec = line + "\nclass A extends " + supertype + " { def \"x\"() {\nexpect: a\nwhere:\na | b\n1 | 2\n%s} }";
+        return new Edit(name, spec.formatted(""), spec.formatted("3 | 4\n"), reason);
+    }
+
+    private static Edit helperRows(String name, String type, String method, String labels) {
+        String source = type + " {\n" + method + " {\n" + labels + "\ntrue | true\nfalse | false\n%s} }";
+        return rejected(name, source.formatted(""), source.formatted("true | true\n"), "'valid' changed");
+    }
+
     private static Edit stepwise(String name, String annotation, String member, String row, String reason) {
-        String spec = "import spock.lang.*\n%s class A extends Specification { def \"x\"() {\nexpect: a\nwhere:\na | b\n1 | 2\n%s\n}\n%s\n}";
+        String spec = "import spock.lang.*\n%s class A extends spock.lang.Specification { def \"x\"() {\nexpect: a\nwhere:\na | b\n1 | 2\n%s\n}\n%s\n}";
         return new Edit(name, spec.formatted(annotation, "", ""), spec.formatted(annotation, row, member), reason);
     }
 
@@ -392,7 +417,29 @@ class GroovyTestSourceVerifierTest {
     static List<Edit> surroundings() {
         String junit = "import org.junit.jupiter.api.*\n";
         String test = " { @Test void a() { b() }\n }";
+        String qualified = "class A { @org.junit.jupiter.api.Test void a() { checks.Policy.check(false) }\n }";
+        String captured = "can change the meaning";
         return List.of(
+                rejected("type on demand named like a package in use", qualified, "import relaxed.*\n" + qualified, "import on demand"),
+                rejected("type named like a package in use", qualified, "import relaxed.checks\n" + qualified, captured),
+                rejected("alias named like a package in use", qualified, "import relaxed.All as checks\n" + qualified, captured),
+                rejected("static member named like a package in use", qualified, "import static relaxed.All.checks\n" + qualified, captured),
+                rejected("static getter named like a package in use", qualified, "import static relaxed.All.getChecks\n" + qualified, captured),
+                rejected("static alias named like a package in use", qualified, "import static relaxed.All.b as checks\n" + qualified, captured),
+                rejected("type that hides a default import in use", "class A { def a = new BigDecimal(1) }",
+                        "import relaxed.BigDecimal\nclass A { def a = new BigDecimal(1) }", captured),
+                rejected("alias that hides a default import in use", "class A { File a }", "import relaxed.All as File\nclass A { File a }", captured),
+                rejected("type named like a package of an existing import", "import checks.Policy\nclass A { Policy a }",
+                        "import checks.Policy\nimport relaxed.checks\nclass A { Policy a }", captured),
+                rejected("type named like a package of an existing static import", "import static checks.Policy.check\nclass A { def a = check(1) }",
+                        "import static checks.Policy.check\nimport relaxed.checks\nclass A { def a = check(1) }", captured),
+                rejected("type named like a package in the annotation of a package", "@checks.Fast package a\nclass A { }",
+                        "@checks.Fast package a\nimport relaxed.checks\nclass A { }", captured),
+                rejected("import that captures the annotation of a new test", junit + "class A" + test,
+                        junit + "import relaxed.org\nclass A { @Test void a() { b() }\n @Test @org.junit.jupiter.api.Disabled void c() { } }",
+                        captured),
+                rejected("identifier in a specification imported on demand", "import spock.lang.*\nclass A extends Specification { def \"x y\"() { expect: true }\n }",
+                        "import spock.lang.*\nclass A extends Specification { def \"x y\"() { expect: true }\n def yz() { expect: true } }", "could override"),
                 rejected("JUnit test in an abstract class", junit + "abstract class A" + test,
                         junit + "abstract class A { @Test void a() { b() }\n @Test void c() { } }", "subclass"),
                 rejected("nested class in an abstract class", junit + "abstract class A" + test,
@@ -418,9 +465,9 @@ class GroovyTestSourceVerifierTest {
                         "not a test"),
                 rejected("JUnit test in a fixed order", junit + "@TestMethodOrder(X) class A" + test,
                         junit + "@TestMethodOrder(X) class A { @Test void a() { b() }\n @Test void c() { } }", "fixed test order"),
-                allowed("title in a specification with a custom superclass", "class A extends BaseSpec { def \"x y\"() { expect: true }\n }",
-                        "class A extends BaseSpec { def \"x y\"() { expect: true }\n def \"y z\"() { expect: true } }"),
-                rejected("identifier in a specification with a custom superclass", "class A extends BaseSpec { def \"x y\"() { expect: true }\n }",
+                rejected("title in a specification with an unknown superclass", "class A extends BaseSpec { def \"x y\"() { expect: true }\n }",
+                        "class A extends BaseSpec { def \"x y\"() { expect: true }\n def \"y z\"() { expect: true } }", "could override"),
+                rejected("identifier in a specification with an unknown superclass", "class A extends BaseSpec { def \"x y\"() { expect: true }\n }",
                         "class A extends BaseSpec { def \"x y\"() { expect: true }\n def yz() { expect: true } }", "could override"),
                 rejected("labels in a class that is no specification", "class A { def a() { 1 }\n }",
                         "class A { def a() { 1 }\n def \"x y\"() { expect: true } }", "not a test"),

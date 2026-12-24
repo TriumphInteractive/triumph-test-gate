@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * References of a GSP to other pages, controllers, and tags.
  *
  * <p>A page is not evaluated. A name that contains an expression becomes a {@link Name} with {@code dynamic} set, which
- * later matches everything that starts with its fixed part, so an unknown name leads to too many edges, never to none.
+ * later leads to every page of its kind, so an unknown name leads to too many edges, never to none.
  */
 final class GspPage {
 
@@ -36,6 +36,8 @@ final class GspPage {
     final Set<Name> layouts = new LinkedHashSet<>();
     final Set<Name> controllers = new LinkedHashSet<>();
     final Set<Tag> tags = new LinkedHashSet<>();
+    /** The page could not be parsed, so it may refer to anything. */
+    boolean unknown;
     /** The page names its layout, so no layout is chosen by convention. */
     boolean namesLayout;
 
@@ -48,6 +50,12 @@ final class GspPage {
         String text = COMMENT.matcher(source).replaceAll(" ");
         page.readTags(text);
         page.readCalls(text);
+        return page;
+    }
+
+    static GspPage unknown() {
+        GspPage page = new GspPage();
+        page.unknown = true;
         return page;
     }
 

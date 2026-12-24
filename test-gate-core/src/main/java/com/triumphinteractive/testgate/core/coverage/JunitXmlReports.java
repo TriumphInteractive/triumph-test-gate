@@ -26,10 +26,13 @@ import org.xml.sax.helpers.DefaultHandler;
 /** Reads the JUnit XML reports ({@code TEST-*.xml}) of one test task. */
 public final class JunitXmlReports {
 
-    /** Follows the name or array suffix of a class, as in {@code p.Row@1fa3c}, and not a word as in an address. */
-    private static final Pattern IDENTITY = Pattern.compile("(?<=[\\w$;])@[0-9a-f]{1,8}(?!\\w)");
-    /** {@code [3]} or {@code [x: 1, #3]} at the end; values in the brackets stay. */
-    private static final Pattern INDEX = Pattern.compile("(?<=[\\[#])[0-9]+(?=\\]$)");
+    /**
+     * {@code Object.toString()} of a class in a package, or of an array, at the end of a word. With fewer than
+     * five digits it can be a label, such as {@code lib.core@12}. On HotSpot, which uses 31 random bits, one object in
+     * 32768 has such a hash code.
+     */
+    private static final Pattern IDENTITY = Pattern.compile("((?:[\\w$]+\\.)+[\\w$]+|\\[+(?:[ZBCSIJFD]|L[\\w$.]+;))"
+            + "@[1-9a-f][0-9a-f]{4,7}(?=[\\s,\\])}]|$)");
 
     private JunitXmlReports() {
     }
@@ -68,17 +71,20 @@ public final class JunitXmlReports {
         return result;
     }
 
-    /** Replaces what differs between two runs of the same test. Other numbers can tell two tests apart. */
+    /**
+     * Replaces identity hash codes, which differ in every run. Everything else can tell two tests apart. That includes
+     * the index of an invocation: only appended rows are accepted as an addition, and they do not move the others.
+     */
     static String normalize(String testName) {
-        return INDEX.matcher(IDENTITY.matcher(testName).replaceAll("#")).replaceAll("#");
+        return IDENTITY.matcher(testName).replaceAll("$1#");
     }
 
     private static final class Counter {
         private int tests;
         private int skipped;
         private int failed;
-        private final SortedMap<String, Integer> methods = new TreeMap<>();
-        private final SortedMap<String, Integer> skippedMethods = new TreeMap<>();
+        private final SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>();
+        private final SortedMap<String, SortedMap<String, Integer>> skippedMethods = new TreeMap<>();
     }
 
     private static final class Suite {
@@ -98,6 +104,7 @@ public final class JunitXmlReports {
         private final Deque<String> path = new ArrayDeque<>();
         private final Deque<Suite> suites = new ArrayDeque<>();
         private Counter testClass;
+        private String reportedClass;
         private String testName;
         private boolean failed;
         private boolean skipped;
@@ -129,7 +136,8 @@ public final class JunitXmlReports {
                         throw new SAXException("<testcase> without a name");
                     }
                     String className = attributes.getValue("classname");
-                    testClass = counter(className == null ? suites.peek().name : className);
+                    reportedClass = className == null ? suites.peek().name : className;
+                    testClass = counter(reportedClass);
                     testClass.tests++;
                     testName = normalize(name);
                     failed = false;
@@ -160,7 +168,8 @@ public final class JunitXmlReports {
                 } else if (skipped) {
                     testClass.skipped++;
                 }
-                (skipped && !failed ? testClass.skippedMethods : testClass.methods).merge(testName, 1, Integer::sum);
+                (skipped && !failed ? testClass.skippedMethods : testClass.methods)
+                        .computeIfAbsent(reportedClass, key -> new TreeMap<>()).merge(testName, 1, Integer::sum);
             } else if (element.equals("testsuite")) {
                 Suite suite = suites.pop();
                 int missing = suite.reportedFailures - suite.failures;

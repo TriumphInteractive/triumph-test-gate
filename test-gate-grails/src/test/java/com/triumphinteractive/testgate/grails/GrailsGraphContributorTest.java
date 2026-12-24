@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.policy.PolicyRuleContributor;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ServiceLoader;
@@ -16,6 +17,10 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 /** Runs against the compiled fixture application {@code test-gate-fixtures/grails-app}. */
 class GrailsGraphContributorTest {
@@ -164,6 +169,78 @@ class GrailsGraphContributorTest {
                 "grails-app/views/product/new.gsp", "grails-app/views/product/show.gson"),
                 project.unanalyzable.keySet());
         assertFalse(project.files.contains("grails-app/views/product/show.gson"));
+    }
+
+    @Test
+    void aPageThatCannotBeParsedMayIncludeAnything() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("grails-app/views/order/form.gsp"), "<g:render template=\"x");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.unanalyzable.containsKey("grails-app/views/order/form.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/_row.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", PACKAGE + "StoreTagLib"));
+    }
+
+    /** The unknown part may be {@code ../product/row}. */
+    @Test
+    void aPageThatComputesAPartOfAPathMayIncludeEveryTemplate() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("grails-app/views/order/form.gsp"),
+                "<g:render template=\"/shared/${kind}\"/>");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "shared/_footer.gsp"));
+        assertTrue(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/_row.gsp"));
+        assertFalse(project.hasEdge(VIEWS + "order/form.gsp", VIEWS + "product/show.gsp"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"class UrlMappings {", "\u00e9"})
+    void mappingsThatCannotBeParsedMayRenderAnything(String source) throws IOException {
+        copyFixture();
+        Path mappings;
+        try (Stream<Path> walk = Files.walk(directory.resolve("grails-app/controllers"))) {
+            mappings = walk.filter(path -> path.endsWith("UrlMappings.groovy")).findFirst().orElseThrow();
+        }
+        Files.write(mappings, source.getBytes(StandardCharsets.ISO_8859_1));
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(Set.of(directory.relativize(mappings).toString().replace('\\', '/')),
+                project.unanalyzable.keySet());
+        assertTrue(project.hasEdge("route:http:*:/**", VIEWS + "product/_row.gsp"));
+        assertTrue(project.hasEdge(PACKAGE + "StatusApiSpec", "route:http:*:/**"));
+    }
+
+    @Test
+    void aClassThatNamesThePageFileMayReadItsText() throws IOException {
+        String receipt = VIEWS + "mail/_receipt.gsp";
+        assertFalse(graph.edges.stream().anyMatch(edge -> edge.kind().equals("reads")));
+        copyFixture();
+        writeClassWithString("p/Direct", "grails-app/views/mail/_receipt.gsp");
+        writeClassWithString("p/Indirect", "/mail/_receipt");
+        writeClassWithString("p/Indirect$_closure1", ".gsp");
+        writeClassWithString("p/Renderer", "/mail/receipt");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertTrue(project.edges.contains(new Edge("class:p/Direct", receipt, "reads")));
+        assertTrue(project.edges.contains(new Edge("class:p/Indirect", receipt, "reads")));
+        assertTrue(project.edges.contains(new Edge("class:p/Renderer", receipt, "renders")));
+        assertFalse(project.edges.contains(new Edge("class:p/Renderer", receipt, "reads")));
+    }
+
+    private void writeClassWithString(String name, String constant) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "VALUE", "Ljava/lang/String;", null, constant);
+        writer.visitEnd();
+        Path file = directory.resolve("build/classes/java/main/" + name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
+    }
+
+    @Test
+    void aMalformedManifestCannotBeUsed() throws IOException {
+        copyFixture();
+        Files.writeString(directory.resolve("build/gsp-classes/main/gsp/views.properties"), "a=\\u00zz");
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(project.files, project.unanalyzable.keySet());
     }
 
     @Test

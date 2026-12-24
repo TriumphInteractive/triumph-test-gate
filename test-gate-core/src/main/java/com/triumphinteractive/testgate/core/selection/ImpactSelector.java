@@ -245,7 +245,7 @@ public final class ImpactSelector {
         BootRules rules = new BootRules(baseline, base, head);
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
-        boot.addAll(rules.check(graph.withoutOwners(fileNodes)));
+        boot.addAll(rules.check(graph.withoutOwners(rules.mayMatterAtBoot(fileNodes))));
 
         ReverseClosure.Reached walk = graph.withOwners(starts);
         Set<String> changedNames = new HashSet<>();
@@ -270,8 +270,9 @@ public final class ImpactSelector {
                             List.of(NodeIds.fileNode(change.path()), NodeIds.testNode(test))));
         });
         for (Reason reason : boot) {
-            // State of a static initializer is shared by all tests in a JVM, not only by those with a context.
-            if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)) {
+            // A module and the state of a static initializer matter to all tests, not only to those with a context.
+            if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)
+                    || reason.code().equals(BootRules.MODULE_CHANGED)) {
                 escalations.add(reason);
             } else {
                 for (String test : baseline.contextTests()) {
@@ -349,6 +350,11 @@ public final class ImpactSelector {
         for (ClassInfo info : graph.classes().values()) {
             if (info.sourceFile() != null) {
                 result.add(info.sourceFile());
+            }
+        }
+        for (Edge edge : graph.edges()) {
+            if (edge.kind().equals(EdgeKinds.SOURCE)) {
+                result.add(edge.target().substring(NodeIds.FILE.length()));
             }
         }
         return result;

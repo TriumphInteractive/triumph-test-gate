@@ -97,6 +97,24 @@ class RecordedBootTest {
     }
 
     @Test
+    void aDelegateDefinedWithoutANameIsObserved() throws Exception {
+        Map<String, Object> shard = record(List.of(), "UnnamedDelegateRecorded");
+
+        assertTrue(members(shard, "boot").getOrDefault("OtherDelegate", List.of())
+                .contains("startup()Ljava/lang/String;"), shard::toString);
+    }
+
+    /** That Spring's own delegate was seen says nothing about the one that this test uses. */
+    @Test
+    void aDelegateThatWasNotObservedIsUncertain() throws Exception {
+        Map<String, Object> shard = recordAny(List.of(), "FirstRecorded", "HiddenDelegateRecorded");
+
+        List<String> uncertain = strings(shard.get("uncertain"));
+        assertEquals(1, uncertain.size(), shard::toString);
+        assertTrue(uncertain.get(0).contains("OtherDelegate"), uncertain::toString);
+    }
+
+    @Test
     void aFailedBootIsInTheBootSetAndEndsItsWindow() throws Exception {
         Map<String, Object> shard = record(List.of(), "FailedBootRecorded");
 
@@ -107,6 +125,12 @@ class RecordedBootTest {
     }
 
     private Map<String, Object> record(List<String> options, String... classes) throws Exception {
+        Map<String, Object> shard = recordAny(options, classes);
+        assertEquals(List.of(), shard.get("uncertain"));
+        return shard;
+    }
+
+    private Map<String, Object> recordAny(List<String> options, String... classes) throws Exception {
         Path agent = Path.of(TestGateRecorder.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path fixtures = Path.of(RunRecorded.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path list = Files.writeString(directory.resolve("classes.txt"), fixtures + "\n");
@@ -137,7 +161,6 @@ class RecordedBootTest {
         // Core, with its own parser, is not on this class path.
         Map<String, Object> shard = new BasicJsonParser().parseMap(Files.readString(files.get(0)));
         assertEquals("true", shard.get("complete").toString());
-        assertEquals(List.of(), shard.get("uncertain"));
         return shard;
     }
 

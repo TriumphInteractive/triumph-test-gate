@@ -16,6 +16,8 @@ class TestDiscoveryTest {
     @TempDir
     Path directory;
     TestProject project;
+    private static final String RUNTIME =
+            "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) ";
 
     @BeforeEach
     void createProject() {
@@ -100,5 +102,89 @@ class TestDiscoveryTest {
         Set<String> all = new HashSet<>(undecided);
         all.addAll(Set.of("t.Certain", "t.Inherits", "t.Outer", "t.Holder"));
         assertEquals(all, graph.tests().get(":test"));
+    }
+
+    @Test
+    void unknownLibraryAnnotationsStayUndecidedThroughTheWholeChain() throws IOException {
+        for (String name : new String[] {"Marker", "Other"}) {
+            project.library("lib/" + name + ".java", "package lib; " + RUNTIME + "public @interface " + name + " { }");
+        }
+        java("Local", RUNTIME + "@lib.Marker @interface Local { }");
+        java("Outermost", RUNTIME + "@Local @interface Outermost { }");
+        java("CycleA", RUNTIME + "@CycleB @interface CycleA { }");
+        java("CycleB", RUNTIME + "@CycleA @lib.Other @interface CycleB { }");
+        java("Harmless", RUNTIME + "@Tag(\"slow\") @Deprecated @interface Harmless { }");
+
+        java("OnMethod", "class OnMethod { @Outermost void t() { } }");
+        java("OnMethodInCycle", "class OnMethodInCycle { @CycleA void t() { } }");
+        java("OnClass", "@Outermost class OnClass { }");
+        java("DirectlyOnClass", "@lib.Marker class DirectlyOnClass { }");
+        java("OnField", "class OnField { @Outermost int field; }");
+        java("DirectlyOnField", "class DirectlyOnField { @lib.Marker int field; }");
+        java("Base", "@Local abstract class Base { }");
+        java("Inherits", "class Inherits extends Base { }");
+        java("Contract", "interface Contract { @Local default void t() { } }");
+        java("Implements", "class Implements implements Contract { }");
+        java("OnNested", "class OnNested { @Local class A { @Test void t() { } } }");
+        java("Certain", "@Local class Certain { @Local void a() { } @Test void t() { } }");
+        java("Nothing", "@Harmless class Nothing { @Harmless void t() { } @Harmless int field; }");
+        java("Extended", "@org.junit.jupiter.api.extension.ExtendWith({}) class Extended { void t() { } }");
+        java("Private", "class Private { @Local private void t() { } }");
+        Set<String> undecided = Set.of("t.OnMethod", "t.OnMethodInCycle", "t.OnClass", "t.DirectlyOnClass", "t.OnField",
+                "t.DirectlyOnField", "t.Inherits", "t.Implements", "t.OnNested");
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(undecided, graph.undecidedTests());
+        Set<String> all = new HashSet<>(undecided);
+        all.add("t.Certain");
+        assertEquals(all, graph.tests().get(":test"));
+    }
+
+    @Test
+    void annotatedSpecificationsAreCertain() throws IOException {
+        project.library("spock/lang/Specification.java", "package spock.lang; public abstract class Specification { }")
+                // Spock's compiler adds it.
+                .library("org/spockframework/runtime/model/SpecMetadata.java",
+                        "package org.spockframework.runtime.model; " + RUNTIME + "public @interface SpecMetadata { }")
+                .library("lib/Marker.java", "package lib; " + RUNTIME + "public @interface Marker { }");
+        java("Local", RUNTIME + "@lib.Marker @interface Local { }");
+        project.write("src/test/groovy/t/MarkedSpec.groovy",
+                        "package t\n@org.spockframework.runtime.model.SpecMetadata @Local class MarkedSpec extends spock.lang.Specification { @Local def a() { } }")
+                .write("src/test/groovy/t/Marked.groovy", "package t\n@Local class Marked { }");
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(Set.of("t.MarkedSpec", "t.Marked"), graph.tests().get(":test"));
+        assertEquals(Set.of("t.Marked"), graph.undecidedTests());
+    }
+
+    /** A JUnit 4 runner decides on its own what the tests of a class are. */
+    @Test
+    void classesWithAJUnit4RunnerAreUndecided() throws IOException {
+        project.library("org/junit/runner/RunWith.java",
+                "package org.junit.runner; " + RUNTIME + "public @interface RunWith { }");
+        java("Features", "@org.junit.runner.RunWith class Features { }");
+        java("Base", "@org.junit.runner.RunWith abstract class Base { }");
+        java("Inherits", "class Inherits extends Base { }");
+        assertEquals(Set.of("t.Features", "t.Inherits"), project.compile().graph().undecidedTests());
+    }
+
+    /** Everything that the builders of the vintage engine accept without {@code @Test}. */
+    @Test
+    void otherEntryPointsOfTheVintageEngineAreUndecided() throws IOException {
+        project.library("junit/framework/Test.java", "package junit.framework; public interface Test { }")
+                .library("junit/framework/TestCase.java",
+                        "package junit.framework; public abstract class TestCase implements Test { }")
+                .library("org/junit/Ignore.java", "package org.junit; " + RUNTIME + "public @interface Ignore { }");
+        java("AllTests", "public class AllTests { public static junit.framework.Test suite() { return null; } }");
+        java("Untyped", "public class Untyped { public static Object suite() { return null; } }");
+        java("Broken", "public class Broken { public Object suite() { return null; } }");
+        java("Inherits", "public class Inherits extends Base { }");
+        java("Base", "public abstract class Base { public static junit.framework.Test suite() { return null; } }");
+        java("Old", "public class Old extends junit.framework.TestCase { public void testIt() { } }");
+        java("Ignored", "@org.junit.Ignore public class Ignored { }");
+        java("Hidden", "public class Hidden { static Object suite() { return null; } }");
+        java("Argument", "public class Argument { public static Object suite(int i) { return null; } }");
+        DependencyGraph graph = project.compile().graph();
+        assertEquals(Set.of("t.AllTests", "t.Untyped", "t.Broken", "t.Inherits", "t.Old", "t.Ignored"),
+                graph.undecidedTests());
+        assertEquals(graph.undecidedTests(), graph.tests().get(":test"));
     }
 }

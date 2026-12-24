@@ -82,8 +82,12 @@ public final class CoverageJson {
         Map<String, Object> json = CanonicalJson.object(value, name);
         requireMembers(json, Set.of("tests", "skipped", "failed", "methods", "skippedMethods"), name);
         return new TestCounts(count(json.get("tests"), "tests"), count(json.get("skipped"), "skipped"),
-                count(json.get("failed"), "failed"), map(json.get("methods"), "methods", CoverageJson::count),
-                map(json.get("skippedMethods"), "skippedMethods", CoverageJson::count));
+                count(json.get("failed"), "failed"), map(json.get("methods"), "methods", CoverageJson::countsByName),
+                map(json.get("skippedMethods"), "skippedMethods", CoverageJson::countsByName));
+    }
+
+    private static SortedMap<String, Integer> countsByName(Object value, String className) {
+        return map(value, className, CoverageJson::count);
     }
 
     static <T> SortedMap<String, T> map(Object value, String name, BiFunction<Object, String, T> item) {

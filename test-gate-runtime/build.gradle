@@ -10,6 +10,7 @@ configurations {
     compileOnly.extendsFrom bundled
     testImplementation.extendsFrom bundled
     jacocoAgent
+    jacocoOldAgent
 }
 
 sourceSets {
@@ -30,6 +31,9 @@ dependencies {
     bundled(libs.asm) {
         transitive = false
     }
+    bundled(libs.asm.tree) {
+        transitive = false
+    }
     // Supplied by the test JVM. This module must not put a library on a user test classpath.
     compileOnly platform(libs.junit.bom)
     compileOnly libs.junit.platform.launcher
@@ -37,15 +41,19 @@ dependencies {
 
     testImplementation project(':test-gate-core')
     testImplementation libs.junit.platform.launcher
+    testImplementation 'org.jacoco:org.jacoco.core:0.8.16'
 
     samplesImplementation platform(libs.junit.bom)
     samplesImplementation libs.junit.jupiter
     samplesImplementation libs.junit.platform.launcher
+    samplesImplementation 'org.mockito:mockito-core:5.23.0'
     samplesImplementation 'org.junit.platform:junit-platform-reporting'
     samplesCompileOnly sourceSets.main.output
     samplesImplementation 'org.spockframework:spock-core:2.4-groovy-5.0'
     samplesNextJunitClasspath enforcedPlatform('org.junit:junit-bom:6.1.3')
     jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.16:runtime'
+    // Uses its probe variable in another way.
+    jacocoOldAgent 'org.jacoco:org.jacoco.agent:0.8.13:runtime'
 }
 
 tasks.named('jar') {
@@ -123,7 +131,7 @@ tasks.named('test') {
     paths.classes.from(sourceSets.samples.output.classesDirs)
     paths.libraries.from(configurations.samplesRuntimeClasspath)
     paths.nextLibraries.from(configurations.samplesNextJunitClasspath)
-    paths.jacoco.from(configurations.jacocoAgent)
+    paths.jacoco.from(configurations.jacocoAgent, configurations.jacocoOldAgent)
     jvmArgumentProviders.add(paths)
     // Only EndToEndTest opts in: its tests wait for other JVMs. The others share static state.
     systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'
