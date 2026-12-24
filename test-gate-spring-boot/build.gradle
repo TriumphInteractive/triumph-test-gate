@@ -1,4 +1,37 @@
+apply plugin: 'groovy'
+
 description = 'Spring Boot adapter: context boot isolation plus route and template graph contributors.'
+
+// The upper lane. The lower one comes from the version catalog, and the published classes are compiled against it.
+def next = [springFramework: '7.1.0', springBoot: '4.2.0', junit: '6.1.3', groovy: '6.0.1', spock: '2.5-groovy-6.0']
+def lower = [groovy: '5.1.4', spock: '2.4-groovy-5.0']
+
+// The same specifications, compiled with the Groovy and Spock of each lane. The tests launch them on their own.
+sourceSets {
+    spockFixtures {
+        groovy.srcDirs = ['src/spockFixtures/groovy']
+    }
+    spockNextFixtures {
+        groovy.srcDirs = ['src/spockFixtures/groovy']
+    }
+}
+
+def laneClasspath = { conf, spock ->
+    conf.canBeConsumed = false
+    conf.extendsFrom(configurations.testImplementation, configurations.testRuntimeOnly, spock)
+    // Core is never in a test JVM, and its Groovy parser would replace the Groovy of the lane.
+    conf.exclude(group: project.group, module: 'test-gate-core')
+    conf.attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+    }
+}
+
+configurations {
+    springRuntimeClasspath { laneClasspath(it, spockFixturesImplementation) }
+    springNextRuntimeClasspath { laneClasspath(it, spockNextFixturesImplementation) }
+}
 
 dependencies {
     // One jar, two hosts. Engine-side classes need core; test-JVM classes need runtime and Spring.
@@ -13,4 +46,59 @@ dependencies {
     testImplementation libs.asm
     testImplementation libs.spring.test
     testImplementation libs.spring.context
+    testImplementation libs.junit.platform.launcher
+    testImplementation "org.springframework:spring-web:${libs.versions.springFramework.get()}"
+    testImplementation "org.springframework.boot:spring-boot-test:${libs.versions.springBoot.get()}"
+    testImplementation 'jakarta.servlet:jakarta.servlet-api:6.1.0'
+
+    springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
+    ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web'].each {
+        springNextRuntimeClasspath "org.springframework:spring-${it}:${next.springFramework}"
+    }
+    springNextRuntimeClasspath "org.springframework.boot:spring-boot:${next.springBoot}"
+    springNextRuntimeClasspath "org.springframework.boot:spring-boot-test:${next.springBoot}"
+
+    spockFixturesImplementation sourceSets.test.output
+    spockFixturesImplementation libs.spring.test
+    spockFixturesImplementation libs.spring.context
+    spockFixturesImplementation "org.apache.groovy:groovy:${lower.groovy}"
+    spockFixturesImplementation "org.spockframework:spock-core:${lower.spock}"
+    spockFixturesImplementation "org.spockframework:spock-spring:${lower.spock}"
+    spockNextFixturesImplementation sourceSets.test.output
+    spockNextFixturesImplementation "org.springframework:spring-test:${next.springFramework}"
+    spockNextFixturesImplementation "org.springframework:spring-context:${next.springFramework}"
+    spockNextFixturesImplementation "org.apache.groovy:groovy:${next.groovy}"
+    spockNextFixturesImplementation "org.spockframework:spock-core:${next.spock}"
+    spockNextFixturesImplementation "org.spockframework:spock-spring:${next.spock}"
+}
+
+
+def bootTests = '**/spring/boot/**'
+
+def laneTest = { String name, String text, Configuration libraries, SourceSet spock, String spring ->
+    tasks.register(name, Test) {
+        description = text
+        group = 'verification'
+        include bootTests
+        // Launched by the tests, and not on their own.
+        exclude '**/spring/boot/fixtures/**'
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = files(sourceSets.main.output, sourceSets.test.output, spock.output, libraries)
+        systemProperty 'testgate.expected.spring', spring
+    }
+}
+
+def springTest = laneTest('springTest', 'Runs the boot isolation tests with the lowest supported Spring line.',
+        configurations.springRuntimeClasspath, sourceSets.spockFixtures, libs.versions.springFramework.get())
+def springNextTest = laneTest('springNextTest', 'Runs the boot isolation tests with the newest supported Spring line.',
+        configurations.springNextRuntimeClasspath, sourceSets.spockNextFixtures, next.springFramework)
+
+// The engine side runs with core on its class path.
+tasks.named('test') {
+    exclude bootTests
+    failOnNoDiscoveredTests = false
+}
+
+tasks.named('check') {
+    dependsOn springTest, springNextTest
 }
