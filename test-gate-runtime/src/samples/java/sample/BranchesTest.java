@@ -18,6 +18,10 @@ class BranchesTest {
         }
     }
 
+    interface OnlyInitializer {
+        List<String> NAMES = List.of("a", "b");
+    }
+
     interface WithDefault {
         default int half(int value) {
             return value % 2 == 0 ? value / 2 : -1;
@@ -85,6 +89,7 @@ class BranchesTest {
         assertEquals("red GREEN 1,2 two caught x nothing", String.join(" ", describe(Color.RED), describe(Color.GREEN),
                 describe(new Point(1, 2)), describe("two"), describe("x"), describe(3)));
         assertEquals(2, WithInitializer.size());
+        assertEquals(2, OnlyInitializer.NAMES.size());
         assertEquals(2, new Point(1, 1).half(4));
         assertEquals(13, loops(5));
     }

@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -28,6 +29,7 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.IincInsnNode;
+import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
@@ -49,6 +51,7 @@ class ClassComparisonTest {
     void theProbesOfJacocoAreNoDifference() throws Exception {
         List<String> different = new ArrayList<>();
         int probed = 0;
+        int oldInterfaces = 0;
         for (byte[] classFile : classes()) {
             byte[] loaded;
             try {
@@ -61,8 +64,14 @@ class ClassComparisonTest {
                 different.add(new ClassReader(classFile).getClassName());
             }
             probed += EntryInstrumenter.methods(classFile).isEmpty() ? 0 : 1;
+            ClassReader reader = new ClassReader(classFile);
+            if (reader.readUnsignedShort(6) < Opcodes.V1_8 && (reader.getAccess() & Opcodes.ACC_INTERFACE) != 0
+                    && !EntryInstrumenter.methods(classFile).isEmpty()) {
+                oldInterfaces++;
+            }
         }
         assertEquals(List.of(), different);
+        assertTrue(oldInterfaces > 10, "Too few interfaces from before Java 8 for a statement: " + oldInterfaces);
         assertTrue(probed > 1000, "Too few classes for a statement: " + probed);
     }
 
@@ -152,6 +161,64 @@ class ClassComparisonTest {
         }
     }
 
+    /** Code before that of the class file is a difference, however little it seems to do, with and without probes. */
+    @Test
+    void codeBeforeTheOriginalCodeIsADifference() throws Exception {
+        byte[] classFile = Files.readAllBytes(samples("BranchesTest.class").getFirst());
+        List<Supplier<List<AbstractInsnNode>>> prefixes = List.of(
+                () -> List.of(new LdcInsnNode("bad"), new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/Integer",
+                        "valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;")),
+                () -> List.of(new InsnNode(Opcodes.ICONST_3), new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;")),
+                () -> List.of(new InsnNode(Opcodes.ACONST_NULL)),
+                () -> List.of(new InsnNode(Opcodes.ICONST_M1), new IntInsnNode(Opcodes.NEWARRAY, Opcodes.T_BOOLEAN)),
+                () -> List.of(new FieldInsnNode(Opcodes.GETSTATIC, "java/lang/Other", "data", "Ljava/lang/Object;")));
+        for (int i = 0; i < prefixes.size(); i++) {
+            for (boolean probed : new boolean[] {false, true}) {
+                ClassNode type = new ClassNode();
+                new ClassReader(probed ? jacoco.instrument(classFile, "class") : classFile).accept(type, 0);
+                MethodNode method = method(type, "loops");
+                InsnList prefix = new InsnList();
+                prefixes.get(i).get().forEach(prefix::add);
+                // The first free variable, where the probes would be, and all others behind it.
+                prefix.add(new VarInsnNode(Opcodes.ASTORE, 1));
+                for (AbstractInsnNode node : method.instructions) {
+                    if (!probed && node instanceof VarInsnNode x && x.var > 0) {
+                        x.var++;
+                    } else if (!probed && node instanceof IincInsnNode x && x.var > 0) {
+                        x.var++;
+                    }
+                }
+                method.instructions.insert(prefix);
+                assertFalse(ClassComparison.sameApartFromProbes(classFile, write(type)), "prefix " + i + " " + probed);
+            }
+        }
+    }
+
+    /** Changes each instruction of the probes and of the members of JaCoCo, one at a time. */
+    @Test
+    void everyChangedInstructionOfAProbeIsADifference() throws Exception {
+        for (String name : List.of("WithDefault", "WithInitializer", "OnlyInitializer", "Color")) {
+            for (int version : new int[] {Opcodes.V1_8, Opcodes.V21}) {
+                ClassNode type = new ClassNode();
+                new ClassReader(Files.readAllBytes(samples("BranchesTest$" + name + ".class").getFirst())).accept(type, 0);
+                type.version = version;
+                byte[] classFile = write(type);
+                byte[] loaded = jacoco.instrument(classFile, "class");
+                assertTrue(ClassComparison.sameApartFromProbes(classFile, loaded), name);
+                for (int i = 0; ; i++) {
+                    byte[] changed = change(loaded, i);
+                    if (changed == null) {
+                        break;
+                    }
+                    if (changed.length > 0) {
+                        assertFalse(ClassComparison.sameApartFromProbes(classFile, changed), name + " " + version + " " + i);
+                    }
+                }
+            }
+        }
+    }
+
     private static MethodNode method(ClassNode type, String name) {
         return type.methods.stream().filter(method -> method.name.equals(name)).findFirst().orElseThrow();
     }
@@ -234,11 +301,7 @@ class ClassComparisonTest {
                     if (entry.getName().endsWith(".class") && !entry.getName().endsWith("-info.class")) {
                         try (var in = jar.getInputStream(entry); var out = new ByteArrayOutputStream()) {
                             in.transferTo(out);
-                            byte[] bytes = out.toByteArray();
-                            // Below Java 8, interfaces get their probes in another way, which stays a difference.
-                            if (new ClassReader(bytes).readUnsignedShort(6) >= Opcodes.V1_8) {
-                                result.add(bytes);
-                            }
+                            result.add(out.toByteArray());
                         }
                     }
                 }

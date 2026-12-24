@@ -189,8 +189,12 @@ neither lines nor branches, only "was this method entered", so the recorder is a
 - Only project classes are instrumented: a class with the name of a project class file, or a page compiled at run time. A
   project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
 - The bytes that the JVM defines must be those of a class file. Nothing else counts, neither the code source nor what the class
-  loader returns as a resource. One difference is accepted: the probes of JaCoCo, if the rest of the class is equal and the code
-  does the same in every step after they are taken out (tested with 0.8.13 and 0.8.16, for class files of Java 8 and later).
+  loader returns as a resource. The same steps in another encoding are the same code. One difference is accepted: the probes
+  of JaCoCo.
+  Their members and instructions must be literally those that JaCoCo writes, and every other step of the code must be the same,
+  apart from the moved jumps and local variables. No instruction is accepted because it seems to have no effect. Tested with
+  the agents 0.8.13 and 0.8.16, and with the instrumentation of 0.8.16 on libraries, including interfaces from before Java 8.
+  Another version of JaCoCo that writes something else makes the recording uncertain.
   Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
   Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
@@ -247,12 +251,21 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
 is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
-`SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
-form. The key of a test in a nested class starts with the name of that class (`$Inner: test()`).
+`SortedMap<String, SortedMap<String, Integer>> methods`, the number of executed invocations by reported class and by test name, and
+`skippedMethods` with the same form, for example `{"p.ATest": {"a()": 1}, "p.ATest$Inner": {"a()": 1}}`. The class is a member of
+its own, also in JSON, because a display name can contain any text.
 Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified class name or an
-array type becomes `#` (`p.Row@1fa3c`). Indexes are stable, because the test verifiers accept only appended rows as an addition.
+array type becomes `#` (`p.Row@1fa3c`). It has 5 to 8 hexadecimal digits without a leading zero, and the end of the name, a blank,
+`,`, `]`, `)`, or `}` follows. Indexes are stable, because the test verifiers accept only appended rows as an addition.
 The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
 old one. Test names with other volatile parts, such as a time or the hash code of a class without a package, fail the check.
+
+Hash codes with fewer than 5 digits are kept on purpose: `lib.core@12` and `lib.core@13` can be labels, and a skip could
+move between them unnoticed. On HotSpot (31 random bits) one printed object in 32768 has such a hash code. The check of an
+unchanged test then fails with `FEWER_TESTS` (or `NEW_SKIP`). If it came up in the checked run, a rerun fixes it; if it is in the baseline, a new
+recording does. A test avoids both with a display name or a `toString()`.
+
+Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.
