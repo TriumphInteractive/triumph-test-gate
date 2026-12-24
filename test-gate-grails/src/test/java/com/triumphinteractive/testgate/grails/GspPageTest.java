@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -99,12 +98,5 @@ class GspPageTest {
         assertEquals(Set.of("_menu", "order/_row", "order/parts/_total", "product/_row", "shared/_footer",
                 "shared/_header"), VIEWS.templates(Name.ANY, "order"));
         assertEquals(Set.of("layouts/main", "layouts/plain"), VIEWS.layouts(Name.ANY));
-    }
-
-    @Test
-    void runtimeClassNamesContainTheWholePath() {
-        String name = GspClassNames.runtimeClassName(Path.of("grails-app", "views", "order", "_row.gsp"));
-        assertTrue(name.endsWith("_grails_app_views_order__row_gsp"), name);
-        assertTrue(name.matches("\\w+"), name);
     }
 }

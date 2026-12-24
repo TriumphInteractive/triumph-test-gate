@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
@@ -26,6 +28,7 @@ public final class CoverageMerger {
     private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "complete", "uncertain", "classes",
             "boot", "initialized", "tests", "contextTests", "stats");
 
+    private final RuntimePages pages;
     private final List<Path> classDirs = new ArrayList<>();
     private final Map<String, Set<String>> fileDigests = new HashMap<>();
     private final Map<String, String> recordedDigests = new HashMap<>();
@@ -37,20 +40,23 @@ public final class CoverageMerger {
     private final SortedSet<String> contextTests = new TreeSet<>();
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
 
-    private CoverageMerger(ProjectLayout layout) {
+    private CoverageMerger(ProjectLayout layout, RuntimePages pages) {
+        this.pages = pages;
         classDirs.addAll(layout.mainClassDirs());
         layout.testClassDirs().values().forEach(classDirs::addAll);
     }
 
     /**
+     * @param graph    graph of the recorded commit, for the names of pages
      * @param shards   directory with the {@code worker-*.json} files of one run
      * @param junitXml test task path to the directory with its reports
      * @throws CoverageException if the recording is incomplete, uncertain, not green, or does not belong to the class
      *                           files of the project
      */
-    public static CoverageBaseline merge(ProjectLayout layout, Path shards, Map<String, Path> junitXml,
-            String commitSha, SortedMap<String, String> toolchain) throws IOException {
-        return new CoverageMerger(layout).merge(shards, junitXml, commitSha, toolchain);
+    public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
+            Map<String, Path> junitXml, String commitSha, SortedMap<String, String> toolchain) throws IOException {
+        return new CoverageMerger(layout, new RuntimePages(graph, layout.repoRoot().toString()))
+                .merge(shards, junitXml, commitSha, toolchain);
     }
 
     private CoverageBaseline merge(Path shards, Map<String, Path> junitXml, String commitSha,
@@ -101,30 +107,39 @@ public final class CoverageMerger {
             problems.add(task + ": " + reason);
         }
         SortedMap<String, String> classes = CoverageJson.map(shard.get("classes"), "classes", CanonicalJson::string);
+        Map<String, String> names = new HashMap<>();
         for (Map.Entry<String, String> entry : classes.entrySet()) {
-            checkDigest(entry.getKey(), entry.getValue());
+            names.put(entry.getKey(), check(entry.getKey(), entry.getValue()));
         }
-        Set<String> used = new HashSet<>();
         CoverageJson.map(shard.get("boot"), "boot", CoverageJson::set).forEach((name, methods) -> {
-            boot.computeIfAbsent(name, key -> new TreeSet<>()).addAll(methods);
-            used.add(name);
+            for (String known : translate(List.of(name), names)) {
+                boot.computeIfAbsent(known, key -> new TreeSet<>()).addAll(methods);
+            }
         });
-        SortedSet<String> shardInitialized = CoverageJson.set(shard.get("initialized"), "initialized");
-        initialized.addAll(shardInitialized);
-        used.addAll(shardInitialized);
-        CoverageJson.map(shard.get("tests"), "tests", CoverageJson::set).forEach((test, names) -> {
-            coverage.computeIfAbsent(test, key -> new TreeSet<>()).addAll(names);
+        initialized.addAll(translate(CoverageJson.set(shard.get("initialized"), "initialized"), names));
+        CoverageJson.map(shard.get("tests"), "tests", CoverageJson::set).forEach((test, covered) -> {
+            coverage.computeIfAbsent(test, key -> new TreeSet<>()).addAll(translate(covered, names));
             recordedTests.computeIfAbsent(task, key -> new HashSet<>()).add(test);
-            used.addAll(names);
         });
         contextTests.addAll(CoverageJson.set(shard.get("contextTests"), "contextTests"));
-        used.removeAll(classes.keySet());
-        if (!used.isEmpty()) {
-            throw new JsonException("no digest for " + new TreeSet<>(used));
-        }
     }
 
-    private void checkDigest(String className, String digest) throws IOException {
+    /** Replaces recorded names by names of class files, and leaves out classes that have none and need none. */
+    private static List<String> translate(Collection<String> recorded, Map<String, String> names) {
+        List<String> result = new ArrayList<>();
+        for (String name : recorded) {
+            if (!names.containsKey(name)) {
+                throw new JsonException("no digest for " + name);
+            }
+            if (names.get(name) != null) {
+                result.add(names.get(name));
+            }
+        }
+        return result;
+    }
+
+    /** @return the name for the baseline, or {@code null} if the class does not belong there */
+    private String check(String className, String digest) throws IOException {
         Set<String> files = fileDigests.get(className);
         if (files == null) {
             files = new HashSet<>();
@@ -136,9 +151,17 @@ public final class CoverageMerger {
             }
             fileDigests.put(className, files);
         }
-        if (files.isEmpty() && className.startsWith("gsp_", className.lastIndexOf('/') + 1)) {
-            // Compiled by the running application; its bytes contain the time of compilation.
-            return;
+        if (files.isEmpty() && RuntimePages.isPage(className)) {
+            // Its bytes contain the time of compilation and the absolute path, so there is no digest to compare.
+            if (RuntimePages.isInlineTemplate(className)) {
+                return null;
+            }
+            try {
+                return pages.translate(className);
+            } catch (IllegalArgumentException e) {
+                problems.add(e.getMessage());
+                return null;
+            }
         }
         if (!files.contains(digest)) {
             problems.add("Class " + className + (files.isEmpty() ? " has no class file" : " differs from its class file"));
@@ -147,6 +170,7 @@ public final class CoverageMerger {
         if (other != null && !other.equals(digest)) {
             problems.add("Class " + className + " was recorded with two different contents");
         }
+        return className;
     }
 
     private SortedMap<String, TestCounts> inventory(String task, Path reports) throws IOException {

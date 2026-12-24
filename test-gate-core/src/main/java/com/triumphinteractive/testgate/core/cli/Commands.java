@@ -154,7 +154,7 @@ final class Commands {
         }
         CoverageBaseline coverage;
         try {
-            coverage = CoverageMerger.merge(layout, shards, junitXml, tree.headCommit(), toolchain);
+            coverage = CoverageMerger.merge(layout, head, shards, junitXml, tree.headCommit(), toolchain);
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
