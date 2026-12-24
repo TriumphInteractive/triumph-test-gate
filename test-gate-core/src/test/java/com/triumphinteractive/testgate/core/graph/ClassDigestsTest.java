@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.MethodVisitor;
@@ -20,6 +22,7 @@ class ClassDigestsTest {
     @TempDir
     Path directory;
     private int builds;
+    private boolean classicCallSites;
 
     private SortedMap<String, ClassInfo> java(String... sources) throws IOException {
         return build("java", sources);
@@ -32,6 +35,7 @@ class ClassDigestsTest {
     /** Each source is the body of a compilation unit in package p; the file is named after its first class. */
     private SortedMap<String, ClassInfo> build(String language, String... sources) throws IOException {
         TestProject project = new TestProject(directory.resolve("build" + builds++));
+        project.classicCallSites = classicCallSites;
         for (String source : sources) {
             String name = source.replaceFirst("(?s).*?\\b(?:class|interface|enum) (\\w+).*", "$1");
             project.write("src/main/" + language + "/p/" + name + "." + language, "package p;\n" + source);
@@ -167,11 +171,79 @@ class ClassDigestsTest {
     }
 
     @Test
-    void buildTimeOfAPrecompiledViewIsIgnored() throws IOException {
-        String view = "class gsp_a { public static final long LAST_MODIFIED = %dL; def run() { %d } }";
-        assertEquals(groovy(view.formatted(1700000000001L, 1)), groovy(view.formatted(1700000000002L, 1)));
-        assertNotEquals(groovy(view.formatted(1700000000001L, 1)), groovy(view.formatted(1700000000001L, 2)));
-        assertFalse(groovy(view.replace("gsp_a", "A").formatted(1700000000001L, 1))
-                .equals(groovy(view.replace("gsp_a", "A").formatted(1700000000002L, 1))));
+    void classicCallSitesAreDigestedByName() throws IOException {
+        classicCallSites = true;
+        String source = "class A { static log = 'a'.size(); def first(x) { %s }"
+                + "; def second(x) { x.b(x.name).c() }; def third(x) { x.each { it.d() } } }";
+        var before = groovy(source.formatted("x.a()"));
+        assertTrue(before.get("p/A").methodDigests().keySet().stream().anyMatch(key -> key.startsWith("$createCallSiteArray_")),
+                "compiled with classic call sites");
+
+        assertEquals(Set.of("first(Ljava/lang/Object;)Ljava/lang/Object;"),
+                changedMethods(before, groovy(source.formatted("x.z()"))), "another name at the same index");
+        assertEquals(Set.of("first(Ljava/lang/Object;)Ljava/lang/Object;"),
+                changedMethods(before, groovy(source.formatted("x.a().y()"))), "one more call shifts the indexes");
+        assertEquals(Set.of("first(Ljava/lang/Object;)Ljava/lang/Object;"),
+                changedMethods(before, groovy(source.formatted("x"))), "one call less");
+        assertNotEquals(method(groovy("class A { def f(x) { x.a(x.b()) } }"), "p/A", "f"),
+                method(groovy("class A { def f(x) { x.b(x.a()) } }"), "p/A", "f"));
+    }
+
+    @Test
+    void numberLiteralsAreDigestedByValue() throws IOException {
+        for (boolean classic : new boolean[] {false, true}) {
+            classicCallSites = classic;
+            String source = "class A { def first(x) { x * %s }; def second(x) { x + 7L + 2.5 } }";
+            var before = groovy(source.formatted("5L"));
+            for (String changed : new String[] {"6L", "5L * 9L", "1.5"}) {
+                assertEquals(Set.of("first(Ljava/lang/Object;)Ljava/lang/Object;"),
+                        changedMethods(before, groovy(source.formatted(changed))), changed);
+            }
+        }
+    }
+
+    private static Set<String> changedMethods(SortedMap<String, ClassInfo> before, SortedMap<String, ClassInfo> after) {
+        ClassInfo old = before.get("p/A");
+        ClassInfo changed = after.get("p/A");
+        assertEquals(old.shapeDigest(), changed.shapeDigest());
+        assertEquals(old.methodDigests().keySet(), changed.methodDigests().keySet());
+        return changed.methodDigests().entrySet().stream()
+                .filter(entry -> !entry.getValue().equals(old.methodDigests().get(entry.getKey())))
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+
+    @Test
+    void templateFieldsOfGeneratedPagesAreIgnored() throws IOException {
+        for (boolean classic : new boolean[] {false, true}) {
+            classicCallSites = classic;
+            var before = page("GroovyPage", "aa", 1700000000001L, "x.y = 1700000000001L");
+            assertEquals(before, page("GroovyPage", "bb", 1700000000002L, "x.y = 1700000000001L"));
+            assertNotEquals(before, page("GroovyPage", "aa", 1700000000001L, "x.y = 1700000000002L"),
+                    "an equal number in the page is not the build time");
+            assertNotEquals(page("Object", "aa", 1L, "1"), page("Object", "bb", 1L, "1"), "not a page");
+            assertNotEquals(page("Object", "aa", 1L, "1"), page("Object", "aa", 2L, "1"), "not a page");
+        }
+    }
+
+    /** The members that the GSP compiler generates in every page. */
+    private SortedMap<String, ClassInfo> page(String superclass, String checksum, long time, String body)
+            throws IOException {
+        TestProject project = new TestProject(directory.resolve("build" + builds++));
+        project.classicCallSites = classicCallSites;
+        project.library("org/grails/gsp/GroovyPage.java",
+                "package org.grails.gsp; public abstract class GroovyPage extends groovy.lang.Script { }");
+        project.write("src/main/groovy/gsp_a.groovy", """
+                import org.grails.gsp.GroovyPage
+                class gsp_a extends %s {
+                    def x
+                    String getGroovyPageFileName() { '/a.gsp' }
+                    Object run() { %s }
+                    public static final Map JSP_TAGS = new HashMap()
+                    public static final String CONTENT_TYPE = 'text/html'
+                    public static final String SOURCE_CHECKSUM = "%s".toString()
+                    public static final long LAST_MODIFIED = %dL
+                }
+                """.formatted(superclass, body, checksum, time));
+        return project.compile().graph().classes();
     }
 }

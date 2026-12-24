@@ -22,6 +22,8 @@ final class TestProject {
 
     final Path root;
     final TreeSet<String> adapters = new TreeSet<>();
+    /** Compiles Groovy as Grails 8 does, without invokedynamic. */
+    boolean classicCallSites;
     private final Path libraries;
 
     TestProject(Path root) {
@@ -108,6 +110,7 @@ final class TestProject {
         CompilerConfiguration configuration = new CompilerConfiguration();
         configuration.setTargetDirectory(output.toFile());
         configuration.setClasspath(classPath());
+        configuration.getOptimizationOptions().put(CompilerConfiguration.INVOKEDYNAMIC, !classicCallSites);
         CompilationUnit unit = new CompilationUnit(configuration);
         files.forEach(file -> unit.addSource(file.toFile()));
         unit.compile();
