@@ -1,0 +1,66 @@
+= How It Works
+
+== Baseline
+
+A baseline consists of a recording, a static graph, and a receipt that seals both. All three come from one complete, green run on a clean commit.
+
+The recorder is a Java agent that is only present while recording. It notes the entry of every project method and assigns it to the running test class. It is independent of JaCoCo, and both can run in the same build. JaCoCo was not usable for this purpose: it reports no hit for a method that an exception leaves before its first probe, and its reset can lose hits from other threads.
+
+Code that runs between two test classes, for example on a request thread, counts for both neighbors.
+
+== Static Graph
+
+The graph contains typed references of the compiled classes, implementations behind interfaces, class names in string constants, and, with an adapter, views, layouts, tag libraries, and routes. The gate uses the graph of the baseline *and* that of the current code, so deleted and new connections both count.
+
+Classes are compared by content, not by date or debug information. A changed comment affects no test. A changed constant affects every class that the compiler copied it into.
+
+== Shared Spring Contexts
+
+The first test of a JVM starts the application context, and later tests reuse it. The Spring adapter records that startup in a window of its own, the _boot set_, instead of crediting it to the first test. This includes reboots after `@DirtiesContext`, after an eviction from the context cache, and after a pause.
+
+The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed request method therefore stays a local change, while a changed `@PostConstruct` method escalates.
+
+== Views
+
+A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup escalates.
+
+== Selection
+
+The diff starts at the commit of the baseline and includes uncommitted and untracked files. The plan selects:
+
+* tests that reach something changed, in the recording or in either graph
+* changed and new tests, and tests that the baseline does not know
+* configured canaries, and tests that read a changed file
+
+If anything xref:escalations.adoc[escalates], everything runs instead.
+
+[#refresh]
+== Why to Refresh the Baseline Often
+
+A migration that was merged after the baseline is still part of the diff, so it escalates on every branch until a newer baseline contains it. An old baseline costs time, not safety. Record one at least every night, or after each merge that escalates.
+
+== Verification
+
+After the tests, `testGateVerify` checks that
+
+* every planned test class ran, was not skipped unexpectedly, and passed, with the expected number of invocations per test
+* the reports belong to this plan and not to an earlier run
+* the sources and the graph are still those that were planned
+
+The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If the check fails, the build fails and there is no receipt.
+
+[#modes]
+== Modes
+
+[cols="1,2,2",options="header"]
+|===
+|Mode |Runs |Use
+|`preflight` |The selected tests, or everything after an escalation |Quick feedback for a developer. Not evidence for a release
+|`shadow` |Everything, and compares failures with the selection |Evaluation, and regular full runs
+|`authoritative` (default) |The selected tests, or everything after an escalation |The gate that decides about a merge or release
+|===
+
+[#kill-switch]
+== Shadow Check and Kill-Switch
+
+Every full run checks the selector. If a test fails that would not have been selected, although nothing escalated, the selector missed it. The gate then writes the kill-switch file, and every later run is a full run until somebody xref:escalations.adoc#kill-switch[finds the cause and clears it].

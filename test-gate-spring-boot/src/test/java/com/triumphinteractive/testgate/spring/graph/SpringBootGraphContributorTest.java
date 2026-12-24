@@ -149,6 +149,14 @@ class SpringBootGraphContributorTest {
     }
 
     @Test
+    void punctuationIsNoComputedName() throws IOException {
+        project.java("app.Joiner", "class Joiner { String separator = \", \"; String j(String a) { return a + \"$\"; } }")
+                .template("shell.html", "").analyze();
+
+        assertEquals(Set.of(), project.targets("class:app/Joiner", "view-dynamic"));
+    }
+
+    @Test
     void aTestAloneDoesNotExplainWhoRendersAProductionTemplate() throws IOException {
         project.testJava("app.MailTest", "class MailTest { String name = \"mail\"; }").template("mail.html", "")
                 .testResource("templates/stub.html", "")

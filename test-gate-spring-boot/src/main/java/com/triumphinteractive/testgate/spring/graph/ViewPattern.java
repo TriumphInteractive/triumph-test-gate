@@ -27,7 +27,7 @@ record ViewPattern(String text) implements Comparable<ViewPattern> {
 
     /** Nothing about the name is known, so it could be any template. */
     boolean any() {
-        return text.chars().noneMatch(Character::isLetterOrDigit);
+        return !literal() && text.chars().noneMatch(Character::isLetterOrDigit);
     }
 
     boolean literal() {

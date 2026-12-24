@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.GraphContext;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphSink;
@@ -96,7 +97,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
                 connect(sink, NodeIds.classNode(scan.name), found.duringStartup(), templates, "view", null, test);
             }
             if (connect(sink, source, found.names(), templates, "view", named, test) && controller != null) {
-                sink.edge(source, NodeIds.classNode(controller), "route-owner");
+                sink.edge(source, NodeIds.classNode(controller), EdgeKinds.ROUTE_OWNER);
             }
         }
         for (Template template : templates) {

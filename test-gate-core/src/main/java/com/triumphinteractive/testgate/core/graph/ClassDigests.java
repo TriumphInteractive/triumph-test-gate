@@ -1,0 +1,433 @@
+package com.triumphinteractive.testgate.core.graph;
+
+import java.lang.reflect.Array;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import org.objectweb.asm.ConstantDynamic;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.IincInsnNode;
+import org.objectweb.asm.tree.InnerClassNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.ModuleNode;
+import org.objectweb.asm.tree.MultiANewArrayInsnNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
+import org.objectweb.asm.tree.TypeAnnotationNode;
+import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
+
+/**
+ * Digests of one class without line numbers, local variable names, and source file names.
+ *
+ * <p>A body digest contains the digests of the synthetic methods of the same class that the body refers to, instead of
+ * their names. Compilers number lambda methods through the whole class: with the name in the digest, a new lambda
+ * would change every method after it; without any trace of the target, two lambdas could trade their numbers unnoticed.
+ * Closures and anonymous classes are classes of their own with their own digests; there the name stays in the body of
+ * the creator.
+ */
+final class ClassDigests {
+
+    private static final String BUILD_TIME_FIELD = "LAST_MODIFIED";
+    private static final String GROOVY_CONSTANT_PREFIX = "$const$";
+    private static final String GROOVY_CONSTANT_INIT = "__$swapInit()V";
+
+    private final ClassNode node;
+    private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
+    private final Map<String, String> bodies = new HashMap<>();
+    private final Set<String> inProgress = new HashSet<>();
+    private final Long buildTime;
+
+    ClassDigests(ClassNode node) {
+        this.node = node;
+        for (MethodNode method : node.methods) {
+            if ((method.access & Opcodes.ACC_SYNTHETIC) != 0 && hasBody(method)) {
+                syntheticMethods.put(method.name + method.desc, method);
+            }
+        }
+        this.buildTime = buildTime(node);
+    }
+
+    SortedMap<String, String> methods() {
+        SortedMap<String, String> result = new TreeMap<>();
+        for (MethodNode method : node.methods) {
+            if (hasBody(method)) {
+                result.put(method.name + method.desc, body(method));
+            }
+        }
+        return result;
+    }
+
+    String shape() {
+        Text text = new Text();
+        text.add(node.version, node.access, node.name, node.signature, node.superName).list(node.interfaces);
+        text.add(node.outerClass, node.outerMethod, node.outerMethodDesc).list(node.permittedSubclasses);
+        annotations(text, node.visibleAnnotations, node.invisibleAnnotations,
+                node.visibleTypeAnnotations, node.invisibleTypeAnnotations);
+        // The attribute also lists classes that only the bodies mention, and its order depends on the bodies.
+        for (InnerClassNode inner : node.innerClasses.stream()
+                .sorted(Comparator.comparing((InnerClassNode item) -> item.name)).toList()) {
+            boolean member = node.name.equals(inner.outerName) && (inner.access & Opcodes.ACC_SYNTHETIC) == 0;
+            if (inner.name.equals(node.name) || member) {
+                text.add("inner", inner.name, inner.outerName, inner.innerName, inner.access);
+            }
+        }
+        if (node.recordComponents != null) {
+            node.recordComponents.forEach(component -> {
+                text.add("component", component.name, component.descriptor, component.signature);
+                annotations(text, component.visibleAnnotations, component.invisibleAnnotations,
+                        component.visibleTypeAnnotations, component.invisibleTypeAnnotations);
+            });
+        }
+        if (node.attrs != null) {
+            node.attrs.forEach(attribute -> text.add("attribute", attribute.type));
+        }
+        if (node.module != null) {
+            module(text, node.module);
+        }
+        for (FieldNode field : node.fields) {
+            if ((field.access & Opcodes.ACC_SYNTHETIC) == 0) {
+                text.add("field", field.access, field.name, field.desc, field.signature);
+                constant(text, field.value);
+                annotations(text, field.visibleAnnotations, field.invisibleAnnotations,
+                        field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
+            }
+        }
+        for (MethodNode method : node.methods) {
+            if ((method.access & Opcodes.ACC_SYNTHETIC) == 0) {
+                methodShape(text, method);
+            }
+        }
+        return text.digest();
+    }
+
+    private static boolean hasBody(MethodNode method) {
+        return (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0;
+    }
+
+    private void methodShape(Text text, MethodNode method) {
+        text.add("method", method.access, method.name, method.desc, method.signature).list(method.exceptions);
+        annotations(text, method.visibleAnnotations, method.invisibleAnnotations,
+                method.visibleTypeAnnotations, method.invisibleTypeAnnotations);
+        parameterAnnotations(text, method.visibleAnnotableParameterCount, method.visibleParameterAnnotations);
+        parameterAnnotations(text, method.invisibleAnnotableParameterCount, method.invisibleParameterAnnotations);
+        if (method.parameters != null) {
+            // Present only with javac -parameters. Frameworks bind by these names.
+            method.parameters.forEach(parameter -> text.add("parameter", parameter.name, parameter.access));
+        }
+        text.add("default");
+        annotationValue(text, method.annotationDefault);
+    }
+
+    private void parameterAnnotations(Text text, int count, List<AnnotationNode>[] parameters) {
+        text.add("parameter annotations", count);
+        if (parameters != null) {
+            for (List<AnnotationNode> annotations : parameters) {
+                annotations(text, annotations);
+            }
+        }
+    }
+
+    @SafeVarargs
+    private void annotations(Text text, List<? extends AnnotationNode>... groups) {
+        for (List<? extends AnnotationNode> group : groups) {
+            text.add("annotations", group == null ? 0 : group.size());
+            if (group != null) {
+                for (AnnotationNode annotation : group) {
+                    if (annotation instanceof TypeAnnotationNode type) {
+                        text.add(type.typeRef, type.typePath);
+                    }
+                    annotation(text, annotation);
+                }
+            }
+        }
+    }
+
+    private void annotation(Text text, AnnotationNode annotation) {
+        text.add("annotation", annotation.desc);
+        if (annotation.values != null) {
+            for (int i = 0; i < annotation.values.size(); i += 2) {
+                text.add(annotation.values.get(i));
+                annotationValue(text, annotation.values.get(i + 1));
+            }
+        }
+        text.add("end");
+    }
+
+    private void annotationValue(Text text, Object value) {
+        switch (value) {
+            case AnnotationNode nested -> annotation(text, nested);
+            case List<?> items -> {
+                text.add("array", items.size());
+                items.forEach(item -> annotationValue(text, item));
+            }
+            case String[] constant -> text.add("enum").list(Arrays.asList(constant));
+            case null, default -> constant(text, value);
+        }
+    }
+
+    private static void module(Text text, ModuleNode module) {
+        text.add("module", module.name, module.access, module.version, module.mainClass);
+        text.list(module.packages).list(module.uses);
+        if (module.requires != null) {
+            module.requires.forEach(item -> text.add("requires", item.module, item.access, item.version));
+        }
+        if (module.exports != null) {
+            module.exports.forEach(item -> text.add("exports", item.packaze, item.access).list(item.modules));
+        }
+        if (module.opens != null) {
+            module.opens.forEach(item -> text.add("opens", item.packaze, item.access).list(item.modules));
+        }
+        if (module.provides != null) {
+            module.provides.forEach(item -> text.add("provides", item.service).list(item.providers));
+        }
+    }
+
+    private String body(MethodNode method) {
+        String key = method.name + method.desc;
+        String known = bodies.get(key);
+        if (known != null) {
+            return known;
+        }
+        inProgress.add(key);
+        Text text = new Text();
+        Map<LabelNode, Integer> labels = referencedLabels(method);
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof LabelNode label) {
+                if (labels.containsKey(label)) {
+                    text.add("label", labels.get(label));
+                }
+            } else if (instruction.getOpcode() >= 0) {
+                instruction(text, instruction, labels);
+                annotations(text, instruction.visibleTypeAnnotations, instruction.invisibleTypeAnnotations);
+            }
+        }
+        for (TryCatchBlockNode block : method.tryCatchBlocks) {
+            text.add("try", labels.get(block.start), labels.get(block.end), labels.get(block.handler), block.type);
+        }
+        String digest = text.digest();
+        inProgress.remove(key);
+        bodies.put(key, digest);
+        return digest;
+    }
+
+    /** Numbers the jump targets by position. Other labels only carry line numbers and variable scopes. */
+    private static Map<LabelNode, Integer> referencedLabels(MethodNode method) {
+        Set<LabelNode> referenced = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (AbstractInsnNode instruction : method.instructions) {
+            switch (instruction) {
+                case JumpInsnNode jump -> referenced.add(jump.label);
+                case TableSwitchInsnNode table -> {
+                    referenced.add(table.dflt);
+                    referenced.addAll(table.labels);
+                }
+                case LookupSwitchInsnNode lookup -> {
+                    referenced.add(lookup.dflt);
+                    referenced.addAll(lookup.labels);
+                }
+                default -> { }
+            }
+        }
+        for (TryCatchBlockNode block : method.tryCatchBlocks) {
+            referenced.addAll(List.of(block.start, block.end, block.handler));
+        }
+        Map<LabelNode, Integer> numbers = new IdentityHashMap<>();
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof LabelNode label && referenced.contains(label)) {
+                numbers.put(label, numbers.size());
+            }
+        }
+        return numbers;
+    }
+
+    private void instruction(Text text, AbstractInsnNode instruction, Map<LabelNode, Integer> labels) {
+        text.add("op", instruction.getOpcode());
+        switch (instruction) {
+            case InsnNode plain -> { }
+            case IntInsnNode integer -> text.add(integer.operand);
+            case VarInsnNode variable -> text.add(variable.var);
+            case TypeInsnNode type -> text.add(type.desc);
+            case FieldInsnNode field -> {
+                text.add(field.owner, field.name, field.desc);
+                // Groovy numbers literals through the class and assigns them in one synthetic method.
+                if (field.owner.equals(node.name) && field.name.startsWith(GROOVY_CONSTANT_PREFIX)
+                        && syntheticMethods.containsKey(GROOVY_CONSTANT_INIT)) {
+                    synthetic(text, GROOVY_CONSTANT_INIT);
+                }
+            }
+            case MethodInsnNode method -> {
+                target(text, method.owner, method.name, method.desc);
+                text.add(method.itf);
+            }
+            case InvokeDynamicInsnNode dynamic -> {
+                text.add(dynamic.name, dynamic.desc);
+                constant(text, dynamic.bsm);
+                text.add(dynamic.bsmArgs.length);
+                for (Object argument : dynamic.bsmArgs) {
+                    constant(text, argument);
+                }
+            }
+            case JumpInsnNode jump -> text.add(labels.get(jump.label));
+            case LdcInsnNode constant -> constant(text, constant.cst);
+            case IincInsnNode increment -> text.add(increment.var, increment.incr);
+            case TableSwitchInsnNode table -> {
+                text.add(table.min, table.max, labels.get(table.dflt), table.labels.size());
+                table.labels.forEach(label -> text.add(labels.get(label)));
+            }
+            case LookupSwitchInsnNode lookup -> {
+                text.add(labels.get(lookup.dflt), lookup.keys.size());
+                lookup.keys.forEach(text::item);
+                lookup.labels.forEach(label -> text.add(labels.get(label)));
+            }
+            case MultiANewArrayInsnNode array -> text.add(array.desc, array.dims);
+            default -> throw new IllegalStateException("Unknown instruction " + instruction.getClass().getName());
+        }
+    }
+
+    private void target(Text text, String owner, String name, String descriptor) {
+        String key = name + descriptor;
+        if (owner.equals(node.name) && syntheticMethods.containsKey(key) && !inProgress.contains(key)) {
+            text.add(owner, descriptor);
+            synthetic(text, key);
+        } else {
+            text.add(owner, name, descriptor);
+        }
+    }
+
+    private void synthetic(Text text, String key) {
+        text.add("synthetic", inProgress.contains(key) ? key : body(syntheticMethods.get(key)));
+    }
+
+    private void constant(Text text, Object value) {
+        switch (value) {
+            case null -> text.item(null);
+            case Handle handle -> {
+                text.add("handle", handle.getTag(), handle.isInterface());
+                target(text, handle.getOwner(), handle.getName(), handle.getDesc());
+            }
+            case ConstantDynamic dynamic -> {
+                text.add("condy", dynamic.getName(), dynamic.getDescriptor());
+                constant(text, dynamic.getBootstrapMethod());
+                text.add(dynamic.getBootstrapMethodArgumentCount());
+                for (int i = 0; i < dynamic.getBootstrapMethodArgumentCount(); i++) {
+                    constant(text, dynamic.getBootstrapMethodArgument(i));
+                }
+            }
+            case Long number when number.equals(buildTime) -> text.add("build time");
+            case Type type -> text.add("type", type.getDescriptor());
+            default -> {
+                text.add(value.getClass().getSimpleName());
+                if (value.getClass().isArray()) {
+                    int length = Array.getLength(value);
+                    text.add(length);
+                    for (int i = 0; i < length; i++) {
+                        text.add(Array.get(value, i));
+                    }
+                } else {
+                    text.add(value);
+                }
+            }
+        }
+    }
+
+    /** Precompiled GSPs contain the modification time of the template, so every checkout compiles to other bytes. */
+    private static Long buildTime(ClassNode node) {
+        if (!node.name.substring(node.name.lastIndexOf('/') + 1).startsWith("gsp_")) {
+            return null;
+        }
+        for (FieldNode field : node.fields) {
+            if (field.name.equals(BUILD_TIME_FIELD) && field.value instanceof Long time) {
+                return time;
+            }
+        }
+        for (MethodNode method : node.methods) {
+            Long last = null;
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof LdcInsnNode constant && constant.cst instanceof Long time) {
+                    last = time;
+                } else if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC) {
+                    if (field.name.equals(BUILD_TIME_FIELD)) {
+                        return last;
+                    }
+                    last = null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Hashes a sequence of values. Each one carries its length, so that no two sequences give the same bytes. */
+    private static final class Text {
+
+        private final MessageDigest digest;
+
+        Text() {
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException("SHA-256 is required by the Java platform", e);
+            }
+        }
+
+        Text add(Object... values) {
+            for (Object value : values) {
+                item(value);
+            }
+            return this;
+        }
+
+        Text list(List<String> values) {
+            item(values == null ? 0 : values.size());
+            if (values != null) {
+                values.forEach(this::item);
+            }
+            return this;
+        }
+
+        void item(Object value) {
+            if (value == null) {
+                digest.update((byte) '-');
+                return;
+            }
+            // Raw UTF-16: string constants can contain unpaired surrogates, which encoders replace.
+            String string = value.toString();
+            ByteBuffer bytes = ByteBuffer.allocate(4 + 2 * string.length()).putInt(string.length());
+            for (int i = 0; i < string.length(); i++) {
+                bytes.putChar(string.charAt(i));
+            }
+            digest.update((byte) '+');
+            digest.update(bytes.flip());
+        }
+
+        String digest() {
+            return HexFormat.of().formatHex(digest.digest());
+        }
+    }
+}

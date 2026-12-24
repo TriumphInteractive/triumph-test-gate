@@ -1,0 +1,85 @@
+name: Publish Gradle plugin release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publication per branch or tag at a time. A running publication is never cancelled, and further runs wait in order.
+# Without queue: max, GitHub keeps only the newest waiting run and cancels the others.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  verify:
+    name: Verify the plugins and their Central dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a maintained branch or a version tag
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/0.1.x | refs/tags/v*) ;;
+            *)
+              echo "Releases are published only from 0.1.x or a v* tag; found '$GITHUB_REF'." >&2
+              exit 1
+              ;;
+          esac
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Require a release version
+        id: version
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version=//p' gradle.properties)"
+          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$version" == *-SNAPSHOT ]]; then
+            echo "Release publishing requires a non-SNAPSHOT version; found '$version'." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Generate the plugin dependency POM
+        run: bash ./gradlew :test-gate-gradle-plugin:generatePomFileForPluginMavenPublication --no-daemon --console=plain
+      - name: Test the Maven Central gate with mocked responses
+        shell: pwsh
+        run: ./.github/scripts/test-check-central.ps1
+      - name: Require dependencies on Maven Central
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: ./.github/scripts/check-central.ps1 -Version $env:RELEASE_VERSION -PluginPom test-gate-gradle-plugin/build/publications/pluginMaven/pom-default.xml
+      - name: Test the plugins
+        run: bash ./gradlew :test-gate-gradle-plugin:check --no-daemon --console=plain
+
+  publish-plugin:
+    name: Publish to the Gradle Plugin Portal
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Required reviewers and allowed branches are configured on this environment. See RELEASING.md.
+    environment: gradle-plugin-portal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Publish the plugins
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
+        run: bash ./gradlew :test-gate-gradle-plugin:publishPlugins --no-daemon --console=plain

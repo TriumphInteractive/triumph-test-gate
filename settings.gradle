@@ -4,6 +4,7 @@ pluginManagement {
         mavenCentral()
     }
     plugins {
+        id 'org.antora' version providers.gradleProperty('antoraPluginVersion').get()
         id 'com.gradle.plugin-publish' version providers.gradleProperty('gradlePluginPublishVersion').get()
     }
 }
@@ -20,3 +21,4 @@ include 'test-gate-spring-boot'
 include 'test-gate-grails'
 include 'test-gate-gradle-plugin'
 include 'test-gate-fixtures'
+include 'docs-site'

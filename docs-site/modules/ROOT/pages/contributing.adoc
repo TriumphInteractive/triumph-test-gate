@@ -1,0 +1,18 @@
+= Contributing and Releasing
+
+{repo-url}/CONTRIBUTING.md[CONTRIBUTING.md] describes the workflow, the checks, and the review bar. In short:
+
+[source,bash]
+----
+./gradlew check
+./gradlew :test-gate-fixtures:proveMutations -Plane=grails8 -Papp=spring-boot-app
+./gradlew :docs-site:antora
+----
+
+* A change that narrows a rule needs a test for each case that still has to escalate.
+* The mutation proof changes the fixture applications on purpose. A scoped mutant must fail in the selected tests, and a boundary mutant must lead to a full run. It covers both lanes and both applications.
+* Report a missed test as a bug, with the change and the test that fails in a full run. Report security issues {repo-url}/SECURITY.md[privately].
+
+Design documents: {repo-url}/docs/ARCHITECTURE.md[architecture], {repo-url}/docs/CONTRACTS.md[contracts], {repo-url}/docs/IMPLEMENTATION-PLAN.md[plan].
+
+Releases are cut by hand. {repo-url}/RELEASING.md[RELEASING.md] is the maintainer checklist.

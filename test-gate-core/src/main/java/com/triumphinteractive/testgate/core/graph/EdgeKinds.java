@@ -1,0 +1,31 @@
+package com.triumphinteractive.testgate.core.graph;
+
+/** Edge kinds with a meaning in the engine. Contributors may use further kinds. */
+public final class EdgeKinds {
+
+    /** Class uses class. */
+    public static final String TYPE = "type";
+    /** Class to its direct superclass or interface. */
+    public static final String SUPERTYPE = "supertype";
+    /** Class to its nest host, its outer class, or a member class that it does not use otherwise. */
+    public static final String NEST = "nest";
+    /** Class to the annotated {@code package-info} of its package. */
+    public static final String PACKAGE = "package";
+    /** A string constant or annotation value names the class. */
+    public static final String NAME = "name";
+    /** Test class to a documentation file that one of its string constants names. */
+    public static final String READS = "reads";
+    /** Class to {@code dispatch:} node of a type that it uses. */
+    public static final String DISPATCH = "dispatch";
+    /** {@code dispatch:} node to a direct subtype, and to the {@code dispatch:} node of that subtype. */
+    public static final String SUBTYPE = "subtype";
+    /** {@code dispatch:} node to a class that implements the type with a lambda or a coerced Groovy closure. */
+    public static final String LAMBDA = "lambda";
+    /** {@code test:} node to its classes. */
+    public static final String TEST = "test";
+    /** {@code route:controller-views/*} to the controller. Not part of the backwards walk. */
+    public static final String ROUTE_OWNER = "route-owner";
+
+    private EdgeKinds() {
+    }
+}

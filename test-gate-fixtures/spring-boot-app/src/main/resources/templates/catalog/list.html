@@ -1,0 +1,9 @@
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layouts/main :: page('Teas', ~{:: main})}">
+<main>
+    <h1>Our teas</h1>
+    <p class="filter" th:text="|Showing ${filter}|">Showing all</p>
+    <ul>
+        <li th:each="tea : ${teas}" th:insert="~{catalog/_row :: row(${tea})}"></li>
+    </ul>
+</main>
+</html>
