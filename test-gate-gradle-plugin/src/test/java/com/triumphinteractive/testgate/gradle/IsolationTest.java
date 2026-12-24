@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -70,10 +71,11 @@ class IsolationTest {
                 .filter(line -> line.startsWith("path ") || line.startsWith("Variant ")).toList());
     }
 
-    /** 9.0.0 is the first release of the supported line. */
+    /** 9.0.0 is the first release of the supported line. It does not run on Java 25. */
     @ParameterizedTest
     @ValueSource(strings = {"9.0.0", "9.4.1"})
     void worksOnOlderGradleVersions(String version) {
+        assumeTrue(Runtime.version().feature() < 25 || !version.equals("9.0.0"));
         TestProject project = TestProject.java(directory, "").gradleVersion(version);
         project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
         project.plan(Map.of(":test", List.of("demo.BetaTest")));
