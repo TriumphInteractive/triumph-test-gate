@@ -104,8 +104,51 @@ class GraphBuilderTest {
         assertTrue(affectedBy(graph, "p/Api").containsAll(Set.of("class:p/One", "class:p/Two", "class:p/Caller")));
     }
 
-    @Test
-    void nestedImplementationsOfASealedTypeAreSiblingsToo() throws IOException {
+@Test
+void javaLambdaReachesCallersOfItsInterface() throws IOException {
+    project.write("src/main/java/p/Parent.java", "package p; interface Parent { void run(); }")
+            .write("src/main/java/p/Api.java", "package p; interface Api extends Parent { }")
+            .write("src/main/java/p/Mark.java", "package p; interface Mark { }")
+            .write("src/main/java/p/Caller.java", "package p; class Caller { void go(Parent p) { p.run(); } }")
+            .write("src/main/java/p/Lambda.java", "package p; class Lambda { Object o() { return (Api) () -> { }; } }")
+            .write("src/main/java/p/Reference.java", "package p; class Reference { Api a = this::hashCode; }")
+            .write("src/main/java/p/Marked.java", """
+                    package p;
+                    class Marked { Object o() { return (Runnable & java.io.Serializable & Mark) () -> { }; } }""")
+            .write("src/main/java/p/User.java", "package p; class User { Api api; Mark mark; }")
+            .compile();
+    DependencyGraph graph = project.graph();
+    assertEquals(Set.of(
+            new Edge("dispatch:p/Api", "class:p/Lambda", EdgeKinds.LAMBDA),
+            new Edge("dispatch:p/Api", "class:p/Reference", EdgeKinds.LAMBDA),
+            new Edge("dispatch:p/Mark", "class:p/Marked", EdgeKinds.LAMBDA)), ofKind(graph, EdgeKinds.LAMBDA));
+    assertTrue(affectedBy(graph, "p/Lambda").contains("class:p/Caller"));
+}
+
+@Test
+void coercedGroovyClosureReachesCallersOfItsInterface() throws IOException {
+    project.write("src/main/groovy/p/Api.groovy", "package p\ninterface Api { int go(int x) }")
+            .write("src/main/groovy/p/Caller.groovy", "package p\nclass Caller { def run(Api a) { a.go(1) } }")
+            .write("src/main/groovy/p/Users.groovy", """
+                    package p
+                    import groovy.transform.CompileStatic
+                    class As { def x() { { a -> a } as Api } }
+                    class Assigned { def x() { Api api = { a -> a }; api } }
+                    class Pointer { def x() { Api api = this.&hashCode; api } }
+                    class NotAClosure { def x(o) { Api api = o; o as Api } }
+                    @CompileStatic class StaticAs { def x() { { a -> 1 } as Api } }
+                    @CompileStatic class StaticAssigned { def x() { Api api = { int a -> a }; api } }
+                    @CompileStatic class StaticLambda { def x() { Api api = (int a) -> a; api } }
+                    """).compile();
+    DependencyGraph graph = project.graph();
+    assertEquals(Set.of("As", "Assigned", "Pointer", "StaticAs", "StaticAssigned", "StaticLambda"),
+            ofKind(graph, EdgeKinds.LAMBDA).stream().map(edge -> edge.target().substring("class:p/".length()))
+                    .collect(Collectors.toSet()));
+    assertTrue(affectedBy(graph, "p/As$_x_closure1").contains("class:p/Caller"));
+}
+
+@Test
+void nestedImplementationsOfASealedTypeAreSiblingsToo() throws IOException {
         project.write("src/main/java/p/Shape.java", """
                         package p;
                         public sealed interface Shape {

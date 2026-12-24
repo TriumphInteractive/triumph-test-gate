@@ -19,6 +19,8 @@ public final class EdgeKinds {
     public static final String DISPATCH = "dispatch";
     /** {@code dispatch:} node to a direct subtype, and to the {@code dispatch:} node of that subtype. */
     public static final String SUBTYPE = "subtype";
+    /** {@code dispatch:} node to a class that implements the type with a lambda or a coerced Groovy closure. */
+    public static final String LAMBDA = "lambda";
     /** {@code test:} node to its classes. */
     public static final String TEST = "test";
     /** {@code route:controller-views/*} to the controller. Not part of the backwards walk. */
