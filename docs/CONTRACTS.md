@@ -58,6 +58,11 @@ that depend on its owner class (dynamically or statically) are selected **withou
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
 - `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
   adds these two members to `DependencyGraph`.
+- A class that the scanner cannot decide on counts as a test. If the baseline graph lists a class as a test but the baseline
+  inventory has no report for it, the complete recording proved that it is none: it is neither selected nor expected by
+  `verify`, as long as its shape digest is unchanged. Any other selected class without a report fails the gate.
+- Precompiled pages have no source file, and an edit of static HTML may leave their digest equal. The walk always starts at
+  the `file:` node of a changed declared file too, not only at changed classes.
 
 ## 5. Baseline
 
@@ -251,12 +256,11 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 
 ## 11. Conventions for this repository
 
-- **Languages: Java, Groovy, and Gradle (Groovy DSL) only.** That covers product code, tests, fixtures, build logic, repository
-  checks, release tooling, docs generation, and the website's generator, tests, and backend. No Kotlin (including `.kts`),
-  JavaScript/TypeScript/Node, Python, PowerShell, or shell scripts; the Gradle wrapper scripts are the only exception. Formats
-  without a Java or Groovy equivalent stay: AsciiDoc, Markdown, JSON, YAML for GitHub Actions and CloudFormation, SQL
-  migrations, and HTML, CSS, GSP, and templates. Workflow steps only call `./gradlew`. Browser JavaScript exists only on the
-  website, for what HTML and CSS cannot do.
+- **Languages: what we ship is Java, Groovy, and Gradle (Groovy DSL) only.** That covers the published modules, their tests,
+  the fixtures, the proof harness, and the build logic. Documentation, the website, and repository tooling are outside this rule
+  and use the same setup as Triumph Reload (Antora, the Node based site generator, its check scripts).
+  Projects that use the plugin may contain Kotlin: its classes map to `.kt` files like those of any JVM language, and edits to
+  Kotlin tests escalate. We test that without Kotlin code, with generated classes.
 - No em or en dashes anywhere. Published code is Java. Four spaces. Comments only where the code cannot say it.
 - Tests assert behavior with real inputs (compiled classes, real Git repositories), not mocks of our own types.
 - `test-gate-fixtures/` holds standalone builds that resolve the plugins from a local Maven repository in
