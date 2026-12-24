@@ -64,8 +64,13 @@ that depend on its owner class (dynamically or statically) are selected **withou
   and head, so inlined constants are found exactly.
 - `DependencyGraph.tests` lists classes that contain tests (JUnit Platform annotations, also inherited and composed, or
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
-- `graph.json` also stores the files that contributors declared, and the unanalyzable files with reasons. The graph owner
-  adds these two members to `DependencyGraph`.
+- `graph.json` also stores the files that contributors declared, and with reasons the unanalyzable files and those with
+  unknown users (`unknownUsers`). A change to a file of the last two groups escalates. An unanalyzable file may have any
+  dependency, so whatever changes is treated as a change to it. The dependencies of a file with unknown users are complete,
+  for example a template that nothing names, so another change matters only through its edges.
+- An edge kind `<kind>@<method name and descriptor>` belongs to one method of the source class. The boot walk ignores the edge
+  if the recorder did not see that method in a boot window. The Spring Boot adapter uses it for a class that computes the
+  name of a template and thus depends on all of them.
 - A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
   class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
   library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit

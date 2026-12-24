@@ -54,11 +54,26 @@ public final class ImpactGraph {
                 }
             }
         }
-        withoutOwners = new ReverseClosure(List.of(edges), Set.of(EdgeKinds.ROUTE_OWNER));
+        withoutOwners = new ReverseClosure(
+                List.of(edges.stream().filter(edge -> mayHaveRunAtBoot(edge, coverage)).toList()),
+                Set.of(EdgeKinds.ROUTE_OWNER));
         withOwners = new ReverseClosure(List.of(edges), Set.of());
     }
 
-    /** Everything whose code can be affected, without the step from views to the controller that renders them. */
+    /** An edge of a method, see {@link EdgeKinds#inMethod}, does nothing at boot if the recorder did not see it run. */
+    private static boolean mayHaveRunAtBoot(Edge edge, CoverageBaseline coverage) {
+        String method = EdgeKinds.method(edge.kind());
+        if (method == null || coverage == null || !edge.source().startsWith(NodeIds.CLASS)) {
+            return true;
+        }
+        SortedSet<String> ran = coverage.bootMethods().get(edge.source().substring(NodeIds.CLASS.length()));
+        return ran != null && (ran.isEmpty() || ran.contains(CoverageBaseline.ALL_METHODS) || ran.contains(method));
+    }
+
+    /**
+     * Everything that can be affected at boot, without the step from views to the controller that renders them, and
+     * without the edges of methods that did not run at boot.
+     */
     ReverseClosure.Reached withoutOwners(Collection<String> starts) {
         return withoutOwners.from(starts);
     }

@@ -128,7 +128,7 @@ class SpringBootGraphContributorTest {
                 && edge.target().startsWith("file:")));
         assertEquals(Set.of(path("orders/compact.html"), path("orders/list.html"), path("orders/show.html")),
                 project.files);
-        assertEquals(Set.of(path("orders/other.html")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("orders/other.html")), project.unknownUsers.keySet());
     }
 
     @Test
@@ -162,7 +162,7 @@ class SpringBootGraphContributorTest {
                 .testResource("templates/stub.html", "")
                 .testJava("app.StubTest", "class StubTest { String name = \"stub\"; }").analyze();
 
-        assertEquals(Set.of(path("mail.html")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("mail.html")), project.unknownUsers.keySet());
         assertEquals(Set.of("src/test/resources/templates/stub.html"), project.files);
     }
 
@@ -182,7 +182,7 @@ class SpringBootGraphContributorTest {
         Set<String> all = views("view-dynamic");
         all.addAll(views("view"));
         assertEquals(Set.of("a.html", "b.html"), all);
-        assertTrue(project.unanalyzable.containsKey(path("b.html")), "nothing names b");
+        assertTrue(project.unknownUsers.containsKey(path("b.html")), "nothing names b");
     }
 
     @ParameterizedTest
@@ -206,7 +206,7 @@ class SpringBootGraphContributorTest {
                 .analyze();
 
         assertEquals(Set.of("tabs/one/main.html", "tabs/two/main.html"), views("view"));
-        assertEquals(Set.of(path("tabs/one/side.html")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("tabs/one/side.html")), project.unknownUsers.keySet());
     }
 
     /** The computed part may be {@code ..}. A constant that nobody looks up is only a guess and stays narrow. */
@@ -220,6 +220,20 @@ class SpringBootGraphContributorTest {
         assertEquals(Set.of("main.html"), project.targets("route:controller-views/app.Tabs", "view-dynamic"));
         assertEquals(Set.of("tabs/first/main.html"), project.targets("class:app/Links", "view"));
         assertEquals(Set.of(), project.targets("class:app/Links", "view-dynamic"));
+    }
+
+    /** The recorder knows whether that method ran at boot, so creating the class at boot does not matter. */
+    @Test
+    void aComputedLookupOutsideOfAControllerBelongsToItsMethod() throws IOException {
+        project.java("org.thymeleaf.TemplateEngine",
+                        "public class TemplateEngine { public String process(String name, Object context) { return name; } }")
+                .java("app.Mail", "class Mail { void send(String kind) { "
+                        + "new org.thymeleaf.TemplateEngine().process(\"mail/\" + kind, null); } void check() { } }")
+                .template("mail/a.html", "").template("b.html", "").analyze();
+        assertEquals(Set.of("mail/a.html"), project.targets("class:app/Mail", "view"));
+        assertEquals(Set.of("b.html"),
+                project.targets("class:app/Mail", "view-dynamic@send(Ljava/lang/String;)V"));
+        assertEquals(2, project.edges.stream().filter(edge -> edge.source().equals("class:app/Mail")).count());
     }
 
     @Test
@@ -253,7 +267,7 @@ class SpringBootGraphContributorTest {
                 .template("parts/nav.html", "").template("parts/body.html", "").analyze();
 
         assertEquals(Set.of(path("error.html"), path("error/404.html"), path("index.html"), path("parts/nav.html"),
-                path("parts/body.html")), project.unanalyzable.keySet());
+                path("parts/body.html")), project.unknownUsers.keySet());
     }
 
     @Test
@@ -275,7 +289,7 @@ class SpringBootGraphContributorTest {
                 project.targets("file:" + path("page.html"), "template-dynamic"));
         assertEquals(Set.of("parts/row.html"), project.targets("file:" + path("plain.html"), "template"));
         assertEquals(Set.of(path("page.html"), path("plain.html"), path("parts/row.html")), project.files);
-        assertEquals(Set.of(path("parts/unused.html")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("parts/unused.html")), project.unknownUsers.keySet());
     }
 
     @Test
@@ -446,7 +460,7 @@ class SpringBootGraphContributorTest {
                 .template("order_es_419.ftlh", "").template("order_form.ftlh", "").template("_order.ftlh", "").analyze();
 
         assertEquals(Set.of("order.ftlh", "order_es_419.ftlh", "order_form.ftlh"), views("view"));
-        assertEquals(Set.of(path("order_form.ftlh"), path("_order.ftlh")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("order_form.ftlh"), path("_order.ftlh")), project.unknownUsers.keySet());
     }
 
     @ParameterizedTest
@@ -495,6 +509,6 @@ class SpringBootGraphContributorTest {
         assertEquals(Set.of("shop/row_de.ftlh", "lib/ui.ftlh"),
                 project.targets("file:" + path("shop/cart.ftlh"), "template"));
         assertEquals(Set.of("parts/foot.mustache"), project.targets("file:" + path("about.mustache"), "template"));
-        assertEquals(Set.of(path("row.ftlh")), project.unanalyzable.keySet());
+        assertEquals(Set.of(path("row.ftlh")), project.unknownUsers.keySet());
     }
 }

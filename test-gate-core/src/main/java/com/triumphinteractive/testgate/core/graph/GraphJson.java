@@ -24,7 +24,7 @@ public final class GraphJson {
 
     private static final Set<String> MEMBERS =
             Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "undecidedTests",
-                    "declaredFiles", "unanalyzableFiles");
+                    "declaredFiles", "unanalyzableFiles", "unknownUsers");
     private static final Set<String> CLASS_MEMBERS = Set.of("sourceFile", "shapeDigest", "methodDigests",
             "supertypes", "annotations", "interfaceType", "testClass");
 
@@ -82,6 +82,7 @@ public final class GraphJson {
         json.put("undecidedTests", new TreeSet<>(graph.undecidedTests()));
         json.put("declaredFiles", new TreeSet<>(graph.declaredFiles()));
         json.put("unanalyzableFiles", graph.unanalyzableFiles());
+        json.put("unknownUsers", graph.unknownUsers());
         return json;
     }
 
@@ -138,7 +139,8 @@ public final class GraphJson {
                 Collections.unmodifiableSortedMap(tests),
                 undecided,
                 sorted(json.get("declaredFiles"), "declaredFiles"),
-                stringMap(json.get("unanalyzableFiles"), "unanalyzableFiles"));
+                stringMap(json.get("unanalyzableFiles"), "unanalyzableFiles"),
+                stringMap(json.get("unknownUsers"), "unknownUsers"));
     }
 
     private static void members(Map<String, Object> json, Set<String> expected, String name) {

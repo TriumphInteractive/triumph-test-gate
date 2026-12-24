@@ -19,6 +19,7 @@ public final class GraphFixture {
     public final SortedSet<String> undecided = new TreeSet<>();
     public final SortedSet<String> files = new TreeSet<>();
     public final SortedMap<String, String> unanalyzable = new TreeMap<>();
+    public final SortedMap<String, String> unknownUsers = new TreeMap<>();
 
     public GraphFixture production(String name, String... methods) {
         return put(name, "src/main/java/" + name.replaceAll("\\$.*", "") + ".java", false, methods);
@@ -105,11 +106,13 @@ public final class GraphFixture {
         copy.undecided.addAll(undecided);
         copy.files.addAll(files);
         copy.unanalyzable.putAll(unanalyzable);
+        copy.unknownUsers.putAll(unknownUsers);
         return copy;
     }
 
     public DependencyGraph data(String commit) {
-        return new DependencyGraph(commit, "sources", classes, edges, tests, undecided, files, unanalyzable);
+        return new DependencyGraph(commit, "sources", classes, edges, tests, undecided, files, unanalyzable,
+                unknownUsers);
     }
 
     public static SortedSet<String> set(String... values) {

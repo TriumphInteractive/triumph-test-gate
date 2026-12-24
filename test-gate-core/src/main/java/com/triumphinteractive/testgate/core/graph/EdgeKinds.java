@@ -33,4 +33,20 @@ public final class EdgeKinds {
 
     private EdgeKinds() {
     }
+
+    /**
+     * An edge from a class that takes effect only when this method of the class runs, for example because the method looks
+     * up a template by a computed name. The check of what ran at boot ignores it if the method did not.
+     *
+     * @param method name and descriptor
+     */
+    public static String inMethod(String kind, String method) {
+        return kind + "@" + method;
+    }
+
+    /** The method given to {@link #inMethod}, or {@code null}. */
+    public static String method(String kind) {
+        int separator = kind.indexOf('@');
+        return separator < 0 ? null : kind.substring(separator + 1);
+    }
 }

@@ -27,7 +27,8 @@ class GraphJsonTest {
             new TreeMap<>(Map.of(":test", new TreeSet<>(List.of("p.A")), ":other", new TreeSet<>())),
             new TreeSet<>(List.of("p.A")),
             new TreeSet<>(List.of("a")),
-            new TreeMap<>(Map.of("b", "reason")));
+            new TreeMap<>(Map.of("b", "reason")),
+            new TreeMap<>(Map.of("c", "other reason")));
 
     @Test
     void undecidedTestsMustBeTests() {
