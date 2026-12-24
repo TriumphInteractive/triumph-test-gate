@@ -1,0 +1,10 @@
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layouts/main :: page('Order', ~{:: main})}">
+<main>
+    <form method="post" action="/orders">
+        <select name="teaId">
+            <option th:each="tea : ${teas}" th:value="${tea.id}" th:text="${tea.name}">Tea</option>
+        </select>
+        <input type="number" name="quantity" min="1" th:value="${quantity}">
+    </form>
+</main>
+</html>

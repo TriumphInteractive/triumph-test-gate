@@ -120,34 +120,36 @@ class ClassDigestsTest {
         assertEquals(method(before, "p/A", "f"), method(shifted, "p/A", "f"));
         assertEquals(method(before, "p/A", "h"), method(shifted, "p/A", "h"));
 
-        // Base: numbers 0 and 1 have the bodies 1 and 1. Head: 1 and 2 have 1 and 3, so number 1 looks unchanged.
+        // One number keeps its body, so a comparison by number alone would miss the edit. Which one depends on javac.
         String two = "Object f() { Runnable r = () -> g(1); return (Runnable) () -> g(%d); } void g(int i) { } }";
         var base = java("class A { void a() { } " + two.formatted(1));
         var head = java("class A { void a() { Runnable r = () -> g(9); } " + two.formatted(3));
-        assertEquals(method(base, "p/A", "lambda$f$1"), method(head, "p/A", "lambda$f$1"));
+        var baseDigests = base.get("p/A").methodDigests();
+        assertTrue(head.get("p/A").methodDigests().entrySet().stream()
+                .anyMatch(e -> e.getKey().startsWith("lambda$f$") && e.getValue().equals(baseDigests.get(e.getKey()))));
         assertNotEquals(method(base, "p/A", "f"), method(head, "p/A", "f"));
     }
 
-@Test
-void callOfASyntheticMethodContainsItsBody() throws IOException {
-    assertEquals(callerOfSynthetic(1), callerOfSynthetic(1));
-    assertNotEquals(callerOfSynthetic(1), callerOfSynthetic(2));
-}
+    @Test
+    void callOfASyntheticMethodContainsItsBody() throws IOException {
+        assertEquals(callerOfSynthetic(1), callerOfSynthetic(1));
+        assertNotEquals(callerOfSynthetic(1), callerOfSynthetic(2));
+    }
 
-private String callerOfSynthetic(int result) {
-    ClassNode node = new ClassNode();
-    node.visit(Opcodes.V21, 0, "p/A", null, "java/lang/Object", null);
-    MethodVisitor synthetic = node.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, "s", "()I", null, null);
-    synthetic.visitIntInsn(Opcodes.BIPUSH, result);
-    synthetic.visitInsn(Opcodes.IRETURN);
-    MethodVisitor caller = node.visitMethod(Opcodes.ACC_STATIC, "f", "()I", null, null);
-    caller.visitMethodInsn(Opcodes.INVOKESTATIC, "p/A", "s", "()I", false);
-    caller.visitInsn(Opcodes.IRETURN);
-    return new ClassDigests(node).methods().get("f()I");
-}
+    private String callerOfSynthetic(int result) {
+        ClassNode node = new ClassNode();
+        node.visit(Opcodes.V21, 0, "p/A", null, "java/lang/Object", null);
+        MethodVisitor synthetic = node.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, "s", "()I", null, null);
+        synthetic.visitIntInsn(Opcodes.BIPUSH, result);
+        synthetic.visitInsn(Opcodes.IRETURN);
+        MethodVisitor caller = node.visitMethod(Opcodes.ACC_STATIC, "f", "()I", null, null);
+        caller.visitMethodInsn(Opcodes.INVOKESTATIC, "p/A", "s", "()I", false);
+        caller.visitInsn(Opcodes.IRETURN);
+        return new ClassDigests(node).methods().get("f()I");
+    }
 
-@Test
-void recursiveLambdaTerminates() throws IOException {
+    @Test
+    void recursiveLambdaTerminates() throws IOException {
         String source = "class A { static Runnable r; void f() { r = () -> { Runnable s = () -> { r.run(); f(); }; s.run(); }; } }";
         assertEquals(java(source), java(source));
     }

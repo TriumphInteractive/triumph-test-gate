@@ -10,4 +10,4 @@ asciidoc:
     idseparator: '-'
     experimental: ''
     source-highlighter: highlight.js
-    repo-url: https://github.com/TriumphInteractive/triumph-test-gate/blob/0.1.x
+    repo-url: https://github.com/triumphtestgate/triumph-test-gate/blob/0.1.x

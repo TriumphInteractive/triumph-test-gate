@@ -3,7 +3,7 @@ site:
   start_page: ROOT::index.adoc
 
 content:
-  edit_url: 'https://github.com/TriumphInteractive/triumph-test-gate/edit/0.1.x/{path}'
+  edit_url: 'https://github.com/triumphtestgate/triumph-test-gate/edit/0.1.x/{path}'
   sources:
     - url: .
       branches: HEAD

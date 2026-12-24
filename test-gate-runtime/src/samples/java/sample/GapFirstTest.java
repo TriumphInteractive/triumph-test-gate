@@ -11,9 +11,12 @@ class GapFirstTest {
     static Thread background;
 
     @Test
-    void test() {
+    void test() throws InterruptedException {
         InGapFirst.hit();
+        CountDownLatch entered = new CountDownLatch(1);
+        // The lambda is a method of this class. Entered late, it would rightly count for the next class as well.
         background = new Thread(() -> {
+            entered.countDown();
             try {
                 RELEASE.await();
                 InGap.hit();
@@ -22,5 +25,6 @@ class GapFirstTest {
             }
         });
         background.start();
+        entered.await();
     }
 }

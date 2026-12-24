@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events;
 import org.junit.platform.engine.TestDescriptor;
@@ -31,12 +34,13 @@ import org.springframework.test.context.cache.DefaultContextCache;
  * Runs real test classes with the real TestContext framework, first without and then with recording. Everything that is
  * not a call of the recorder must be the same both times: contexts, tests, and the order of all of them.
  *
- * <p>Notation: {@code ->} and {@code <-} open and close a boot window, {@code !!} is a detected boot.
+ * <p>Notation: {@code ->} and {@code <-} open and close a boot window, {@code !!} is a detected boot,
+ * {@code --} ends a segment. A context test is reported once.
  */
 final class SpringRun {
 
     private static final String PACKAGE = "com.triumphinteractive.testgate.spring.boot.fixtures.";
-    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "!! ", "context test ", "uncertain ");
+    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "!! ", "--", "context test ", "uncertain ");
 
     private final Map<String, String> springProperties = new LinkedHashMap<>();
     private final Map<String, String> junitProperties = new LinkedHashMap<>();
@@ -88,10 +92,15 @@ final class SpringRun {
             resetSpringCache();
             Events.LOG.clear();
             Events.NeedsResource.resourceUp = false;
-            BootIsolation isolation = BootIsolation.create(new LoggingRecorder(recording));
+            LoggingRecorder recorder = new LoggingRecorder(recording);
+            BootIsolation isolation = BootIsolation.create(recorder);
             BootIsolation.install(isolation);
             launch(classes);
             statistics = isolation.mirror().statistics();
+            if (recording) {
+                assertEquals(List.of(statistics.boots(), statistics.reboots(), statistics.evictions()),
+                        List.of(recorder.boots.get(), recorder.reboots.get(), recorder.evictions.get()));
+            }
             List<String> events = new ArrayList<>(Events.LOG);
             if (!lifecycle) {
                 events.removeIf(event -> event.startsWith("start ") && !event.equals("start resource")
@@ -181,7 +190,42 @@ final class SpringRun {
         }
     }
 
-    private record LoggingRecorder(boolean enabled) implements BootRecorder {
+    private static final class LoggingRecorder implements BootRecorder {
+
+        private final boolean enabled;
+        private final Set<String> contextTests = ConcurrentHashMap.newKeySet();
+        private final AtomicInteger boots = new AtomicInteger();
+        private final AtomicInteger reboots = new AtomicInteger();
+        private final AtomicInteger evictions = new AtomicInteger();
+
+        private LoggingRecorder(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        @Override
+        public boolean enabled() {
+            return enabled;
+        }
+
+        @Override
+        public void endSegment() {
+            Events.add("--");
+        }
+
+        @Override
+        public void contextBooted() {
+            boots.incrementAndGet();
+        }
+
+        @Override
+        public void contextRebooted() {
+            reboots.incrementAndGet();
+        }
+
+        @Override
+        public void contextEvicted() {
+            evictions.incrementAndGet();
+        }
 
         @Override
         public void bootStarted(String contextId) {
@@ -200,7 +244,9 @@ final class SpringRun {
 
         @Override
         public void contextUsed(String testClass) {
-            Events.add("context test " + simple(testClass));
+            if (contextTests.add(testClass)) {
+                Events.add("context test " + simple(testClass));
+            }
         }
 
         @Override

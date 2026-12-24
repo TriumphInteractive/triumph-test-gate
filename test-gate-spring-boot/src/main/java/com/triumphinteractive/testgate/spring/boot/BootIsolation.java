@@ -2,8 +2,6 @@ package com.triumphinteractive.testgate.spring.boot;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -33,9 +31,10 @@ final class BootIsolation {
     private final ContextCacheMirror mirror;
     /** Held while a window is open. The customizer never waits for it, because its thread holds Spring's cache lock. */
     private final ReentrantLock window = new ReentrantLock();
-    private final Set<String> contextTests = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean aotReported = new AtomicBoolean();
     private final ThreadLocal<Class<?>> outermost = new ThreadLocal<>();
+    /** Guarded by this object. */
+    private ContextCacheMirror.Statistics reported = new ContextCacheMirror.Statistics(0, 0, 0, 0, 0);
     /** The running segment contains a boot. The next hook opens a window to end the segment. */
     private volatile boolean segmentContainsBoot;
 
@@ -133,6 +132,7 @@ final class BootIsolation {
             }
             finally {
                 recorder.bootFinished(id);
+                reportStatistics();
             }
         }
         finally {
@@ -157,10 +157,8 @@ final class BootIsolation {
             // The reboot will be noticed late again. End the segment here, so that it does not include this method.
             window.lock();
             try {
-                String id = mirror.id(key);
                 segmentContainsBoot = false;
-                recorder.bootStarted(id);
-                recorder.bootFinished(id);
+                recorder.endSegment();
             }
             finally {
                 window.unlock();
@@ -172,10 +170,8 @@ final class BootIsolation {
         if (AotDetector.useGeneratedArtifacts() && aotReported.compareAndSet(false, true)) {
             recorder.uncertain("Spring AOT mode is not supported: contexts come from generated code and skip our customizer");
         }
-        String owner = ownerOf(testClass).getName();
-        if (contextTests.add(owner)) {
-            recorder.contextUsed(owner);
-        }
+        // Every time: the same class can lend its configuration to several running ones.
+        recorder.contextUsed(ownerOf(testClass).getName());
     }
 
     void contextCreated(ConfigurableApplicationContext context, MergedContextConfiguration key) {
@@ -186,6 +182,21 @@ final class BootIsolation {
         if (!inWindow) {
             detected(id);
         }
+        reportStatistics();
+    }
+
+    private synchronized void reportStatistics() {
+        ContextCacheMirror.Statistics now = mirror.statistics();
+        for (int i = reported.boots(); i < now.boots(); i++) {
+            recorder.contextBooted();
+        }
+        for (int i = reported.reboots(); i < now.reboots(); i++) {
+            recorder.contextRebooted();
+        }
+        for (int i = reported.evictions(); i < now.evictions(); i++) {
+            recorder.contextEvicted();
+        }
+        reported = now;
     }
 
     private void detected(String id) {

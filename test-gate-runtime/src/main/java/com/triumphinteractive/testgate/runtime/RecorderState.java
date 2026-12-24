@@ -32,11 +32,11 @@ final class RecorderState {
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
     private final Set<String> detectedBoots = new HashSet<>();
-    private final Set<String> bootedContexts = new HashSet<>();
     private String lastTest;
     private int runningPlans;
     private int boots;
     private int reboots;
+    private int evictions;
     private boolean agentAttached;
 
     RecorderState(String task, ShardFile shard) {
@@ -129,7 +129,6 @@ final class RecorderState {
     }
 
     synchronized void bootStarted(String contextId) {
-        countBoot(contextId);
         openBoots.add(contextId);
         begin(store.next());
     }
@@ -144,14 +143,31 @@ final class RecorderState {
 
     synchronized void bootDetected(String contextId) {
         if (openBoots.isEmpty()) {
-            countBoot(contextId);
             detectedBoots.add(contextId);
             store.current().boot = true;
         }
     }
 
+    synchronized void endSegment() {
+        detectedBoots.clear();
+        begin(store.next());
+    }
+
+    synchronized void contextBooted() {
+        boots++;
+    }
+
+    synchronized void contextRebooted() {
+        reboots++;
+    }
+
+    synchronized void contextEvicted() {
+        evictions++;
+    }
+
     synchronized void contextUsed(String testClass) {
         contextTests.add(testClass);
+        contextTests.addAll(openTests.keySet());
     }
 
     synchronized Map<String, Object> toShard(boolean complete) {
@@ -160,6 +176,9 @@ final class RecorderState {
         Map<String, Set<String>> tests = new TreeMap<>();
         Set<String> initialized = new TreeSet<>();
         startedTests.forEach(test -> tests.put(test, new TreeSet<>()));
+        // A class that only lends its configuration to another one is no test of this JVM.
+        Set<String> usedContexts = new TreeSet<>(contextTests);
+        usedContexts.retainAll(startedTests);
         int gapFlushes = 0;
         for (Segment segment : segments) {
             if (segment.gap && segment.next != null && !segment.entered.isEmpty()) {
@@ -192,11 +211,10 @@ final class RecorderState {
                 Map.entry("boot", boot),
                 Map.entry("initialized", initialized),
                 Map.entry("tests", tests),
-                Map.entry("contextTests", contextTests),
+                Map.entry("contextTests", usedContexts),
                 Map.entry("stats", Map.of(
                         "boots", boots,
-                        // The recorder API has no way to report evictions.
-                        "evictions", 0,
+                        "evictions", evictions,
                         "reboots", reboots,
                         "gapFlushes", gapFlushes,
                         "millis", (System.nanoTime() - startNanos) / 1_000_000)));
@@ -216,13 +234,6 @@ final class RecorderState {
             } else {
                 segment.tests.add(lastTest);
             }
-        }
-    }
-
-    private void countBoot(String contextId) {
-        boots++;
-        if (!bootedContexts.add(contextId)) {
-            reboots++;
         }
     }
 

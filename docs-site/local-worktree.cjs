@@ -26,7 +26,7 @@ module.exports.register = function () {
       }
       if (!page.src.editUrl || page.src.editUrl.startsWith('file://')) {
         const startPath = page.src.origin && page.src.origin.startPath ? `${page.src.origin.startPath}/` : ''
-        page.src.editUrl = `https://github.com/TriumphInteractive/triumph-test-gate/edit/0.1.x/${startPath}${page.src.path}`
+        page.src.editUrl = `https://github.com/triumphtestgate/triumph-test-gate/edit/0.1.x/${startPath}${page.src.path}`
       }
     }
   })

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title, content)">
+<head>
+    <title th:text="|${title} - Tea Shop|">Tea Shop</title>
+</head>
+<body>
+<nav th:replace="~{fragments/navigation :: navigation}"></nav>
+<main th:replace="${content}"></main>
+<footer>Freshly brewed</footer>
+</body>
+</html>
