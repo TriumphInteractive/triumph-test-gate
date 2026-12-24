@@ -11,11 +11,13 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.objectweb.asm.Opcodes;
@@ -49,13 +51,33 @@ public final class SpringBootGraphContributor implements GraphContributor {
             "org/springframework/context/event/EventListener");
     private static final Set<String> LIFECYCLE_METHODS = Set.of("afterPropertiesSet", "afterSingletonsInstantiated",
             "onApplicationEvent", "run", "start");
+    private static final Pattern ASYNCHRONOUS = Pattern.compile("\\)L(java/util/concurrent/|reactor/|io/reactivex"
+            + "|org/springframework/web/context/request/async/)[^<]*<.*(String|Object|ModelAndView|Rendering|[*])");
     private static final String MODEL_AND_VIEW = "org/springframework/web/servlet/ModelAndView";
+    private static final Set<String> LANGUAGES = Set.of(Locale.getISOLanguages());
     private static final Set<String> VIEW_TYPES = Set.of("Ljava/lang/String;", "Ljava/lang/Object;",
             "Ljava/lang/CharSequence;");
 
-    /** @param names view names that select this template, with and without extension */
-    private record Template(String path, boolean test, Set<String> names, Set<ViewPattern> references,
-                            String problem) {
+    /**
+     * @param names          view names that select this template, with and without extension
+     * @param localizedNames further names that select it for some locale, see {@link Candidate#localizedNames}
+     */
+    private record Template(String path, boolean test, Set<String> names, Map<String, Boolean> localizedNames,
+                            Set<ViewPattern> references, String problem) {
+
+        boolean matches(ViewPattern pattern) {
+            return names.stream().anyMatch(pattern::matches)
+                    || localizedNames.keySet().stream().anyMatch(pattern::matches);
+        }
+
+        /**
+         * Whether the name explains why the template exists. That {@code order_form} could be the variant of
+         * {@code order} for a language named "form" does not.
+         */
+        boolean isNamedBy(ViewPattern pattern) {
+            return names.stream().anyMatch(pattern::matches) || localizedNames.entrySet().stream()
+                    .anyMatch(name -> name.getValue() && pattern.matches(name.getKey()));
+        }
     }
 
     @Override
@@ -81,16 +103,21 @@ public final class SpringBootGraphContributor implements GraphContributor {
         }
         boolean welcomeRoute = addRoutes(context, sink, classes, routes, controllers);
 
-        List<Template> templates = templates(context, strings);
-        if (templates.isEmpty()) {
+        List<Candidate> candidates = candidates(context, strings);
+        if (candidates.isEmpty()) {
             return;
         }
         ViewNames viewNames = new ViewNames(context, classes, routes);
+        Map<String, ViewNames.Found> views = new TreeMap<>();
+        for (ClassScan scan : classes.values()) {
+            views.put(scan.name, viewNames.of(scan, controllers.contains(scan.name)));
+        }
+        List<Template> templates = templates(candidates, views.values());
         Set<Template> named = new HashSet<>();
         for (ClassScan scan : classes.values()) {
             boolean test = context.classes().get(scan.name).testClass();
             String controller = enclosingController(scan.name, controllers);
-            ViewNames.Found found = viewNames.of(scan, controller != null && controller.equals(scan.name));
+            ViewNames.Found found = views.get(scan.name);
             String source = NodeIds.classNode(scan.name);
             if (controller != null) {
                 source = NodeIds.controllerViews(controller.replace('/', '.'));
@@ -145,7 +172,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
         }
     }
 
-    private static List<Template> templates(GraphContext context, Set<String> strings) throws IOException {
+    private static List<Candidate> candidates(GraphContext context, Set<String> strings) throws IOException {
         Map<Path, Boolean> resourceDirs = new LinkedHashMap<>();
         context.layout().mainResourceDirs().forEach(directory -> resourceDirs.put(directory, false));
         context.layout().testResourceDirs().forEach(directory -> resourceDirs.putIfAbsent(directory, true));
@@ -168,44 +195,73 @@ public final class SpringBootGraphContributor implements GraphContributor {
                         if (suffix != null) {
                             String path = context.relativize(file);
                             candidates.putIfAbsent(path, new Candidate(path, name, suffix, setting,
-                                    resources.getValue(), readUtf8(file)));
+                                    resources.getValue(), content(setting.engine(), file)));
                         }
                     }
                 }
             }
         }
-        Map<String, Set<String>> parameters = TemplateReferences.templateParameters(candidates.values().stream()
-                .filter(file -> file.content() != null && file.settings().engine() == TemplateSettings.Engine.THYMELEAF)
-                .map(Candidate::content).toList());
-        return candidates.values().stream().map(candidate -> template(candidate, parameters)).toList();
+        return List.copyOf(candidates.values());
+    }
+
+    private static List<Template> templates(List<Candidate> candidates, Collection<ViewNames.Found> views) {
+        Set<ViewPattern> byName = new HashSet<>();
+        views.forEach(found -> found.names().stream().filter(pattern -> !pattern.any()).forEach(byName::add));
+        Map<String, Set<ViewPattern>> references = TemplateReferences.find(candidates.stream()
+                .map(file -> new TemplateReferences.Source(file.path(), file.settings().engine(), file.name(),
+                        file.names(), file.content())).toList(),
+                names -> byName.stream().anyMatch(pattern -> names.stream().anyMatch(pattern::matches)));
+        return candidates.stream().map(file -> new Template(file.path(), file.test(), file.names(),
+                file.localizedNames(), references.get(file.path()),
+                file.content() == null ? "not valid UTF-8" : file.settings().unresolved())).toList();
     }
 
     /** @param content {@code null} if the file is not valid UTF-8 */
     private record Candidate(String path, String name, String suffix, TemplateSettings settings, boolean test,
                              String content) {
+
+        private Set<String> withAndWithoutSuffix(String name) {
+            return new TreeSet<>(List.of(name, name.endsWith(suffix)
+                    ? name.substring(0, name.length() - suffix.length()) : name));
+        }
+
+        Set<String> names() {
+            return withAndWithoutSuffix(name);
+        }
+
+        /**
+         * FreeMarker looks for {@code orders_es_419.ftlh}, {@code orders_es.ftlh}, and {@code orders.ftlh} under the name
+         * {@code orders.ftlh}. The suffix may be the text of any locale: numeric regions, scripts, and variants
+         * included. Maps each such name to whether the suffix starts with a real language code.
+         */
+        Map<String, Boolean> localizedNames() {
+            Map<String, Boolean> neutral = new TreeMap<>();
+            if (settings.engine() == TemplateSettings.Engine.FREEMARKER) {
+                int extension = name.lastIndexOf('.');
+                for (int i = name.lastIndexOf('/') + 2; i < extension; i++) {
+                    if (name.charAt(i) == '_') {
+                        String language = name.substring(i + 1, extension).split("_", 2)[0];
+                        for (String text : withAndWithoutSuffix(name.substring(0, i) + name.substring(extension))) {
+                            neutral.put(text, LANGUAGES.contains(language));
+                        }
+                    }
+                }
+            }
+            return neutral;
+        }
     }
 
-    private static String readUtf8(Path file) throws IOException {
+    /** Text of a template, {@code null} if it is not valid UTF-8. The decoupled logic of Thymeleaf belongs to it. */
+    private static String content(TemplateSettings.Engine engine, Path file) throws IOException {
+        String fileName = file.getFileName().toString();
+        Path logic = file.resolveSibling(fileName.substring(0, fileName.lastIndexOf('.')) + ".th.xml");
         try {
-            return Files.readString(file);
+            String content = Files.readString(file);
+            return engine == TemplateSettings.Engine.THYMELEAF && Files.isRegularFile(logic)
+                    ? content + "\n" + Files.readString(logic) : content;
         } catch (CharacterCodingException e) {
             return null;
         }
-    }
-
-    private static Template template(Candidate file, Map<String, Set<String>> parameters) {
-        String withoutSuffix = file.name().substring(0, file.name().length() - file.suffix().length());
-        Set<String> names = new TreeSet<>(List.of(file.name(), withoutSuffix));
-        if (file.settings().engine() == TemplateSettings.Engine.FREEMARKER) {
-            // Localized lookup: orders_en_US.ftlh is found under the name orders.ftlh.
-            String neutral = withoutSuffix.replaceFirst("_[a-z]{2,3}(_[A-Z]{2})?$", "");
-            names.addAll(List.of(neutral, neutral + file.suffix()));
-        }
-        if (file.content() == null) {
-            return new Template(file.path(), file.test(), names, Set.of(ViewPattern.ANY), "not valid UTF-8");
-        }
-        return new Template(file.path(), file.test(), names, TemplateReferences.find(file.settings().engine(),
-                file.name(), file.content(), parameters), file.settings().unresolved());
     }
 
     /**
@@ -219,18 +275,20 @@ public final class SpringBootGraphContributor implements GraphContributor {
             String target = NodeIds.fileNode(template.path());
             boolean byName = false;
             boolean dynamic = false;
+            boolean explained = false;
             for (ViewPattern pattern : patterns) {
                 if (pattern.any()) {
                     dynamic = true;
-                } else if (template.names().stream().anyMatch(pattern::matches)) {
+                } else if (template.matches(pattern)) {
                     byName = true;
+                    explained |= template.isNamedBy(pattern);
                 }
             }
             if ((byName || dynamic) && !source.equals(target)) {
                 sink.edge(source, target, byName ? kind : kind + "-dynamic");
                 connected = true;
             }
-            if (byName && named != null && (template.test() || !test)) {
+            if (explained && named != null && (template.test() || !test)) {
                 named.add(template);
             }
         }
@@ -279,11 +337,15 @@ public final class SpringBootGraphContributor implements GraphContributor {
     }
 
     private static boolean conventional(Template template, boolean welcomeRoute) {
-        return template.names().stream().anyMatch(name ->
+        return Stream.concat(template.names().stream(), template.localizedNames().keySet().stream()).anyMatch(name ->
                 name.equals("error") || name.startsWith("error/") || name.equals("index") && !welcomeRoute);
     }
 
-    /** The templates and everything that they include, optionally also through names that are not known at all. */
+    /**
+     * The templates and everything that they include.
+     *
+     * @param dynamic follow every possible include, not just the ones that name a template
+     */
     private static Set<Template> closure(List<Template> templates, Set<Template> start, boolean dynamic) {
         Set<Template> closure = new HashSet<>(start);
         Deque<Template> queue = new ArrayDeque<>(start);
@@ -291,7 +353,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
             Set<ViewPattern> references = queue.remove().references();
             for (Template candidate : templates) {
                 if (!closure.contains(candidate) && references.stream().anyMatch(pattern ->
-                        (dynamic || !pattern.any()) && candidate.names().stream().anyMatch(pattern::matches))) {
+                        (dynamic || !pattern.any()) && (dynamic ? candidate.matches(pattern) : candidate.isNamedBy(pattern)))) {
                     closure.add(candidate);
                     queue.add(candidate);
                 }
@@ -319,6 +381,13 @@ public final class SpringBootGraphContributor implements GraphContributor {
             classes.values().forEach(scan -> extended.addAll(scan.supertypes));
         }
 
+        /** Calls that dynamic Groovy makes and names of methods that receive a view name. */
+        private static boolean isDynamicSink(ClassScan scan, String called) {
+            return called.equals("init") ? scan.typeConstants.contains(MODEL_AND_VIEW)
+                    : Set.of("setViewName", "resolveViewName", "process", "processThrottled", "getTemplate",
+                            "loadTemplate", "setTemplateName", "render").contains(called);
+        }
+
         Found of(ClassScan scan, boolean controller) {
             Set<ViewPattern> names = new TreeSet<>();
             Set<ViewPattern> duringStartup = new TreeSet<>();
@@ -332,8 +401,11 @@ public final class SpringBootGraphContributor implements GraphContributor {
                             resolve(site.arguments().getFirst(), sinks, new HashSet<>());
                         }
                     }
-                } else if (scan.groovy() && scan.typeConstants.contains(MODEL_AND_VIEW)) {
-                    // Dynamic Groovy hides the constructor call.
+                }
+                if (method.dynamicCalls().stream().anyMatch(called -> isDynamicSink(scan, called))
+                        || method.references().stream().anyMatch(call ->
+                                isSink(call.owner(), call.name(), call.descriptor()))) {
+                    // The argument of a dynamic call or of a method reference is not visible.
                     sinks.add(ViewPattern.ANY);
                 }
                 names.addAll(sinks);
@@ -363,17 +435,30 @@ public final class SpringBootGraphContributor implements GraphContributor {
             boolean exceptionHandler = method.isAnnotated(
                     Set.of("org/springframework/web/bind/annotation/ExceptionHandler"));
             Routes.Mapping mapping = routes.mapping(controller, method);
-            if (mapping == null && !exceptionHandler || routes.writesBody(controller, method)) {
+            // An annotation of an unknown library may be a composed mapping.
+            boolean handler = mapping != null || exceptionHandler || method.annotations().stream()
+                    .anyMatch(annotation -> !classes.containsKey(annotation.type())
+                            && !annotation.type().matches("(org/springframework|jakarta|java|groovy)/.*"));
+            if (!handler || routes.writesBody(controller, method)) {
                 return;
             }
-            Set<StringFlow.Source> sources = new HashSet<>();
             String returnType = Type.getReturnType(method.descriptor()).getDescriptor();
-            if (!VIEW_TYPES.contains(returnType)) {
-                sources.add(StringFlow.Unknown.NULL);
-            } else if ((method.access() & Opcodes.ACC_ABSTRACT) == 0) {
-                sources.addAll(flow(declaring, method).returned());
+            boolean concrete = (method.access() & Opcodes.ACC_ABSTRACT) == 0;
+            boolean defaultName = !VIEW_TYPES.contains(returnType);
+            if (!defaultName && concrete) {
+                defaultName = resolve(flow(declaring, method).returned(), names, new HashSet<>());
+            } else if (returnType.endsWith("/ModelAndView;") && concrete) {
+                // Spring's own methods return what the class built, and project classes have names of their own.
+                if (flow(declaring, method).returned().stream().anyMatch(source ->
+                        source instanceof StringFlow.Call call && !call.owner().startsWith("org/springframework/web/")
+                                && !classes.containsKey(call.owner()))) {
+                    names.add(ViewPattern.ANY);
+                }
+            } else if (method.signature() != null && ASYNCHRONOUS.matcher(method.signature()).find()) {
+                // The name is computed later, in code that this analysis does not connect to the handler.
+                names.add(ViewPattern.ANY);
             }
-            if (sources.remove(StringFlow.Unknown.NULL) && mapping != null) {
+            if (defaultName && mapping != null) {
                 // Without a view name, Spring derives it from the request path.
                 for (String path : mapping.paths()) {
                     String name = path.replaceAll("\\{[^}]*}|\\*+", String.valueOf(ViewPattern.WILDCARD))
@@ -384,14 +469,16 @@ public final class SpringBootGraphContributor implements GraphContributor {
                     }
                 }
             }
-            resolve(sources, names, new HashSet<>());
         }
 
         private StringFlow.Result flow(ClassScan scan, Method method) {
             return StringFlow.analyze(context.classBytes(scan.name), method.name(), method.descriptor());
         }
 
-        private void resolve(Set<StringFlow.Source> sources, Set<ViewPattern> names, Set<StringFlow.Call> visited) {
+        /** @return whether there may be no name at all */
+        private boolean resolve(Set<StringFlow.Source> sources, Set<ViewPattern> names,
+                                Set<StringFlow.Call> visited) {
+            boolean none = false;
             for (StringFlow.Source source : sources) {
                 switch (source) {
                     case StringFlow.Text text -> {
@@ -399,6 +486,7 @@ public final class SpringBootGraphContributor implements GraphContributor {
                         if (pattern != null) {
                             names.add(pattern);
                         }
+                        none |= text.value().isEmpty();
                     }
                     case StringFlow.Call call -> {
                         if (visited.add(call)) {
@@ -406,16 +494,15 @@ public final class SpringBootGraphContributor implements GraphContributor {
                             if (callee == null) {
                                 names.add(ViewPattern.ANY);
                             } else {
-                                resolve(flow(classes.get(call.owner()), callee).returned(), names, visited);
+                                none |= resolve(flow(classes.get(call.owner()), callee).returned(), names, visited);
                             }
                         }
                     }
                     case StringFlow.Unknown.VALUE -> names.add(ViewPattern.ANY);
-                    case StringFlow.Unknown.NULL -> {
-                        // no view name
-                    }
+                    case StringFlow.Unknown.NULL -> none = true;
                 }
             }
+            return none;
         }
 
         /** The called project method, if no other method can run instead. */
@@ -441,7 +528,10 @@ public final class SpringBootGraphContributor implements GraphContributor {
             }
             return switch (name) {
                 case "<init>" -> owner.equals(MODEL_AND_VIEW)
-                        || owner.equals("org/thymeleaf/TemplateSpec");
+                        || owner.equals("org/thymeleaf/TemplateSpec")
+                        || owner.startsWith("org/thymeleaf/spring") && owner.endsWith("View");
+                case "setTemplateName" -> owner.startsWith("org/thymeleaf/spring");
+                case "render" -> owner.startsWith("org/springframework/web/") && owner.contains("/function/");
                 case "setViewName" -> owner.startsWith("org/springframework/web/");
                 case "resolveViewName" -> owner.endsWith("ViewResolver");
                 case "view" -> owner.endsWith("/result/view/Rendering");

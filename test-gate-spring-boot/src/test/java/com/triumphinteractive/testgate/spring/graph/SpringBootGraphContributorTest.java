@@ -321,6 +321,117 @@ class SpringBootGraphContributorTest {
     }
 
     @Test
+    void aFragmentParameterDoesNotHideAModelVariable() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"screen\"; }")
+                .java("app.Other", "@Controller class Other { @GetMapping(\"/y\") String y() { return \"slot\"; } }")
+                .template("screen.html", "<p th:fragment=\"unused(part)\">text</p><div th:replace=\"~{${part}}\"></div>")
+                .template("slot.html", "").analyze();
+
+        assertEquals(Set.of("slot.html"), project.targets("file:" + path("screen.html"), "template-dynamic"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"~{layout}", "~{layout :: main}", "~{./layout.html :: page}", "~{'lay' + ${x} :: page}"})
+    void aLayoutThatIsUsedWithoutParametersMayIncludeAnything(String use) throws IOException {
+        layoutUsedBy("page.html", "<a th:replace=\"" + use + "\"></a>").analyze();
+
+        assertEquals(Set.of("page.html", "slot.html"), layoutIncludes());
+    }
+
+    @Test
+    void aLayoutThatIsAViewItselfMayIncludeAnything() throws IOException {
+        layoutUsedBy("page.html", "").java("app.Other",
+                "@Controller class Other { @GetMapping(\"/y\") String y() { return \"layout\"; } }").analyze();
+
+        assertEquals(Set.of("page.html", "slot.html"), layoutIncludes());
+    }
+
+    @Test
+    void aLayoutThatAlwaysGetsItsContentHasNoIncludesOfItsOwn() throws IOException {
+        layoutUsedBy("page.html", "<a th:replace=\"~{layout :: page('T', ~{:: main})}\"><main></main></a>").analyze();
+
+        assertEquals(Set.of(), layoutIncludes());
+    }
+
+    private SampleProject layoutUsedBy(String name, String content) {
+        return controller("@GetMapping(\"/x\") String x() { return \"page\"; }")
+                .template("layout.html", "<html th:fragment=\"page(title, content)\"><main><div th:replace=\"${content}\">"
+                        + "</div></main></html>")
+                .template("slot.html", "").template(name, content);
+    }
+
+    private Set<String> layoutIncludes() {
+        return project.targets("file:" + path("layout.html"), "template-dynamic");
+    }
+
+    @Test
+    void readsDecoupledTemplateLogic() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"page\"; }").template("page.html", "<p id=\"a\"></p>")
+                .template("page.th.xml", "<thlogic><attr sel=\"#a\" th:replace=\"~{part}\"/></thlogic>")
+                .template("part.html", "").analyze();
+
+        assertEquals(Set.of("part.html"), project.targets("file:" + path("page.html"), "template"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"es", "es_419", "zh_TW_#Hant", "sr__#Latn", "en_US_POSIX", "fil_PH", "form"})
+    void freemarkerMayChooseAnyLocalizedSibling(String locale) throws IOException {
+        String localized = "notice_" + locale + ".ftlh";
+        controller("@GetMapping(\"/x\") String x() { return \"notice\"; }")
+                .java("app.Third", "@Controller class Third { @GetMapping(\"/z\") String z() { return \"page\"; } }")
+                .java("app.Other", "@Controller class Other { @GetMapping(\"/y\") String y() { return \"notice_" + locale
+                        + "\"; } }")
+                .template("notice.ftlh", "").template(localized, "").template("page.ftlh", "<#include \"notice.ftlh\">")
+                .analyze();
+
+        assertEquals(Set.of("notice.ftlh", localized), views("view"));
+        assertEquals(Set.of("notice.ftlh", localized), project.targets("file:" + path("page.ftlh"), "template"));
+        assertTrue(project.files.contains(path(localized)));
+    }
+
+    @Test
+    void anUnderscoreAloneDoesNotExplainATemplate() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"order\"; }").template("order.ftlh", "")
+                .template("order_es_419.ftlh", "").template("order_form.ftlh", "").template("_order.ftlh", "").analyze();
+
+        assertEquals(Set.of("order.ftlh", "order_es_419.ftlh", "order_form.ftlh"), views("view"));
+        assertEquals(Set.of(path("order_form.ftlh"), path("_order.ftlh")), project.unanalyzable.keySet());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "@GetMapping(\"/x\") java.util.concurrent.Callable<String> x(String name) { return () -> name; }",
+            "@GetMapping(\"/x\") ModelAndView x(java.util.function.Supplier<ModelAndView> s) { return s.get(); }",
+            "@GetMapping(\"/x\") Object x(java.util.List<String> names) {"
+                    + " return names.stream().map(ModelAndView::new).toList(); }",
+            "@org.junit.jupiter.api.Tag(\"library\") String x(String name) { return name; }",
+            "org.springframework.web.servlet.function.ServerResponse x(String name) {"
+                    + " return org.springframework.web.servlet.function.ServerResponse.ok().render(name); }"})
+    void aNameThatIsComputedInAnUnusualPlaceIsNotDropped(String method) throws IOException {
+        controller(method).template("slot.html", "");
+        project.analyze();
+
+        assertEquals(Set.of("slot.html"), views("view-dynamic"));
+    }
+
+    @Test
+    void aHelperThatReturnsNullLeadsToTheDefaultName() throws IOException {
+        controller("@GetMapping(\"/slot\") String x() { return pick(); } private String pick() { return null; }")
+                .template("slot.html", "").analyze();
+
+        assertEquals(Set.of("slot.html"), views("view"));
+    }
+
+    @Test
+    void resolvesRelativeAndPreprocessedViewNames() throws IOException {
+        controller("@GetMapping(\"/x\") String x() { return \"a/../b//c\"; }"
+                + " @GetMapping(\"/y\") String y() { return \"tabs/__${tab}__ :: body\"; }")
+                .template("b/c.html", "").template("tabs/one.html", "").analyze();
+
+        assertEquals(Set.of("b/c.html", "tabs/one.html"), views("view"));
+    }
+
+    @Test
     void freemarkerAndMustacheTemplates() throws IOException {
         controller("@GetMapping(\"/x\") String x() { return \"shop/cart\"; }"
                 + "@GetMapping(\"/y\") String y() { return \"about\"; }")
