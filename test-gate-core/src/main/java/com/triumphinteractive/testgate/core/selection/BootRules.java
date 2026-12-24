@@ -24,6 +24,7 @@ final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
+    private static final String ARTEFACTS = NodeIds.ROUTE + "grails-artefacts";
 
     /** Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods. */
     private static final Pattern WIRING = Pattern.compile("(<init>|<clinit>|[$]|(get|set)MetaClass\\().*"
@@ -39,10 +40,13 @@ final class BootRules {
     private final Map<String, TreeSet<String>> users = new HashMap<>();
     private final Map<String, TreeSet<String>> references = new HashMap<>();
     private final Map<String, TreeSet<String>> namedBy = new HashMap<>();
+    private final Set<String> foundByConvention = new HashSet<>();
+    private final Set<String> pages;
 
     BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head) {
         this.baseline = baseline;
         this.graphs = List.of(base, head);
+        this.pages = ImpactGraph.pageClasses(graphs);
         boolean hasBoot = !baseline.bootMethods().isEmpty() || !baseline.contextTests().isEmpty();
         frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot);
         baseline.testCoverage().values().forEach(ranDuringRecording::addAll);
@@ -56,6 +60,9 @@ final class BootRules {
                 info.annotations().forEach(type -> annotationEdges.add(new Edge(info.name(), type, "")));
             }
             for (Edge edge : graph.edges()) {
+                if (edge.source().equals(ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
+                    foundByConvention.add(edge.target().substring(NodeIds.CLASS.length()));
+                }
                 if (edge.source().startsWith(NodeIds.CLASS) && edge.target().startsWith(NodeIds.CLASS)) {
                     String source = edge.source().substring(NodeIds.CLASS.length());
                     String target = edge.target().substring(NodeIds.CLASS.length());
@@ -178,6 +185,9 @@ final class BootRules {
         if (naming != null) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb + ", and "
                     + dotted(naming.first()) + " has its name in a string.", List.of(name, naming.first())));
+        } else if (foundByConvention.contains(name)) {
+            reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb
+                    + ", and Grails finds it by convention.", null));
         } else if (references.getOrDefault(name, new TreeSet<>()).stream()
                 .allMatch(user -> user.equals(name) || user.startsWith(name + "$"))) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb
@@ -207,7 +217,7 @@ final class BootRules {
     }
 
     private boolean isView(String name) {
-        if (name.substring(name.lastIndexOf('/') + 1).startsWith("gsp_")) {
+        if (pages.contains(name) || name.substring(name.lastIndexOf('/') + 1).startsWith("gsp_")) {
             return true;
         }
         return graphs.stream().map(graph -> graph.classes().get(name))

@@ -19,6 +19,7 @@ import java.util.TreeSet;
 public final class ImpactGraph {
 
     private static final String COVERAGE = "coverage";
+    private static final String GSP_CLASS = "gsp-class";
     private static final Set<String> JVM_SOURCES = Set.of("java", "groovy", "kt", "scala");
 
     private final SortedSet<Edge> edges = new TreeSet<>();
@@ -80,6 +81,22 @@ public final class ImpactGraph {
             path.addFirst(edge.target());
         }
         return new ArrayList<>(path);
+    }
+
+    /**
+     * Precompiled pages. Test JVMs compile pages from their source, so these classes stand for the file and say nothing
+     * themselves: only a change of the file counts.
+     */
+    static Set<String> pageClasses(List<DependencyGraph> graphs) {
+        Set<String> pages = new TreeSet<>();
+        for (DependencyGraph graph : graphs) {
+            for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    pages.add(edge.source().substring(NodeIds.CLASS.length()));
+                }
+            }
+        }
+        return pages;
     }
 
     /** Fully qualified name of the top-level class. */
