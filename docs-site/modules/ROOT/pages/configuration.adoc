@@ -52,7 +52,7 @@ There is no option to continue without a full run when something is uncertain.
 
 == `policy`
 
-Globs are relative to the root of the Git repository. `*` stays within a directory, and `**` crosses directories, including none.
+Globs are relative to the root of the Git repository. `+*+` stays within a directory, and `+**+` crosses directories, including none.
 
 `alwaysFullRun.paths`:: Files whose change always means a full run, in addition to the built-in rules.
 `alwaysFullRun.escalateOnBootSetTouch`:: If `false`, a change to startup code selects all tests that use a Spring context, instead of everything.
@@ -64,13 +64,13 @@ Globs are relative to the root of the Git repository. `*` stays within a directo
 
 === Built-In Rules
 
-Always active: Gradle build and settings files, `gradle/**`, `buildSrc/**`, `build-logic/**`, lock files, `gradle.properties`, `\**/META-INF/**`, and `.test-gate/**`. The baseline files, the kill-switch, and its audit log are exempt.
+Always active: Gradle build and settings files, `+gradle/**+`, `+buildSrc/**+`, `+build-logic/**+`, lock files, `gradle.properties`, `+**/META-INF/**+`, and `+.test-gate/**+`. The baseline files, the kill-switch, and its audit log are exempt.
 
 The Spring Boot adapter adds application and bootstrap configuration, logging configuration, auto-configuration lists, migrations and SQL files, security code, and layouts. The Grails adapter adds rules for `grails-app/conf`, `grails-app/init`, migrations, and layouts.
 
 === Built-In Ignored Files
 
-`*.md`, `*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig`, unless they are in a source or resource directory. If a test class contains the name of such a file as a string, a change to the file selects that test.
+`+*.md+`, `+*.adoc+`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig`, unless they are in a source or resource directory. If a test class contains the name of such a file as a string, a change to the file selects that test.
 
 == `shadow`
 
