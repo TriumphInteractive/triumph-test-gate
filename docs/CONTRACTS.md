@@ -251,7 +251,13 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 
 ## 11. Conventions for this repository
 
-- No em or en dashes anywhere. Java for all published code. Four spaces. Comments only where the code cannot say it.
+- **Languages: Java, Groovy, and Gradle (Groovy DSL) only.** That covers product code, tests, fixtures, build logic, repository
+  checks, release tooling, docs generation, and the website's generator, tests, and backend. No Kotlin (including `.kts`),
+  JavaScript/TypeScript/Node, Python, PowerShell, or shell scripts; the Gradle wrapper scripts are the only exception. Formats
+  without a Java or Groovy equivalent stay: AsciiDoc, Markdown, JSON, YAML for GitHub Actions and CloudFormation, SQL
+  migrations, and HTML, CSS, GSP, and templates. Workflow steps only call `./gradlew`. Browser JavaScript exists only on the
+  website, for what HTML and CSS cannot do.
+- No em or en dashes anywhere. Published code is Java. Four spaces. Comments only where the code cannot say it.
 - Tests assert behavior with real inputs (compiled classes, real Git repositories), not mocks of our own types.
 - `test-gate-fixtures/` holds standalone builds that resolve the plugins from a local Maven repository in
   `build/test-maven-repo`; they are never part of the root build's class path.
