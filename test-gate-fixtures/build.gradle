@@ -64,3 +64,40 @@ tasks.register('proveMutations', JavaExec) {
          crossCheck.get(), generated.get(), sample.get(), shard.get()]
     } as CommandLineArgumentProvider)
 }
+
+def drillDir = layout.buildDirectory.dir(lane.map { l -> "drill/${l}".toString() })
+
+tasks.register('proveKillSwitch', JavaExec) {
+    group = 'verification'
+    description = 'Drill on spring-boot-app: a missed failure trips the kill-switch, and only a reason clears it: [-Plane=grails8|grails9].'
+    dependsOn rootProject.tasks.matching { it.name == 'publishToTestMavenRepo' }
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.triumphinteractive.testgate.proof.ProveKillSwitch'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    def root = rootProject.layout.projectDirectory.asFile.path
+    def version = project.version.toString()
+    argumentProviders.add({
+        [root, version, lane.get(), drillDir.get().asFile.path]
+    } as CommandLineArgumentProvider)
+}
+
+def rounds = providers.gradleProperty('rounds').orElse('3')
+def variants = providers.gradleProperty('variants').orElse('')
+// Parts that are measured separately keep their results.
+def measureDir = layout.buildDirectory.dir(app.zip(lane) { a, l -> "measure/${a}-${l}".toString() }.zip(variants) { d, v ->
+    v.empty ? d : "${d}-${v.replace(',', '+')}".toString()
+})
+
+tasks.register('measureRecording', JavaExec) {
+    group = 'verification'
+    description = 'Measures recordings: -Papp=spring-boot-app|grails-app -Plane=grails8|grails9 [-Prounds=3] [-Pvariants=plain,recording,fork-every-class,change].'
+    dependsOn rootProject.tasks.matching { it.name == 'publishToTestMavenRepo' }
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.triumphinteractive.testgate.proof.MeasureRecording'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    def root = rootProject.layout.projectDirectory.asFile.path
+    def version = project.version.toString()
+    argumentProviders.add({
+        [root, version, app.get(), lane.get(), rounds.get(), variants.get(), measureDir.get().asFile.path]
+    } as CommandLineArgumentProvider)
+}
