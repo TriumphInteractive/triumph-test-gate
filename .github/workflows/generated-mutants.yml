@@ -1,0 +1,53 @@
+name: Generated mutants
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove-generated-mutants:
+    name: Generated mutants (${{ matrix.lane }}, ${{ matrix.app }}, ${{ matrix.shard }} of 4)
+    # A schedule would otherwise also run in forks.
+    if: github.event_name != 'schedule' || !github.event.repository.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [grails8, grails9]
+        app: [spring-boot-app, grails-app]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Make the Gradle wrapper executable
+        run: chmod +x gradlew
+      - name: Record a baseline and prove one part of the generated mutants
+        run: ./gradlew :test-gate-fixtures:proveMutations -Plane=${{ matrix.lane }} -Papp=${{ matrix.app }} -Pgenerated=true -Pshard=${{ matrix.shard }}/4 --no-daemon --console=plain
+      - name: Upload the proof results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-${{ matrix.lane }}-${{ matrix.app }}-${{ matrix.shard }}
+          path: |
+            test-gate-fixtures/build/proof/*/result.json
+            test-gate-fixtures/build/proof/*/logs/
+          if-no-files-found: warn

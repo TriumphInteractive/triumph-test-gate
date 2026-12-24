@@ -13,9 +13,9 @@ Use this skill to add [Triumph Test Gate](https://github.com/triumphtestgate/tri
 ## Requirements
 
 - Gradle 9.x and Java 21 or 25. Don't upgrade either without being asked.
-- Tests on the JUnit Platform: JUnit Jupiter or Spock.
+- Tests on the JUnit Platform: JUnit Jupiter or Spock, with `useJUnitPlatform()` on every `Test` task. Name the tasks in `testGate.testTasks` if some can't use it.
 - Spring Boot 4.1 or 4.2, or Grails 8 or 9, if an adapter is used. Spring Boot 3 and Grails 7 are not supported.
-- A Git checkout that contains the commit of the baseline.
+- A Git checkout that contains the commit of the baseline, and a `.gitignore` with `.gradle/` and `build/`.
 
 ## Step 1: Apply the Plugin
 
@@ -74,7 +74,7 @@ Decide with the user whether `.test-gate/baseline/` is committed or ignored by G
 
 Read `build/test-gate/selection.json`: `decision`, `naturalDecision`, `escalations`, `wouldSelect`. In shadow mode the decision is always `FULL`.
 
-- Don't use `--tests` or `-x` with the gate. The build fails.
+- Don't use `--tests` with the gate, and don't exclude tasks with `-x`. The gate fails.
 - A plain `./gradlew test` is not gated.
 
 ## Step 5: Diagnose
@@ -87,7 +87,11 @@ Read `build/test-gate/selection.json`: `decision`, `naturalDecision`, `escalatio
 | --- | --- |
 | `BASELINE_*` | Are all three files there, and is the baseline commit in the clone (`fetch-depth: 0`)? |
 | `TOOLCHAIN_MISMATCH` | Same Java runtime, Gradle version, and operating system as the recording? |
-| `POLICY_PATH`, `BOOT_*`, `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | Intended. If the change was merged long ago, the baseline is old: record a new one |
+| `NEW_TEST_TASK`, `TEST_TASK_MISSING`, `UNMAPPED_TEST` | Did the test tasks or `testTasks` change? Record a new baseline |
+| `TEST_DISCOVERY_CHANGED`, `TEST_CLASSPATH_CHANGED` | The message names the setting or the file. Use the same Gradle properties in both runs, and fixed library versions |
+| `UNANALYZABLE_FILE` | The message says why, for example a fragment name that is computed at run time |
+| `FORCED`, `SHADOW_MODE` | Requested by `-PtestGateForceFull=true` or `mode = 'shadow'` |
+| `POLICY_PATH`, `BOOT_*`, `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `MODULE_CHANGED` | Intended. If the change was merged long ago, the baseline is old: record a new one |
 | `UNMAPPED_FILE` | Does a test read the file? Then use `sourceReadingTests`, otherwise ask about `ignored` |
 | `TEST_WEAKENED` | An existing test was edited. A full run is correct |
 | `KILLSWITCH_ACTIVE` | A selection missed a failing test. Find the cause before anybody clears it |

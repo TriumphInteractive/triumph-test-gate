@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the parts of Triumph Test Gate, their algorithms, and the reasons for them. [CONTRACTS.md](CONTRACTS.md) holds the exact interfaces, file formats, and rules, and wins where the two differ.
+This document describes the parts of Triumph Test Gate, their algorithms, and the reasons for them. [CONTRACTS.md](CONTRACTS.md) holds the exact interfaces, file formats, and rules, and wins where the two differ. This is a planning document: it explains the design, and the contracts and the [user documentation](../docs-site/modules/ROOT/pages/index.adoc) describe what was built.
 
 ## 1. Modules
 
@@ -70,7 +70,7 @@ Selection needs neither lines nor branches, only "was this method entered". The 
 
 ### 4.2 Ownership
 
-A JUnit Platform listener assigns hits to the top-level test class that runs, including `@BeforeAll`, `setupSpec`, and their counterparts. The recorder switches between test classes by swapping the hit array instead of clearing it. It reads old arrays again at the end, so that a late write is credited to the segment that it began in.
+A JUnit Platform listener assigns hits to the top-level test class that runs, including `@BeforeAll`, `setupSpec`, and their counterparts. A small Spock extension adds the initializers of `@Shared` fields, which run before Spock reports the start of a specification. The recorder switches between test classes by swapping the hit array instead of clearing it. It reads old arrays again at the end, so that a late write is credited to the segment that it began in.
 
 Hits between two test classes, for example from a request thread, count for both neighbors. If there is no preceding test, they count as boot. Two test classes that overlap in one JVM make the recording uncertain, and it can't become a baseline.
 
