@@ -1,0 +1,46 @@
+plugins {
+    id 'java'
+}
+
+description = 'Proof harness: runs the mutants of a fixture application against the published plugins.'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation project(':test-gate-core')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all' << '-Werror'
+}
+
+def app = providers.gradleProperty('app').orElse('spring-boot-app')
+def lane = providers.gradleProperty('lane').orElse('grails8')
+// Each worker is one more Gradle build with its own test JVM, about 2 GB.
+def workers = providers.gradleProperty('proofWorkers').orElse('3')
+def only = providers.gradleProperty('mutants').orElse('')
+def proofDir = layout.buildDirectory.dir(app.zip(lane) { a, l -> "proof/${a}-${l}".toString() })
+
+tasks.register('proveMutations', JavaExec) {
+    group = 'verification'
+    description = 'Proves selection on a fixture: -Papp=spring-boot-app|grails-app -Plane=grails8|grails9 [-Pmutants=id,id].'
+    // Not part of check: it publishes to the local test repository and takes minutes.
+    dependsOn rootProject.tasks.matching { it.name == 'publishToTestMavenRepo' }
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.triumphinteractive.testgate.proof.ProveMutations'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    def root = rootProject.layout.projectDirectory.asFile.path
+    def version = project.version.toString()
+    argumentProviders.add({
+        [root, version, app.get(), lane.get(), workers.get(), only.get(), proofDir.get().asFile.path]
+    } as CommandLineArgumentProvider)
+}
