@@ -46,6 +46,8 @@ public final class ContextLoads {
     private final ThreadLocal<Deque<Call>> calls = ThreadLocal.withInitial(ArrayDeque::new);
     private final Map<Object, String> ids = new HashMap<>();
     private final Set<Object> booted = new HashSet<>();
+    /** Keys of the loads that have missed the cache and have not finished, in all threads. */
+    private final List<Object> openMisses = new ArrayList<>();
     private final List<WeakReference<Object>> contexts = new ArrayList<>();
 
     ContextLoads(BootRecorder recorder) {
@@ -157,7 +159,9 @@ public final class ContextLoads {
         if (isCached(delegate, key, loader)) {
             return new Call(Kind.HIT, key, null, null);
         }
-        return new Call(Kind.MISS, key, id(key), outermost() ? activeContexts() : null);
+        Call call = new Call(Kind.MISS, key, id(key), outermost() ? activeContexts() : null);
+        missStarted(key);
+        return call;
     }
 
     private Call startSwitch() {
@@ -166,6 +170,8 @@ public final class ContextLoads {
     }
 
     private void finishLoad(Call call, Object context) throws Exception {
+        // First, because another thread can already get the context from the cache.
+        boolean isNew = register(call, context);
         if (call.activeBefore != null) {
             for (Object earlier : call.activeBefore) {
                 if (!isActive(earlier)) {
@@ -173,11 +179,8 @@ public final class ContextLoads {
                 }
             }
         }
-        if (context == null || call.kind == Kind.IGNORED) {
-            return;
-        }
         // A delegate that calls another one finishes twice with the same context.
-        if (isNew(context)) {
+        if (isNew) {
             requireObservedRestart(context);
             if (call.kind == Kind.HIT) {
                 // For example dirtied by another thread just after the cache was asked.
@@ -239,12 +242,28 @@ public final class ContextLoads {
         return booted.add(key);
     }
 
-    private synchronized boolean isNew(Object context) {
+    private synchronized void missStarted(Object key) {
+        openMisses.add(key);
+    }
+
+    /** Whether this load is the one that brought a new context. */
+    private synchronized boolean register(Call call, Object context) {
+        boolean loadedByOther = call.kind == Kind.HIT && openMisses.contains(call.key);
+        if (call.kind == Kind.MISS) {
+            openMisses.remove(call.key);
+        }
+        if (context == null || call.kind == Kind.IGNORED) {
+            return false;
+        }
         contexts.removeIf(known -> known.get() == null);
         for (WeakReference<Object> known : contexts) {
             if (known.get() == context) {
                 return false;
             }
+        }
+        if (loadedByOther) {
+            // The context is in the cache, but the thread that loaded it has not come here yet.
+            return false;
         }
         contexts.add(new WeakReference<>(context));
         return true;

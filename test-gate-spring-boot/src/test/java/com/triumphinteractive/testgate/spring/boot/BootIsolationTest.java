@@ -418,7 +418,7 @@ class BootIsolationTest {
         spring.junit("junit.jupiter.execution.parallel.enabled", "true")
                 .junit("junit.jupiter.execution.parallel.config.strategy", "fixed")
                 .junit("junit.jupiter.execution.parallel.config.fixed.parallelism", "4");
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 200; i++) {
             List<String> events = spring.execute(true, "ParallelMethods");
             assertEquals(1, events.stream().filter(event -> event.equals("create 1")).count(), events.toString());
             assertTrue(events.stream().noneMatch(event -> event.startsWith("uncertain")), events.toString());
