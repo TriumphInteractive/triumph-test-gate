@@ -83,7 +83,11 @@ record TemplateSettings(Engine engine, List<String> directories, List<String> su
 
     private static void readProperties(String text, Map<String, Set<String>> values) throws IOException {
         Properties properties = new Properties();
-        properties.load(new StringReader(text));
+        try {
+            properties.load(new StringReader(text));
+        } catch (IllegalArgumentException e) {
+            add(values, "spring", "?" + e.getMessage());
+        }
         for (String key : properties.stringPropertyNames()) {
             add(values, key, properties.getProperty(key));
         }

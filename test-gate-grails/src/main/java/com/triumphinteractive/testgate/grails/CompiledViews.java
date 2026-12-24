@@ -33,6 +33,11 @@ final class CompiledViews {
                 Properties properties = new Properties();
                 try (InputStream in = Files.newInputStream(manifest)) {
                     properties.load(in);
+                } catch (IllegalArgumentException malformed) {
+                    // Without the names of the compiled pages, no page can be analyzed.
+                    views.manifestFound = false;
+                    views.classes.clear();
+                    return views;
                 }
                 for (String key : properties.stringPropertyNames()) {
                     if (key.startsWith(KEY_PREFIX) && key.endsWith(".gsp")) {

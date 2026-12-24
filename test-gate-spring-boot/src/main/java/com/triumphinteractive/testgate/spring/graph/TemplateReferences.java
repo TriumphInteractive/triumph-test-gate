@@ -36,37 +36,56 @@ final class TemplateReferences {
     record Source(String id, TemplateSettings.Engine engine, String name, Set<String> names, String content) {
     }
 
+    /** @param problem why the scan gave up, or {@code null}. The template may include anything then */
+    record Includes(Set<ViewPattern> patterns, String problem) {
+    }
+
     private TemplateReferences() {
     }
 
     /** @param rendered whether a class may render the template with one of these names as a view */
-    static Map<String, Set<ViewPattern>> find(Collection<Source> sources, Predicate<Set<String>> rendered) {
+    static Map<String, Includes> find(Collection<Source> sources, Predicate<Set<String>> rendered) {
+        Map<String, Includes> includes = new TreeMap<>();
         Map<String, ThymeleafTemplate> thymeleaf = new TreeMap<>();
         for (Source source : sources) {
-            if (source.engine() == TemplateSettings.Engine.THYMELEAF && source.content() != null) {
-                thymeleaf.put(source.id(), new ThymeleafTemplate(source.content()));
+            if (source.content() == null) {
+                includes.put(source.id(), new Includes(Set.of(ViewPattern.ANY), "not valid UTF-8"));
+            } else if (source.engine() == TemplateSettings.Engine.THYMELEAF) {
+                guarded(source.id(), includes, () -> thymeleaf.put(source.id(), new ThymeleafTemplate(source.content())));
             }
         }
         for (Source source : sources) {
             ThymeleafTemplate template = thymeleaf.get(source.id());
             if (template != null) {
-                thymeleaf.values().forEach(caller -> caller.checkCallsOf(template, source.names()));
+                thymeleaf.forEach((id, caller) ->
+                        guarded(id, includes, () -> caller.checkCallsOf(template, source.names())));
                 if (rendered.test(source.names())) {
                     template.renderedAsAView();
                 }
             }
         }
         Map<String, Set<String>> parameters = new TreeMap<>();
-        thymeleaf.values().forEach(template -> template.collectTemplateParameters(parameters));
-        Map<String, Set<ViewPattern>> references = new TreeMap<>();
+        thymeleaf.forEach((id, template) ->
+                guarded(id, includes, () -> template.collectTemplateParameters(parameters)));
         for (Source source : sources) {
-            references.put(source.id(), source.content() == null ? Set.of(ViewPattern.ANY) : switch (source.engine()) {
-                case THYMELEAF -> thymeleaf.get(source.id()).includes(parameters);
-                case FREEMARKER -> freemarker(source.name(), source.content());
-                case MUSTACHE -> mustache(source.content());
-            });
+            if (!includes.containsKey(source.id())) {
+                guarded(source.id(), includes, () -> includes.put(source.id(), new Includes(switch (source.engine()) {
+                    case THYMELEAF -> thymeleaf.get(source.id()).includes(parameters);
+                    case FREEMARKER -> freemarker(source.name(), source.content());
+                    case MUSTACHE -> mustache(source.content());
+                }, null)));
+            }
         }
-        return references;
+        return includes;
+    }
+
+    /** A template that the scan stumbles over must not stop the analysis of the project. */
+    private static void guarded(String id, Map<String, Includes> includes, Runnable scan) {
+        try {
+            scan.run();
+        } catch (RuntimeException | StackOverflowError e) {
+            includes.put(id, new Includes(Set.of(ViewPattern.ANY), "cannot be parsed: " + e));
+        }
     }
 
     /** Position of the brace or parenthesis that closes the one before {@code from}, or -1. */
