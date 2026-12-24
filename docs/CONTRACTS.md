@@ -118,6 +118,17 @@ For changed non-class nodes (templates), walk backwards; reaching a class with b
 static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access) do not count as
 boot methods for this walk: injection runs them on every bean. A precompiled view class with any boot method escalates.
 
+**GSP files (Changed): evidence instead of references.** The recorder sees each page run. The walk therefore does not start at a
+changed GSP file that has a page class in both the base and the head graph (`gsp-class` edge), unless that class or a nested
+class of it has a boot method. It does not matter then what refers to the file: a tag library that was only created at boot, a
+class that ran at boot, or a page that ran at boot and skipped a conditional include. A partial or layout that was rendered as
+part of another page at boot has boot methods of its own, and a page that gets a new include is itself changed.
+References still decide for added, deleted, renamed, and unanalyzable pages, for pages that a class may read as text, and for all
+other template engines. The Grails adapter adds `class:X -> file:<page>` of kind `reads` next to `renders` if `X` or a nested
+class has a string constant with `.gsp` or `grails-app/views`; rendering needs neither. Known limit: code at boot that reads the
+text of a page without such a constant, for example through a page locator, is not seen.
+Precompiled (`gsp_*`) and run-time compiled pages are the same here, because the merger translates the names.
+
 **Context detection (Changed).** The agent observes Spring itself; there are no listeners, customizers, or `spring.factories` of
 ours, because tests can replace and reorder those. `ContextLoadTransformer` brackets, by signature and not by class name:
 
@@ -148,7 +159,7 @@ by `_`; the code source is `file:/groovy/script`.
   contains no machine paths. A page class that matches no declared file fails the merge, except inline test templates
   (`test_<millis>`).
 - Selector: a page class (source of a `gsp-class` edge) is judged only through its file and the boot view rule. Rules 1 to 6 of
-  section 6 do not apply to it, nor do its digests. The walk crosses `gsp-class` edges in both directions.
+  section 6 do not apply to it, nor do its digests. The boot view rule needs a boot method of the page itself (section 6). The walk crosses `gsp-class` edges in both directions.
 - `route:grails-artefacts -> class:X`, kind `name`, marks artefacts that Grails finds by convention: an added or deleted `X` is
   `DISCOVERABLE_CLASS` even if other classes refer to it.
 - Digests: drop the field `SOURCE_CHECKSUM` of pages. Classic Groovy call sites (Grails 8.x application classes): ignore
@@ -254,7 +265,8 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
 
 Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
-whose classes all have equal digests (comments, formatting) affects nothing. Selected tests: backwards closure over base
+whose classes all have equal digests (comments, formatting) affects nothing. A changed GSP file escalates as
+`BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage; plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 

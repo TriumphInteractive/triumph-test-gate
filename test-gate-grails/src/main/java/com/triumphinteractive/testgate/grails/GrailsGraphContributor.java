@@ -238,6 +238,12 @@ public final class GrailsGraphContributor implements GraphContributor {
          * URL mappings are linked through routes, because their closures always run at boot.
          */
         private void linkClasses() {
+            Set<String> readers = new HashSet<>();
+            classes.forEach((name, strings) -> {
+                if (strings.strings.stream().anyMatch(Run::namesPageSource)) {
+                    readers.add(GrailsNames.topLevel(name));
+                }
+            });
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
                 ClassStrings owner = classes.get(GrailsNames.topLevel(entry.getKey()));
                 String artefact = owner == null ? null : owner.artefact();
@@ -250,11 +256,19 @@ public final class GrailsGraphContributor implements GraphContributor {
                 for (String string : entry.getValue().strings) {
                     for (String view : named(string, inRequest ? Views.ANY_CONTEXT : "")) {
                         sink.edge(node, viewFiles.get(view), "renders");
+                        if (readers.contains(GrailsNames.topLevel(entry.getKey()))) {
+                            sink.edge(node, viewFiles.get(view), EdgeKinds.READS);
+                        }
                         pending.add(new Rendering(view, pageContext));
                     }
                     linkInlinePage(node, string, pageContext);
                 }
             }
+        }
+
+        /** Rendering needs neither suffix nor directory. A class with one of them may read the text of the page. */
+        private static boolean namesPageSource(String string) {
+            return string.contains(".gsp") || string.contains("grails-app/views");
         }
 
         /** GSP text in a string, as in {@code applyTemplate('<g:panel title="x"/>')}. */

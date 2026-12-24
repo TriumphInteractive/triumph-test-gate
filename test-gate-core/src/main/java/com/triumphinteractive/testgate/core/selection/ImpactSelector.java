@@ -245,7 +245,7 @@ public final class ImpactSelector {
         BootRules rules = new BootRules(baseline, base, head);
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
-        boot.addAll(rules.check(graph.withoutOwners(fileNodes)));
+        boot.addAll(rules.check(graph.withoutOwners(rules.mayMatterAtBoot(fileNodes))));
 
         ReverseClosure.Reached walk = graph.withOwners(starts);
         Set<String> changedNames = new HashSet<>();
