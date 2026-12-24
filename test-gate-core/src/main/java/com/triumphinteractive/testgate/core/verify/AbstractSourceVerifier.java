@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.verify.SourceModel.TypeModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** The language-neutral part: existing declarations keep their order and shape, additions pass a language rule. */
@@ -50,6 +51,33 @@ abstract class AbstractSourceVerifier<S, N> implements TestSourceVerifier {
 
         TypeModel<N> owner() {
             return enclosing.getLast();
+        }
+    }
+
+    /**
+     * Rejects what the edited file alone does not show.
+     * A new method or member class of a class also wins over a default
+     * method, an import, or an outer declaration that code in a subclass means.
+     *
+     * @param project   {@code null} if the classes of the project are not known
+     * @param enclosing binary names of the types around the addition, outermost first
+     */
+    static void requireNoSubclass(String label, ProjectClasses project, List<String> enclosing) {
+        if (project != null && project.hasSubclass(enclosing.getLast())) {
+            throw new Rejection(label + " can change the meaning of a name in a subclass of '"
+                    + KnownAnnotations.simpleName(enclosing.getLast().replace('$', '.')) + "'");
+        }
+    }
+
+    /** Like the annotations in the file, but those that a type inherits or that an annotation of the project carries. */
+    static boolean hasProjectAnnotation(ProjectClasses project, List<String> enclosing, Predicate<String> wanted) {
+        return project != null && enclosing.stream().anyMatch(type -> project.hasAnnotation(type, wanted));
+    }
+
+    static void requireNoInheritedClass(String label, ProjectClasses project, List<String> enclosing, String name) {
+        if (project != null && project.inheritsMemberClass(enclosing.getLast(), name)) {
+            throw new Rejection(label + " hides a class of a supertype of '"
+                    + KnownAnnotations.simpleName(enclosing.getLast().replace('$', '.')) + "'");
         }
     }
 
