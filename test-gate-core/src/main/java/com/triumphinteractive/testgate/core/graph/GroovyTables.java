@@ -14,10 +14,10 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 /**
@@ -37,7 +37,7 @@ final class GroovyTables {
     private static final String CALL_SITES_DESCRIPTOR = "()[Lorg/codehaus/groovy/runtime/callsite/CallSite;";
     private static final String CALL_SITE_CACHE = "$callSiteArray";
     private static final String LITERAL = "$const$";
-    private static final String LITERAL_TABLE = "__$swapInit";
+    private static final String LITERAL_TABLE = "__$swapInit()V";
 
     private final String owner;
     private final SortedMap<Integer, String> names = new TreeMap<>();
@@ -58,7 +58,7 @@ final class GroovyTables {
                 nameTables.add(method.name + method.desc);
             } else if (method.name.equals(GET_CALL_SITES) || method.name.equals(CREATE_CALL_SITES)) {
                 nameTables.add(method.name + method.desc);
-            } else if (method.name.equals(LITERAL_TABLE) && readLiterals(method)) {
+            } else if (isLiteralTable(method.name + method.desc) && readLiterals(node, method)) {
                 methods.add(method.name + method.desc);
             }
         }
@@ -71,6 +71,14 @@ final class GroovyTables {
 
     static boolean isNameTable(String name, String descriptor) {
         return name.startsWith(NAME_TABLE) && descriptor.equals(NAME_TABLE_DESCRIPTOR);
+    }
+
+    static boolean isLiteralTable(String nameAndDescriptor) {
+        return nameAndDescriptor.equals(LITERAL_TABLE);
+    }
+
+    static boolean isLiteral(String field) {
+        return field.startsWith(LITERAL);
     }
 
     boolean contains(String nameAndDescriptor) {
@@ -100,14 +108,13 @@ final class GroovyTables {
         Set<AbstractInsnNode> stores = new HashSet<>();
         List<AbstractInsnNode> arrays = new ArrayList<>();
         for (AbstractInsnNode instruction : method.instructions) {
-            if (instruction instanceof MethodInsnNode call && call.owner.equals(owner)
-                    && call.name.equals(GET_CALL_SITES) && call.desc.equals(CALL_SITES_DESCRIPTOR)) {
-                AbstractInsnNode next = next(call);
+            if (isCallSites(instruction)) {
+                AbstractInsnNode next = next(instruction);
                 if (next instanceof VarInsnNode store && store.getOpcode() == Opcodes.ASTORE) {
                     variables.add(store.var);
                     stores.add(store);
                 } else {
-                    arrays.add(call);
+                    arrays.add(instruction);
                 }
             }
         }
@@ -147,31 +154,74 @@ final class GroovyTables {
         return hasOpcode(at, Opcodes.RETURN);
     }
 
-    /** Expects assignments of literals, and the reset of the call site array. */
-    private boolean readLiterals(MethodNode method) {
+    /**
+     * Expects assignments of constants to generated fields, and the reset of the call site array. Anything else, or a
+     * second assignment in another method, leaves the values with the static initializer that calls this method.
+     */
+    private boolean readLiterals(ClassNode node, MethodNode method) {
         Map<String, List<AbstractInsnNode>> found = new HashMap<>();
         List<AbstractInsnNode> value = new ArrayList<>();
         for (AbstractInsnNode at = first(method); at != null; at = next(at)) {
-            if (at instanceof JumpInsnNode) {
-                return false;
-            }
             if (at instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC) {
-                boolean literal = field.name.startsWith(LITERAL);
                 boolean reset = field.name.equals(CALL_SITE_CACHE) && value.size() == 1
                         && hasOpcode(value.getFirst(), Opcodes.ACONST_NULL);
-                if (!field.owner.equals(owner) || (!literal && !reset)
-                        || (literal && found.put(field.name, value) != null)) {
+                boolean literal = isLiteral(field.name) && isGenerated(node, field.name) && isConstant(value)
+                        && found.put(field.name, value) == null;
+                if (!field.owner.equals(owner) || !(reset || literal)) {
                     return false;
                 }
                 value = new ArrayList<>();
-            } else if (hasOpcode(at, Opcodes.RETURN) && value.isEmpty() && next(at) == null) {
+            } else if (isCallSites(at) && value.isEmpty() && hasOpcode(next(at), Opcodes.ASTORE)) {
+                at = next(at);
+            } else if (hasOpcode(at, Opcodes.RETURN) && value.isEmpty()) {
+                if (next(at) != null || isAssignedElsewhere(node, method)) {
+                    return false;
+                }
                 literals.putAll(found);
                 return true;
-            } else {
+            } else if (!hasOpcode(at, Opcodes.NOP)) {
                 value.add(at);
             }
         }
         return false;
+    }
+
+    private static boolean isGenerated(ClassNode node, String fieldName) {
+        int expected = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC;
+        return node.fields.stream()
+                .anyMatch(field -> field.name.equals(fieldName) && (field.access & expected) == expected);
+    }
+
+    private boolean isAssignedElsewhere(ClassNode node, MethodNode table) {
+        for (MethodNode method : node.methods) {
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (method != table && instruction instanceof FieldInsnNode field && field.owner.equals(owner)
+                        && field.getOpcode() == Opcodes.PUTSTATIC && isLiteral(field.name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A pushed number, or {@code new BigDecimal("...")} and {@code new BigInteger("...")}. */
+    private static boolean isConstant(List<AbstractInsnNode> value) {
+        if (value.size() == 1) {
+            int opcode = value.getFirst().getOpcode();
+            return opcode >= Opcodes.ICONST_M1 && opcode <= Opcodes.LDC;
+        }
+        return value.size() == 4
+                && value.get(0) instanceof TypeInsnNode type && type.getOpcode() == Opcodes.NEW
+                && (type.desc.equals("java/math/BigDecimal") || type.desc.equals("java/math/BigInteger"))
+                && hasOpcode(value.get(1), Opcodes.DUP)
+                && value.get(2) instanceof LdcInsnNode text && text.cst instanceof String
+                && value.get(3) instanceof MethodInsnNode create && create.getOpcode() == Opcodes.INVOKESPECIAL
+                && create.owner.equals(type.desc) && create.desc.equals("(Ljava/lang/String;)V");
+    }
+
+    private boolean isCallSites(AbstractInsnNode instruction) {
+        return instruction instanceof MethodInsnNode call && call.owner.equals(owner)
+                && call.name.equals(GET_CALL_SITES) && call.desc.equals(CALL_SITES_DESCRIPTOR);
     }
 
     private static Integer integer(AbstractInsnNode instruction) {

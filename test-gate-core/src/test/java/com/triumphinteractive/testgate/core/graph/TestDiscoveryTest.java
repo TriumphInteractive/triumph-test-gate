@@ -82,9 +82,11 @@ class TestDiscoveryTest {
                         public @interface Retry { }""");
         java("UnknownBase", "class UnknownBase extends lib.Base { }");
         java("UnknownAnnotation", "class UnknownAnnotation { @lib.Retry void t() { } }");
-        java("UnknownContract", "@Tag(\"x\") class UnknownContract implements lib.Contract { }");
-        java("Stub", "class Stub implements lib.Contract { }");
+        java("UnknownContract", "class UnknownContract implements lib.Contract { }");
+        java("Indirect", "class Indirect extends Middle { }");
+        java("Middle", "abstract class Middle implements lib.Contract { }");
         java("KnownBase", "class KnownBase extends java.util.ArrayList<String> { }");
-        assertEquals(Set.of("t.UnknownBase", "t.UnknownAnnotation", "t.UnknownContract"), tests());
+        project.write("src/test/groovy/t/Plain.groovy", "package t\nclass Plain { def c = { 1 } }\ntrait Mixin { int x }");
+        assertEquals(Set.of("t.UnknownBase", "t.UnknownAnnotation", "t.UnknownContract", "t.Indirect"), tests());
     }
 }

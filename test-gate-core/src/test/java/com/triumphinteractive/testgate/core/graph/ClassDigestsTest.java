@@ -213,21 +213,37 @@ class ClassDigestsTest {
     }
 
     @Test
-    void checksumOfAPrecompiledViewIsIgnored() throws IOException {
+    void templateFieldsOfGeneratedPagesAreIgnored() throws IOException {
         for (boolean classic : new boolean[] {false, true}) {
             classicCallSites = classic;
-            String view = "class gsp_a { public static final String SOURCE_CHECKSUM = '%s'; def run() { %d } }";
-            assertEquals(groovy(view.formatted("aa", 1)), groovy(view.formatted("bb", 1)));
-            assertNotEquals(groovy(view.formatted("aa", 1)), groovy(view.formatted("aa", 2)));
+            var before = page("GroovyPage", "aa", 1700000000001L, "x.y = 1700000000001L");
+            assertEquals(before, page("GroovyPage", "bb", 1700000000002L, "x.y = 1700000000001L"));
+            assertNotEquals(before, page("GroovyPage", "aa", 1700000000001L, "x.y = 1700000000002L"),
+                    "an equal number in the page is not the build time");
+            assertNotEquals(page("Object", "aa", 1L, "1"), page("Object", "bb", 1L, "1"), "not a page");
+            assertNotEquals(page("Object", "aa", 1L, "1"), page("Object", "aa", 2L, "1"), "not a page");
         }
     }
 
-    @Test
-    void buildTimeOfAPrecompiledViewIsIgnored() throws IOException {
-        String view = "class gsp_a { public static final long LAST_MODIFIED = %dL; def run() { %d } }";
-        assertEquals(groovy(view.formatted(1700000000001L, 1)), groovy(view.formatted(1700000000002L, 1)));
-        assertNotEquals(groovy(view.formatted(1700000000001L, 1)), groovy(view.formatted(1700000000001L, 2)));
-        assertFalse(groovy(view.replace("gsp_a", "A").formatted(1700000000001L, 1))
-                .equals(groovy(view.replace("gsp_a", "A").formatted(1700000000002L, 1))));
+    /** The members that the GSP compiler generates in every page. */
+    private SortedMap<String, ClassInfo> page(String superclass, String checksum, long time, String body)
+            throws IOException {
+        TestProject project = new TestProject(directory.resolve("build" + builds++));
+        project.classicCallSites = classicCallSites;
+        project.library("org/grails/gsp/GroovyPage.java",
+                "package org.grails.gsp; public abstract class GroovyPage extends groovy.lang.Script { }");
+        project.write("src/main/groovy/gsp_a.groovy", """
+                import org.grails.gsp.GroovyPage
+                class gsp_a extends %s {
+                    def x
+                    String getGroovyPageFileName() { '/a.gsp' }
+                    Object run() { %s }
+                    public static final Map JSP_TAGS = new HashMap()
+                    public static final String CONTENT_TYPE = 'text/html'
+                    public static final String SOURCE_CHECKSUM = "%s".toString()
+                    public static final long LAST_MODIFIED = %dL
+                }
+                """.formatted(superclass, body, checksum, time));
+        return project.compile().graph().classes();
     }
 }

@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
@@ -57,12 +58,14 @@ final class ClassDigests {
 
     /** Precompiled pages: modification time and digest of the template. Changes of a page start at its file. */
     private static final Set<String> TEMPLATE_FIELDS = Set.of("LAST_MODIFIED", "SOURCE_CHECKSUM");
+    private static final Set<String> PAGE_SUPERCLASSES = Set.of("org/grails/gsp/GroovyPage",
+            "org/grails/gsp/CompileStaticGroovyPage", "org/grails/gsp/ModelRecordingGroovyPage");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
     private final Map<String, String> bodies = new HashMap<>();
     private final Set<String> inProgress = new HashSet<>();
-    private final Set<Object> templateConstants;
+    private final boolean page;
     private final GroovyTables tables;
 
     ClassDigests(ClassNode node) {
@@ -72,7 +75,7 @@ final class ClassDigests {
                 syntheticMethods.put(method.name + method.desc, method);
             }
         }
-        this.templateConstants = templateConstants(node);
+        this.page = isPage(node);
         this.tables = new GroovyTables(node);
     }
 
@@ -116,7 +119,11 @@ final class ClassDigests {
         for (FieldNode field : node.fields) {
             if ((field.access & Opcodes.ACC_SYNTHETIC) == 0) {
                 text.add("field", field.access, field.name, field.desc, field.signature);
-                constant(text, field.value);
+                if (page && TEMPLATE_FIELDS.contains(field.name)) {
+                    text.add("template");
+                } else {
+                    constant(text, field.value);
+                }
                 annotations(text, field.visibleAnnotations, field.invisibleAnnotations,
                         field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
             }
@@ -230,12 +237,15 @@ final class ClassDigests {
             text.add("all call sites", tables.names());
             callSites = Map.of();
         }
+        Set<AbstractInsnNode> templateValues = templateValues(method);
         Map<LabelNode, Integer> labels = referencedLabels(method);
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof LabelNode label) {
                 if (labels.containsKey(label)) {
                     text.add("label", labels.get(label));
                 }
+            } else if (templateValues.contains(instruction)) {
+                text.add("template");
             } else if (callSites.containsKey(instruction)) {
                 text.add("call site", callSites.get(instruction));
             } else if (instruction.getOpcode() >= 0) {
@@ -292,6 +302,10 @@ final class ClassDigests {
                 List<AbstractInsnNode> literal = field.owner.equals(node.name) ? tables.literal(field.name) : null;
                 if (literal == null) {
                     text.add(field.owner, field.name, field.desc);
+                    if (field.owner.equals(node.name) && GroovyTables.isLiteral(field.name)) {
+                        syntheticMethods.keySet().stream().filter(GroovyTables::isLiteralTable)
+                                .forEach(table -> synthetic(text, table));
+                    }
                 } else {
                     text.add("literal", field.desc);
                     literal.forEach(part -> instruction(text, part, labels));
@@ -355,7 +369,6 @@ final class ClassDigests {
                     constant(text, dynamic.getBootstrapMethodArgument(i));
                 }
             }
-            case Object any when templateConstants.contains(any) -> text.add("template");
             case Type type -> text.add("type", type.getDescriptor());
             default -> {
                 text.add(value.getClass().getSimpleName());
@@ -372,30 +385,44 @@ final class ClassDigests {
         }
     }
 
-    private static Set<Object> templateConstants(ClassNode node) {
-        Set<Object> result = new HashSet<>();
-        if (!node.name.substring(node.name.lastIndexOf('/') + 1).startsWith("gsp_")) {
+    /** By superclass and generated members: anybody can name a class like a page. */
+    private static boolean isPage(ClassNode node) {
+        return PAGE_SUPERCLASSES.contains(node.superName)
+                && node.methods.stream().anyMatch(method -> method.name.equals("getGroovyPageFileName")
+                        && method.desc.equals("()Ljava/lang/String;"))
+                && Stream.of("JSP_TAGS", "CONTENT_TYPE").allMatch(name -> node.fields.stream()
+                        .anyMatch(field -> field.name.equals(name) && (field.access & Opcodes.ACC_STATIC) != 0));
+    }
+
+    /** The instructions in the static initializer of a page that push the values of its template fields. */
+    private Set<AbstractInsnNode> templateValues(MethodNode method) {
+        Set<AbstractInsnNode> result = new HashSet<>();
+        if (!page || !method.name.equals("<clinit>")) {
             return result;
         }
-        for (FieldNode field : node.fields) {
-            if (TEMPLATE_FIELDS.contains(field.name) && field.value != null) {
-                result.add(field.value);
-            }
-        }
-        for (MethodNode method : node.methods) {
-            Object last = null;
-            for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof LdcInsnNode constant) {
-                    last = constant.cst;
-                } else if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC) {
-                    if (TEMPLATE_FIELDS.contains(field.name) && (last instanceof Long || last instanceof String)) {
-                        result.add(last);
-                    }
-                    last = null;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC
+                    && field.owner.equals(node.name) && TEMPLATE_FIELDS.contains(field.name)) {
+                AbstractInsnNode value = field.getPrevious();
+                while (value != null && isConversion(value)) {
+                    value = value.getPrevious();
+                }
+                if (value instanceof LdcInsnNode
+                        || value instanceof FieldInsnNode read && tables.literal(read.name) != null) {
+                    result.add(value);
                 }
             }
         }
         return result;
+    }
+
+    /** Groovy converts even a constant: a call or cast, and the class constant that is the operand of some of them. */
+    private static boolean isConversion(AbstractInsnNode instruction) {
+        return switch (instruction.getOpcode()) {
+            case -1, Opcodes.INVOKEDYNAMIC, Opcodes.INVOKEINTERFACE, Opcodes.INVOKESTATIC, Opcodes.CHECKCAST -> true;
+            case Opcodes.LDC -> ((LdcInsnNode) instruction).cst instanceof Type;
+            default -> false;
+        };
     }
 
     /** Hashes a sequence of values. Each one carries its length, so that no two sequences give the same bytes. */
