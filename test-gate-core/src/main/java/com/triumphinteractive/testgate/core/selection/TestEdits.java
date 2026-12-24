@@ -19,14 +19,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /** Finds edits of existing test sources, helpers included, that do more than add tests. */
 public final class TestEdits {
-
-    /** Spock's compiler puts it on every class that it transforms. */
-    private static final String SPEC_METADATA = "org/spockframework/runtime/model/SpecMetadata";
 
     private TestEdits() {
     }
@@ -46,11 +41,7 @@ public final class TestEdits {
                 testSources.add(info.sourceFile());
             }
         }
-        ProjectClasses classes = ProjectClasses.of(
-                Stream.of(base, head).flatMap(graph -> graph.classes().keySet().stream())
-                        .map(name -> name.replace('/', '.')).collect(Collectors.toSet()),
-                head.classes().values().stream().filter(info -> info.annotations().contains(SPEC_METADATA))
-                        .map(info -> info.name().replace('/', '.')).collect(Collectors.toSet()));
+        ProjectClasses classes = ProjectClasses.of(base, head);
         SortedMap<String, String> result = new TreeMap<>();
         for (ChangedFile change : changes) {
             String path = change.path();

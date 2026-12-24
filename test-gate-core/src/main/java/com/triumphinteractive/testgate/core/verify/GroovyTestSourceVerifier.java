@@ -275,7 +275,9 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         WhereBlock oldWhere = WhereBlock.of(oldCode.getStatements());
         WhereBlock newWhere = WhereBlock.of(newCode.getStatements());
         boolean ordered = annotations(head, (ClassNode) headType.node()).stream()
-                .anyMatch(KnownAnnotations::fixesMethodOrder);
+                .anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, List.of(((ClassNode) headType.node()).getName()),
+                KnownAnnotations::fixesMethodOrder);
         return !ordered && annotations(head, after).stream().allMatch(KnownAnnotations::isRowNeutral)
                 && shapes.methodHeader(before).equals(shapes.methodHeader(after))
                 && shapes.shape(oldCode.getStatementLabels()).equals(shapes.shape(newCode.getStatementLabels()))
@@ -321,6 +323,7 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         requireInert(label, head, shapes.annotations());
         if (!feature) {
             rejectAbstractOwner(label, owner);
+            requireNoSubclass(label, projectClasses, binaryNames(addition));
         }
         if ((method.getModifiers() & ~(Modifier.PUBLIC | Modifier.FINAL)) != 0
                 || !(method.getCode() instanceof BlockStatement)) {
@@ -343,7 +346,8 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
             throw new Rejection(label + " could be called by existing code or overloads an existing method");
         }
         boolean ordered = addition.enclosing().stream().map(TypeModel::node)
-                .flatMap(type -> annotations(head, (ClassNode) type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder);
+                .flatMap(type -> annotations(head, (ClassNode) type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, binaryNames(addition), KnownAnnotations::fixesMethodOrder);
         if (ordered && !(feature && addition.last())) {
             throw new Rejection(label + " changes the fixed test order of '" + addition.owner().name() + "'");
         }
@@ -366,13 +370,21 @@ public final class GroovyTestSourceVerifier extends AbstractSourceVerifier<Modul
         requireInert(label, head, shapes.annotations());
         checkContents(label, head, type);
         rejectAbstractOwner(label, (ClassNode) addition.owner().node());
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        requireNoInheritedClass(label, projectClasses, enclosing, GroovyShapes.simpleName(type));
         if (addition.base().names().contains(GroovyShapes.simpleName(type))) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
         if (addition.enclosing().stream().map(TypeModel::node)
-                .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
+                .flatMap(outer -> annotations(head, (ClassNode) outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
         }
+    }
+
+    private static List<String> binaryNames(Addition<ModuleNode, ASTNode> addition) {
+        return addition.enclosing().stream().map(type -> ((ClassNode) type.node()).getName()).toList();
     }
 
     private static void rejectAbstractOwner(String label, ClassNode owner) {

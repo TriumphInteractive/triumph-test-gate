@@ -303,8 +303,16 @@ class, a name that belongs to a project class, and in Groovy a name that another
 module could bring, stay unknown and escalate. A new feature, quoted or not, and a new row need a proven
 specification, because an ordinary method can override an inherited one: the class has Spock's `@SpecMetadata` in the head
 graph (this covers base classes of the project and of libraries), or, without a compiled class, it extends `spock.lang.Specification`
-itself. A new JUnit test in a class with a superclass or interface always escalates for the same reason.
-Known limits: a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
+itself. A new JUnit test in a Java class with a superclass or interface needs a proof from the base and head graphs: all
+supertypes, at any depth, are project classes or `java.lang.Object`, are in both graphs with an equal shape, and
+have no method with the name of the test, whatever its signature or visibility. Every other supertype of a library, the JDK, or Groovy
+escalates, and so does every new JUnit test in a Groovy class with a superclass or interface. A new JUnit test or nested class
+also escalates if its class is abstract or has a subclass in either graph, and a nested class if a project supertype declares a
+member class with its name. A fixed order of methods or classes counts for the class and all enclosing classes, also
+if a project supertype or an annotation of the project brings it.
+Known limits: a `native` method of a project supertype and an order that a library class or a composed annotation of a library brings
+are not visible; a base class that looks up test methods by reflection can see a new test;
+a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
 imported name. The verifier checks only edited files, so it does not report a new class that hides a
 name in an unedited test.
 

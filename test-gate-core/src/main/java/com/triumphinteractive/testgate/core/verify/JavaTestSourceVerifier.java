@@ -291,7 +291,10 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         }
         ClassOrInterfaceDeclaration owner = (ClassOrInterfaceDeclaration) addition.owner().node();
         rejectAbstractOwner(label, owner);
-        if (!owner.getExtendedTypes().isEmpty() || !owner.getImplementedTypes().isEmpty()) {
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        boolean inherits = !owner.getExtendedTypes().isEmpty() || !owner.getImplementedTypes().isEmpty();
+        if (inherits && (projectClasses == null || !projectClasses.inheritsNoMethod(enclosing.getLast(), name))) {
             throw new Rejection(label + " could override a method of a supertype of '" + addition.owner().name() + "'");
         }
         if (OBJECT_METHODS.contains(name)) {
@@ -302,7 +305,8 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
             throw new Rejection(label + " could be called by existing code or overloads an existing method");
         }
         if (addition.enclosing().stream().map(type -> (NodeWithAnnotations<?>) type.node())
-                .flatMap(type -> annotations(type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)) {
+                .flatMap(type -> annotations(type).stream()).anyMatch(KnownAnnotations::fixesMethodOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesMethodOrder)) {
             throw new Rejection(label + " changes the fixed test order of '" + addition.owner().name() + "'");
         }
     }
@@ -317,13 +321,27 @@ public final class JavaTestSourceVerifier extends AbstractSourceVerifier<Compila
         requireKnownInside(label, type);
         checkContents(label, type);
         rejectAbstractOwner(label, (ClassOrInterfaceDeclaration) addition.owner().node());
+        List<String> enclosing = binaryNames(addition);
+        requireNoSubclass(label, projectClasses, enclosing);
+        requireNoInheritedClass(label, projectClasses, enclosing, type.getNameAsString());
         if (addition.base().names().contains(type.getNameAsString())) {
             throw new Rejection(label + " can change the meaning of an existing name");
         }
         if (addition.enclosing().stream().map(outer -> (NodeWithAnnotations<?>) outer.node())
-                .flatMap(outer -> annotations(outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)) {
+                .flatMap(outer -> annotations(outer).stream()).anyMatch(KnownAnnotations::fixesClassOrder)
+                || hasProjectAnnotation(projectClasses, enclosing, KnownAnnotations::fixesClassOrder)) {
             throw new Rejection(label + " changes the fixed class order of '" + addition.owner().name() + "'");
         }
+    }
+
+    private static List<String> binaryNames(Addition<CompilationUnit, Node> addition) {
+        List<String> names = new ArrayList<>();
+        String prefix = addition.head().getPackageDeclaration().map(it -> it.getNameAsString() + ".").orElse("");
+        for (TypeModel<Node> type : addition.enclosing()) {
+            names.add(prefix + type.name());
+            prefix = names.getLast() + "$";
+        }
+        return names;
     }
 
     private static void rejectAbstractOwner(String label, ClassOrInterfaceDeclaration owner) {
