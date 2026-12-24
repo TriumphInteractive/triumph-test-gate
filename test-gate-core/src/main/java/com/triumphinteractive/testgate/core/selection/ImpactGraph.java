@@ -1,0 +1,95 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.graph.ReverseClosure;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
+
+/** Edges of base graph, head graph, and coverage as one graph. */
+public final class ImpactGraph {
+
+    private static final String COVERAGE = "coverage";
+    private static final Set<String> JVM_SOURCES = Set.of("java", "groovy", "kt", "scala");
+
+    private final SortedSet<Edge> edges = new TreeSet<>();
+    private final ReverseClosure withoutOwners;
+    private final ReverseClosure withOwners;
+
+    /** @param coverage may be {@code null} */
+    public ImpactGraph(List<DependencyGraph> graphs, CoverageBaseline coverage) {
+        Set<String> tests = new TreeSet<>();
+        for (DependencyGraph graph : graphs) {
+            graph.tests().values().forEach(tests::addAll);
+        }
+        if (coverage != null) {
+            coverage.inventory().values().forEach(classes -> tests.addAll(classes.keySet()));
+            coverage.testCoverage().forEach((test, classes) -> classes.forEach(name ->
+                    edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(name), COVERAGE))));
+        }
+        for (DependencyGraph graph : graphs) {
+            for (Edge edge : graph.edges()) {
+                // Views do not depend on their controller, but the tests of the controller see the views. For this
+                // walk, the controller depends on its views.
+                edges.add(edge.kind().equals(EdgeKinds.ROUTE_OWNER)
+                        ? new Edge(edge.target(), edge.source(), EdgeKinds.ROUTE_OWNER) : edge);
+            }
+            for (ClassInfo info : graph.classes().values()) {
+                String test = topLevel(info.name());
+                if (tests.contains(test)) {
+                    edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(info.name()), EdgeKinds.TEST));
+                }
+                if (info.sourceFile() != null && !isJvmSource(info.sourceFile())) {
+                    edges.add(new Edge(NodeIds.classNode(info.name()), NodeIds.fileNode(info.sourceFile()), "source"));
+                }
+            }
+        }
+        withoutOwners = new ReverseClosure(List.of(edges), Set.of(EdgeKinds.ROUTE_OWNER));
+        withOwners = new ReverseClosure(List.of(edges), Set.of());
+    }
+
+    /** Everything whose code can be affected, without the step from views to the controller that renders them. */
+    ReverseClosure.Reached withoutOwners(Collection<String> starts) {
+        return withoutOwners.from(starts);
+    }
+
+    /** Also goes from the views of a controller to the controller, and thus to its tests. */
+    public ReverseClosure.Reached withOwners(Collection<String> starts) {
+        return withOwners.from(starts);
+    }
+
+    /** What {@code node} depends on: the reverse of {@link #withOwners}. */
+    public SortedSet<String> dependenciesOf(String node) {
+        List<Edge> reversed = edges.stream().map(edge -> new Edge(edge.target(), edge.source(), edge.kind())).toList();
+        return new ReverseClosure(List.of(reversed), Set.of()).from(Set.of(node)).nodes();
+    }
+
+    /** Nodes from the start of the walk to {@code node}. */
+    public static List<String> path(ReverseClosure.Reached reached, String node) {
+        LinkedList<String> path = new LinkedList<>(List.of(node));
+        for (Edge edge : reached.path(node)) {
+            path.addFirst(edge.target());
+        }
+        return new ArrayList<>(path);
+    }
+
+    /** Fully qualified name of the top-level class. */
+    static String topLevel(String internalName) {
+        int simpleName = internalName.lastIndexOf('/') + 1;
+        int nested = internalName.indexOf('$', simpleName + 1);
+        return (nested < 0 ? internalName : internalName.substring(0, nested)).replace('/', '.');
+    }
+
+    static boolean isJvmSource(String path) {
+        return JVM_SOURCES.contains(path.substring(path.lastIndexOf('.') + 1));
+    }
+}

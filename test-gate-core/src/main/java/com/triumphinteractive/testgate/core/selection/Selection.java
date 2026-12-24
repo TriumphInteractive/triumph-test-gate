@@ -17,6 +17,8 @@ import java.util.SortedSet;
  * @param selectedTests   test task path to selected test classes; all known tests for {@code FULL}
  * @param wouldSelect     test task path to what the selector chose, also for {@code FULL}
  * @param testReasons     test class to the reason for its selection
+ * @param mayNotRun       test task path to classes that had no tests in the baseline and may still have none: they are
+ *                        selected if affected, but {@code verify} does not expect them
  */
 public record Selection(
         Decision decision,
@@ -28,7 +30,8 @@ public record Selection(
         List<Reason> escalations,
         SortedMap<String, SortedSet<String>> selectedTests,
         SortedMap<String, SortedSet<String>> wouldSelect,
-        SortedMap<String, Reason> testReasons) {
+        SortedMap<String, Reason> testReasons,
+        SortedMap<String, SortedSet<String>> mayNotRun) {
 
     public static final int SCHEMA_VERSION = 1;
 }
