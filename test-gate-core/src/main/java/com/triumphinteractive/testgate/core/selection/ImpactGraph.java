@@ -82,6 +82,22 @@ public final class ImpactGraph {
         return new ArrayList<>(path);
     }
 
+    /**
+     * Precompiled pages. Test JVMs compile pages from their source, so these classes stand for the file and say nothing
+     * themselves: only a change of the file counts.
+     */
+    static Set<String> pageClasses(List<DependencyGraph> graphs) {
+        Set<String> pages = new TreeSet<>();
+        for (DependencyGraph graph : graphs) {
+            for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    pages.add(edge.source().substring(NodeIds.CLASS.length()));
+                }
+            }
+        }
+        return pages;
+    }
+
     /** Fully qualified name of the top-level class. */
     static String topLevel(String internalName) {
         int simpleName = internalName.lastIndexOf('/') + 1;

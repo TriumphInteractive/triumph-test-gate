@@ -9,6 +9,9 @@ public final class NodeIds {
     public static final String ROUTE = "route:";
     public static final String DISPATCH = "dispatch:";
 
+    /** Has a {@code name} edge to every class that Grails finds by convention. */
+    public static final String GRAILS_ARTEFACTS = ROUTE + "grails-artefacts";
+
     private NodeIds() {
     }
 

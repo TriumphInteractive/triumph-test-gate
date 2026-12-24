@@ -50,7 +50,14 @@ that depend on its owner class (dynamically or statically) are selected **withou
   subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
   dragging in sibling implementations. A `super` call is not a use.
 - `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
-- Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs.
+- Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs,
+  but only in a class that is positively identified as a generated page (superclass and generated members, not the name), and
+  only the timestamp field and the instruction that initializes it.
+- A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
+  concrete class of a test source set that has one counts as a test.
+- `graph.json` stores `sourcesDigest`: SHA-256 over the sorted paths and content digests of all files below the source and
+  resource directories. `plan` recomputes it for the head graph and exits with 3 if it differs, because the classes
+  were then not compiled from these sources. An edit in the moments between compilation and `graph` is not detected.
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
   and head, so inlined constants are found exactly.
@@ -201,10 +208,12 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test 
 `initialized` lists classes whose `<clinit>` ran. A class with two digests in one run or a digest that differs from the class
 file (except pages compiled at run time), a missing shard, `complete: false`, or a nonempty `uncertain` fails the merge.
 
-The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires that every executed test class
-is in a shard. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
-`SortedMap<String, Integer> methods`, the number of invocations per test name after replacing digit runs and `@<hex>` by
-`#`. The run check compares it, so that a new test cannot stand in for a missing old one. The coverage owner makes both edits.
+The merger (`core.coverage.CoverageMerger`) builds the inventory from JUnit XML and requires, per task, that every executed test class
+is in a shard and that every test class of a shard has a report. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`; `TestCounts` gets
+`SortedMap<String, Integer> methods`, the number of executed invocations per test name, and `skippedMethods` with the same
+form. Names are kept as they are, except `@<hex>` (identity hash codes) and digit runs inside a trailing `[...]` (invocation
+indexes), which become `#`. The run check compares both maps, so that neither a new test nor a skip can stand in for a missing
+old one. Test names with other volatile parts, such as a time, fail the check.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above.
@@ -236,8 +245,8 @@ Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitigno
 they are below a source or resource directory of the project. `sourceReadingTests` are evaluated before that, and so
 are edges of kind `reads`: the scanner adds `class:T -> file:<path>` if a test class has a string constant that ends with the
 name of an ignored kind of file (`README.md`, `LICENSE`) for each such file in the repository. Default core rules: Gradle files, `gradle/**`, `buildSrc/**`,
-`build-logic/**`, lock files, `gradle.properties`, `**/META-INF/**`, and `.test-gate/**`. The configured baseline files, kill-switch, and
-its audit log are exempt from every rule, tracked or not.
+`build-logic/**`, lock files, `gradle.properties`, `**/META-INF/**`, and `.test-gate/**`. Exactly the configured baseline files, kill-switch, and
+audit log paths are exempt from every rule, tracked or not; a similar name is not enough.
 
 `sourceReadingTests`: test class to globs; a changed path that matches selects the test, in addition to everything else.
 
@@ -254,9 +263,9 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `toolchain` {string map}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `output` | `selection.json`, summary on stdout |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `toolchain` {string map}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `shards` (directory), `junitXml` {task: directory}, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml`, `toolchain`, `killSwitch`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml`, `toolchain`, `killSwitch`, `auditLog`, `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
