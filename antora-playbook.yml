@@ -1,0 +1,33 @@
+site:
+  title: Triumph Test Gate Documentation
+  start_page: ROOT::index.adoc
+
+content:
+  edit_url: 'https://github.com/triumphtestgate/triumph-test-gate/edit/0.1.x/{path}'
+  sources:
+    - url: .
+      branches: HEAD
+      start_path: docs-site
+      worktrees: true
+
+asciidoc:
+  attributes:
+    page-pagination: ''
+
+antora:
+  extensions:
+    - require: './docs-site/local-worktree.cjs'
+    - require: '@antora/lunr-extension'
+      index_latest_only: true
+
+ui:
+  bundle:
+    url: https://gitlab.com/antora/antora-ui-default/-/jobs/artifacts/HEAD/raw/build/ui-bundle.zip?job=bundle-stable
+    snapshot: true
+
+output:
+  dir: ./build/site
+
+runtime:
+  log:
+    failure_level: warn

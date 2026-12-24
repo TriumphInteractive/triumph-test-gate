@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/triumphtestgate/triumph-test-gate/tree/0.1.x/docs-site/modules/ROOT/pages
+    about: Setup, configuration, escalations, and known limitations.
+  - name: Report a security vulnerability privately
+    url: https://github.com/triumphtestgate/triumph-test-gate/security/advisories/new
+    about: Don't disclose vulnerabilities in public issues.

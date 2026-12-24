@@ -1,0 +1,110 @@
+= Getting Started
+
+You need Gradle 9, Java 21 or 25, a Git checkout, and tests on the JUnit Platform. The versions below are the first planned release, which is *not published yet*.
+
+[#agent-prompt]
+== With a Coding Agent
+
+The setup is packaged as an Agent Skill at {repo-url}/skills/triumph-test-gate-setup/SKILL.md[`skills/triumph-test-gate-setup/SKILL.md`]. Or paste this prompt:
+
+[source,text]
+----
+Set up Triumph Test Gate in this Gradle project:
+1. Apply com.triumphinteractive.test-gate to the project that has the tests. Add com.triumphinteractive.test-gate.spring-boot for Spring Boot 4.1/4.2, or com.triumphinteractive.test-gate.grails for Grails 8/9.
+2. Set testGate.mode = 'shadow'. Leave all other options at their defaults unless a test reads project files: then declare it in policy.sourceReadingTests.
+3. Do not disable rules and do not ignore files to get fewer full runs.
+4. Commit, record a baseline with ./gradlew testGateMergeCoverage -PtestGateCollect=true on the clean checkout, and run ./gradlew testGateVerify.
+5. Report the decision, the escalation codes, and anything that made the recording uncertain.
+----
+
+== Apply the Plugin
+
+Apply it to the Gradle project that contains the tests. One gate covers one project.
+
+=== Java or Groovy
+
+[source,groovy]
+----
+plugins {
+    id 'java'
+    id 'com.triumphinteractive.test-gate' version '0.1.0'
+}
+
+repositories {
+    mavenCentral()
+}
+
+testGate {
+    mode = 'shadow'
+}
+----
+
+=== Spring Boot
+
+[source,groovy]
+----
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.4'
+    id 'com.triumphinteractive.test-gate' version '0.1.0'
+    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0'
+}
+
+testGate {
+    mode = 'shadow'
+}
+----
+
+The adapter records the start of Spring contexts separately, adds templates and routes to the graph, and adds rules for configuration, migrations, security code, and layouts.
+
+=== Grails
+
+[source,groovy]
+----
+plugins {
+    // keep the existing Grails plugins
+    id 'com.triumphinteractive.test-gate' version '0.1.0'
+    id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
+}
+
+testGate {
+    mode = 'shadow'
+}
+----
+
+The Grails adapter includes the Spring Boot adapter. It adds GSPs, layouts, tag libraries, and URL mappings.
+
+== Record a Baseline
+
+Commit everything first: a recording with uncommitted changes can't become a baseline.
+
+[source,bash]
+----
+./gradlew testGateMergeCoverage -PtestGateCollect=true
+----
+
+This runs all test tasks with the recorder and writes `coverage.json`, `graph.json`, and `receipt.json` to `.test-gate/baseline/`. It fails if a test fails, or if the recording is incomplete or uncertain.
+
+== Run the Gate
+
+Make a change and run:
+
+[source,bash]
+----
+./gradlew testGateVerify
+----
+
+In shadow mode everything runs, and the output shows what would have been selected. `build/test-gate/selection.json` has the details, and `build/test-gate/receipt.json` the result.
+
+Ask why a file and a test are connected:
+
+[source,bash]
+----
+./gradlew testGateExplain --file src/main/java/com/example/OrderService.java --test com.example.OrderServiceTest
+----
+
+A plain `./gradlew test` works as before and is not gated. The `--tests` option can't be combined with the gate or a recording; the build fails if you try.
+
+== Leave Shadow Mode
+
+Stay in shadow mode until enough real changes have run without a missed failure. Then remove the `mode` line, because `authoritative` is the default. Keep a regular full run, for example the recording of the next baseline. Continue with the xref:ci-setup.adoc[CI setup].

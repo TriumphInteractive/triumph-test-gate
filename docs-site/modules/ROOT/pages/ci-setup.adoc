@@ -1,0 +1,127 @@
+= CI Setup
+
+Two jobs are enough: one records a baseline on the main branch, and one runs the gate on changes.
+
+== Record on the Main Branch
+
+[source,yaml]
+----
+name: Record test baseline
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: ./gradlew testGateMergeCoverage -PtestGateCollect=true
+      - uses: actions/cache/save@v6
+        with:
+          path: .test-gate/baseline
+          key: test-gate-${{ runner.os }}-${{ github.sha }}
+----
+
+* Record all test tasks in one job. A baseline from several jobs is not supported.
+* `maxParallelForks` can stay as it is. JUnit's parallel execution within one JVM must be off while recording.
+* The checkout must be clean. If an earlier step changes tracked files or creates files that Git doesn't ignore, there is no baseline.
+* The baseline belongs to one toolchain: Gradle version, operating system, architecture, plugin version, and the exact Java runtime of each test task. Record one for every combination that runs a gate. Pin the Java version if runner updates cause xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`].
+
+=== Refresh Often
+
+The diff starts at the baseline commit. A migration, a configuration change, or a changed startup method that was merged after it escalates in *every* later run, until a newer baseline contains it. Record every night, and additionally after a merge that escalated if the suite is short enough. A failed recording leaves the old baseline in place, which is safe but slow, so watch that job.
+
+== Run the Gate
+
+[source,yaml]
+----
+name: Test gate
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v6
+        with:
+          path: .test-gate/baseline
+          key: test-gate-${{ runner.os }}-none
+          restore-keys: test-gate-${{ runner.os }}-
+      - run: ./gradlew testGateVerify
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-gate
+          path: build/test-gate/*.json
+----
+
+* `fetch-depth: 0` matters. The baseline commit must be in the clone, or the run escalates with xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`].
+* Without a baseline everything runs, so a missing cache entry is not an error.
+* Pin actions to commit SHAs in real workflows.
+
+== Where to Keep the Baseline
+
+[cols="1,3",options="header"]
+|===
+|Storage |Notes
+|CI cache |Simple. Entries expire. On GitHub, pull requests can read the entries of the default branch, but can't replace them
+|Object storage |Good for several CI systems. Give write access only to the recording job
+|The repository |Commit the three files. They are exempt from all rules, so the commit itself doesn't escalate. The files change with every recording and add to the history
+|===
+
+Ignore `.test-gate/baseline/` in Git if you don't commit it.
+
+[#kill-switch]
+== Keep the Kill-Switch
+
+A hosted runner forgets its files. If a full run trips the kill-switch, `.test-gate/killswitch.json` must reach all later runs, or the switch has no effect. The simplest durable place is the repository: treat a failed full run that wrote the file as an incident, and commit the file to the main branch. In object storage, restore it before every gate and upload it if it exists afterwards, also when the build has failed.
+
+== Sealed Receipts
+
+A receipt describes one run: commit, digest of the change set, decision, toolchain, input digests, and executed tests. Archive it with the release. A release step should check that the receipt names the commit that you release.
+
+A receipt is only as trustworthy as the job that wrote it. Run the authoritative gate on reviewed code in a protected branch, not on a pull request from outside.
+
+[#hmac]
+== HMAC
+
+The plain SHA-256 seal finds damaged and mixed-up files. It does not stop somebody who can write the baseline. If your baseline storage has more writers than your recording job, add a key:
+
+. Create a random key: `openssl rand -hex 32`.
+. Store it as a secret of a protected CI environment.
+. Pass it as the environment variable `TEST_GATE_SEAL_KEY` to the recording step and to the gate step. Never pass it as a Gradle property or on a command line.
+
+[source,yaml]
+----
+      - run: ./gradlew testGateVerify
+        env:
+          TEST_GATE_SEAL_KEY: ${{ secrets.TEST_GATE_SEAL_KEY }}
+----
+
+All builds with the key need baselines with an HMAC, and builds without the key can't check such a baseline. Both cases escalate with xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`].
+
+[WARNING]
+====
+Tests and build scripts can read the key. Never give it to a job that builds a fork or an unreviewed pull request, and never let such a job write baselines. Without the key those jobs run everything, which is the right result for untrusted code. Read the {repo-url}/SECURITY.md[threat model].
+====

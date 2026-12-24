@@ -1,4 +1,7 @@
-def codeProjects = subprojects.findAll { it.path != ':test-gate-fixtures' }
+def codeProjects = subprojects.findAll { !(it.path in [':test-gate-fixtures', ':docs-site']) }
+
+// Published code targets Java 21; -PtestJavaVersion=25 runs the tests on the other supported version.
+def testJavaVersion = providers.gradleProperty('testJavaVersion').getOrElse('21').toInteger()
 
 def projectUrl = providers.gradleProperty('projectUrl').get()
 def projectRepository = providers.gradleProperty('projectRepository').get()
@@ -56,6 +59,9 @@ configure(codeProjects) {
     }
 
     tasks.withType(Test).configureEach {
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(testJavaVersion)
+        }
         useJUnitPlatform()
         testLogging {
             events 'failed', 'skipped'

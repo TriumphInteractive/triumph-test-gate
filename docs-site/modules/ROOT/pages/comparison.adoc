@@ -1,0 +1,29 @@
+= Comparison
+
+Several open-source and commercial tools select tests for JVM projects. This page helps you choose. It rests on their public documentation as of 2026-12-24, not on measurements of ours. {repo-url}/docs/MARKET-LANDSCAPE.md[The market landscape] has versions, limits, and a source for each statement.
+
+[cols="2,2,3",options="header"]
+|===
+|Tool |Selects by |Consider it when
+|https://github.com/zeuspizza/yoriwake[yoriwake] |Coverage per test |You want a tool that is released today, for Gradle or Maven, with published measurements
+|https://github.com/SAP/smart-test-picker[SAP Smart Test Picker] |Coverage per test |You record in several shards, or use Maven, and have no shared web contexts
+|https://github.com/mtgleeson/tiatesting[Tia] |Coverage per test class |You use Perforce or an older Gradle version
+|https://gitlab.com/khangbao/blastradius[Blastradius] |Loaded classes per test |You have Java or Kotlin with JUnit 5, on Gradle or Maven
+|https://github.com/vedanthvdev/affected-tests[Affected Tests] |Source analysis |You want no recording at all, and have several modules in Java or Kotlin
+|https://github.com/Aquatic-gg/TestImpact[TestImpact] |Bytecode analysis |You want no recording, on Gradle 9
+|https://docs.spring.io/spring-modulith/reference/testing.html[Spring Modulith] |Application modules |Your application already uses Spring Modulith
+|https://docs.develocity.ai/predictive-test-selection/[Develocity], https://docs.cloudbees.com/docs/cloudbees-smart-tests/latest/[CloudBees Smart Tests] |Prediction |You accept a probability instead of a rule, and run the remaining tests later
+|https://docs.datadoghq.com/tests/test_impact_analysis/[Datadog], https://teamscale.com/[Teamscale], https://tricentis.com/products/quality-intelligence-sealights[SeaLights], https://www.parasoft.com/products/parasoft-jtest/java-test-impact-analysis/[Parasoft Jtest] |Coverage |You already use the product, or need several languages
+|===
+
+== What Triumph Test Gate Is Built For
+
+* *Shared Spring contexts.* Startup is recorded separately, by method, without one JVM per test class.
+* *Views and routes.* Templates, GSPs, layouts, tag libraries, and URL mappings are part of the graph.
+* *A gate, not only a filter.* The gate checks that the planned tests ran on the planned sources, and that existing tests were not weakened, and writes a sealed receipt.
+
+== What Speaks Against It
+
+* It is not released, and there are no published measurements yet.
+* It supports only Gradle 9 and recent framework versions, and one project per gate.
+* It runs everything more often than a tool that accepts a missed test.

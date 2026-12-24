@@ -1,0 +1,41 @@
+# Compatibility
+
+**Target** means that the project is built for this version. **Verified** means that a test in this repository passed with it in hosted CI, on a revision that you can look up. Nothing else counts as support.
+
+## Targets
+
+One release line supports both lanes. Published modules compile for Java 21 and against the lower lane.
+
+| Lane | Grails | Spring Boot | Groovy | Spock | JUnit |
+| --- | --- | --- | --- | --- | --- |
+| `grails8` | 8.0.2, 8.1.1 | 4.1.3 (without Grails: 4.1.4) | 5.1.4 | 2.4-groovy-5.0 | 6.0.3 |
+| `grails9` | 9.0.0-M1 | 4.2.0 (without Grails: 4.2.1) | 6.0.1 | 2.5-groovy-6.0 | 6.1.3 |
+
+| Dimension | Target |
+| --- | --- |
+| Gradle | 9.x, with the configuration cache |
+| Java | 21 and 25 |
+| Operating systems | Linux and Windows |
+| Languages | Java and Groovy. Kotlin classes are mapped like all others, but edits of Kotlin tests always escalate, and no fixture application covers Kotlin |
+| Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
+
+Grails 9.0.0-M1 is a milestone, so its API can still change.
+
+## Verified
+
+| Combination | Evidence |
+| --- | --- |
+| None yet | |
+
+Add a row only with a link to the CI run and its revision.
+
+## Not Supported
+
+- Grails 7 and older, Spring Boot 3 and older
+- Gradle 8 and older, Java 17 and older
+- Maven
+- JUnit 4 without a JUnit Platform engine, and TestNG
+- Test classes that run in parallel within one JVM, while recording a baseline
+- Android and Kotlin Multiplatform
+
+See also the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc).

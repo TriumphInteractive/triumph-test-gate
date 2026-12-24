@@ -1,0 +1,61 @@
+= Known Limitations
+
+A scoped run is not a proof that no other test would fail. These are the cases that the gate can't see or handles only by a full run. Keep regular full runs.
+
+== Tests Can Be Missed
+
+Background work of an earlier test::
+If work that test A started still runs while test B runs, the entered methods count for B. A change to them selects B but not A. Work that ends between two test classes counts for both. Wait for background work in the test that starts it.
+
+State shared within a JVM::
+Tests can depend on what earlier tests left behind: static fields, caches, a system property, rows in a database. The gate knows this only as far as static initializers and startup code go. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently.
+
+Dynamic calls::
+Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known.
+
+Things outside the test JVM::
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. A process that a test starts is not recorded.
+
+Files that tests read::
+A test that reads a repository file needs an entry in xref:configuration.adoc[`sourceReadingTests`]. Only a few file names, such as `README.md`, are recognized automatically.
+
+Library internals::
+Only project classes are recorded. Changed dependencies are covered by the escalation of build and lock files, not by analysis. A snapshot or dynamic version that changes without a changed file is not noticed.
+
+Flaky tests::
+A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.
+
+== More Runs Than Necessary
+
+Boundary changes since the baseline::
+A configuration, migration, or startup change escalates until a baseline contains it. xref:how-it-works.adoc#refresh[Refresh the baseline often].
+
+One project per gate::
+Changes in other Gradle projects of the repository are unmapped and escalate. The plugin does not follow dependencies between projects.
+
+Kotlin::
+Kotlin classes are mapped to their files like other classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test escalates. No fixture application covers Kotlin; the tests of this project use generated classes instead.
+
+Edited tests::
+Only additions to a test file stay scoped. Even a renamed test escalates.
+
+Granularity::
+Selection works by test class, not by test method.
+
+Unknown files::
+Any file that is neither compiled, known to an adapter, nor ignored escalates. Front-end sources are a typical case.
+
+Toolchain::
+Each combination of operating system, Java runtime, and Gradle version needs a baseline of its own.
+
+== Not Supported
+
+* Tests that run in parallel within one JVM, while recording. Parallel forks are fine.
+* Recording that is distributed over several machines.
+* A gate or recording with `--tests` or without some of its compile tasks.
+* Maven, Android, Kotlin Multiplatform, TestNG, and JUnit 4 without a JUnit Platform engine.
+* Spring Boot 3, Grails 7, and older.
+
+== The Seal Is Not a Signature
+
+The default seal detects accidents. Neither the seal nor the HMAC protects against code that runs in the build itself. See {repo-url}/SECURITY.md[the threat model].
