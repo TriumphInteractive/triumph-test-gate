@@ -1,0 +1,366 @@
+package com.triumphinteractive.testgate.core.graph;
+
+import static com.triumphinteractive.testgate.core.graph.TestProject.affectedBy;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.triumphinteractive.testgate.core.ProjectLayout;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+
+class GraphBuilderTest {
+
+    @TempDir
+    Path directory;
+    TestProject project;
+
+    @BeforeEach
+    void createProject() {
+        project = new TestProject(directory);
+    }
+
+    @Test
+    void everyTypedReferenceIsAnEdge() throws IOException {
+        for (String name : List.of("InSignature", "InField", "InParameter", "Thrown", "Caught", "Literal", "Created",
+                "StaticOwner", "Cast", "InArray", "MethodReference", "InLambda", "AnnotationValue", "InRecord",
+                "Bound", "LocalGeneric")) {
+            project.write("src/main/java/p/" + name + ".java",
+                    "package p; public class " + name + " extends RuntimeException { public static void call() {} }");
+        }
+        project.write("src/main/java/p/Color.java", "package p; public enum Color { RED }")
+                .write("src/main/java/p/Marker.java",
+                        "package p; public @interface Marker { Class<?>[] types(); Color color(); }")
+                .write("src/main/java/p/User.java", """
+                        package p;
+                        import java.util.*;
+                        @Marker(types = {AnnotationValue.class}, color = Color.RED)
+                        class User<T extends Bound> {
+                            List<InSignature> list;
+                            InField field;
+                            record Part(InRecord component) {}
+                            void run(InParameter parameter, Object o) throws Thrown {
+                                try { o.hashCode(); } catch (Caught e) { }
+                                Object a = Literal.class;
+                                new Created();
+                                StaticOwner.call();
+                                a = (Cast) o;
+                                a = new InArray[0][0];
+                                Runnable r = MethodReference::call;
+                                Runnable s = () -> InLambda.call();
+                                List<LocalGeneric> local = null;
+                            }
+                        }
+                        """).compile();
+        DependencyGraph graph = project.graph();
+        for (String name : graph.classes().keySet()) {
+            if (!name.startsWith("p/User")) {
+                String source = name.equals("p/InRecord") ? "class:p/User$Part" : "class:p/User";
+                assertTrue(graph.edges().contains(new Edge(source, "class:" + name, EdgeKinds.TYPE)), name);
+                assertTrue(graph.edges().contains(new Edge(source, "dispatch:" + name, EdgeKinds.DISPATCH)), name);
+            }
+        }
+        assertTrue(graph.edges().contains(new Edge("class:p/User", "class:p/User$Part", EdgeKinds.NEST)));
+        assertTrue(graph.edges().stream().allMatch(edge -> graph.classes().containsKey(edge.target()
+                .substring(edge.target().indexOf(':') + 1))));
+    }
+
+    @Test
+    void implementationReachesCallersOfTheInterfaceButNotSiblings() throws IOException {
+        project.write("src/main/java/p/Api.java", "package p; public interface Api { void run(); }")
+                .write("src/main/java/p/Base.java", """
+                        package p;
+                        abstract class Base implements Api { public void run() { hook(); } abstract void hook(); }""")
+                .write("src/main/java/p/One.java", """
+                        package p;
+                        class One extends Base { public void run() { super.run(); } void hook() { } }""")
+                .write("src/main/java/p/Two.java", "package p; class Two extends Base { void hook() { } }")
+                .write("src/main/java/p/Caller.java", "package p; class Caller { void go(Api api) { api.run(); } }")
+                .compile();
+        DependencyGraph graph = project.graph();
+        Set<String> affected = affectedBy(graph, "p/One");
+        assertTrue(affected.contains("class:p/Caller"));
+        assertFalse(affected.contains("class:p/Two"));
+        assertTrue(affectedBy(graph, "p/Api").containsAll(Set.of("class:p/One", "class:p/Two", "class:p/Caller")));
+    }
+
+    @Test
+    void nestedImplementationsOfASealedTypeAreSiblingsToo() throws IOException {
+        project.write("src/main/java/p/Shape.java", """
+                        package p;
+                        public sealed interface Shape {
+                            int area();
+                            record Square(int side) implements Shape { public int area() { return side * side; } }
+                            record Line() implements Shape { public int area() { return 0; } }
+                        }
+                        """)
+                .write("src/main/java/p/Caller.java", "package p; class Caller { int go(Shape s) { return s.area(); } }")
+                .compile();
+        Set<String> affected = affectedBy(project.graph(), "p/Shape$Square");
+        assertTrue(affected.contains("class:p/Caller"));
+        assertFalse(affected.contains("class:p/Shape$Line"));
+    }
+
+    @Test
+    void untypedGroovyCallsGiveNoEdges() throws IOException {
+        project.write("src/main/groovy/p/Store.groovy",
+                        "package p\nclass Store { def name\n def save(o) { o } \n def find(o) { o } }")
+                .write("src/main/groovy/save.groovy", "println 'a script class with the name of a method'")
+                .write("src/main/groovy/p/Dynamic.groovy", """
+                        package p
+                        class Dynamic {
+                            def run(service) {
+                                service.save(1)
+                                service.find(2).each { it.save(it.name) }
+                                service.name = 'x'
+                            }
+                        }
+                        """)
+                .write("src/main/groovy/p/Static.groovy", """
+                        package p
+                        @groovy.transform.CompileStatic
+                        class Static { def run(Store service) { service.save(1) } }
+                        """)
+                .compile();
+        DependencyGraph graph = project.graph();
+        assertEquals(Set.of("class:p/Dynamic$_run_closure1", "dispatch:p/Dynamic$_run_closure1"),
+                graph.edges().stream().filter(edge -> edge.source().equals("class:p/Dynamic")).map(Edge::target)
+                        .collect(Collectors.toSet()));
+        assertTrue(graph.edges().stream().filter(edge -> edge.source().equals("class:p/Dynamic$_run_closure1"))
+                .allMatch(edge -> edge.target().endsWith(":p/Dynamic")));
+        assertTrue(graph.edges().contains(new Edge("class:p/Static", "class:p/Store", EdgeKinds.TYPE)));
+    }
+
+    @Test
+    void stringsThatNameAClassAreEdges() throws IOException {
+        project.write("src/main/java/p/Feature.java", "package p; class Feature { static class Part { } }")
+                .write("src/main/java/p/When.java", "package p; @interface When { String[] value(); }")
+                .write("src/main/java/p/A.java", "package p; @When({\"other\", \"p.Feature\"}) class A { }")
+                .write("src/main/java/p/B.java", "package p; class B { Object o() { return \"p/Feature\"; } }")
+                .write("src/main/java/p/C.java", "package p; class C { static final String N = \"p.Feature$Part\"; }")
+                .write("src/main/java/p/D.java", "package p; class D { Object o() { return \"use p.Feature\"; } }")
+                .write("src/main/groovy/p/E.groovy", "package p\nclass E { def x = 'p.Feature' }")
+                .compile();
+        assertEquals(Set.of(
+                new Edge("class:p/A", "class:p/Feature", EdgeKinds.NAME),
+                new Edge("class:p/B", "class:p/Feature", EdgeKinds.NAME),
+                new Edge("class:p/C", "class:p/Feature$Part", EdgeKinds.NAME),
+                new Edge("class:p/E", "class:p/Feature", EdgeKinds.NAME)), ofKind(project.graph(), EdgeKinds.NAME));
+    }
+
+    @Test
+    void testClassesDependOnDocumentsThatTheyName() throws IOException {
+        project.write("README.md", "x").write("docs/README.md", "x").write("docs/OTHER.md", "x").write("LICENSE", "x")
+                .write("build/README.md", "x").write(".git/README.md", "x")
+                .write("nested/.git", "gitdir: elsewhere").write("nested/README.md", "x")
+                .write("src/main/java/p/Main.java", "package p; class Main { String s = \"LICENSE\"; }")
+                .write("src/test/java/p/DocTest.java", """
+                        package p;
+                        class DocTest {
+                            String read(String dir) { return dir + "/README.md"; }
+                            String other(String dir) { return "LICENSE"; }
+                        }""").compile();
+        assertEquals(Set.of(
+                new Edge("class:p/DocTest", "file:README.md", EdgeKinds.READS),
+                new Edge("class:p/DocTest", "file:docs/README.md", EdgeKinds.READS),
+                new Edge("class:p/DocTest", "file:LICENSE", EdgeKinds.READS)), ofKind(project.graph(), EdgeKinds.READS));
+    }
+
+    @Test
+    void annotatedPackageReachesItsClasses() throws IOException {
+        project.write("src/main/java/p/package-info.java", "@Deprecated package p;")
+                .write("src/main/java/p/A.java", "package p; class A { }").compile();
+        assertTrue(affectedBy(project.graph(), "p/package-info").contains("class:p/A"));
+    }
+
+    @Test
+    void classesMapToTheirSourceFiles() throws IOException {
+        project.write("src/main/java/p/A.java", """
+                        package p;
+                        class A { class Inner { } Object o = new Object() { }; }
+                        class Second { }
+                        """)
+                .write("src/main/groovy/flat/B.groovy", """
+                        #!/usr/bin/env groovy
+                        /* package wrong */ // package wrong
+                        @Deprecated
+                        package p.deep
+                        class B { def c = { { -> 1 } } }
+                        trait T { int x = 1; def hi() { x } }
+                        """)
+                .write("src/main/groovy/p/B.groovy", "package p\nclass B { }")
+                .compile();
+        // No Kotlin compiler here: the class file is generated, the source only needs a package statement.
+        project.write("src/main/java/files.kt", """
+                @file:JvmName("Tools (\\")")
+                /* outer /* nested */ package wrong */
+                package `p`.tools
+                """);
+        generate("p/tools/Tools", "files.kt");
+        generate("p/tools/Generated", "Unknown.java");
+        DependencyGraph graph = project.graph();
+        graph.classes().forEach((name, info) -> {
+            String expected = switch (name) {
+                case "p/A", "p/A$Inner", "p/A$1", "p/Second" -> "src/main/java/p/A.java";
+                case "p/B" -> "src/main/groovy/p/B.groovy";
+                case "p/tools/Tools" -> "src/main/java/files.kt";
+                case "p/tools/Generated" -> null;
+                default -> "src/main/groovy/flat/B.groovy";
+            };
+            assertEquals(expected, info.sourceFile(), name);
+        });
+        assertTrue(graph.classes().size() > 10, "closures and trait helpers: " + graph.classes().keySet());
+    }
+
+    @Test
+    void ambiguousSourceIsUnknown() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { }").compile();
+        project.write("src/main/groovy/copy/A.java", "package p; class A { }");
+        assertNull(project.graph().classes().get("p/A").sourceFile());
+    }
+
+    @Test
+    void corruptClassFilesAreErrors() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { int x() { return 1; } }").compile();
+        Path file = project.classes("java", "main").resolve("p/A.class");
+        byte[] bytes = Files.readAllBytes(file);
+        Files.write(file, Arrays.copyOf(bytes, bytes.length / 2));
+        assertThrows(IOException.class, project::graph);
+        Files.write(file, new byte[0]);
+        assertThrows(IOException.class, project::graph);
+        Files.delete(file);
+        Files.write(project.classes("java", "main").resolve("p/B.class"), bytes);
+        assertThrows(IOException.class, project::graph);
+    }
+
+    @Test
+    void differentClassesWithOneNameAreAnError() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { }")
+                .write("src/test/java/p/A.java", "package p; class A { }").compile();
+        assertEquals("src/main/java/p/A.java", project.graph().classes().get("p/A").sourceFile());
+        project.write("src/test/java/p/A.java", "package p; class A { int changed; }").compile();
+        assertThrows(IOException.class, project::graph);
+    }
+
+    @Test
+    void orderOfDirectoriesDoesNotMatter() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { p.B b; }")
+                .write("src/main/java/p/B.java", "package p; class B { }")
+                .write("src/main/groovy/p/C.groovy", "package p\nclass C { A a; def x = { new B() } }")
+                .write("src/test/java/p/ATest.java", "package p; class ATest { @org.junit.jupiter.api.Test void t() { } }")
+                .compile();
+        ProjectLayout layout = project.layout();
+        ProjectLayout reversed = new ProjectLayout(layout.repoRoot(), layout.projectDir(),
+                layout.mainClassDirs().reversed(),
+                new TreeMap<>(Map.of(":test", layout.testClassDirs().get(":test").reversed())),
+                layout.mainSourceDirs().reversed(), layout.testSourceDirs().reversed(), List.of(), List.of(),
+                new TreeSet<>());
+        String json = GraphJson.write(GraphBuilder.build(layout, "c", List.of()));
+        assertEquals(json, GraphJson.write(GraphBuilder.build(reversed, "c", List.of())));
+        assertEquals(json, GraphJson.write(GraphJson.parse(json)));
+    }
+
+    @Test
+    void contributorsRunOnlyForEnabledAdapters() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { }").compile();
+        project.adapters.add("spring-boot");
+        DependencyGraph graph = project.graph(contributor("spring-boot", (context, sink) -> {
+            assertArrayEquals(Files.readAllBytes(project.classes("java", "main").resolve("p/A.class")),
+                    context.classBytes("p/A"));
+            String file = context.relativize(directory.resolve("views/a.html"));
+            sink.file(file);
+            sink.edge(NodeIds.classNode("p/A"), NodeIds.fileNode(file), "view");
+            sink.edge(NodeIds.classNode("lib/Library"), NodeIds.fileNode(file), "view");
+            sink.unanalyzable("views/b.html", "second");
+            sink.unanalyzable("views/b.html", "first");
+        }), contributor("grails", (context, sink) -> {
+            throw new AssertionError("not enabled");
+        }));
+        assertEquals(Set.of("views/a.html"), graph.declaredFiles());
+        assertEquals(Map.of("views/b.html", "first; second"), graph.unanalyzableFiles());
+        assertEquals(Set.of(new Edge("class:p/A", "file:views/a.html", "view")), graph.edges());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/a", "a\\b", "../a", "./a", "a//b", "", "C:/a"})
+    void contributorPathsMustBeCanonical(String path) {
+        project.adapters.add("x");
+        assertThrows(IllegalArgumentException.class,
+                () -> project.graph(contributor("x", (context, sink) -> sink.file(path))));
+        assertThrows(IllegalArgumentException.class,
+                () -> project.graph(contributor("x", (context, sink) -> sink.edge("route:r", "file:" + path, "k"))));
+    }
+
+    @Test
+    void thousandsOfClassesTakeSeconds() throws IOException {
+        int count = 4000;
+        for (int i = 0; i < count; i++) {
+            ClassWriter writer = new ClassWriter(0);
+            writer.visit(Opcodes.V21, 0, "q/C" + i, null, i % 10 == 0 ? "java/lang/Object" : "q/C" + (i / 10 * 10), null);
+            for (int j = 1; j <= 20; j++) {
+                writer.visitField(0, "f" + j, "Lq/C" + (i * 31 + j * 7) % count + ";", null, null).visitEnd();
+            }
+            writer.visitEnd();
+            Path file = project.classes("java", "main").resolve("q/C" + i + ".class");
+            Files.createDirectories(file.getParent());
+            Files.write(file, writer.toByteArray());
+        }
+        assertTimeout(Duration.ofSeconds(30), () -> {
+            DependencyGraph graph = GraphJson.parse(GraphJson.write(project.graph()));
+            assertEquals(count, graph.classes().size());
+            assertTrue(affectedBy(graph, "q/C1").size() > 1000);
+        });
+    }
+
+    private interface Contribution {
+        void contribute(GraphContext context, GraphSink sink) throws IOException;
+    }
+
+    private static GraphContributor contributor(String adapter, Contribution contribution) {
+        return new GraphContributor() {
+            @Override
+            public String adapter() {
+                return adapter;
+            }
+
+            @Override
+            public void contribute(GraphContext context, GraphSink sink) throws IOException {
+                contribution.contribute(context, sink);
+            }
+        };
+    }
+
+    private void generate(String name, String sourceFile) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        writer.visitSource(sourceFile, null);
+        writer.visitEnd();
+        Path file = project.classes("java", "main").resolve(name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
+    }
+
+    private static Set<Edge> ofKind(DependencyGraph graph, String kind) {
+        return graph.edges().stream().filter(edge -> edge.kind().equals(kind)).collect(Collectors.toSet());
+    }
+}
