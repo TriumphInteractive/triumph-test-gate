@@ -3,6 +3,38 @@ description = 'Grails adapter: GSP, layout, TagLib, and URL mapping graph contri
 dependencies {
     compileOnly project(':test-gate-core')
     compileOnly libs.asm
+    compileOnly libs.groovy.parser
     testImplementation project(':test-gate-core')
     testImplementation libs.asm
+    testImplementation libs.groovy.parser
+}
+
+def grailsVersion = providers.gradleProperty('grailsVersion').orElse('8.0.2')
+def fixtureCopy = layout.buildDirectory.dir("fixture/${grailsVersion.get()}")
+
+def copyFixture = tasks.register('copyFixture', Sync) {
+    from(rootProject.layout.projectDirectory.dir('test-gate-fixtures/grails-app')) {
+        exclude 'build', '.gradle'
+    }
+    into fixtureCopy
+    preserve {
+        include 'build/**', '.gradle/**'
+    }
+}
+
+def compileFixture = tasks.register('compileFixture', Exec) {
+    description = 'Compiles the Grails fixture: the tests read real Grails classes and precompiled pages.'
+    def windows = System.getProperty('os.name').startsWith('Windows')
+    inputs.files(copyFixture).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property('grailsVersion', grailsVersion)
+    outputs.dir(fixtureCopy.map { it.dir('build') })
+    workingDir = rootProject.layout.projectDirectory
+    executable = rootProject.file(windows ? 'gradlew.bat' : 'gradlew')
+    args '-p', fixtureCopy.get().asFile, "-PgrailsVersion=${grailsVersion.get()}", '--console=plain', '-q',
+            'testClasses', 'integrationTestClasses', 'compileGroovyPages'
+}
+
+tasks.named('test') {
+    inputs.files(compileFixture).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'testgate.fixture', fixtureCopy.get().asFile
 }

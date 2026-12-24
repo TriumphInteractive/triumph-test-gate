@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "mutants": [
+    {"id": "service-logic", "category": "service", "expected": "SCOPED", "killedBy": ["com.example.store.OrderPagesSpec", "com.example.store.OrderServiceSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/OrderService.groovy", "find": "lineTotal(product.price, quantity)", "replace": "lineTotal(product.price, 1)"}]},
+    {"id": "service-untyped-injection", "category": "service", "expected": "SCOPED", "killedBy": ["com.example.store.PricingServiceSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/PricingService.groovy", "find": "(1.0G - policy", "replace": "(1.0G + policy"}]},
+    {"id": "service-removed-call", "category": "service", "expected": "SCOPED", "killedBy": ["com.example.store.CatalogServiceSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/CatalogService.groovy", "find": "${text.trim()}", "replace": "${text}"}]},
+    {"id": "controller-status", "category": "controller", "expected": "SCOPED", "killedBy": ["com.example.store.ProductControllerSpec"], "edits": [
+      {"path": "grails-app/controllers/com/example/store/ProductController.groovy", "find": "status: 404", "replace": "status: 400"}]},
+    {"id": "leaf-view", "category": "leaf-gsp", "expected": "SCOPED", "killedBy": ["com.example.store.AdminAccessSpec"], "edits": [
+      {"path": "grails-app/views/admin/index.gsp", "find": "${product.sku}", "replace": "${product.name}"}]},
+    {"id": "partial", "category": "partial", "expected": "SCOPED", "killedBy": ["com.example.store.OrderPagesSpec"], "edits": [
+      {"path": "grails-app/views/order/_summary.gsp", "find": "${order.quantity} x", "replace": "x"}]},
+    {"id": "partial-of-layout", "category": "partial", "expected": "SCOPED", "killedBy": ["com.example.store.HomePageSpec"], "edits": [
+      {"path": "grails-app/views/shared/_footer.gsp", "find": "every day", "replace": "never"}]},
+    {"id": "template-of-taglib", "category": "partial", "expected": "SCOPED", "killedBy": ["com.example.store.HomePageSpec", "com.example.store.PanelTagLibSpec"], "edits": [
+      {"path": "grails-app/views/shared/_panel.gsp", "find": "<h2>${title}</h2>", "replace": "<h2></h2>"}]},
+    {"id": "mail-body", "category": "partial", "expected": "SCOPED", "killedBy": ["com.example.store.ReceiptSpec"], "edits": [
+      {"path": "grails-app/views/mail/_receipt.gsp", "find": "${order.quantity} x ", "replace": ""}]},
+    {"id": "taglib", "category": "taglib", "expected": "SCOPED", "killedBy": ["com.example.store.ProductPagesSpec", "com.example.store.StoreTagLibSpec"], "edits": [
+      {"path": "grails-app/taglib/com/example/store/StoreTagLib.groovy", "find": "replace('-', ' ')", "replace": "replace('-', '_')"}]},
+    {"id": "helper", "category": "helper", "expected": "SCOPED", "killedBy": ["com.example.store.MoneySpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/Money.groovy", "find": "HALF_UP", "replace": "DOWN"}]},
+    {"id": "inlined-constant", "category": "constant", "expected": "SCOPED", "killedBy": ["com.example.store.QuantityRuleSpec"], "edits": [
+      {"path": "src/main/java/com/example/store/StoreLimits.java", "find": "MAX_QUANTITY = 50", "replace": "MAX_QUANTITY = 60"}]},
+    {"id": "deleted-override", "category": "deleted-override", "expected": "SCOPED", "killedBy": ["com.example.store.BulkPricingPolicySpec", "com.example.store.PricingServiceSpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/BulkPricingPolicy.groovy", "find": "    @Override\n    BigDecimal discount(int quantity) {\n        quantity >= 10 ? 0.1G : 0.0G\n    }\n", "replace": ""}]},
+    {"id": "application-config", "category": "config", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/conf/application.yml", "find": "adminToken: open-sesame", "replace": "adminToken: closed"}]},
+    {"id": "migration", "category": "migration", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/migrations/0002-product-name-index.sql", "create": "create index product_name on product (name);\n"}]},
+    {"id": "interceptor", "category": "security", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/controllers/com/example/store/AccessInterceptor.groovy", "find": "status: 403", "replace": "status: 200"}]},
+    {"id": "url-mapping", "category": "url-mapping", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/controllers/com/example/store/UrlMappings.groovy", "find": "'/about'", "replace": "'/about-us'"}]},
+    {"id": "layout", "category": "layout", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/views/layouts/main.gsp", "find": "<g:layoutHead/>", "replace": ""}]},
+    {"id": "boot-warmed-view", "category": "boot-view", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/views/shell/frame.gsp", "find": "Shell ready", "replace": "Shell broken"}]},
+    {"id": "boot-method", "category": "boot-class", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/services/com/example/store/PageShellService.groovy", "find": "title: 'Corner Store'", "replace": "title: ''"}]},
+    {"id": "messages", "category": "i18n", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/i18n/messages.properties", "find": "Welcome to the store", "replace": "Welcome"}]},
+    {"id": "build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "build.gradle", "find": "maxHeapSize = '1g'", "replace": "maxHeapSize = '900m'"}]},
+    {"id": "weakened-spec", "category": "weakened-test", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "src/test/groovy/com/example/store/BulkPricingPolicySpec.groovy", "find": "        policy.discount(10) == 0.1G\n", "replace": ""}]},
+    {"id": "deleted-spec", "category": "weakened-test", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "src/test/groovy/com/example/store/SkuSpec.groovy", "delete": true}]},
+    {"id": "added-artefact-with-spec", "category": "added-artefact", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "grails-app/controllers/com/example/store/ReportController.groovy", "create": "package com.example.store\n\nclass ReportController {\n\n    def index() {\n        render(text: 'report')\n    }\n}\n"},
+      {"path": "src/test/groovy/com/example/store/ReportControllerSpec.groovy", "create": "package com.example.store\n\nimport grails.testing.web.controllers.ControllerUnitTest\nimport spock.lang.Specification\n\nclass ReportControllerSpec extends Specification implements ControllerUnitTest<ReportController> {\n\n    void 'renders text'() {\n        when:\n        controller.index()\n\n        then:\n        response.text == 'report'\n    }\n}\n"}]},
+    {"id": "unknown-file", "category": "unknown-file", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "data/rates.dat", "create": "1.19\n"}]}
+  ]
+}
