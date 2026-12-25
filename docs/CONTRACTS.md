@@ -299,9 +299,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
-  framework, `scanForTestClasses`, `enableAssertions`, `java` (the Java that runs the tests of the task, section 10),
+  framework, `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, `defaultCharacterEncoding`,
+  `java` (the Java that runs the tests of the task, section 10),
   and `junitOptions`: every place that gives the test JVM a
-  `junit.*` system property, with the option as it stands and nothing readable of the text around it (section 10).
+  `junit.*` system property, with the complete logical argument and nothing of the text around it (section 10).
   `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
@@ -848,6 +849,8 @@ named as limits in this section.
   reason and lets the task start, and the first action of the gate, before any test, fails with it:
   `Execution failed for task ':test'` and the reason below it. The tests of the plugin run their builds without
   `--stacktrace` (**Changed**), so every message that a test looks for is in the output of a plain build.
+  If Gradle skips all actions for lack of sources (`NO-SOURCE`), `testGateVerify` reports the saved reason
+  before checking for a disabled task. An empty suite that compared its setup passes.
   Named limit: a build in which the tasks of the gate and the test tasks are all disabled or skipped together is
   green and has no receipt. Neither a plan nor a test nor `testGateVerify` ran, so no code of the gate had a say; a
   test shows it. A release must therefore ask for the receipt (`testGateCheckReceipt`) and not only for the exit
@@ -934,6 +937,11 @@ named as limits in this section.
   depend on it). A file is looked for when the reader starts and when the run is planned, so the outputs of a task are
   never resolved before the tasks that it depends on have ended. `-x` on such a task and a compiler there with
   `failOnError = false` fail the build.
+  Use `files(data).builtBy(stage)` to declare a class path producer. With plain `dependsOn`, the gate also
+  checks scheduled dependencies of the plan, recording preparation and participating tests for outputs on
+  the resolved class path (**Changed**). It checks each after its dependencies have had their turn. A task
+  needed by the test alone may run after the plan. A skipped report outside the class path is harmless.
+  The check for a skipped input of an intermediate producer applies along declared class path dependencies.
   Known limit: a file that a task reads without declaring it as an input.
   Not supported: with isolated projects Gradle does not let a project ask for task dependencies, so nothing of this is
   checked for other projects, and `testGatePlan` and the start of a recording say so in one line of their output. A
@@ -1010,36 +1018,28 @@ named as limits in this section.
 - The lists among the discovery settings of a task (`includes`, `excludes`, the filter patterns, tags, and engines) are
   sorted JSON arrays in a string (**Changed**), for example `["*ATest","*BTest"]`. The engine compares the settings as
   text, and two patterns must not read like one pattern with a comma.
-- The discovery settings have one list, `junitOptions`, of every place that gives the test JVM a `junit.*` system
-  property (**Changed**): the JUnit Platform reads its configuration from them. Nothing decides which value wins,
-  and nothing is parsed as a comment or an escape: each place is listed, in a fixed order, twice if it is there
-  twice, and any difference between two lists is a changed setting (a full run against the baseline, a failed task
-  within a build). The places, in this order: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS`, the system properties of
-  the task whose names begin with `junit.` (`systemProperty: <name>=<value>`), its `jvmArgs`
-  (`jvmArgs: <argument>`), and `_JAVA_OPTIONS`. An argument file (`@file` in `jvmArgs` and in `JDK_JAVA_OPTIONS`,
-  `-XX:VMOptionsFile=` everywhere) is read where it is named, and a file that it names in turn, too:
-  `file <name>: <line>`, with the path below the project directory or else the file name. A text mentions such a
-  property if it has `-Djunit.` in it after quotes and backslashes are taken away.
-- The list goes into `run.json`, into the request for `merge`, and into `coverage.json`, and a variable or a line
-  of a file can hold the secret of another option. So one rule decides what is kept of a variable, of a line of a
-  file, and of a JVM argument that mentions such a property (**Changed**). The text is split at white space. A word
-  that mentions the property is kept as it stands. Of any other word only the characters `#`, `"`, `'`, and `\`
-  are kept, with one `*` for each run of other characters, and a word without these four characters is left out:
-  `-Dtoken=secret "-Dname=a b" -Djunit.x=1` is kept as `"* *" -Djunit.x=1`. These four are what the JVM makes a
-  comment, one text of several words, or an escape with, so they can decide whether the JVM gets the option at all;
-  nothing else in another word can.
-  No digest is kept, neither of a line nor of the value of a variable (it was
-  `(SHA-256 of the value: <digest>)`). A digest of the rest was needed for nothing: what is kept already tells
-  every difference that can change a `junit.*` option. And a digest of a short secret can be guessed, alone or
-  together with words that are known. The price: another change of such a variable or line, such as a new heap
-  size, is no difference any more, which is right, because no other option is among the compared settings either.
-  Of a file that mentions the property, each line that mentions it is listed, and each line with a quote, because
-  a quoted text can go on in the next line; no line of a file without such an option is listed. A `junit.*` option
-  that goes on in the next line after a backslash at the end of a line fails the step and says to write it in one
-  line (**Changed**: it was not read). A word that mentions the property is stored whole, so a secret must not be
-  in the same word, for example in the value of the `junit.*` property itself.
-  A task without such an option has no `junitOptions` at all, so a baseline of an earlier version still fits it. A
-  baseline with a digest in this list gives one full run (`TEST_DISCOVERY_CHANGED`) and then needs a new baseline.
+- The discovery settings also include `modularity.inferModulePath` and `defaultCharacterEncoding` (**Changed**).
+  A test may run in a named module or on the class path, or decode the same bytes differently. Either change
+  gives `TEST_DISCOVERY_CHANGED`. A baseline without these settings needs a fresh recording. Heap limits,
+  `maxParallelForks` and `forkEvery` do not select tests. Dependence on timing, memory or shared state across
+  tests is outside the model. `TestPropertiesTest` lists the decisions for the public test and fork properties.
+- `junitOptions` lists each argument that sets a `junit.*` system property, including duplicates (**Changed**).
+  The order of sources is `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, the task's system properties sorted by name,
+  its `jvmArgs`, then `_JAVA_OPTIONS`. A file contributes its arguments at the point where it is named.
+  The launcher reads `@file` in `JDK_JAVA_OPTIONS` and in the command line. A `-XX:VMOptionsFile=` can also
+  occur in a launcher file or in the other variables. A difference in the list gives a full run against
+  the baseline and a failed task within a build. The gate does not decide which occurrence wins.
+- A JVM argument supplied by Gradle is already one argument. The gate joins quoted and unquoted parts in a
+  variable or file, keeping the spaces within quotes. Only launcher files have comments and escapes, including a
+  backslash inside quotes that continues the argument on the next line. Thus
+  `"-Djunit.jupiter.conditions.deactivate=NoCondition, OtherCondition"` keeps both patterns. Unclosed quotes,
+  a comment sign inside an unquoted word in a launcher file, and unsupported file expansion fail the step with
+  advice to use `systemProperty`. File bytes are compared one for one.
+  Only arguments beginning with `-Djunit.` after parsing are kept, with their source. Another option can contain
+  that text as data and still leaves nothing in the list, even a digest. The list goes to `run.json`, engine
+  requests and `coverage.json`, so keep secrets out of the JUnit properties themselves. A task without these
+  options has no `junitOptions` member. The plugin suppresses the engine JVM's startup echoes of the option
+  variables. The Java launcher can also print them outside the plugin, for example when starting a test worker.
 - Everything in that list that comes from a file or from the environment is read when the tasks run, never when the
   build is configured (**Changed**): `testGatePlan` and the start of a recording read it in their task action, after
   the tasks that they depend on, and each participating task reads it again when Gradle asks its conditions and
@@ -1054,8 +1054,7 @@ named as limits in this section.
   when the tests start; the build fails when the run is planned, or the task fails before its tests, with the class
   of the provider), and a task with its own value of one of the three variables (`environment`) if that value or the
   value of the build has such an option or names a file.
-  Not read: a file whose name has a space in it, what a
-  launcher script (`executable`) or a Java agent of the project sets
+  Not read: what a launcher script (`executable`) or a Java agent of the project sets
   inside the JVM, and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
   an edit is a changed file that no test is known to read (a full run, tested with the engine), in a library it
   changes the digest of the library, and which of two such files wins is the order of the class path.
@@ -1105,6 +1104,14 @@ named as limits in this section.
   `RECEIPT_NOT_PASSED`, and in a build of two projects `RECEIPT_PROJECT`. `RECEIPT_SEAL` is tested in the engine
   only. The stub of the other tests follows the same specification (`head` and `allowDirty` may be absent or `null`,
   one line `<CODE>: <sentence>` per problem).
+  A receipt covers only the participating tasks of its plan (**Changed**). Removing a task with baseline
+  results gives `TEST_TASK_MISSING` and a full run of the remaining tasks. A new task with tests and no baseline
+  inventory gives `NEW_TEST_TASK`. A full run can pass with a smaller task set. After acceptance,
+  `testGateCheckReceipt` prints the sorted task paths from `selectedTests` of the checked plan, including
+  tasks with no selected classes. It uses one temporary copy for the check and the list, since the original
+  plan can change during the check. The receipt binds that plan by digest. The inventory alone omits tasks
+  without reports. A release must check that the list includes every required suite. The task does not compare
+  it with the tasks configured in the release build.
 - `testGatePlan` sends `testClasspath` (section 6 rule 3): for each participating test task the absolute paths of
   the files and directories of its runtime class path, in order (**Changed**). The keys are the test tasks of the
   request. The class path is read when the plan runs, after the tasks that build it, and nothing of it is stored
