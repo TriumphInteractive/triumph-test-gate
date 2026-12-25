@@ -308,7 +308,7 @@ class ImpactSelectorTest {
     }
 
     @Test
-    void testThatReadsClassFilesIsSelectedForAddedAndDeletedClasses() {
+    void testThatReadsClassFilesIsSelectedForAnAddedClass() {
         base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
         head().production("p/New", "run()V=1").edge("class:p/A", "class:p/New", "type");
         changes.add(new ChangedFile("src/main/java/p/New.java", Status.ADDED));

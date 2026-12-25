@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.nio.file.ExtendedOpenOption;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
@@ -405,6 +406,41 @@ class MainTest {
         project.clearResults();
         project.report("AdderTest", "one()");
         project.repo.write(ADDER, EngineProject.adder("a - b"));
+        failsVerification("WORKING_TREE_CHANGED");
+    }
+
+    /**
+     * Git itself calls this submodule clean, because a flag in its index hides the edit. The plan runs everything, and
+     * a second edit in it after the plan does not get a receipt.
+     */
+    @Test
+    void editInsideASubmoduleIsFullAndALaterOneFailsVerification() throws Exception {
+        TemporaryRepository library = new TemporaryRepository(temp.toRealPath().resolve("library"));
+        library.write("value.txt", "1\n");
+        library.commit();
+        project.repo.git("-c", "core.autocrlf=false", "submodule", "add", "-q", library.root.toUri().toString(), "lib");
+        project.repo.commit();
+        project.graph();
+        project.shard("Adder", "Upper");
+        project.expect(0, "merge", project.mergeRequest());
+        Map<String, Object> clean = project.plan();
+        assertEquals("SCOPED", clean.get("decision"), project.output);
+        assertEquals(false, clean.get("dirty"));
+
+        project.repo.git("-C", "lib", "update-index", "--assume-unchanged", "value.txt");
+        project.repo.write("lib/value.txt", "2\n");
+        assertEquals("", project.repo.git("-C", "lib", "status", "--porcelain"), "Git itself does not see the edit");
+        Map<String, Object> selection = project.plan();
+        assertEquals(List.of("UNMAPPED_FILE"), codes(selection), project.output);
+        assertTrue(project.output.startsWith("FULL: UNMAPPED_FILE: Nothing is known about what depends on lib."),
+                project.output);
+        assertEquals(true, selection.get("dirty"));
+
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        project.repo.write("lib/value.txt", "3\n");
         failsVerification("WORKING_TREE_CHANGED");
     }
 
