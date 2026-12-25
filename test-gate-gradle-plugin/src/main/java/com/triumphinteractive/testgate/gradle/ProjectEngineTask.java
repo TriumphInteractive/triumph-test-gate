@@ -39,6 +39,26 @@ public abstract class ProjectEngineTask extends EngineTask {
     @Input
     public abstract Property<String> getPluginVersion();
 
+    @Input
+    public abstract SetProperty<String> getPerCallCallbacks();
+
+    /** Only this part of the policy is also needed when recording and verifying. */
+    Map<String, Object> recordingPolicy() {
+        Map<String, Object> policy = new TreeMap<>();
+        Set<String> callbacks = getPerCallCallbacks().get();
+        if (!callbacks.isEmpty()) {
+            policy.put("perCallCallbacks", new TreeSet<>(callbacks));
+        }
+        return policy;
+    }
+
+    void addRecordingPolicy(Map<String, Object> request) {
+        Map<String, Object> policy = recordingPolicy();
+        if (!policy.isEmpty()) {
+            request.put("policy", policy);
+        }
+    }
+
     /** Where recording test JVMs write. */
     @Internal
     public abstract DirectoryProperty getShardsDirectory();

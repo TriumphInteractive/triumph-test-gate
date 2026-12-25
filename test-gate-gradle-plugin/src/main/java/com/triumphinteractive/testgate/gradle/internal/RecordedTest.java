@@ -31,6 +31,7 @@ public final class RecordedTest {
         private final Set<File> otherArchives;
         private final File shards;
         private final File classesList;
+        private final Set<String> callbacks;
         private final TaskRun run;
 
         /**
@@ -39,12 +40,13 @@ public final class RecordedTest {
          * @param otherArchives archives that this project builds, apart from the jars of its source sets
          */
         public Recorder(FileCollection runtime, FileCollection classesDirs, Set<File> otherArchives, File shards,
-                File classesList, TaskRun run) {
+                File classesList, Set<String> callbacks, TaskRun run) {
             this.runtime = runtime;
             this.classesDirs = classesDirs;
             this.otherArchives = otherArchives;
             this.shards = shards;
             this.classesList = classesList;
+            this.callbacks = callbacks;
             this.run = run;
         }
     }
@@ -102,7 +104,7 @@ public final class RecordedTest {
                         + agents + ".");
             }
             writeClassesList();
-            test.getJvmArgumentProviders().add(new SequentialJupiterClasses());
+            test.getJvmArgumentProviders().add(new RecordingOptions(recorder.callbacks));
             test.jvmArgs(
                     "-javaagent:" + agents.get(0).getAbsolutePath(),
                     "-Dtestgate.record=true",
@@ -111,7 +113,7 @@ public final class RecordedTest {
                     "-Dtestgate.classes=" + recorder.classesList.getAbsolutePath());
             test.getLogger().lifecycle("The recording of {} turns parallel execution of JUnit Jupiter off ({}=false): "
                     + "the recorder cannot tell test classes apart that run at the same time in one JVM.", path,
-                    SequentialJupiterClasses.PROPERTY);
+                    RecordingOptions.PROPERTY);
         }
 
         private void rejectOtherArchives(Test test) {

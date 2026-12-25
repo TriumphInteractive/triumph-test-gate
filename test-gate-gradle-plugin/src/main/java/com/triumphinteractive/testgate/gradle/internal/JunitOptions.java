@@ -73,8 +73,21 @@ public final class JunitOptions {
     }
 
     public static boolean argumentMatters(String argument) {
-        return argument.startsWith(OPTION) || argument.startsWith(VM_OPTIONS_FILE) || argumentFile(argument)
+        return callbackOverride(argument) || argument.startsWith(OPTION)
+                || argument.startsWith(VM_OPTIONS_FILE) || argumentFile(argument)
                 || argument.equals("--disable-@files") || argument.startsWith(J9_FILE);
+    }
+
+    private static boolean callbackOverride(String argument) {
+        return argument.equals("-D" + RecordingOptions.CALLBACKS)
+                || argument.startsWith("-D" + RecordingOptions.CALLBACKS + "=");
+    }
+
+    static void rejectCallbackOverride(String argument) {
+        if (callbackOverride(argument)) {
+            throw new GradleException("Only the test gate may set " + RecordingOptions.CALLBACKS
+                    + ". Use testGate.policy.perCallCallbacks so the engine can check the recording policy.");
+        }
     }
 
     private static boolean argumentFile(String argument) {
@@ -88,6 +101,7 @@ public final class JunitOptions {
     static Map<String, String> ofPlatform(Map<String, Object> systemProperties) {
         Map<String, String> result = new TreeMap<>();
         systemProperties.forEach((name, value) -> {
+            rejectCallbackOverride("-D" + name);
             if (name.startsWith(PROPERTY)) {
                 result.put(name, String.valueOf(value));
             }
@@ -111,6 +125,7 @@ public final class JunitOptions {
 
     private void arguments(List<String> arguments, String source, boolean launcher, boolean vm) {
         for (String argument : arguments) {
+            rejectCallbackOverride(argument);
             if (argument.startsWith(OPTION)) {
                 found.add(source + ": " + argument);
             } else if (launcher && argumentFile(argument)) {

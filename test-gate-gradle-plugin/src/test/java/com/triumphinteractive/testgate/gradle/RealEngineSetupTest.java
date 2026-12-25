@@ -50,6 +50,25 @@ class RealEngineSetupTest {
     }
 
     @Test
+    void aRecordingPolicyRequiresAnEngineThatCanBindIt() throws Exception {
+        TestProject project = project("""
+                testGate.policy.perCallCallbacks = [providers.gradleProperty('contract').getOrElse('a.b.Type.method')]
+                """);
+        project.test("test", "CallbacksTest", """
+                if (Boolean.getBoolean("testgate.record")) {
+                    org.junit.jupiter.api.Assertions.assertEquals("a.b.Type.method",
+                            System.getProperty("testgate.perCallCallbacks"));
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        // Until the engine with RecordingPolicy is merged, the strict request reader must refuse the option.
+        // Then record, verify SCOPED twice, and require FULL (TOOLCHAIN_MISMATCH) with -Pcontract=a.b.Type.*.
+        String failure = project.fail(MERGE, COLLECT).getOutput();
+        assertTrue(failure.contains("Unknown members") && failure.contains("policy"), failure);
+        assertFalse(project.exists(".test-gate/baseline/coverage.json"));
+    }
+
+    @Test
     void aSuiteCanRunTestClassesCompiledByAnotherProject() throws Exception {
         TestProject project = project("""
                 evaluationDependsOn(':shared')

@@ -66,6 +66,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("junitXml", junitXml());
         request.put("executions", executions());
         request.put("toolchain", toolchain());
+        addRecordingPolicy(request);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
         request.put("otherGateFiles", otherGateFiles());

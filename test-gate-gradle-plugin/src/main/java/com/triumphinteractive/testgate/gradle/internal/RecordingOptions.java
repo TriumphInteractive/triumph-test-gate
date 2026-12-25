@@ -1,6 +1,8 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import org.gradle.process.CommandLineArgumentProvider;
 
 /**
@@ -11,12 +13,20 @@ import org.gradle.process.CommandLineArgumentProvider;
  * junit-platform.properties file. Another provider may not set such a property at all. It is not among the compared
  * settings: a gate run does not have it.
  */
-final class SequentialJupiterClasses implements CommandLineArgumentProvider {
+final class RecordingOptions implements CommandLineArgumentProvider {
 
     static final String PROPERTY = "junit.jupiter.execution.parallel.enabled";
+    static final String CALLBACKS = "testgate.perCallCallbacks";
+
+    private final String callbacks;
+
+    RecordingOptions(Set<String> callbacks) {
+        this.callbacks = String.join(",", new TreeSet<>(callbacks));
+    }
 
     @Override
     public Iterable<String> asArguments() {
-        return List.of("-D" + PROPERTY + "=false");
+        String sequential = "-D" + PROPERTY + "=false";
+        return callbacks.isEmpty() ? List.of(sequential) : List.of(sequential, "-D" + CALLBACKS + "=" + callbacks);
     }
 }

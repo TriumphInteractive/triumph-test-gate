@@ -118,7 +118,7 @@ public final class TestSetup {
         String path = test.getPath();
         for (CommandLineArgumentProvider provider : test.getJvmArgumentProviders()) {
             // Only a recording has it, and it is not among the settings that a gate run is compared with.
-            if (provider instanceof SequentialJupiterClasses) {
+            if (provider instanceof RecordingOptions) {
                 continue;
             }
             String option = null;
@@ -136,6 +136,7 @@ public final class TestSetup {
                         + "). Set junit.* properties with systemProperty.");
             }
             if (option != null) {
+                JunitOptions.rejectCallbackOverride(option);
                 throw new GradleException("An argument provider of " + path + " (" + provider.getClass().getName()
                         + ") gives the test JVM '" + option + "'. The test gate must know the junit.* system "
                         + "properties and the argument files of a task when it plans the tests, and Gradle asks a "

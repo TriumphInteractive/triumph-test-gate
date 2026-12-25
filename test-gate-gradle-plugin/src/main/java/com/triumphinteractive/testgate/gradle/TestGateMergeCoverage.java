@@ -43,6 +43,7 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
         request.put("executions", executions());
         request.put("testTasks", recording.testTasks());
         request.put("toolchain", toolchain());
+        addRecordingPolicy(request);
         // The engine replaces them only after all checks have passed.
         request.put("outputCoverage", path(getCoverageFile()));
         request.put("outputGraph", path(getGraphFile()));

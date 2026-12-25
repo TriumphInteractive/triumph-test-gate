@@ -98,6 +98,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         baseline.getReceiptFile().convention(directory.file(".test-gate/baseline/receipt.json"));
         baseline.getRequireSealed().convention(true);
 
+        // Recording workers and all three engine commands must see the same policy.
+        extension.getPolicy().getPerCallCallbacks().finalizeValueOnRead();
         AlwaysFullRunSpec alwaysFullRun = extension.getPolicy().getAlwaysFullRun();
         alwaysFullRun.getEscalateOnBootSetTouch().convention(true);
         alwaysFullRun.getEnforceAppendOnlyTestEdits().convention(true);
@@ -333,6 +335,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 task.getAllGateFiles().set(allGateFiles);
                 task.usesService(allGateFiles);
                 task.getPluginVersion().set(info.version());
+                task.getPerCallCallbacks().set(extension.getPolicy().getPerCallCallbacks());
+                task.getPerCallCallbacks().disallowChanges();
                 task.getShardsDirectory().set(output.map(directory -> directory.dir("shards")));
                 task.getRunState().set(file("run.json"));
                 task.getCurrentBuild().set(current);
@@ -582,7 +586,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     RecordedTest.configure(test, new RecordedTest.Recorder(runtime,
                             project.files((Callable<Object>) this::classesDirs), otherArchives,
                             file("shards").get().getAsFile(),
-                            file("recording/" + test.getName() + "-classes.txt").get().getAsFile(), run),
+                            file("recording/" + test.getName() + "-classes.txt").get().getAsFile(),
+                            extension.getPolicy().getPerCallCallbacks().get(), run),
                             project.getObjects(), current);
                 }
             }

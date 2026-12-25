@@ -139,7 +139,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
             run.write(getRunState().get().getAsFile());
         }
 
-        Map<String, Object> policy = new TreeMap<>();
+        Map<String, Object> policy = recordingPolicy();
         policy.put("alwaysFullRun", sorted(getAlwaysFullRun()));
         policy.put("disabledRules", sorted(getDisabledRules()));
         policy.put("ignored", sorted(getIgnored()));

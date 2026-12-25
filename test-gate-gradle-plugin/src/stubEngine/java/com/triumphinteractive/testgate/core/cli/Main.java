@@ -212,6 +212,11 @@ public final class Main {
             all.add("project");
         }
         Map<String, Object> present = new TreeMap<>(request);
+        if ((command.equals("merge") || command.equals("verify")) && present.containsKey("policy")) {
+            Map<String, Object> policy = object(present.remove("policy"));
+            keys(policy, Set.of("perCallCallbacks"));
+            CanonicalJson.strings(policy.get("perCallCallbacks"), "perCallCallbacks");
+        }
         if (command.equals("check-receipt")) {
             // These two may be absent or null: then the commit is HEAD, and a dirty working tree is not accepted.
             present.putIfAbsent("head", null);
@@ -219,7 +224,12 @@ public final class Main {
         }
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
-        request.forEach(Main::validateMember);
+        if (command.equals("plan")) {
+            Map<String, Object> policy = new TreeMap<>(object(request, "policy"));
+            policy.putIfAbsent("perCallCallbacks", List.of());
+            present.put("policy", policy);
+        }
+        present.forEach(Main::validateMember);
         if (command.equals("plan")) {
             require(object(request, "testClasspath").keySet().equals(object(request, "testTasks").keySet()),
                     "testClasspath of " + object(request, "testClasspath").keySet());
@@ -275,8 +285,8 @@ public final class Main {
             case "policy" -> {
                 Map<String, Object> policy = object(value);
                 keys(policy, Set.of("alwaysFullRun", "disabledRules", "ignored", "escalateOnBootSetTouch",
-                        "enforceAppendOnlyTestEdits", "canaries", "sourceReadingTests"));
-                for (String list : List.of("alwaysFullRun", "disabledRules", "ignored", "canaries")) {
+                        "enforceAppendOnlyTestEdits", "canaries", "sourceReadingTests", "perCallCallbacks"));
+                for (String list : List.of("alwaysFullRun", "disabledRules", "ignored", "canaries", "perCallCallbacks")) {
                     CanonicalJson.strings(policy.get(list), list);
                 }
                 CanonicalJson.bool(policy.get("escalateOnBootSetTouch"), name);

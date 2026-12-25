@@ -23,6 +23,37 @@ class RecordingTest {
     Path directory;
 
     @Test
+    void onlyRecordingWorkersReceiveTheCallbacksThatAllThreeCommandsCheck() {
+        TestProject project = TestProject.java(directory, """
+                testGate {
+                    policy { perCallCallbacks = ['x.y.Type.*', 'a.b.Type.method', 'x.y.Type.*'] }
+                }
+                """);
+        project.test("test", "CallbacksTest", """
+                String expected = Boolean.getBoolean("testgate.record") ? "a.b.Type.method,x.y.Type.*" : null;
+                org.junit.jupiter.api.Assertions.assertEquals(expected, System.getProperty("testgate.perCallCallbacks"));
+                """);
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        project.runTwice("testGateVerify");
+        project.run("test");
+        List<String> names = List.of("a.b.Type.method", "x.y.Type.*");
+        assertEquals(names, ((Map<?, ?>) project.request("plan").get("policy")).get("perCallCallbacks"));
+        for (String command : List.of("merge", "verify")) {
+            assertEquals(Map.of("perCallCallbacks", names), project.request(command).get("policy"));
+        }
+    }
+
+    @Test
+    void aWorkerCannotOverrideTheRecordingPolicy() {
+        TestProject project = TestProject.java(directory, "test.jvmArgs '@build/options'");
+        project.write("build/options", "-Dtestgate.perCallCallbacks=x.y.Secret.*");
+        String failure = project.fail("testGateMergeCoverage", "-PtestGateCollect=true").getOutput();
+        assertTrue(failure.contains("Use testGate.policy.perCallCallbacks"), failure);
+        assertFalse(failure.contains("x.y.Secret"), failure);
+        assertFalse(project.exists(BASELINE + "coverage.json"));
+    }
+
+    @Test
     void recordsEveryTaskIntoABaseline() {
         TestProject project = TestProject.java(directory, """
                 testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
