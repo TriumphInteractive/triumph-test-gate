@@ -365,10 +365,11 @@ class RealEngineClassPathTest {
         assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("integrationTest"));
 
-        // A different property still changes the resource.
+        // A different property still changes the resource. The commit does not contain the file, so the rule that
+        // matches it is its one reason.
         project.run(VERIFY, "-PextraInfo");
         assertEquals("FULL", decision(project), project.read(SELECTION));
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), RealEngineSelectionTest.codes(project, SELECTION));
+        assertEquals(List.of("POLICY_PATH"), RealEngineSelectionTest.codes(project, SELECTION));
         assertTrue(project.read(SELECTION).contains("build/bootBuildInfo/META-INF/build-info.properties matches the "
                 + "rule core:meta-inf"), project.read(SELECTION));
         assertTrue(project.passed());
