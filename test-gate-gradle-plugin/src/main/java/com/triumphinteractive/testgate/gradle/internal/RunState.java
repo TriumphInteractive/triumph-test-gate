@@ -49,6 +49,13 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
                 byTask(json.get("classFiles")));
     }
 
+    /** Whether a test task looks for tests in the class. */
+    public boolean hasCandidate(String className) {
+        String classFile = className.replace('.', '/') + ".class";
+        return candidates.values().stream()
+                .anyMatch(classFiles -> classFiles instanceof Collection<?> all && all.contains(classFile));
+    }
+
     private static Map<String, Object> byTask(Object value) {
         Map<String, Object> result = new TreeMap<>();
         if (value instanceof Map<?, ?> tasks) {

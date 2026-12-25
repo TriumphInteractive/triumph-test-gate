@@ -372,7 +372,8 @@ audit log paths are exempt from every rule, tracked or not; a similar name is no
 ## 9. Engine command line
 
 `Main <command> --request <file.json>`; exit code 0 success, 2 gate failed (reasons on stderr), 3 usage or internal error.
-The plugin treats every code except 0 as a failure of the gate. Every request has
+The plugin treats every code except 0 as a failure of the gate, and what the engine wrote to stderr is the text of the
+failing task. Every request has
 `"schemaVersion": 1` and, except `clear-killswitch`, `"project"`: the fields of `ProjectLayout` with string paths. Absent
 optional inputs are `null`. All members are required.
 
@@ -405,8 +406,19 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
 - While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), read `selection.json` in a `doFirst`, are skipped if nothing is selected
   for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
-- `testGatePlan` and the start of a recording delete shards, markers, and `TEST-*.xml` of all participating tasks, also of
-  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too.
+- In a gate run, `testGatePlan` deletes the run receipt, shards, markers, and `TEST-*.xml` of all participating tasks, also of
+  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too. The start
+  of a recording deletes the same, apart from the receipt. `testGatePlan` without `testGateVerify` in the task graph is a
+  preview: it writes `selection.json` and deletes nothing else.
+- The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes
+  `build/test-gate/receipt.json` when the task graph is ready, before any check of the plugin can fail the build, and
+  again when the first task of the build ends, whatever the task and its outcome: a build from the configuration cache
+  does not run the first step. Tests cover a rejected `-x`, a compiler error and a failing resource task in builds from
+  the configuration cache with `--continue` and `--parallel`, and a dependency that cannot be resolved.
+  Not covered, because no code of the plugin runs: a build that fails before its task graph is ready (a build script or
+  settings file that does not compile, a plugin that fails, an unknown task), and a Gradle process that is killed
+  before the first task of a build from the configuration cache has ended. So a release must also compare `commitSha`,
+  `dirty`, and the seal of the receipt, and must not ignore the exit code of the gate.
 - Every task that writes into a class or resource directory of the project must do its work. `testGateGraph` fails if a
   condition (`onlyIf`, `enabled = false`) skipped one, because old class files hide every change. Executed, up to date, from the
   build cache, and without source are fine. A condition that we add last tells the difference, also with the configuration
@@ -427,6 +439,13 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
   to `testGateVerify`, but fails a recording.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
+- `testGate.mode` defaults to the Gradle property `testGateMode` (`-PtestGateMode=shadow`, or
+  `ORG_GRADLE_PROJECT_testGateMode` in the environment), and without it to `authoritative`. So the mode can change
+  without an edit of a build file, which is a reason for a full run. A build script that sets another mode than the
+  property fails the build.
+- The plugin checks the globs of `alwaysFullRun.paths`, `ignored`, and `sourceReadingTests`, and that every canary and
+  source-reading test is a class that a participating task looks at, and names the option in the failure. The engine
+  checks them again, and alone knows the ids for `disabledRules`.
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
   because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in

@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.EarlierReceipt;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.util.ArrayList;
@@ -16,20 +17,39 @@ import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
 
-/** Decides which tests have to run, and deletes what an earlier run left behind. */
+/**
+ * Decides which tests have to run. If its tests run in the same build, it first deletes what an earlier run left
+ * behind; alone it is a preview that only writes {@code selection.json}.
+ */
 @UntrackedTask(because = "Depends on the state of the Git repository")
 public abstract class TestGatePlan extends ProjectEngineTask {
 
-    private static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
+    /** Name of the Gradle property that sets the mode from outside of the build script. */
+    static final String MODE_PROPERTY = "testGateMode";
+
+    static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
 
     @Input
     public abstract Property<String> getMode();
+
+    /** {@code -PtestGateMode}. It is the default of the mode, and must agree with a mode that the build script sets. */
+    @Input
+    @Optional
+    public abstract Property<String> getRequestedMode();
+
+    /** Whether no test of this plan runs in this build. Then the plan leaves the results of the last run alone. */
+    @Internal
+    public abstract Property<Boolean> getPreview();
+
+    @Internal
+    public abstract Property<EarlierReceipt> getEarlierReceipt();
 
     @Input
     public abstract Property<Boolean> getForceFull();
@@ -80,21 +100,25 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @Internal
     public abstract RegularFileProperty getAuditLog();
 
-    /** Receipt of an earlier run. Deleted, because it does not belong to the new plan. */
-    @Internal
-    public abstract RegularFileProperty getRunReceipt();
-
     @OutputFile
     public abstract RegularFileProperty getSelectionFile();
 
     @TaskAction
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
-        RunFiles.delete(getRunReceipt().get().getAsFile());
-        deleteEarlierRun();
-        if (!MODES.contains(getMode().get())) {
-            throw new GradleException("testGate.mode is '" + getMode().get() + "', but must be one of "
-                    + new TreeSet<>(MODES) + ".");
+        if (!getPreview().get()) {
+            getEarlierReceipt().get().remove();
+            deleteEarlierRun();
+        }
+        String mode = getMode().get();
+        String requested = getRequestedMode().getOrNull();
+        if (requested != null && !requested.equals(mode)) {
+            throw new GradleException("-P" + MODE_PROPERTY + "=" + requested + " has no effect: the build script sets "
+                    + "testGate.mode to '" + mode + "'. Remove that line, and the property decides.");
+        }
+        if (!MODES.contains(mode)) {
+            throw new GradleException((requested == null ? "testGate.mode" : "-P" + MODE_PROPERTY) + " is '" + mode
+                    + "', but must be one of " + new TreeSet<>(MODES) + ".");
         }
 
         Map<String, Object> sourceReadingTests = new TreeMap<>();
@@ -105,7 +129,17 @@ public abstract class TestGatePlan extends ProjectEngineTask {
                 strings.add(String.valueOf(glob));
             }
             sourceReadingTests.put(test, strings);
+            requireGlobs("testGate.policy.sourceReadingTests", strings);
         });
+        requireGlobs("testGate.policy.alwaysFullRun.paths", getAlwaysFullRun().get());
+        requireGlobs("testGate.policy.ignored", getIgnored().get());
+        RunState run = describeRun();
+        requireTests("testGate.policy.canaries", getCanaries().get(), run);
+        requireTests("testGate.policy.sourceReadingTests", sourceReadingTests.keySet(), run);
+        if (!getPreview().get()) {
+            run.write(getRunState().get().getAsFile());
+        }
+
         Map<String, Object> policy = new TreeMap<>();
         policy.put("alwaysFullRun", sorted(getAlwaysFullRun()));
         policy.put("disabledRules", sorted(getDisabledRules()));
@@ -115,10 +149,8 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         policy.put("canaries", sorted(getCanaries()));
         policy.put("sourceReadingTests", sourceReadingTests);
 
-        RunState run = describeRun();
-        run.write(getRunState().get().getAsFile());
         Map<String, Object> request = new TreeMap<>();
-        request.put("mode", getMode().get());
+        request.put("mode", mode);
         request.put("forceFull", getForceFull().get());
         request.put("baseRef", getBaseRef().getOrNull());
         request.put("headGraph", path(getHeadGraph()));
@@ -132,6 +164,44 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("otherGateFiles", otherGateFiles());
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
+        if (!getBaselineCoverage().get().getAsFile().isFile()) {
+            getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
+                    + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());
+        }
+    }
+
+    /**
+     * The engine checks globs as well. Here the failure can name the option.
+     */
+    private static void requireGlobs(String option, Iterable<String> globs) {
+        for (String glob : globs) {
+            String problem = null;
+            if (glob.isBlank() || glob.startsWith("/") || glob.startsWith("./") || glob.startsWith("../")
+                    || glob.endsWith("/") || glob.contains("//")) {
+                problem = "which is not a path below the root of the Git repository without a slash at its end";
+            }
+            for (char unsupported : "?{}[]\\!".toCharArray()) {
+                if (glob.indexOf(unsupported) >= 0) {
+                    problem = "which uses '" + unsupported + "'";
+                }
+            }
+            if (problem != null) {
+                throw new GradleException(option + " has the glob '" + glob + "', " + problem + ". A glob is a path "
+                        + "relative to the root of the Git repository, in which * stands for a part of a name and ** "
+                        + "for any number of directories. Nothing else is special.");
+            }
+        }
+    }
+
+    /** A name that no task looks at is a typing mistake, or a test that the patterns of its task leave out. */
+    private static void requireTests(String option, Iterable<String> classes, RunState run) {
+        for (String test : classes) {
+            if (!run.hasCandidate(test)) {
+                throw new GradleException(option + " names " + test + ", which is not a class that " + String.join(
+                        " or ", run.candidates().keySet()) + " looks for tests in. It must be the fully qualified name "
+                        + "of a top-level test class.");
+            }
+        }
     }
 
     static Map<String, Object> baseline(RegularFileProperty coverage, RegularFileProperty graph,

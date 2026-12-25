@@ -1,7 +1,9 @@
 package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -42,21 +44,37 @@ public abstract class EngineTask extends DefaultTask {
         request.put("schemaVersion", 1);
         File file = new File(getTemporaryDir(), "request.json");
         Json.write(file.toPath(), request);
+        // The engine says on standard error why it failed. That belongs into the failure of the task, which is all
+        // that an IDE and the end of a long log show.
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
         ExecResult result = getExecOperations().javaexec(spec -> {
             spec.setExecutable(getEngineLauncher().get().getExecutablePath().getAsFile().getPath());
             spec.classpath(getToolsClasspath());
             spec.getMainClass().set(MAIN_CLASS);
             spec.args(command, "--request", file.getPath());
+            spec.setErrorOutput(errors);
             spec.setIgnoreExitValue(true);
         });
+        String message = errors.toString(StandardCharsets.UTF_8).strip();
         int exit = result.getExitValue();
         if (exit == GATE_FAILED) {
-            throw new GradleException("The test gate failed (" + command + "). The reasons are in the output above.");
+            throw new GradleException("The test gate failed (" + command + "):\n"
+                    + (message.isEmpty() ? "The engine gave no reason." : message) + failureHint());
         }
         if (exit != 0) {
-            throw new GradleException("The test gate engine broke down (" + command + ", exit code " + exit
-                    + "). The gate counts as failed.");
+            // A mistake in the configuration ends like this, too, so what the engine said comes first.
+            String ended = "The test gate engine ended with exit code " + exit + " (" + command + ")";
+            throw new GradleException(message.isEmpty() ? ended + " and without a message. The gate counts as failed."
+                    : message + "\n" + ended + ". The gate counts as failed.");
         }
+        if (!message.isEmpty()) {
+            getLogger().warn(message);
+        }
+    }
+
+    /** Where to look next after a failed gate, as lines that follow the reasons. */
+    String failureHint() {
+        return "";
     }
 
     static List<String> paths(FileCollection files) {

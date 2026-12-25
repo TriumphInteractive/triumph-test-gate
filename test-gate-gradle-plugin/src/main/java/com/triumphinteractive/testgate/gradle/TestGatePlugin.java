@@ -1,11 +1,13 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.EarlierReceipt;
 import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.GatedTest;
 import com.triumphinteractive.testgate.gradle.internal.OwnFiles;
 import com.triumphinteractive.testgate.gradle.internal.PluginInfo;
 import com.triumphinteractive.testgate.gradle.internal.ReachedTasks;
 import com.triumphinteractive.testgate.gradle.internal.RecordedTest;
+import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.SourceLayout;
 import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
@@ -44,6 +46,7 @@ import org.gradle.api.tasks.bundling.AbstractArchiveTask;
 import org.gradle.api.tasks.compile.GroovyCompile;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.testing.Test;
+import org.gradle.build.event.BuildEventsListenerRegistry;
 import org.gradle.jvm.toolchain.JavaLanguageVersion;
 import org.gradle.jvm.toolchain.JavaLauncher;
 import org.gradle.jvm.toolchain.JavaToolchainService;
@@ -61,6 +64,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
     @Inject
     protected abstract BuildFeatures getFeatures();
 
+    @Inject
+    protected abstract BuildEventsListenerRegistry getListeners();
+
     @Override
     public void apply(Project project) {
         project.getPluginManager().apply("jvm-toolchains");
@@ -68,12 +74,15 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         setConventions(project, extension);
         FileCollection tools = toolsClasspath(project, extension);
         FileCollection runtime = runtimeClasspath(project);
-        new Wiring(project, extension, tools, runtime, getToolchains(), getFeatures(), info).register();
+        new Wiring(project, extension, tools, runtime, getToolchains(), getFeatures(), getListeners(), info)
+                .register();
     }
 
     private static void setConventions(Project project, TestGateExtension extension) {
         Directory directory = project.getLayout().getProjectDirectory();
-        extension.getMode().convention("authoritative");
+        // An edit of the build script is a change that runs everything, so the mode can come from outside.
+        extension.getMode().convention(
+                project.getProviders().gradleProperty(TestGatePlan.MODE_PROPERTY).orElse("authoritative"));
         extension.getBaseRef().convention("origin/main");
         extension.getTestTasks().convention(project.provider(
                 () -> project.getTasks().withType(Test.class).getNames()));
@@ -152,12 +161,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private final FileCollection runtime;
         private final JavaToolchainService toolchains;
         private final BuildFeatures features;
+        private final BuildEventsListenerRegistry listeners;
         private final PluginInfo info;
         private final SourceLayout sources;
         private final Provider<Directory> output;
         private final boolean recording;
         private final Provider<ReachedTasks> reached;
         private final Provider<GateFiles> allGateFiles;
+        private final Provider<EarlierReceipt> earlierReceipt;
 
         private List<Object> gateFiles;
         private TaskProvider<TestGateGraph> graph;
@@ -166,13 +177,15 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private TaskProvider<TestGateMergeCoverage> merge;
 
         Wiring(Project project, TestGateExtension extension, FileCollection tools, FileCollection runtime,
-                JavaToolchainService toolchains, BuildFeatures features, PluginInfo info) {
+                JavaToolchainService toolchains, BuildFeatures features, BuildEventsListenerRegistry listeners,
+                PluginInfo info) {
             this.project = project;
             this.extension = extension;
             this.tools = tools;
             this.runtime = runtime;
             this.toolchains = toolchains;
             this.features = features;
+            this.listeners = listeners;
             this.info = info;
             this.sources = new SourceLayout(project, this::testTasks);
             this.output = project.getLayout().getBuildDirectory().dir("test-gate");
@@ -180,6 +193,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             this.reached = project.getGradle().getSharedServices().registerIfAbsent(
                     "testGateReachedTasks" + project.getPath(), ReachedTasks.class, spec -> { });
             this.allGateFiles = GateFiles.of(project.getGradle());
+            this.earlierReceipt = project.getGradle().getSharedServices().registerIfAbsent(
+                    "testGateEarlierReceipt" + project.getPath(), EarlierReceipt.class,
+                    spec -> spec.getParameters().getReceipt().set(file("receipt.json")));
         }
 
         void register() {
@@ -198,7 +214,12 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getGraphFile().set(file("graph.json"));
                     });
             plan = projectTask("testGatePlan", TestGatePlan.class,
-                    "Decides which tests the changes since the baseline need.", task -> {
+                    "Decides which tests the changes since the baseline need. Without testGateVerify it is a "
+                            + "preview that leaves the results of the last run alone.", task -> {
+                        task.getRequestedMode().set(project.getProviders().gradleProperty(TestGatePlan.MODE_PROPERTY));
+                        task.getPreview().convention(false);
+                        task.getEarlierReceipt().set(earlierReceipt);
+                        task.usesService(earlierReceipt);
                         task.getMode().set(extension.getMode());
                         task.getForceFull().set(flag("testGateForceFull"));
                         task.getBaseRef().set(extension.getBaseRef());
@@ -217,7 +238,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getSourceReadingTests().set(policy.getSourceReadingTests());
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
-                        task.getRunReceipt().set(file("receipt.json"));
                         task.getSelectionFile().set(file("selection.json"));
                         task.dependsOn((Callable<Object>) this::classpaths);
                     });
@@ -231,6 +251,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getTripOnMissedFailure().set(shadow.getTripOnMissedFailure());
                         task.getInfrastructureFailures().set(shadow.getInfrastructureFailures());
                         task.getReceiptFile().set(file("receipt.json"));
+                        task.getEarlierReceipt().set(earlierReceipt);
+                        task.usesService(earlierReceipt);
                         task.dependsOn((Callable<Object>) this::testTasks);
                     });
             TaskProvider<TestGatePrepareRecording> prepare = projectTask("testGatePrepareRecording",
@@ -400,6 +422,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private void activate(TaskExecutionGraph taskGraph) {
             boolean gating = isPlanned(taskGraph, verify);
+            if (gating) {
+                startGateRun();
+            } else if (isPlanned(taskGraph, plan)) {
+                plan.get().getPreview().set(true);
+            }
             boolean merging = isPlanned(taskGraph, merge);
             if (gating && recording) {
                 throw new GradleException("testGateVerify and -PtestGateCollect=true do not work in one build: "
@@ -445,6 +472,16 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             marker(test)), project.getObjects());
                 }
             }
+        }
+
+        /**
+         * From here on the receipt of the last run must not be mistaken for the result of this one, also if the
+         * build fails before a task of the gate runs. Now, because the checks that follow can fail the build, and
+         * again when the first task ends, because a build from the configuration cache does not come here.
+         */
+        private void startGateRun() {
+            RunFiles.delete(file("receipt.json").get().getAsFile());
+            listeners.onTaskCompletion(earlierReceipt);
         }
 
         private boolean isPlanned(TaskExecutionGraph taskGraph, TaskProvider<?> task) {

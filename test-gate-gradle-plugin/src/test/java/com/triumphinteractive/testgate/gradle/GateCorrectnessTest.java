@@ -246,13 +246,13 @@ class GateCorrectnessTest {
     }
 
     @Test
-    void planDeletesOnlyTestReports() {
+    void gateRunDeletesOnlyTestReports() {
         TestProject project = TestProject.java(directory, "test.reports.junitXml.outputLocation = file('reports')");
         project.write("reports/coverage.xml", "<coverage/>");
         project.write("reports/TEST-old.xml", "<testsuite/>");
-        project.run("testGatePlan");
+        project.run("testGateVerify");
         assertFalse(project.exists("reports/TEST-old.xml"));
-        assertTrue(project.exists("reports/coverage.xml"), "testGatePlan deleted coverage.xml");
+        assertTrue(project.exists("reports/coverage.xml"), "the gate deleted coverage.xml");
     }
 
     @Test

@@ -5,6 +5,7 @@ import static org.gradle.testkit.runner.TaskOutcome.SUCCESS;
 import static org.gradle.testkit.runner.TaskOutcome.UP_TO_DATE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -173,7 +174,14 @@ class GateRunTest {
         BuildResult result = project.fail("testGateVerify");
         assertEquals(SUCCESS, result.task(":test").getOutcome());
         assertTrue(result.getOutput().contains("failed: demo.BetaTest"), result.getOutput());
-        assertTrue(result.getOutput().contains("The test gate failed (verify)"), result.getOutput());
+        // The reasons are the failure itself, not lines somewhere above it: an IDE and the end of a long log show
+        // nothing else.
+        int start = result.getOutput().indexOf("* What went wrong:");
+        String failure = result.getOutput().substring(start);
+        assertTrue(failure.contains("> The test gate failed (verify):"), failure);
+        assertTrue(failure.contains("failed: demo.BetaTest"), failure);
+        assertTrue(failure.contains("The receipt has the details: " + project.directory.resolve(RECEIPT)), failure);
+        assertFalse(result.getOutput().substring(0, start).contains("failed: demo.BetaTest"), result.getOutput());
         assertFalse(project.passed());
     }
 
@@ -183,11 +191,67 @@ class GateRunTest {
         project.run("testGateVerify");
         project.write("stub/exit-plan", "3");
         BuildResult result = project.fail("testGateVerify", "--continue");
-        assertTrue(result.getOutput().contains("engine broke down (plan, exit code 3)"), result.getOutput());
+        // What the engine said comes first. Configuration mistakes end like this, too.
+        assertTrue(result.getOutput().contains("> scripted failure"), result.getOutput());
+        assertTrue(result.getOutput().contains("ended with exit code 3 (plan)"), result.getOutput());
         assertNull(result.task(":testGateVerify"));
         assertEquals(Set.of(), project.reports("test"));
         assertFalse(project.exists("build/test-gate/selection.json"));
         assertFalse(project.passed());
+    }
+
+    /** A release job reads the receipt. A run that fails before the gate has a say must not leave the old one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"exclusion", "compiler", "resources", "dependencies"})
+    void failedRunLeavesNoReceiptOfAnEarlierRun(String failure) {
+        TestProject project = TestProject.java(directory, """
+                def broken = layout.projectDirectory.file('broken').asFile
+                processResources { doFirst { if (broken.exists()) { throw new GradleException('broken resources') } } }
+                if (providers.gradleProperty('missing').isPresent()) {
+                    dependencies { implementation 'com.example:does-not-exist:1' }
+                }
+                """);
+        project.write("src/main/resources/a.txt", "a");
+        // Twice: a failing build with the same arguments then starts from the configuration cache, which skips
+        // everything that the plugin does while Gradle configures the build.
+        project.runTwice("testGateVerify", "--continue", "--parallel");
+        assertTrue(project.passed());
+
+        BuildResult result = switch (failure) {
+            case "exclusion" -> project.fail("testGateVerify", "-x", "compileJava");
+            case "dependencies" -> project.fail("testGateVerify", "-Pmissing");
+            default -> {
+                if (failure.equals("compiler")) {
+                    project.write("src/main/java/demo/Calculator.java", "package demo; class Calculator { broken }");
+                } else {
+                    project.write("broken", "");
+                    project.write("src/main/resources/a.txt", "b");
+                }
+                BuildResult cached = project.fail("testGateVerify", "--continue", "--parallel");
+                assertTrue(cached.getOutput().contains("Reusing configuration cache."), cached.getOutput());
+                yield cached;
+            }
+        };
+        assertNull(result.task(":testGatePlan"), result.getOutput());
+        assertFalse(project.exists(RECEIPT), result.getOutput());
+    }
+
+    @Test
+    void planAloneIsAPreview() {
+        TestProject project = TestProject.java(directory, "");
+        project.run("testGateVerify");
+        String receipt = project.read(RECEIPT);
+        project.plan(Map.of(":test", List.of("demo.BetaTest")));
+        project.runTwice("testGatePlan");
+        assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+        assertEquals(receipt, project.read(RECEIPT));
+        assertEquals(Set.of("demo.AlphaTest", "demo.BetaTest"), project.reports("test"));
+        assertTrue(project.exists("build/test-gate/executions/test.txt"));
+
+        // A run still starts without anything of the last one.
+        project.run("testGateVerify");
+        assertEquals(Set.of("demo.BetaTest"), project.reports("test"));
+        assertNotEquals(receipt, project.read(RECEIPT));
     }
 
     @Test
@@ -236,7 +300,16 @@ class GateRunTest {
             "tasks.register('copy', Test) { reports.junitXml.outputLocation = file('build/test-results/test') } "
                     + "-> write their reports to",
             "testGate.testTasks = ['nope'] -> names 'nope', which is not a Test task",
-            "testGate.mode = 'fast' -> testGate.mode is 'fast'"})
+            "testGate.mode = 'fast' -> testGate.mode is 'fast'",
+            "testGate.policy.ignored = ['docs/'] -> testGate.policy.ignored has the glob 'docs/'",
+            "testGate.policy.alwaysFullRun.paths('src/[ab]/**') "
+                    + "-> testGate.policy.alwaysFullRun.paths has the glob 'src/[ab]/**'",
+            "testGate.policy.sourceReadingTests = ['demo.AlphaTest': ['../x.sql']] "
+                    + "-> testGate.policy.sourceReadingTests has the glob '../x.sql'",
+            "testGate.policy.sourceReadingTests = ['demo.AlphaTes': ['x.sql']] "
+                    + "-> testGate.policy.sourceReadingTests names demo.AlphaTes",
+            "testGate.policy.canaries = ['demo.AlphaTest', 'demo.Missing'] "
+                    + "-> testGate.policy.canaries names demo.Missing"})
     void handlesSettingsThatWouldMakeThePlanMeaningless(String scenario) {
         String[] parts = scenario.split(" -> ");
         TestProject project = TestProject.java(directory, parts[0]);

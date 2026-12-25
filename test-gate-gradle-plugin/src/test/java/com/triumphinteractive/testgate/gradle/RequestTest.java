@@ -100,6 +100,30 @@ class RequestTest {
         assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));
     }
 
+    /** An edit of the build script is a full run until the next baseline, so the mode can come from outside. */
+    @Test
+    void modeCanComeFromAGradleProperty() {
+        TestProject project = TestProject.java(directory, "");
+        project.runTwice("testGateVerify", "-PtestGateMode=shadow");
+        assertEquals("shadow", project.request("plan").get("mode"));
+
+        BuildResult unknown = project.fail("testGateVerify", "-PtestGateMode=fast");
+        assertTrue(unknown.getOutput().contains("-PtestGateMode is 'fast', but must be one of "
+                + "[authoritative, preflight, shadow]"), unknown.getOutput());
+
+        project.environment("ORG_GRADLE_PROJECT_testGateMode", "preflight").run("testGateVerify");
+        assertEquals("preflight", project.request("plan").get("mode"));
+        project.environment("ORG_GRADLE_PROJECT_testGateMode", "shadow");
+
+        project.append("build.gradle", "testGate.mode = 'shadow'\n");
+        project.run("testGateVerify", "-PtestGateMode=shadow");
+        assertEquals("shadow", project.request("plan").get("mode"));
+        BuildResult conflict = project.fail("testGateVerify", "-PtestGateMode=authoritative");
+        assertTrue(conflict.getOutput().contains("-PtestGateMode=authoritative has no effect: the build script sets "
+                + "testGate.mode to 'shadow'"), conflict.getOutput());
+        assertFalse(project.exists("build/test-gate/selection.json"));
+    }
+
     @Test
     void describesJavaGroovyAndKotlinSourceSets() {
         // Kotlin registers a source directory set named "kotlin" and adds its class directory. No Kotlin code needed.

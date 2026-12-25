@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.EarlierReceipt;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import java.util.ArrayList;
 import java.util.Map;
@@ -47,8 +48,13 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     @OutputFile
     public abstract RegularFileProperty getReceiptFile();
 
+    @Internal
+    public abstract Property<EarlierReceipt> getEarlierReceipt();
+
     @TaskAction
     void verify() {
+        // After this, the end of a task cannot remove the new receipt any more.
+        getEarlierReceipt().get().remove();
         RunFiles.delete(getReceiptFile().get().getAsFile());
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
@@ -65,5 +71,11 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("output", path(getReceiptFile()));
         // The engine also writes a receipt when the gate fails. It says so.
         runProjectEngine("verify", request);
+    }
+
+    @Override
+    String failureHint() {
+        return "\nThe receipt has the details: " + getReceiptFile().get().getAsFile()
+                + "\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>";
     }
 }
