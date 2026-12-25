@@ -32,6 +32,8 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
     @TaskAction
     void merge() {
         RunState recording = RunState.read(getRunState().get().getAsFile());
+        // A disabled or skipped start leaves the shards and the reports of an earlier recording.
+        getCurrentBuild().get().requireRun(recording.id(), getName(), "testGatePrepareRecording");
         Map<String, Object> request = new TreeMap<>();
         request.put("headGraph", path(getHeadGraph()));
         request.put("gateFiles", allGateFiles());

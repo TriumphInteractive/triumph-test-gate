@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.RunState;
 import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
 
@@ -10,6 +11,8 @@ public abstract class TestGatePrepareRecording extends ProjectEngineTask {
     @TaskAction
     void prepare() {
         deleteEarlierRun();
-        describeRun().write(getRunState().get().getAsFile());
+        RunState recording = describeRun();
+        recording.write(getRunState().get().getAsFile());
+        getCurrentBuild().get().runStarted(recording.id());
     }
 }

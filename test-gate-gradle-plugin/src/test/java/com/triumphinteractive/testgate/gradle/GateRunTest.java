@@ -236,6 +236,58 @@ class GateRunTest {
         assertFalse(project.exists(RECEIPT), result.getOutput());
     }
 
+    /** The files are where the tasks write them, so a build script that moves them changes nothing else. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void movedReceiptAndPlanAreTreatedLikeTheDefaultOnes(boolean configurationCache) {
+        TestProject project = TestProject.java(directory, """
+                testGateVerify.receiptFile = layout.buildDirectory.file('release/receipt.json')
+                testGatePlan.selectionFile = layout.buildDirectory.file('release/selection.json')
+                """);
+        if (!configurationCache) {
+            project.withoutConfigurationCache();
+        }
+        String receipt = "build/release/receipt.json";
+        project.plan(Map.of(":test", List.of("demo.AlphaTest")));
+        project.run("testGateVerify");
+        project.run("testGateVerify");
+        assertEquals("PASSED", project.json(receipt).get("outcome"));
+        assertEquals(Set.of("demo.AlphaTest"), project.reports("test"));
+        assertFalse(project.exists(RECEIPT));
+
+        project.run("testGateCheckReceipt");
+        assertEquals(project.directory.resolve(receipt), Path.of((String) project.request("check-receipt").get("receipt")));
+        assertEquals(project.directory.resolve("build/release/selection.json"),
+                Path.of((String) project.request("check-receipt").get("selection")));
+
+        project.write("src/main/java/demo/Calculator.java", "package demo; class Calculator { broken }");
+        BuildResult failed = project.fail("testGateVerify");
+        assertEquals(configurationCache, failed.getOutput().contains("Reusing configuration cache."));
+        assertNull(failed.task(":testGatePlan"), failed.getOutput());
+        assertFalse(project.exists(receipt), failed.getOutput());
+    }
+
+    /** A dry run executes nothing, so it must not take the evidence of the last run away. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void dryRunKeepsTheReceipt(boolean configurationCache) {
+        TestProject project = TestProject.java(directory, "");
+        if (!configurationCache) {
+            project.withoutConfigurationCache();
+        }
+        project.run("testGateVerify");
+        String receipt = project.read(RECEIPT);
+
+        BuildResult result = project.run("testGateVerify", "--dry-run");
+
+        assertTrue(result.getOutput().contains(":testGateVerify SKIPPED"), result.getOutput());
+        assertEquals(receipt, project.read(RECEIPT));
+        // The real run after it starts as always.
+        project.write("stub/exit-plan", "3");
+        project.fail("testGateVerify");
+        assertFalse(project.exists(RECEIPT));
+    }
+
     @Test
     void planAloneIsAPreview() {
         TestProject project = TestProject.java(directory, "");

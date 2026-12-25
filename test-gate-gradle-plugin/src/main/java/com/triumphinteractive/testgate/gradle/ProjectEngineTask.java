@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.CurrentBuild;
 import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
@@ -61,6 +62,10 @@ public abstract class ProjectEngineTask extends EngineTask {
     @Internal
     public abstract RegularFileProperty getRunState();
 
+    /** What the tasks before this one have done in this build. */
+    @Internal
+    public abstract Property<CurrentBuild> getCurrentBuild();
+
     void runProjectEngine(String command, Map<String, ?> members) {
         Map<String, Object> request = new TreeMap<>(members);
         request.put("project", getProjectLayout().toJson());
@@ -96,19 +101,31 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
-    /** The setups as the user configured them. A run starts with them, so this has to happen before any test task. */
+    /** Test task path to the class files in its class directories. */
+    Map<String, SortedSet<String>> classFiles() {
+        Map<String, SortedSet<String>> result = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            result.put(test.getPath().get(), TestSetup.classFiles(test.getClassesDirs().getFiles()));
+        }
+        return result;
+    }
+
+    /**
+     * The setups as the user configured them. A run starts with them, so this has to happen before any test task, and
+     * with the test classes that the graph of this build describes.
+     */
     RunState describeRun() {
+        Map<String, SortedSet<String>> classFiles = classFiles();
+        getCurrentBuild().get().requireGraph(getName(), classFiles);
         Map<String, Object> testTasks = new TreeMap<>();
         Map<String, Object> candidates = new TreeMap<>();
-        Map<String, Object> classFiles = new TreeMap<>();
         // Tasks share most of their libraries, and a digest reads the whole file.
         Map<File, String> digests = new HashMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
             String path = test.getPath().get();
             Set<File> directories = test.getClassesDirs().getFiles();
-            SortedSet<String> all = TestSetup.classFiles(directories);
+            SortedSet<String> all = classFiles.get(path);
             SortedSet<String> looked = TestSetup.candidates(directories, test.getCandidates().getFiles());
-            classFiles.put(path, all);
             candidates.put(path, looked);
             testTasks.put(path, new TreeMap<>(Map.of(
                     "discovery", new TreeMap<>(test.getDiscovery().get()),
@@ -116,7 +133,7 @@ public abstract class ProjectEngineTask extends EngineTask {
                     "classpath", new ArrayList<>(
                             TestSetup.classpath(test.getExternalClasspath().getFiles(), digests).values()))));
         }
-        return new RunState(UUID.randomUUID().toString(), testTasks, candidates, classFiles);
+        return new RunState(UUID.randomUUID().toString(), testTasks, candidates, new TreeMap<>(classFiles));
     }
 
     void deleteEarlierRun() {

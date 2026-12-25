@@ -403,19 +403,33 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 
 ## 10. Gradle behavior
 
+**What the gate protects against (Changed).** Mistakes, stale state, and ordinary build logic: whatever a plugin or a
+careless build script does, such as a disabled or skipped task, a filter that an action sets, a file that an earlier build
+left, an output that was moved. It does not defend against a build script that deliberately deceives it; such a script
+can always write the files that the gate reads. A contrived case that a few lines close is closed, and the others are
+named as limits in this section.
+
 - Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
 - While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), read `selection.json` in a `doFirst`, are skipped if nothing is selected
   for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
+- Every step of a run needs the step before it from the same build (**Changed**). One build service per project knows
+  what this build has done: `testGateGraph` asks it for the tasks that write classes, `testGatePlan` and the start of a
+  recording for the graph, `testGateVerify` for the plan, and `testGateMergeCoverage` for the start of the recording. A
+  step that is disabled or that a condition skips fails the next one, so a plan, markers, reports, or shards that an
+  earlier build left cannot stand in for it. The plan and the start of a recording also fail if the class files of a
+  test task are not the ones that `testGateGraph` found; the start of a recording runs after `testGateGraph` for that.
 - In a gate run, `testGatePlan` deletes the run receipt, shards, markers, and `TEST-*.xml` of all participating tasks, also of
   tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too. The start
   of a recording deletes the same, apart from the receipt. `testGatePlan` without `testGateVerify` in the task graph is a
   preview: it writes `selection.json` and deletes nothing else.
-- The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes
-  `build/test-gate/receipt.json` when the task graph is ready, before any check of the plugin can fail the build, and
+- The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes it
+  (`receiptFile` of `testGateVerify`, by default `build/test-gate/receipt.json`) when the task graph is ready, before any check of the plugin can fail the build, and
   again when the first task of the build ends, whatever the task and its outcome: a build from the configuration cache
   does not run the first step. Tests cover a rejected `-x`, a compiler error and a failing resource task in builds from
-  the configuration cache with `--continue` and `--parallel`, and a dependency that cannot be resolved.
+  the configuration cache with `--continue` and `--parallel`, a dependency that cannot be resolved, and a receipt and
+  a plan that a build script moved. `--dry-run` ends no task and deletes nothing, with and without the configuration
+  cache.
   Not covered, because no code of the plugin runs: a build that fails before its task graph is ready (a build script or
   settings file that does not compile, a plugin that fails, an unknown task), and a Gradle process that is killed
   before the first task of a build from the configuration cache has ended. So a release must also compare `commitSha`,

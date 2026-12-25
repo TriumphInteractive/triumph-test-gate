@@ -1,6 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
-import com.triumphinteractive.testgate.gradle.internal.EarlierReceipt;
+import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.util.ArrayList;
@@ -47,9 +47,6 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     /** Whether no test of this plan runs in this build. Then the plan leaves the results of the last run alone. */
     @Internal
     public abstract Property<Boolean> getPreview();
-
-    @Internal
-    public abstract Property<EarlierReceipt> getEarlierReceipt();
 
     @Input
     public abstract Property<Boolean> getForceFull();
@@ -107,7 +104,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
         if (!getPreview().get()) {
-            getEarlierReceipt().get().remove();
+            getCurrentBuild().get().removeEarlierReceipt();
             deleteEarlierRun();
         }
         String mode = getMode().get();
@@ -164,6 +161,9 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("otherGateFiles", otherGateFiles());
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
+        if (!getPreview().get()) {
+            getCurrentBuild().get().runStarted(PlannedTests.planId(getSelectionFile().get().getAsFile()));
+        }
         if (!getBaselineCoverage().get().getAsFile().isFile()) {
             getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
                     + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());

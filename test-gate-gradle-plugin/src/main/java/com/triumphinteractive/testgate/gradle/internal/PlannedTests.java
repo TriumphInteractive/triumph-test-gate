@@ -15,15 +15,29 @@ import org.gradle.api.GradleException;
  */
 public record PlannedTests(String planId, boolean full, Set<String> tests) {
 
-    public static PlannedTests read(File selection, String taskPath) {
+    /** The id that the engine gave the plan. Each plan has another one. */
+    public static String planId(File selection) {
+        return planId(selection, json(selection));
+    }
+
+    private static Map<?, ?> json(File selection) {
         if (!selection.isFile()) {
             throw new GradleException("The test gate is active, but there is no plan at " + selection
                     + ". Did testGatePlan fail?");
         }
-        Map<?, ?> json = Json.read(selection);
+        return Json.read(selection);
+    }
+
+    private static String planId(File selection, Map<?, ?> json) {
         if (!(json.get("planId") instanceof String planId) || planId.isBlank()) {
             throw new GradleException("No planId in " + selection);
         }
+        return planId;
+    }
+
+    public static PlannedTests read(File selection, String taskPath) {
+        Map<?, ?> json = json(selection);
+        String planId = planId(selection, json);
         if (!(json.get("selectedTests") instanceof Map<?, ?> selected)) {
             throw new GradleException("No selectedTests in " + selection);
         }

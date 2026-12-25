@@ -1,6 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
-import com.triumphinteractive.testgate.gradle.internal.EarlierReceipt;
+import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import java.util.ArrayList;
 import java.util.Map;
@@ -48,14 +48,14 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     @OutputFile
     public abstract RegularFileProperty getReceiptFile();
 
-    @Internal
-    public abstract Property<EarlierReceipt> getEarlierReceipt();
-
     @TaskAction
     void verify() {
         // After this, the end of a task cannot remove the new receipt any more.
-        getEarlierReceipt().get().remove();
+        getCurrentBuild().get().removeEarlierReceipt();
         RunFiles.delete(getReceiptFile().get().getAsFile());
+        // A disabled or skipped testGatePlan leaves the plan of an earlier build, and its tests with it.
+        getCurrentBuild().get().requireRun(
+                PlannedTests.planId(getSelectionFile().get().getAsFile()), getName(), "testGatePlan");
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));
