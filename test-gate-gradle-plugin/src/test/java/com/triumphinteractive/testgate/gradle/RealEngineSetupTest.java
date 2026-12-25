@@ -40,12 +40,73 @@ class RealEngineSetupTest {
         return project;
     }
 
-    private static void fullAndRed(TestProject project, String... arguments) {
+    private static BuildResult fullAndRed(TestProject project, String... arguments) {
         BuildResult result = project.fail(arguments);
         assertTrue(result.getOutput().contains("TEST_FAILED"), result.getOutput());
         assertEquals("FULL", project.json(SELECTION).get("decision"));
         assertEquals(List.of("TEST_DISCOVERY_CHANGED"), RealEngineSelectionTest.codes(project, SELECTION));
         assertFalse(project.passed());
+        return result;
+    }
+
+    @Test
+    void aSuiteCanRunTestClassesCompiledByAnotherProject() throws Exception {
+        TestProject project = project("""
+                evaluationDependsOn(':shared')
+                def suite = project(':shared').sourceSets.test
+                test {
+                    testClassesDirs = suite.output.classesDirs
+                    classpath = files(suite.output, sourceSets.main.output, suite.runtimeClasspath)
+                }
+                """);
+        project.append("settings.gradle", "include 'shared'\n");
+        project.write("shared/build.gradle", """
+                plugins { id 'java-library' }
+                repositories { mavenCentral() }
+                testing.suites.test.useJUnitJupiter('%s')
+                if (providers.gradleProperty('skip').present) { compileTestJava.enabled = false }
+                """.formatted(System.getProperty("testgate.junit")));
+        project.write("shared/src/test/java/demo/SharedTest.java", """
+                package demo;
+                class SharedTest {
+                    @org.junit.jupiter.api.Test void works() {}
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.runTwice(":testGateVerify");
+        assertTrue(project.reports("test").contains("demo.SharedTest"));
+        assertTrue(project.passed());
+        String output = project.fail(":testGateVerify", "-Pskip").getOutput();
+        assertTrue(output.contains("A condition skipped :shared:compileTestJava"), output);
+    }
+
+    @Test
+    void optedInSystemPropertyChangesTheVerdict() throws Exception {
+        TestProject project = project("""
+                testGate.comparedSystemProperties = ['spring.profiles.active']
+                test {
+                    systemProperty 'spring.profiles.active', providers.gradleProperty('profile').getOrElse('one')
+                    systemProperty 'junit.demo', 'on'
+                    systemProperty 'demo.token', 'synthetic-private'
+                }
+                """);
+        project.test("test", "ProfileTest", """
+                org.junit.jupiter.api.Assertions.assertEquals("one", System.getProperty("spring.profiles.active"));
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        String output = project.runTwice(VERIFY, "--info").getOutput();
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"));
+        List<String> notes = output.lines().filter(line -> line.contains("Test system properties not compared")).toList();
+        assertEquals(List.of("Test system properties not compared: [demo.token]"), notes);
+        for (String file : List.of(".test-gate/baseline/coverage.json", "build/test-gate/run.json",
+                "build/tmp/testGatePlan/request.json", "build/tmp/testGateMergeCoverage/request.json")) {
+            String text = project.read(file);
+            assertTrue(text.contains("spring.profiles.active"), file);
+            assertFalse(text.contains("synthetic-private"), file);
+        }
+        fullAndRed(project, VERIFY, "-Pprofile=two");
+        assertTrue(fullAndRed(project, VERIFY, "-Pprofile=two").getOutput().contains("Reusing configuration cache."));
     }
 
     @Test
@@ -107,7 +168,8 @@ class RealEngineSetupTest {
         project.run(MERGE, COLLECT);
         project.runTwice(VERIFY, "-Pworkers");
         assertEquals("SCOPED", project.json(SELECTION).get("decision"));
-        fullAndRed(project, VERIFY, "-Pencoding=US-ASCII");
+        String output = fullAndRed(project, VERIFY, "-Pencoding=US-ASCII").getOutput();
+        assertTrue(output.contains("defaultCharacterEncoding = 'UTF-8'"), output);
     }
 
     @Test
@@ -156,7 +218,7 @@ class RealEngineSetupTest {
     }
 
     @Test
-    void receiptListsOnlyTheTasksThatParticipatedEvenWhenCheckedWithAnotherSetup() throws Exception {
+    void receiptMustCoverEveryTaskOfTheCheckingBuildButMayCoverMore() throws Exception {
         TestProject project = project("""
                 testing.suites.register('integrationTest', JvmTestSuite) { useJUnitJupiter('%s') }
                 if (providers.gradleProperty('units').present) {
@@ -170,7 +232,13 @@ class RealEngineSetupTest {
         project.run(VERIFY, "-Punits");
         assertTrue(RealEngineSelectionTest.codes(project, SELECTION).contains("TEST_TASK_MISSING"));
         assertEquals("FULL", project.json(SELECTION).get("decision"));
-        String output = project.runTwice("testGateCheckReceipt").getOutput();
+        for (int run = 0; run < 2; run++) {
+            String failure = project.fail("testGateCheckReceipt").getOutput();
+            assertTrue(failure.contains("missing from the checked plan: [\":integrationTest\"]"), failure);
+            assertFalse(failure.contains("Receipt accepted:"), failure);
+            assertEquals(run == 1, failure.contains("Reusing configuration cache."));
+        }
+        String output = project.runTwice("testGateCheckReceipt", "-Punits").getOutput();
         assertTrue(output.contains("Test tasks covered by this receipt: [\":test\"]"), output);
         project.run(VERIFY);
         String all = project.runTwice("testGateCheckReceipt", "-Punits").getOutput();

@@ -108,11 +108,18 @@ class JunitOptionsTest {
     @Test
     void engineMessagesDoNotRepeatTheJvmStartupBanner() {
         TestProject project = TestProject.java(directory, "");
-        project.environment("JAVA_TOOL_OPTIONS", "-Dsecret=synthetic-private -Djunit.x=ok");
+        project.environment("JAVA_TOOL_OPTIONS", "-Dsecret=synthetic-private -Dname=J\u00f6rg -Djunit.x=ok");
         project.environment("JDK_JAVA_OPTIONS", "-Dother=synthetic-private");
         project.environment("_JAVA_OPTIONS", "-Dlast=synthetic-private");
         String output = project.runTwice("testGatePlan").getOutput();
         assertFalse(output.contains("synthetic-private"), output);
+        project.write("stub/exit-plan", "3");
+        String failure = TestProject.failure(project.fail("testGatePlan"));
+        assertTrue(failure.contains("JAVA_TOOL_OPTIONS"), failure);
+        assertTrue(failure.contains("JDK_JAVA_OPTIONS"), failure);
+        assertTrue(failure.contains("_JAVA_OPTIONS"), failure);
+        assertTrue(failure.contains("scripted failure"), failure);
+        assertFalse(failure.contains("synthetic-private"), failure);
     }
 
     @Test

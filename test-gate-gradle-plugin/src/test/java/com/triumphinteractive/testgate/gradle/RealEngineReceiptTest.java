@@ -106,7 +106,9 @@ class RealEngineReceiptTest {
         project.write("release/receipt.json", receipt);
         project.write("release/selection.json", project.read(SELECTION));
         project.run("testGatePlan");
-        assertTrue(refused(project, "--receipt", "release/receipt.json").contains("PLAN_MISMATCH: "));
+        String mismatch = refused(project, "--receipt", "release/receipt.json");
+        assertTrue(mismatch.contains("PLAN_MISMATCH: " + project.directory.resolve(SELECTION)), mismatch);
+        assertFalse(mismatch.contains("selection-"), mismatch);
         assertTrue(project.run(CHECK, "--receipt", "release/receipt.json", "--selection", "release/selection.json")
                 .getOutput().contains("Receipt accepted: "));
 
