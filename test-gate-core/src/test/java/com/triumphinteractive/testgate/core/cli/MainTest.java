@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.nio.file.ExtendedOpenOption;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -20,6 +22,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class MainTest {
@@ -763,16 +767,29 @@ class MainTest {
         assertEquals(3, project.run("unknown", "--request", "x"));
         assertEquals(3, project.run("plan", "--request", project.path("none.json")));
 
+        Path selection = project.root.resolve("build/selection.json");
         for (Map.Entry<String, Object> change : Map.of("unknown", (Object) 1, "schemaVersion", 2, "mode", "fast",
-                "output", "relative.json", "toolchain", List.of()).entrySet()) {
+                "toolchain", List.of(), "project", "none", "policy", Map.of()).entrySet()) {
+            project.plan();
             Map<String, Object> request = project.planRequest();
             request.put(change.getKey(), change.getValue());
             project.expect(3, "plan", request);
+            assertFalse(Files.exists(selection), "plan of an earlier run after a wrong " + change.getKey());
         }
-        Map<String, Object> incomplete = project.planRequest();
-        incomplete.remove("forceFull");
-        project.expect(3, "plan", incomplete);
-        assertTrue(project.errors.contains("forceFull"), project.errors);
+        Map<String, Object> relative = project.planRequest();
+        relative.put("output", "relative.json");
+        project.expect(3, "plan", relative);
+        for (String member : project.planRequest().keySet()) {
+            if (member.equals("output")) {
+                continue;
+            }
+            project.plan();
+            Map<String, Object> incomplete = project.planRequest();
+            incomplete.remove(member);
+            project.expect(3, "plan", incomplete);
+            assertTrue(project.errors.contains(member), project.errors);
+            assertFalse(Files.exists(selection), "plan of an earlier run after a request without " + member);
+        }
 
         project.plan();
         project.clearResults();
@@ -780,10 +797,87 @@ class MainTest {
         project.plan();
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
-        Path selection = project.root.resolve("build/selection.json");
+        Path receipt = project.root.resolve("build/receipt.json");
+        assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
+        Map<String, Object> wrongVerify = project.verifyRequest();
+        wrongVerify.remove("tripOnMissedFailure");
+        project.expect(3, "verify", wrongVerify);
+        assertFalse(Files.exists(receipt), "receipt of an earlier run after a wrong request");
+
+        project.expect(0, "verify", project.verifyRequest());
         Files.writeString(selection, Files.readString(selection).replace("\"SCOPED\"", "\"FULL\""));
         project.expect(3, "verify", project.verifyRequest());
-        assertFalse(Files.exists(project.root.resolve("build/receipt.json")));
+        assertFalse(Files.exists(receipt));
+
+        Path graph = project.root.resolve("build/graph.json");
+        assertTrue(Files.exists(graph));
+        Map<String, Object> wrongGraph = project.graphRequest();
+        wrongGraph.remove("gateFiles");
+        project.expect(3, "graph", wrongGraph);
+        assertFalse(Files.exists(graph), "graph of an earlier run after a wrong request");
+    }
+
+    /** The baseline is the exception: a wrong request must not take away what earlier runs recorded. */
+    @Test
+    void wrongMergeRequestKeepsTheBaseline() throws Exception {
+        String receipt = Files.readString(project.root.resolve(".test-gate/baseline/receipt.json"));
+        Map<String, Object> request = project.mergeRequest();
+        request.remove("recordingId");
+        project.expect(3, "merge", request);
+        assertEquals(receipt, Files.readString(project.root.resolve(".test-gate/baseline/receipt.json")));
+        assertEquals("SCOPED", project.plan().get("decision"));
+    }
+
+    /**
+     * The old plan cannot be removed. The command fails and names the file, and writes nothing next to it. Every
+     * system refuses to delete a directory with content; Windows also refuses a file that another process holds open.
+     */
+    @Test
+    void planThatCannotReplaceTheOldOneFailsAndNamesTheFile() throws Exception {
+        Path selection = project.root.resolve("build/selection.json");
+        Files.createDirectory(selection);
+        Files.writeString(selection.resolve("kept.txt"), "x");
+        project.expect(3, "plan", project.planRequest());
+        assertTrue(project.errors.startsWith("plan failed: ") && project.errors.contains(selection.toString()),
+                project.errors);
+        assertEquals(1, project.errors.lines().count(), project.errors);
+        assertEquals(List.of("kept.txt"), names(selection));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void fileThatAnotherProgramHoldsOpenIsNamedAndKept() throws Exception {
+        project.plan();
+        Path selection = project.root.resolve("build/selection.json");
+        String old = Files.readString(selection);
+        List<String> before = names(selection.getParent());
+        try (FileChannel held = FileChannel.open(selection, StandardOpenOption.READ,
+                ExtendedOpenOption.NOSHARE_DELETE)) {
+            project.expect(3, "plan", project.planRequest());
+            assertTrue(project.errors.startsWith("plan failed: ") && project.errors.contains(selection.toString()),
+                    project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+            assertTrue(held.isOpen());
+        }
+        assertEquals(old, Files.readString(selection));
+        assertEquals(before, names(selection.getParent()), "no temporary file is left");
+
+        // The same for a source file: the plan cannot know its content, so it fails and leaves no selection.
+        try (FileChannel held = FileChannel.open(project.root.resolve(ADDER), StandardOpenOption.WRITE);
+                FileLock lock = held.lock()) {
+            project.repo.write("README.md", "# Changed\n");
+            project.expect(3, "plan", project.planRequest());
+            assertTrue(lock.isValid());
+            assertTrue(project.errors.contains("Adder.java"), project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+        }
+        assertFalse(Files.exists(selection));
+    }
+
+    private static List<String> names(Path directory) throws Exception {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.map(file -> file.getFileName().toString()).sorted().toList();
+        }
     }
 
     @Test
@@ -860,6 +954,20 @@ class MainTest {
                 + "supported", project.errors.strip());
     }
 
+    /** Whoever reads the errors takes one line for one message, also if a value of the user has a line break. */
+    @Test
+    void messageWithALineBreakInAValueStaysOneLine() throws Exception {
+        project.policy.put("ignored", List.of("src/\r\n[abc]\tx"));
+        project.expect(4, "plan", project.planRequest());
+        assertEquals(1, project.errors.lines().count(), project.errors);
+        assertTrue(project.errors.startsWith("Configuration error (policy.ignored): Glob 'src/\\r\\n[abc]\\tx' "),
+                project.errors);
+
+        assertEquals("a\\nb\\u001b[31m\\u2028c d", Main.oneLine("a\nb\u001b[31m\u2028c d"));
+        assertEquals(3, project.run("plan", "--request", "none\nsuch.json"));
+        assertEquals(1, project.errors.lines().count(), project.errors);
+    }
+
     @Test
     void repositoryWithoutACommitIsExplained() throws Exception {
         EngineProject empty = new EngineProject(temp.resolve("empty"));
@@ -868,5 +976,25 @@ class MainTest {
         assertTrue(empty.errors.startsWith("Configuration error (repository): "), empty.errors);
         assertTrue(empty.errors.contains("has no commit"), empty.errors);
         assertFalse(empty.errors.contains("rev-parse"), empty.errors);
+    }
+
+    /** A wrong path of the project is a mistake of the configuration, with its exit code and one line. */
+    @Test
+    void bareRepositoryAndGitDirectoryAreExplained() throws Exception {
+        Path bare = temp.toRealPath().resolve("bare.git");
+        project.repo.git("clone", "-q", "--bare", project.root.toUri().toString(), bare.toString());
+        for (Path directory : List.of(bare, project.root.resolve(".git"))) {
+            for (String command : List.of("graph", "plan")) {
+                Map<String, Object> request = command.equals("graph") ? project.graphRequest() : project.planRequest();
+                Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
+                layout.put("repoRoot", directory.toString());
+                layout.put("projectDir", directory.toString());
+                request.put("project", layout);
+                project.expect(4, command, request);
+                assertTrue(project.errors.startsWith("Configuration error (repository): " + directory
+                        + " is not in a Git working tree."), project.errors);
+                assertEquals(1, project.errors.lines().count(), project.errors);
+            }
+        }
     }
 }

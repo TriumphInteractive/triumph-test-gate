@@ -75,7 +75,6 @@ final class Commands {
         Path output = Request.path(request, "output");
         request.end();
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
         WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
                 paths.sourceDirs(), path -> false, paths.files(gateFiles));
@@ -112,8 +111,6 @@ final class Commands {
         Path auditLog = Request.path(request, "auditLog");
         Path output = Request.path(request, "output");
         request.end();
-        // First of all: no failure below may leave the plan of an earlier run in place.
-        Files.deleteIfExists(output);
         if (!MODES.contains(mode)) {
             throw new JsonException("Unknown mode '" + mode + "'");
         }
@@ -282,7 +279,6 @@ final class Commands {
         Path output = Request.path(request, "output");
         request.end();
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
         SelectionDocument plan = SelectionDocument.read(selectionFile);
         CoverageBaseline coverage = null;

@@ -4,7 +4,6 @@ import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,21 +49,33 @@ public final class SourcesDigest {
             }
         });
         String[] contents = new String[files.size()];
-        try {
-            // Most of the time is spent on opening the files, which several threads do faster than one.
-            IntStream.range(0, contents.length).parallel().forEach(i -> {
-                try {
-                    contents[i] = regular.get(i) ? Digests.sha256(files.get(i)) : "not a file";
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
-        }
+        Exception[] failures = new Exception[files.size()];
+        // Most of the time is spent on opening the files, which several threads do faster than one. No read throws out
+        // of the loop: it would end while other threads still read, and it would be a matter of timing which failure
+        // the caller sees.
+        IntStream.range(0, contents.length).parallel().forEach(i -> {
+            try {
+                contents[i] = regular.get(i) ? Digests.sha256(files.get(i)) : "not a file";
+            } catch (IOException | RuntimeException e) {
+                failures[i] = e;
+            }
+        });
+        SortedMap<String, Exception> failed = new TreeMap<>();
         for (int i = 0; i < contents.length; i++) {
             Path file = files.get(i);
-            digests.put((file.startsWith(root) ? root.relativize(file) : file).toString().replace('\\', '/'), contents[i]);
+            String path = (file.startsWith(root) ? root.relativize(file) : file).toString().replace('\\', '/');
+            if (failures[i] != null) {
+                failed.put(path, failures[i]);
+            }
+            digests.put(path, contents[i]);
+        }
+        if (!failed.isEmpty()) {
+            // The first by path, so that the same files give the same message.
+            Exception first = failed.firstEntry().getValue();
+            if (first instanceof IOException e) {
+                throw e;
+            }
+            throw (RuntimeException) first;
         }
     }
 }
