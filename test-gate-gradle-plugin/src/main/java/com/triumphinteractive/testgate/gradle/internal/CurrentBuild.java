@@ -116,7 +116,8 @@ public abstract class CurrentBuild
         if (!skipped.isEmpty()) {
             throw new GradleException("A condition skipped " + String.join(", ", skipped) + ". " + step
                     + " cannot go on: the test gate cannot compare or test class files, resources, or archives that "
-                    + "may be older than their sources.");
+                    + "may be older than their sources. A task that has nothing to do is fine if Gradle finds that "
+                    + "out by its inputs and outputs (up to date), and not by a condition.");
         }
     }
 

@@ -469,7 +469,8 @@ named as limits in this section.
 - The same holds for every task that builds what is on the class path of a participating test task (**Changed**): the
   archive, compiler, and resource tasks of the projects that this one depends on, in the same build and in included
   builds, and the jar of the project itself. They are the task dependencies of the class paths, followed through all
-  projects. `testGatePlan` and the start of a recording fail if a condition skipped one
+  projects, that declare an output; a task without one leaves nothing behind that could be old.
+  `testGatePlan` and the start of a recording fail if a condition skipped one
   (`A condition skipped :lib:compileJava`, with `(of another build)` for an included build), because the old archive
   would be compared with the baseline, found unchanged, and tested in the place of the code. `-x` on such a task and a
   compiler there with `failOnError = false` fail the build, too.

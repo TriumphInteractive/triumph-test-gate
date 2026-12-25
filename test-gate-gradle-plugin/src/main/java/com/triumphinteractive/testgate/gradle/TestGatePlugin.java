@@ -641,9 +641,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<String> forClassPaths = new TreeSet<>();
             for (Task task : upstream) {
                 // A participating test task has a condition of the gate itself, and its own checks. A task that is
-                // not scheduled is excluded, which is rejected elsewhere.
+                // not scheduled is excluded, which is rejected elsewhere. A task that declares no output leaves
+                // nothing behind that could be old.
                 if (!isScheduled(task) || task instanceof EngineTask
-                        || task instanceof Test test && isParticipating(test)) {
+                        || task instanceof Test test && isParticipating(test) || !task.getOutputs().getHasOutput()) {
                     continue;
                 }
                 requireErrors(task);

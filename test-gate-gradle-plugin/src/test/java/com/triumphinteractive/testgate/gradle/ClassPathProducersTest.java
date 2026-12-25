@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.gradle;
 
 import static org.gradle.testkit.runner.TaskOutcome.FROM_CACHE;
 import static org.gradle.testkit.runner.TaskOutcome.NO_SOURCE;
+import static org.gradle.testkit.runner.TaskOutcome.SKIPPED;
 import static org.gradle.testkit.runner.TaskOutcome.UP_TO_DATE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -112,11 +113,17 @@ class ClassPathProducersTest {
     void taskOfAnotherProjectWithoutWorkIsFine(boolean included) throws IOException {
         TestProject project = withLibrary(included, "");
         Files.delete(directory.resolve("lib/src/main/resources/lib.txt"));
+        // A task that leaves nothing behind can be skipped as it likes.
+        project.append("lib/build.gradle", """
+                def note = tasks.register('note') { onlyIf { false }; doLast { println 'noted' } }
+                tasks.named('classes') { dependsOn note }
+                """);
         String lib = ":lib:";
         project.run(VERIFY, "--build-cache");
         BuildResult again = project.run(VERIFY, "--build-cache");
         assertEquals(UP_TO_DATE, again.task(lib + "compileJava").getOutcome());
         assertEquals(NO_SOURCE, again.task(lib + "processResources").getOutcome());
+        assertEquals(SKIPPED, again.task(lib + "note").getOutcome());
         assertTrue(project.passed());
 
         try (Stream<Path> files = Files.walk(directory.resolve("lib/build"))) {
