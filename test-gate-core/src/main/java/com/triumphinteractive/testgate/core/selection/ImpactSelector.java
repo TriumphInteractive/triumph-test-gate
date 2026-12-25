@@ -277,6 +277,9 @@ public final class ImpactSelector {
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
+        if (!changedClasses.isEmpty()) {
+            starts.add(NodeIds.PROJECT_CLASSES);
+        }
 
         // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed. The edges of a
         // file with unknown users are complete.
@@ -294,6 +297,7 @@ public final class ImpactSelector {
         BootRules rules = new BootRules(baseline, base, head);
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
+        boot.addAll(rules.checkClassReaders(changedClasses));
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
         ReverseClosure.Reached walk = graph.withOwners(starts);
@@ -306,9 +310,7 @@ public final class ImpactSelector {
                     choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(walk, node));
                 } else if (walk.contains(node)) {
                     List<String> path = ImpactGraph.path(walk, node);
-                    choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst()
-                            + (opaque.contains(path.getFirst()) ? ", which cannot be analyzed." : ", which changed."),
-                            path);
+                    choose(test, "DEPENDENCY_CHANGED", dependency(path.getFirst(), opaque), path);
                 }
             }
         }
@@ -331,6 +333,13 @@ public final class ImpactSelector {
                 }
             }
         }
+    }
+
+    private static String dependency(String start, Set<String> opaque) {
+        if (start.equals(NodeIds.PROJECT_CLASSES)) {
+            return "It reads the classes of the project, and one of them changed.";
+        }
+        return "It depends on " + start + (opaque.contains(start) ? ", which cannot be analyzed." : ", which changed.");
     }
 
     /**

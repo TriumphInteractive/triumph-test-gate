@@ -112,6 +112,32 @@ final class BootRules {
     }
 
     /**
+     * A class that reads class files and ran at boot may have seen any class, so every change counts. The edge has no
+     * method, so any method of the class at boot is enough, also a constructor.
+     */
+    List<Reason> checkClassReaders(List<ChangedClass> changed) {
+        if (changed.isEmpty()) {
+            return List.of();
+        }
+        String first = changed.getFirst().name();
+        SortedMap<String, Reason> reasons = new TreeMap<>();
+        for (DependencyGraph graph : graphs) {
+            for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    String name = edge.source().substring(NodeIds.CLASS.length());
+                    if (isBoot(name)) {
+                        reasons.put(name, new Reason("BOOT_READS_CLASSES", edge.source(), dotted(name)
+                                + " reads the classes of the project and ran while a shared context booted. "
+                                + dotted(first) + " changed.",
+                                List.of(NodeIds.classNode(first), NodeIds.PROJECT_CLASSES, edge.source())));
+                    }
+                }
+            }
+        }
+        return List.copyOf(reasons.values());
+    }
+
+    /**
      * The changed files that may have had an effect at boot. The recorder sees each page run, so a page that existed all
      * along and did not run at boot had none, whatever refers to it. Without that evidence the references decide: for
      * added, deleted, and unanalyzable pages, pages that a class can read as text, and files of all other kinds.

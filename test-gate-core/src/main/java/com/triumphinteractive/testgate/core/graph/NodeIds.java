@@ -12,6 +12,9 @@ public final class NodeIds {
     /** Has a {@code name} edge to every class that Grails finds by convention. */
     public static final String GRAILS_ARTEFACTS = ROUTE + "grails-artefacts";
 
+    /** Stands for all classes of the project. Counts as changed whenever one of them changed, was added, or was deleted. */
+    public static final String PROJECT_CLASSES = ROUTE + "project-classes";
+
     private NodeIds() {
     }
 

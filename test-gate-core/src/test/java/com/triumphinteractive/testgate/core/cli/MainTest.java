@@ -96,6 +96,24 @@ class MainTest {
     }
 
     @Test
+    void testThatReadsClassFilesRunsForEveryChangedClass() throws Exception {
+        project.repo.write("src/test/java/p/UpperTest.java", EngineProject.test("Upper", "one",
+                "new Upper().of(\"x\"); new org.objectweb.asm.ClassReader(new byte[0]);"));
+        project.repo.commit();
+        project.graph();
+        project.shard("Adder", "Upper");
+        project.expect(0, "merge", project.mergeRequest());
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+
+        changeAdder();
+        Map<String, Object> selection = project.plan();
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
+        assertEquals("It reads the classes of the project, and one of them changed.", CanonicalJson.object(
+                CanonicalJson.object(selection.get("testReasons"), "testReasons").get("p.UpperTest"), "reason")
+                .get("message"));
+    }
+
+    @Test
     void committedBaselineIsNotAChange() throws Exception {
         project.repo.commit();
         project.graph();

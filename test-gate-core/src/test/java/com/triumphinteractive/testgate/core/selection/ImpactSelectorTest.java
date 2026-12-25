@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
@@ -262,6 +264,59 @@ class ImpactSelectorTest {
         base.edge("class:p/BTest", "file:README.md", "reads");
         changed("README.md");
         scoped("p.BTest");
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForEveryChangedClass() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        scoped();
+        changed("README.md");
+        scoped();
+
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Reason reason = scoped("p.ATest", "p.BTest").testReasons().get("p.BTest");
+        assertEquals("DEPENDENCY_CHANGED", reason.code());
+        assertEquals("It reads the classes of the project, and one of them changed.", reason.message());
+        assertEquals(List.of(NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForAddedAndDeletedClasses() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        head().production("p/New", "run()V=1").edge("class:p/A", "class:p/New", "type");
+        changes.add(new ChangedFile("src/main/java/p/New.java", Status.ADDED));
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void testThatStartsToReadClassFilesIsSelected() {
+        head().edge("class:p/WebTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS).body("p/B", "run()V", "2");
+        changed("src/main/java/p/B.java");
+        scoped("p.BTest", "p.WebTest");
+    }
+
+    @Test
+    void classThatReadsClassFilesAtBootEscalatesEveryChangedClass() {
+        base.edge("class:p/A", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        boot.put("p/A", set("<init>()V"));
+        scoped();
+        changed("README.md");
+        scoped();
+
+        head().body("p/B", "run()V", "2");
+        changed("src/main/java/p/B.java");
+        Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
+        assertEquals("class:p/A", reason.subject());
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted. p.B changed.",
+                reason.message());
+        assertEquals(List.of("class:p/B", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
+
+        escalateOnBoot = false;
+        assertEquals("BOOT_READS_CLASSES",
+                scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.WebTest").code());
+        boot.clear();
+        scoped("p.ATest", "p.BTest");
     }
 
     @Test

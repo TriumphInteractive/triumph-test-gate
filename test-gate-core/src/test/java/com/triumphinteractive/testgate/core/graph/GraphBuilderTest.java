@@ -233,6 +233,50 @@ class GraphBuilderTest {
     }
 
     @Test
+    void classThatUsesAClassReadingLibraryDependsOnAllClasses() throws IOException {
+        project.library("com/tngtech/archunit/lang/ArchRule.java",
+                        "package com.tngtech.archunit.lang; public interface ArchRule { void check(); }")
+                .library("com/tngtech/archunit/junit/AnalyzeClasses.java",
+                        "package com.tngtech.archunit.junit; public @interface AnalyzeClasses { }")
+                .library("org/springframework/modulith/core/ApplicationModules.java", """
+                        package org.springframework.modulith.core;
+                        public class ApplicationModules {
+                            public static ApplicationModules of(Class<?> type) { return null; }
+                            public void verify() { }
+                        }""")
+                .library("io/github/classgraph/ClassGraph.java",
+                        "package io.github.classgraph; public class ClassGraph { public Object scan() { return null; } }")
+                .library("org/reflections/Reflections.java",
+                        "package org.reflections; public class Reflections { public Reflections(String p) { } }")
+                .write("src/main/java/p/Main.java",
+                        "package p; class Main { Object scan() { return new io.github.classgraph.ClassGraph().scan(); } }")
+                .write("src/test/java/p/RuleTest.java",
+                        "package p; class RuleTest { com.tngtech.archunit.lang.ArchRule rule; }")
+                .write("src/test/java/p/AnnotatedTest.java",
+                        "package p; @com.tngtech.archunit.junit.AnalyzeClasses class AnnotatedTest { }")
+                .write("src/test/java/p/ModulesTest.java", """
+                        package p;
+                        class ModulesTest {
+                            void verify() { org.springframework.modulith.core.ApplicationModules.of(Main.class).verify(); }
+                        }""")
+                .write("src/test/java/p/ScanTest.java", """
+                        package p;
+                        class ScanTest {
+                            Runnable inLambda = () -> new io.github.classgraph.ClassGraph().scan();
+                            class Nested { Object found = new org.reflections.Reflections("p"); }
+                        }""")
+                .write("src/test/java/p/PlainTest.java", "package p; class PlainTest { Main main; }").compile();
+        assertEquals(Set.of(
+                new Edge("class:p/Main", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/RuleTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/AnnotatedTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ModulesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ScanTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ScanTest$Nested", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
+    @Test
     void annotatedPackageReachesItsClasses() throws IOException {
         project.write("src/main/java/p/package-info.java", "@Deprecated package p;")
                 .write("src/main/java/p/A.java", "package p; class A { }").compile();

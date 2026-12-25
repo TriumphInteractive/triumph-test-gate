@@ -52,6 +52,21 @@ unless the owner did more at boot than being created (section 6).
   subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
   dragging in sibling implementations. A `super` call is not a use.
 - `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
+- **Class readers (Changed).** A class that uses a library whose purpose is to read class files, or to list the classes of a
+  package, has the edge `class:X -> route:project-classes` of kind `scans`. The node counts as changed whenever a class
+  that is not a precompiled page changed, was added, or was deleted, so an architecture test runs for every such change
+  although it refers to no class. The libraries, by the beginning of the internal name: ArchUnit (`com/tngtech/archunit/`),
+  jMolecules (`org/jmolecules/archunit/`), Taikai (`com/enofex/taikai/`), Spring Modulith (`org/springframework/modulith/`
+  with `core/`, `docs/`, and `test/`, not the annotations of the modules), ClassGraph (`io/github/classgraph/`), Reflections
+  (`org/reflections/`), Guava `com/google/common/reflect/ClassPath`, Spring `ClassPathScanningCandidateComponentProvider`,
+  `ClassPathBeanDefinitionScanner`, and `org/springframework/core/type/classreading/`, the `ClassReader` of ASM and of
+  Spring's copy, BCEL (`org/apache/bcel/`), Javassist (`javassist/`), JDepend (`jdepend/`), Jandex (`org/jboss/jandex/`),
+  the class file API of the JDK (`java/lang/classfile/`), and OpenPojo (`com/openpojo/`). The use counts in every source
+  set, as a typed reference, an annotation, or a supertype. Tested with stand-ins of these names and with the real ASM
+  reader, not with the other real libraries, and no fixture application or mutant has such a test.
+  Known limits: `EqualsVerifier.forPackage`, the class path scan of `ReflectionSupport` of JUnit, Spring's
+  `PathMatchingResourcePatternResolver` with a pattern for class files, code of the project that lists class files
+  itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
 - Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs,
   but only in a class that is positively identified as a generated page (superclass and generated members, not the name), and
   only the timestamp field and the instruction that initializes it.
@@ -152,6 +167,9 @@ Escalate a changed class `C` when one of these holds:
    depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
    A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
    shape: the digests of the methods that use the literals contain their values.
+
+7. Any class changed, and a class with a `scans` edge (section 4) has a boot method, also if that is only a constructor
+   (code `BOOT_READS_CLASSES`). It may have read every class while the context booted.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
@@ -330,7 +348,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
-| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
+| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `BOOT_READS_CLASSES` | section 6 |
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
@@ -342,7 +360,8 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
 whose classes all have equal digests (comments, formatting) affects nothing. A changed GSP file escalates as
 `BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
-edges, head edges, and `test -> class` edges from coverage; plus changed and added tests; plus tests of the head graph that
+edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
+`route:project-classes` if a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 
 **Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
