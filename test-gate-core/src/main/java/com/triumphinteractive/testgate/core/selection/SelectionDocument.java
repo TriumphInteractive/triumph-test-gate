@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
-import java.util.SortedSet;
 import java.util.TreeMap;
 
 /**
@@ -25,8 +24,13 @@ import java.util.TreeMap;
  * @param project                repository-relative directory of the project that the tests were selected for; empty
  *                               for the root directory. Projects of one build share commit and working tree, so
  *                               only this tells their plans apart
- * @param sourceFiles            every file of the source and resource directories to the SHA-256 of its bytes
- * @param localFiles             those of {@code sourceFiles} that the checked-out commit does not contain
+ * @param sourceFilesSha256      one digest of the paths and bytes of every file of the source and resource
+ *                               directories, as {@code WorkingTree.sourceFilesDigest} computes it
+ * @param localFiles             those of the files that the checked-out commit does not contain, each with the
+ *                               digest of its bytes. Git says nothing about them, so only this names one of them
+ *                               that changed after the plan
+ * @param seal                   how the engine seals what it writes, as {@code Seal.policy} names it. The digests of
+ *                               files in this document depend on it, and so does what the plan trusted
  */
 public record SelectionDocument(
         Selection selection,
@@ -40,8 +44,9 @@ public record SelectionDocument(
         SortedMap<String, String> toolchain,
         SortedMap<String, String> fileDigests,
         String project,
-        SortedMap<String, String> sourceFiles,
-        SortedSet<String> localFiles) {
+        String sourceFilesSha256,
+        SortedMap<String, String> localFiles,
+        String seal) {
 
     private static final String SELF_DIGEST = "selectionSha256";
 
@@ -76,13 +81,14 @@ public record SelectionDocument(
                 in.setMap("selectedTests"),
                 in.setMap("wouldSelect"),
                 in.map("testReasons", SelectionDocument::reason),
-                in.setMap("mayNotRun"));
+                in.setMap("mayNotRun"),
+                in.strings("ignoredChanges"));
         SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
                 in.bool("appendOnlyEnforced"), in.stringMap("toolchain"),
                 in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
-                in.string("project"), in.stringMap("sourceFiles"), in.set("localFiles"));
+                in.string("project"), in.string("sourceFilesSha256"), in.stringMap("localFiles"), in.string("seal"));
         in.end();
         return document;
     }
@@ -103,6 +109,7 @@ public record SelectionDocument(
         selection.testReasons().forEach((test, reason) -> reasons.put(test, toJson(reason)));
         json.put("testReasons", reasons);
         json.put("mayNotRun", selection.mayNotRun());
+        json.put("ignoredChanges", selection.ignoredChanges());
         json.put("planId", planId);
         json.put("mode", mode);
         json.put("baseRef", baseRef);
@@ -113,8 +120,9 @@ public record SelectionDocument(
         json.put("toolchain", toolchain);
         json.put("changedFileDigests", fileDigests);
         json.put("project", project);
-        json.put("sourceFiles", sourceFiles);
+        json.put("sourceFilesSha256", sourceFilesSha256);
         json.put("localFiles", localFiles);
+        json.put("seal", seal);
         return json;
     }
 

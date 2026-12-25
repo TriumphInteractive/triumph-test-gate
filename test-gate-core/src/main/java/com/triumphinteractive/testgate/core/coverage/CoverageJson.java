@@ -71,14 +71,12 @@ public final class CoverageJson {
         json.put("inventory", inventory);
         json.put("testTasks", testTasks);
         json.put("sourceFiles", baseline.sourceFiles());
-        json.put("filesNotFromCheckout", baseline.filesNotFromCheckout());
         return json;
     }
 
     private static CoverageBaseline fromJson(Map<String, Object> json) {
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
-                "testCoverage", "contextTests", "inventory", "testTasks", "sourceFiles", "filesNotFromCheckout"),
-                "document");
+                "testCoverage", "contextTests", "inventory", "testTasks", "sourceFiles"), "document");
         if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
             throw new JsonException("Unsupported schemaVersion");
         }
@@ -92,8 +90,7 @@ public final class CoverageJson {
                 map(json.get("inventory"), "inventory",
                         (classes, task) -> map(classes, task, CoverageJson::counts)),
                 map(json.get("testTasks"), "testTasks", TestTaskSetup::parse),
-                map(json.get("sourceFiles"), "sourceFiles", CanonicalJson::string),
-                set(json.get("filesNotFromCheckout"), "filesNotFromCheckout"));
+                map(json.get("sourceFiles"), "sourceFiles", CanonicalJson::string));
     }
 
     private static TestCounts counts(Object value, String name) {

@@ -352,6 +352,22 @@ class GraphBuilderTest {
                             }
                         }""")
                 .write("src/test/java/p/NameOnlyTest.java", "package p; class NameOnlyTest { String name = \"forPackage\"; }")
+                .write("src/test/java/p/ByNamesTest.java", """
+                        package p;
+                        class ByNamesTest {
+                            Object find() throws Exception {
+                                return Class.forName("nl.jqno.equalsverifier.EqualsVerifier")
+                                        .getMethod("forPackage", String.class);
+                            }
+                        }""")
+                .write("src/test/java/p/OtherByNamesTest.java", """
+                        package p;
+                        class OtherByNamesTest {
+                            Object find() throws Exception {
+                                return Class.forName("nl.jqno.equalsverifier.EqualsVerifier")
+                                        .getMethod("forClass", Class.class);
+                            }
+                        }""")
                 .write("src/test/groovy/p/GroovyPointerSpec.groovy", """
                         package p
                         class GroovyPointerSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.&forPackage } }""")
@@ -365,6 +381,7 @@ class GraphBuilderTest {
         assertEquals(Set.of(
                 new Edge("class:p/ReferenceTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
                 new Edge("class:p/ReflectiveTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ByNamesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
                 new Edge("class:p/GroovyPointerSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
                 new Edge("class:p/GroovyReferenceSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
                 ofKind(project.graph(), EdgeKinds.SCANS));

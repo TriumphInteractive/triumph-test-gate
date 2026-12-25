@@ -115,11 +115,7 @@ class BoundBaselineTest {
     @Test
     void baselineWhoseCommitIsNotInTheCloneStillSaysWhichTestsMustRun() throws Exception {
         EngineProject project = project("shallow");
-        project.repo.git("checkout", "-q", "--orphan", "fresh");
-        project.repo.commit();
-        project.repo.git("branch", "-q", "-D", "main");
-        project.repo.git("reflog", "expire", "--expire=now", "--all");
-        project.repo.git("gc", "-q", "--prune=now");
+        forgetHistory(project);
         disabledTestOfTheBaselineFails(project, "BASELINE_COMMIT_UNAVAILABLE");
     }
 
@@ -162,7 +158,183 @@ class BoundBaselineTest {
 
         project.reportSecond("UpperTest", "other()");
         project.expect(2, "verify", project.verifyRequest());
-        assertTrue(project.errors.contains("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in :integrationTest, and 1 "
-                + "times in the baseline."), project.errors);
+        assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline "
+                + "of :test, which does not have the class any more.", project.errors.strip());
+    }
+
+    /** Lets both tasks run the classes of the first one, as two tasks do that split their tests by tag. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> shared(EngineProject project, Map<String, Object> request) {
+        ((Map<String, Object>) request.get("project")).put("testClassDirs", Map.of(project.task,
+                List.of(project.path("build/classes/test")), project.secondTask,
+                List.of(project.path("build/classes/test"), project.path("build/classes/it"))));
+        if (request.containsKey("testTasks")) {
+            ((Map<String, Object>) request.get("testTasks")).put(project.secondTask, Map.of("discovery",
+                    Map.of("includeTags", "[slow]"), "excluded", List.of(), "classpath", project.classpath));
+        }
+        return request;
+    }
+
+    /**
+     * Two tasks share a class and split its tests by tag. When the class moves to the source set of one of them, the
+     * other one loses its part, which the task that still has the class does not run.
+     */
+    @Test
+    void testOfASharedClassThatOneTaskLosesIsLookedForInTheOtherTasks() throws Exception {
+        EngineProject project = project("shared");
+        project.secondTask = ":integrationTest";
+        project.discovery.put("excludeTags", "[slow]");
+        project.repo.write(EngineProject.UPPER_TEST, """
+                package p;
+                import org.junit.jupiter.api.Tag;
+                import org.junit.jupiter.api.Test;
+                class UpperTest {
+                    @Test void one() { new Upper().of("x"); }
+                    @Tag("slow") @Test void two() { new Upper().of("y"); }
+                }
+                """);
+        project.repo.commit();
+        project.graph();
+        project.expect(0, "graph", shared(project, project.graphRequest()));
+        project.shard("Adder", "Upper");
+        Map<String, Object> second = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
+        second.put("task", project.secondTask);
+        second.put("tests", Map.of("p.UpperTest", List.of("p/Upper")));
+        CanonicalJson.writeFile(project.root.resolve("build/shards/worker-2-1.json"), second);
+        project.reportSecond("UpperTest", "two()");
+        project.repo.write("build/itrecorded", "recording\n");
+        project.expect(0, "merge", shared(project, project.mergeRequest()));
+        project.repo.commit();
+
+        Files.createDirectories(project.root.resolve(EngineProject.SECOND_SOURCES + "/p"));
+        project.repo.git("mv", EngineProject.UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
+        project.repo.commit();
+        project.graph();
+        project.expect(0, "graph", shared(project, project.graphRequest()));
+        project.expect(0, "plan", shared(project, project.planRequest()));
+        assertEquals(Map.of(":integrationTest", List.of("p.UpperTest"), ":test", List.of("p.AdderTest")),
+                project.json("build/selection.json").get("selectedTests"), project.output);
+
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.reportSecond("UpperTest", "two()");
+        project.expect(2, "verify", shared(project, project.verifyRequest()));
+        assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline "
+                + "of :test, which does not have the class any more.", project.errors.strip());
+
+        // The task that has the class now runs both.
+        project.reportSecond("UpperTest", "one()", "two()");
+        project.expect(0, "verify", shared(project, project.verifyRequest()));
+    }
+
+    private static final String KEY = "TEST_GATE_SEAL_KEY";
+
+    /** Leaves a clone that does not have the commit of the baseline, as a shallow one. */
+    private static void forgetHistory(EngineProject project) throws Exception {
+        project.repo.git("checkout", "-q", "--orphan", "fresh");
+        project.repo.commit();
+        project.repo.git("branch", "-q", "-D", "main");
+        project.repo.git("reflog", "expire", "--expire=now", "--all");
+        project.repo.git("gc", "-q", "--prune=now");
+    }
+
+    /**
+     * Records the baseline, and makes it one that may not narrow a run, in one of the two ways that happen without
+     * anything being wrong: the clone does not have its commit, or it is sealed with a key that this run lacks.
+     */
+    private static void recordWithoutComparison(EngineProject project, boolean shallow) throws Exception {
+        if (!shallow) {
+            project.environment.put(KEY, "synthetic-test-key");
+        }
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.commit();
+        project.environment.remove(KEY);
+        if (shallow) {
+            forgetHistory(project);
+        }
+    }
+
+    private static String cause(EngineProject project, boolean shallow) throws Exception {
+        return " The plan could not compare the sources with the commit of the baseline, so an edit of the test cannot "
+                + "explain it: " + (shallow ? "The baseline commit " + project.json(".test-gate/baseline/coverage.json")
+                        .get("commitSha") + " is not in this clone. Fetch more history."
+                : "The receipt of the baseline is not acceptable: it is sealed with a key, and TEST_GATE_SEAL_KEY is "
+                        + "not set. A run that can check the seal of the baseline decides, normally that of CI with "
+                        + "the seal key.");
+    }
+
+    /**
+     * The plan saw no edit, so nothing explains a test of the baseline that is gone, whether its class is still there
+     * or not. The message says why there was no comparison and what to do.
+     */
+    @Test
+    void testThatVanishesWithoutACommitToCompareWithFails() throws Exception {
+        for (boolean shallow : new boolean[] {false, true}) {
+            for (boolean deleted : new boolean[] {false, true}) {
+                EngineProject project = project("vanished-" + shallow + deleted);
+                recordWithoutComparison(project, shallow);
+                if (deleted) {
+                    project.repo.delete(EngineProject.UPPER_TEST);
+                } else {
+                    project.repo.write(EngineProject.UPPER_TEST,
+                            EngineProject.test("Upper", "one", "new Upper().of(\"x\");").replace("@Test ", ""));
+                }
+                project.repo.commit();
+                project.graph();
+                Map<String, Object> selection = project.plan();
+                assertEquals(List.of(shallow ? "BASELINE_COMMIT_UNAVAILABLE" : "BASELINE_UNSEALED"),
+                        EngineProject.codes(selection), project.output);
+
+                project.clearResults();
+                project.report("AdderTest", "one()");
+                project.expect(2, "verify", project.verifyRequest());
+                assertEquals((deleted ? "FEWER_TESTS: p.UpperTest ran 1 tests in :test in the baseline, and this run "
+                        + "has no result of it." : "TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not "
+                        + "run.") + cause(project, shallow), project.errors.strip());
+                assertEquals("FAILED", project.json("build/receipt.json").get("outcome"));
+            }
+        }
+    }
+
+    /**
+     * A task leaves a class out by its tag, so the baseline has no result of it. A complete run without a comparison
+     * does not have one either, and passes as long as the class has the tests that it had.
+     */
+    @Test
+    void classThatATaskLeavesOutByTagNeedsNoResultWithoutACommitToCompareWith() throws Exception {
+        String slowTest = "src/test/java/p/SlowTest.java";
+        String tagged = EngineProject.test("Slow", "one", "").replace("class Slow",
+                "@org.junit.jupiter.api.Tag(\"slow\") class Slow");
+        for (boolean shallow : new boolean[] {false, true}) {
+            EngineProject project = project("tagged-" + shallow);
+            project.repo.write(slowTest, tagged);
+            project.discovery.put("excludeTags", "[slow]");
+            project.repo.commit();
+            project.graph();
+            recordWithoutComparison(project, shallow);
+            project.graph();
+            Map<String, Object> selection = project.plan();
+            assertEquals(List.of(shallow ? "BASELINE_COMMIT_UNAVAILABLE" : "BASELINE_UNSEALED"),
+                    EngineProject.codes(selection), project.output);
+            assertEquals(Map.of(":test", List.of("p.AdderTest", "p.SlowTest", "p.UpperTest")),
+                    selection.get("selectedTests"), "the baseline takes no class out of the run");
+
+            project.clearResults();
+            project.report("AdderTest", "one()");
+            project.report("UpperTest", "one()");
+            project.expect(0, "verify", project.verifyRequest());
+
+            // With another test in it, the baseline does not say what the task finds in the class.
+            project.repo.write(slowTest, tagged.replace("@Test void one", "@Test void two() { } @Test void one"));
+            project.repo.commit();
+            project.graph();
+            project.plan();
+            project.clearResults();
+            project.report("AdderTest", "one()");
+            project.report("UpperTest", "one()");
+            project.expect(2, "verify", project.verifyRequest());
+            assertEquals("TEST_NOT_EXECUTED: p.SlowTest was selected for :test but did not run.",
+                    project.errors.strip());
+        }
     }
 }

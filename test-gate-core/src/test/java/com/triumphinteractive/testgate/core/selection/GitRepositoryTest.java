@@ -205,50 +205,6 @@ class GitRepositoryTest {
     }
 
     @Test
-    void checkoutDigestIsThatOfTheBytesThatGitWrites() throws Exception {
-        repo.write("src/two lines.txt", "one\ntwo\n");
-        repo.write("src/empty.txt", "");
-        repo.write("src/no end.txt", "x");
-        repo.write("src/binary.bin", "a\0b\n");
-        String commit = repo.commit();
-        List<String> paths = List.of("src/a.txt", "src/two lines.txt", "src/empty.txt", "src/no end.txt",
-                "src/binary.bin", "src/absent.txt");
-        GitRepository git = GitRepository.open(repo.root);
-        assertEquals(Map.of("src/a.txt", Digests.sha256("a\n"), "src/two lines.txt", Digests.sha256("one\ntwo\n"),
-                "src/empty.txt", Digests.sha256(""), "src/no end.txt", Digests.sha256("x"),
-                "src/binary.bin", Digests.sha256("a\0b\n")), git.checkoutDigests(commit, paths));
-        assertEquals(Map.of("src/a.txt", Digests.sha256("a\n")), git.checkoutDigests(base, paths),
-                "the commit decides, and not the files on disk");
-
-        repo.git("config", "core.autocrlf", "true");
-        assertEquals(Map.of("src/a.txt", Digests.sha256("a\r\n"), "src/two lines.txt",
-                Digests.sha256("one\r\ntwo\r\n"), "src/empty.txt", Digests.sha256(""), "src/no end.txt",
-                Digests.sha256("x"), "src/binary.bin", Digests.sha256("a\0b\n")),
-                git.checkoutDigests(commit, paths), "text gets the line endings of this checkout, binary does not");
-        repo.git("config", "core.autocrlf", "false");
-        repo.write(".gitattributes", "*.txt text eol=crlf\n");
-        assertEquals(Digests.sha256("a\r\n"), git.checkoutDigests(commit, paths).get("src/a.txt"),
-                "the attributes of the working tree count");
-        assertEquals(Map.of(), git.checkoutDigests(commit, List.of()));
-    }
-
-    /** Many files are split among several processes of Git; each one gets the digest of its own content. */
-    @Test
-    void checkoutDigestOfManyFilesIsThatOfEachFile() throws Exception {
-        Map<String, String> expected = new TreeMap<>();
-        for (int i = 0; i < 1001; i++) {
-            String path = "src/many/f" + i + ".txt";
-            // Without an end of line, empty, and with several lines.
-            String content = "line\n".repeat(i % 4) + (i % 3 == 0 ? "" : "end " + i);
-            repo.write(path, content);
-            expected.put(path, Digests.sha256(content.replace("\n", "\r\n")));
-        }
-        String commit = repo.commit();
-        repo.git("config", "core.autocrlf", "true");
-        assertEquals(expected, new TreeMap<>(GitRepository.open(repo.root).checkoutDigests(commit, expected.keySet())));
-    }
-
-    @Test
     void userConfigurationDoesNotChangeTheResult() throws Exception {
         repo.write("caf\u00e9 \"x\".txt".replace("\"", ""), "x\n");
         repo.write("src/a.txt", "changed\n");

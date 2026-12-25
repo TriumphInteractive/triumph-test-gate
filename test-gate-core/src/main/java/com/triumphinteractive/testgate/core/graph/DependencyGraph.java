@@ -40,4 +40,10 @@ public record DependencyGraph(
         this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedSet(),
                 Collections.emptySortedMap(), Collections.emptySortedMap());
     }
+
+    /** The same graph with another digest for its sources. */
+    public DependencyGraph withSourcesDigest(String digest) {
+        return new DependencyGraph(commitSha, digest, classes, edges, tests, undecidedTests, declaredFiles,
+                unanalyzableFiles, unknownUsers);
+    }
 }

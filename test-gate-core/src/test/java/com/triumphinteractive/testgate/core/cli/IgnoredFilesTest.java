@@ -73,8 +73,10 @@ class IgnoredFilesTest {
         assertEquals(false, selection.get("dirty"));
         assertFalse(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles").contains(LOCAL));
         Map<String, Object> coverage = project.json(".test-gate/baseline/coverage.json");
-        assertEquals(Digests.sha256("dev"), CanonicalJson.object(coverage.get("sourceFiles"), "sourceFiles").get(LOCAL));
-        assertEquals(List.of(LOCAL), coverage.get("filesNotFromCheckout"));
+        Map<String, Object> recorded = CanonicalJson.object(coverage.get("sourceFiles"), "sourceFiles");
+        assertEquals(Digests.sha256("dev"), recorded.get(LOCAL), "no checkout writes it, so only its bytes count");
+        assertEquals(Digests.sha256(project.root.resolve("src/main/java/p/Adder.java")) + " lf",
+                recorded.get("src/main/java/p/Adder.java"), "a file as a checkout writes it here");
     }
 
     @Test
@@ -83,8 +85,9 @@ class IgnoredFilesTest {
         isFull("the setting is missing", "Nothing is known about what depends on " + LOCAL + ".");
 
         project.repo.write(LOCAL, "prod");
-        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track it, "
-                + "so it is compared with what the baseline recorded.");
+        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track the "
+                + "file, so it is compared with what the baseline recorded. If each build writes it with other "
+                + "bytes, policy.ignored can name it.");
 
         project.repo.write(LOCAL, "dev");
         assertEquals(null, project.runTest("UpperTest"));
@@ -93,7 +96,8 @@ class IgnoredFilesTest {
         project.repo.write("src/main/resources/more.local", "x");
         Map<String, Object> selection = plan();
         assertEquals("FULL: UNMAPPED_FILE: Nothing is known about what depends on src/main/resources/more.local. Git "
-                + "does not track it, so it is compared with what the baseline recorded.", project.output.strip());
+                + "does not track the file, so it is compared with what the baseline recorded. If each build writes "
+                + "it with other bytes, policy.ignored can name it.", project.output.strip());
         assertTrue(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles")
                 .contains("src/main/resources/more.local"));
 
@@ -110,6 +114,7 @@ class IgnoredFilesTest {
         Map<String, Object> selection = plan();
         assertEquals("SCOPED", selection.get("decision"), project.output);
         assertEquals(Map.of(":test", List.of()), selection.get("selectedTests"));
+        assertEquals(List.of(LOCAL), selection.get("ignoredChanges"), "the plan says what was left out");
 
         project.policy.put("ignored", List.of());
         project.policy.put("sourceReadingTests", Map.of("p.UpperTest", List.of("src/test/resources/*.local")));
@@ -124,14 +129,12 @@ class IgnoredFilesTest {
     @Test
     void planAndReceiptNameTheIgnoredFilesAndVerifySeesALaterEdit() throws Exception {
         Map<String, Object> selection = plan();
-        Map<String, Object> sources = CanonicalJson.object(selection.get("sourceFiles"), "sourceFiles");
-        assertEquals(Digests.sha256("dev"), sources.get(LOCAL));
-        assertEquals(List.of(LOCAL), selection.get("localFiles"));
+        assertEquals(Map.of(LOCAL, Digests.sha256("dev")), selection.get("localFiles"));
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
         Map<String, Object> receipt = project.json("build/receipt.json");
         assertEquals(false, receipt.get("dirty"));
-        assertEquals(Digests.sha256(CanonicalJson.write(sources)), receipt.get("sourceFilesSha256"));
+        assertEquals(selection.get("sourceFilesSha256"), receipt.get("sourceFilesSha256"));
         project.expect(0, "check-receipt", project.checkReceiptRequest());
         assertTrue(project.output.lines().toList().contains("Note: The run had 1 file in the source directories that "
                 + "the commit does not contain: " + LOCAL), project.output);

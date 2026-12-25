@@ -391,10 +391,30 @@ class MainTest {
 
         project.environment.put(Seal.KEY_VARIABLE, "key of the release");
         refusesReceipt(request, "RECEIPT_NOT_KEYED");
+        // A plan belongs to the seal that it was made with, so a key cannot be added for the verification alone.
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with no seal key, and this run has one. Both need the "
+                + "same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        // The baseline has no seal with this key, so everything runs.
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        // The same results with another key, or with none, belong to no plan.
+        project.environment.put(Seal.KEY_VARIABLE, "another key");
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has another one. Both need "
+                + "the same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.clear();
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has none. Both need the "
+                + "same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
         project.expect(0, "verify", project.verifyRequest());
         project.expect(0, "check-receipt", request);
         assertEquals("Receipt accepted: PASSED, mode authoritative, commit " + head
-                + ", decision SCOPED, seal hmac-sha256", project.output.strip());
+                + ", decision FULL, seal hmac-sha256", project.output.strip());
         project.environment.clear();
         refusesReceipt(request, "RECEIPT_SEAL");
         project.environment.put(Seal.KEY_VARIABLE, "key of the release");
@@ -1015,8 +1035,9 @@ class MainTest {
 
         // The same run with other source directories is not the run that was planned.
         project.expect(2, "verify", project.verifyRequest());
-        assertTrue(project.errors.startsWith("WORKING_TREE_CHANGED: src/test/java/p/AdderTest.java changed after the "
-                + "tests were selected."), project.errors);
+        assertTrue(project.errors.startsWith("WORKING_TREE_CHANGED: The files of the source directories are not the "
+                + "ones that the tests were selected with."), project.errors);
+        assertTrue(project.errors.contains("or the source directories are other ones."), project.errors);
     }
 
     private static Map<String, Object> in(Map<String, Object> layout, Map<String, Object> request) {

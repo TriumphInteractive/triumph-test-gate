@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +37,10 @@ import org.objectweb.asm.Type;
  * <p>Each test task runs with a class path of its own, and a class loader takes a type from the first entry that
  * has it. So the type is looked up in each class path in its order, and only the types that are asked for are read.
  * An entry that cannot be opened counts as not there, as for a class loader.
+ *
+ * <p>A class loader also follows the references in the manifest of an archive, before it goes on to the next entry.
+ * The build names what they lead to in the class path, in that order. A reference to a file that the class path of
+ * the task does not have is a part of it that is not known here, so a type that was not found before is unknown.
  */
 public final class LibraryAnnotations implements AutoCloseable {
 
@@ -42,13 +48,17 @@ public final class LibraryAnnotations implements AutoCloseable {
 
     private final SortedMap<String, List<Path>> classPaths;
     private final Map<Path, Archive> archives = new HashMap<>();
+    /** The files that a class path has, without links. Filled for a class path with an archive that has references. */
+    private final Map<List<Path>, Set<Path>> files = new IdentityHashMap<>();
     private final Map<String, Optional<Set<SortedSet<String>>>> known = new HashMap<>();
 
     /**
-     * @param versioned names that the archive also has for single Java versions; empty unless it is a multi-release
-     *                  archive
+     * @param versioned  names that the archive also has for single Java versions; empty unless it is a multi-release
+     *                   archive
+     * @param references the files that the manifest refers to as more of the class path, without links;
+     *                   {@code null} if it has a reference that cannot be followed here
      */
-    private record Archive(JarFile file, Set<String> versioned) {
+    private record Archive(JarFile file, Set<String> versioned, List<Path> references) {
     }
 
     /** @param classPaths test task to its class directories and archives, in the order in which classes are looked up */
@@ -114,8 +124,25 @@ public final class LibraryAnnotations implements AutoCloseable {
                     return Optional.of(in.readAllBytes());
                 }
             }
+            if (archive.references() == null || !filesOf(classPath).containsAll(archive.references())) {
+                throw new IOException("The manifest of " + entry + " refers to a file that the class path lacks");
+            }
         }
         return Optional.empty();
+    }
+
+    private Set<Path> filesOf(List<Path> classPath) {
+        return files.computeIfAbsent(classPath, entries -> {
+            Set<Path> real = new HashSet<>();
+            for (Path entry : entries) {
+                try {
+                    real.add(entry.toRealPath());
+                } catch (IOException e) {
+                    // Not there, so no reference leads to it.
+                }
+            }
+            return real;
+        });
     }
 
     /** @return {@code null} for a file that is not there or is no archive */
@@ -127,7 +154,8 @@ public final class LibraryAnnotations implements AutoCloseable {
                 if (Files.isRegularFile(entry)) {
                     // Without the handling of versions of the runtime: all entries are looked at as they are.
                     file = new JarFile(entry.toFile());
-                    opened = new Archive(file, versioned(file));
+                    Manifest manifest = file.getManifest();
+                    opened = new Archive(file, versioned(file, manifest), references(entry, manifest));
                 }
             } catch (IOException | RuntimeException e) {
                 close(file);
@@ -137,8 +165,28 @@ public final class LibraryAnnotations implements AutoCloseable {
         return archives.get(entry);
     }
 
-    private static Set<String> versioned(JarFile file) throws IOException {
-        Manifest manifest = file.getManifest();
+    /**
+     * What the attribute {@code Class-Path} of a manifest leads to. A class loader skips a file that is not there.
+     *
+     * @return {@code null} if a reference is no file, or cannot be read as one
+     */
+    private static List<Path> references(Path entry, Manifest manifest) {
+        String value = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.CLASS_PATH);
+        List<Path> files = new ArrayList<>();
+        for (String reference : value == null ? new String[0] : value.trim().split(" +")) {
+            try {
+                Path file = Path.of(entry.toUri().resolve(reference));
+                if (Files.exists(file)) {
+                    files.add(file.toRealPath());
+                }
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
+        return files;
+    }
+
+    private static Set<String> versioned(JarFile file, Manifest manifest) {
         Set<String> names = new TreeSet<>();
         if (manifest != null
                 && "true".equalsIgnoreCase(manifest.getMainAttributes().getValue(Attributes.Name.MULTI_RELEASE))) {

@@ -1,7 +1,8 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import java.util.HashSet;
 import java.util.List;
-import java.util.function.Predicate;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -66,15 +67,23 @@ final class ClassReaders {
 
     /** @param inTestSourceSet whether the class comes from a class directory of a test task */
     static boolean usedBy(ScannedClass type, boolean inTestSourceSet) {
-        return uses(type, TYPES) || inTestSourceSet && uses(type, TYPES_IN_TESTS) || type.listsClasses
-                // A type that is loaded by its name: the name is a string of the class.
-                || type.strings.stream().anyMatch(string -> CLASS_NAME.matcher(string).matches()
-                        && (isAmong(List.of(string.replace('.', '/')), TYPES)
-                                || inTestSourceSet && isAmong(List.of(string.replace('.', '/')), TYPES_IN_TESTS)))
+        // The types that the class names: with a typed reference, or with a string by which it can load one.
+        Set<String> named = new HashSet<>(type.uses);
+        named.addAll(type.annotations);
+        named.addAll(type.interfaces);
+        if (type.superName != null) {
+            named.add(type.superName);
+        }
+        for (String string : type.strings) {
+            if (CLASS_NAME.matcher(string).matches()) {
+                named.add(string.replace('.', '/'));
+            }
+        }
+        return isAmong(named, TYPES) || inTestSourceSet && isAmong(named, TYPES_IN_TESTS) || type.listsClasses
                 // A call by name has no owner: reflection, and the dynamic calls and method pointers of Groovy. The
-                // class must also refer to the type.
-                || CALLS.stream().anyMatch(call -> type.listingNames.stream().anyMatch(isCalled(call))
-                        && type.uses.stream().anyMatch(used -> used.startsWith(call.owner)));
+                // class must also name the type.
+                || CALLS.stream().anyMatch(call -> isAmong(named, List.of(call.owner))
+                        && type.listingNames.stream().anyMatch(method -> method.startsWith(call.method)));
     }
 
     /** A call or a method reference with a static type. */
@@ -85,15 +94,6 @@ final class ClassReaders {
     /** A call of this name may be one of {@link #CALLS}. It depends on the receiver, which a call by name lacks. */
     static boolean mayBeListing(String method) {
         return CALLS.stream().anyMatch(call -> method.startsWith(call.method));
-    }
-
-    private static Predicate<String> isCalled(Call call) {
-        return method -> method.startsWith(call.method);
-    }
-
-    private static boolean uses(ScannedClass type, List<String> types) {
-        return isAmong(type.uses, types) || isAmong(type.annotations, types) || isAmong(type.interfaces, types)
-                || (type.superName != null && isAmong(List.of(type.superName), types));
     }
 
     private static boolean isAmong(Iterable<String> names, List<String> types) {

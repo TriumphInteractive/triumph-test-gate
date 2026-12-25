@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.json.Digests;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -23,12 +25,13 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ForkJoinPool;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SourcesDigestTest {
 
-    private static final Set<String> READING = Set.of(SourcesDigest.class.getName(), Digests.class.getName());
+    private static final Set<String> READING = Set.of(SourcesDigest.class.getName(), FileContent.class.getName());
 
     @TempDir
     Path temp;
@@ -77,14 +80,18 @@ class SourcesDigestTest {
         Map<String, String> expected = Map.of("src/main/java/p/Main.java", Digests.sha256("class Main { }\r\n"),
                 "src/main/resources/Data.TXT", Digests.sha256("1"),
                 "src/main/resources/nested/file.txt", Digests.sha256("2"));
-        assertEquals(expected, SourcesDigest.files(layout()));
+        assertEquals(expected, SourcesDigest.digests(SourcesDigest.files(layout()), UnaryOperator.identity()));
+        assertEquals(LineEnding.CRLF, SourcesDigest.files(layout()).get("src/main/java/p/Main.java").ending());
+        assertEquals(Map.of("src/main/resources/Data.TXT", "stored " + Digests.sha256("1")), SourcesDigest.digests(
+                new TreeMap<>(Map.of("src/main/resources/Data.TXT", FileContent.of(temp.resolve(
+                        "src/main/resources/Data.TXT")))), digest -> "stored " + digest));
 
         // Where names differ only in case, a request can spell a directory in another way than the disk does.
         Path spelledOtherwise = temp.resolve("SRC/MAIN/Resources");
         if (Files.exists(spelledOtherwise)) {
-            assertEquals(expected, SourcesDigest.files(new ProjectLayout(temp, temp, List.of(), new TreeMap<>(),
-                    List.of(temp.resolve("src/main/java")), List.of(), List.of(spelledOtherwise), List.of(),
-                    new TreeSet<>())));
+            assertEquals(expected.keySet(), SourcesDigest.files(new ProjectLayout(temp, temp, List.of(),
+                    new TreeMap<>(), List.of(temp.resolve("src/main/java")), List.of(), List.of(spelledOtherwise),
+                    List.of(), new TreeSet<>())).keySet());
         }
     }
 
@@ -99,6 +106,78 @@ class SourcesDigestTest {
                 new TreeSet<>());
         assertEquals(Set.of("../shared/src/Shared.java", "src/main/java/Main.java"),
                 SourcesDigest.files(layout).keySet());
+    }
+
+    /** A build reads through a link to a directory, so the files behind it count under the path that it reads. */
+    @Test
+    void filesBehindALinkToADirectoryAreNamedBelowTheLink() throws Exception {
+        Path target = write("generated/message.txt", "1").getParent();
+        write("generated/deep/other.txt", "2");
+        write("generated/.git/config", "a repository behind the link");
+        Path link = Files.createDirectories(temp.resolve("src/main/resources")).resolve("data");
+        int kinds = 0;
+        for (Links kind : Links.values()) {
+            if (!kind.create(link, target)) {
+                continue;
+            }
+            kinds++;
+            assertEquals(Map.of("src/main/resources/data/message.txt", Digests.sha256("1"),
+                    "src/main/resources/data/deep/other.txt", Digests.sha256("2")),
+                    SourcesDigest.digests(SourcesDigest.files(layout()), UnaryOperator.identity()), kind.name());
+            String before = SourcesDigest.of(layout());
+            Files.writeString(target.resolve("message.txt"), "3");
+            assertNotEquals(before, SourcesDigest.of(layout()), kind.name());
+            Files.writeString(target.resolve("message.txt"), "1");
+            Files.delete(link);
+        }
+        assumeTrue(kinds > 0, "This user cannot create a link to a directory");
+    }
+
+    @Test
+    void sourceDirectoryThatIsALinkIsFollowed() throws Exception {
+        Path target = write("elsewhere/java/p/Main.java", "class Main { }").getParent().getParent();
+        Path link = Files.createDirectories(temp.resolve("src/main")).resolve("java");
+        int kinds = 0;
+        for (Links kind : Links.values()) {
+            if (!kind.create(link, target)) {
+                continue;
+            }
+            kinds++;
+            assertEquals(Map.of("src/main/java/p/Main.java", Digests.sha256("class Main { }")),
+                    SourcesDigest.digests(SourcesDigest.files(layout()), UnaryOperator.identity()), kind.name());
+            Files.delete(link);
+        }
+        assumeTrue(kinds > 0, "This user cannot create a link to a directory");
+    }
+
+    /** Two links to one directory are no loop, and neither is a link to a directory beside the one it lies in. */
+    @Test
+    void linkThatLeadsBackIntoItsOwnDirectoryFailsWithItsName() throws Exception {
+        Path sources = write("src/main/java/p/Main.java", "class Main { }").getParent().getParent();
+        Path shared = write("shared/Shared.java", "class Shared { }").getParent();
+        int kinds = 0;
+        for (Links kind : Links.values()) {
+            Path first = sources.resolve("p/first");
+            if (!kind.create(first, shared)) {
+                continue;
+            }
+            kinds++;
+            Path second = sources.resolve("q");
+            kind.create(second, shared);
+            assertEquals(Set.of("src/main/java/p/Main.java", "src/main/java/p/first/Shared.java",
+                    "src/main/java/q/Shared.java"), SourcesDigest.files(layout()).keySet(), kind.name());
+
+            Path back = shared.resolve("back");
+            kind.create(back, sources.resolve("p"));
+            IOException failure = assertThrows(IOException.class, () -> SourcesDigest.files(layout()), kind.name());
+            Path loop = sources.toRealPath(LinkOption.NOFOLLOW_LINKS).resolve("p/first/back");
+            assertEquals("The link " + loop + " leads to " + sources.toRealPath().resolve("p") + ", which contains "
+                    + "it, so the files below it have no end.", failure.getMessage(), kind.name());
+            for (Path link : List.of(back, first, second)) {
+                Files.delete(link);
+            }
+        }
+        assumeTrue(kinds > 0, "This user cannot create a link to a directory");
     }
 
     /**

@@ -59,6 +59,7 @@ class ImpactSelectorTest {
     private Path libraries;
     private boolean escalateOnBoot = true;
     private boolean noBaseline;
+    private String baseCommit = "b";
     private String killSwitch;
     private boolean forceFull;
     private boolean shadow;
@@ -92,7 +93,7 @@ class ImpactSelectorTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
-                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), "b",
+                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
                 new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), new TreeMap<>(), localFiles),
                 weakened,
                 List.of("src/main/java", "src/test/java", "src/main/resources"),
@@ -266,8 +267,9 @@ class ImpactSelectorTest {
 
         changed(local);
         Selection changed = full("UNMAPPED_FILE");
-        assertEquals("Nothing is known about what depends on " + local + ". Git does not track it, so it is compared "
-                + "with what the baseline recorded.", changed.escalations().getFirst().message());
+        assertEquals("Nothing is known about what depends on " + local + ". Git does not track the file, so it is "
+                + "compared with what the baseline recorded. If each build writes it with other bytes, "
+                + "policy.ignored can name it.", changed.escalations().getFirst().message());
         assertEquals(List.of(local), changed.changedFiles());
         localFiles.clear();
         assertEquals("Nothing is known about what depends on " + local + ".",
@@ -520,6 +522,25 @@ class ImpactSelectorTest {
         assertEquals(new TreeMap<>(), scoped("p.ATest", "p.Undecided").mayNotRun());
         head().shape("p/Undecided", "shape").shape("p/Base", "2");
         assertEquals(new TreeMap<>(), scoped("p.ATest", "p.Undecided").mayNotRun());
+    }
+
+    /**
+     * A baseline that can be read and may not narrow the run takes no class out of it. It still says which class the
+     * recording found no test in, so that a complete run does not fail for a class that a task leaves out by its tag.
+     */
+    @Test
+    void baselineThatMayNotNarrowTheRunSaysWhichClassNeedsNoResult() {
+        base.test(":test", "p/Undecided");
+        baseCommit = null;
+        baselineProblems.add(new Reason("BASELINE_UNSEALED", "", "No seal.", List.of()));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Selection selection = full("BASELINE_UNSEALED");
+        assertEquals(set("p.ATest", "p.BTest", "p.Undecided"), selection.selectedTests().get(":test"));
+        assertEquals(selection.selectedTests(), selection.wouldSelect());
+        assertEquals(set("p.Undecided"), selection.mayNotRun().get(":test"));
+        head().shape("p/Undecided", "2");
+        assertEquals(new TreeMap<>(), select().mayNotRun());
     }
 
     @Test

@@ -42,6 +42,15 @@ public final class Seal {
         return key != null;
     }
 
+    /**
+     * What a plan keeps of the seal that it was made with: without a key the name of the plain digest, with a key
+     * the name of the keyed one and a keyed digest of a fixed text, which tells two keys apart without giving
+     * either away.
+     */
+    public String policy() {
+        return key == null ? PLAIN : KEYED + " " + keyed("the key of a seal");
+    }
+
     /** The algorithm that the document names for its seal. It says nothing about whether the seal is valid. */
     public static Optional<String> algorithm(Map<String, Object> document) {
         return document.get(ALGORITHM) instanceof String algorithm ? Optional.of(algorithm) : Optional.empty();

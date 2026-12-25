@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -97,17 +98,34 @@ class LibraryAnnotationsTest {
         escalates("org.springframework.stereotype.Component, which library.Indirect is composed of");
     }
 
-    @Test
-    void stereotypeIsFoundInAJar() throws Exception {
-        Path jar = project.root.resolve("build/libraries/labels.jar");
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
-                Stream<Path> files = Files.walk(library)) {
-            for (Path file : files.filter(Files::isRegularFile).toList()) {
-                out.putNextEntry(new JarEntry(library.relativize(file).toString().replace('\\', '/')));
-                out.write(Files.readAllBytes(file));
-                out.closeEntry();
+    /**
+     * @param classes   the directory whose files the jar gets, or {@code null} for none
+     * @param classPath the attribute {@code Class-Path} of its manifest, or {@code null} for none
+     */
+    private Path jar(String name, Path classes, String classPath) throws Exception {
+        Path jar = project.root.resolve("build/libraries/" + name + ".jar");
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+        if (classPath != null) {
+            manifest.getMainAttributes().putValue("Class-Path", classPath);
+        }
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            if (classes != null) {
+                try (Stream<Path> files = Files.walk(classes)) {
+                    for (Path file : files.filter(Files::isRegularFile).toList()) {
+                        out.putNextEntry(new JarEntry(classes.relativize(file).toString().replace('\\', '/')));
+                        out.write(Files.readAllBytes(file));
+                        out.closeEntry();
+                    }
+                }
             }
         }
+        return jar;
+    }
+
+    @Test
+    void stereotypeIsFoundInAJar() throws Exception {
+        Path jar = jar("labels", library, null);
         project.testClasspath = List.of(project.path("build/libraries/missing.jar"), jar.toString());
         addTest("@library.SharedComponent");
         escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
@@ -143,6 +161,43 @@ class LibraryAnnotationsTest {
         project.secondTestClasspath = List.of();
         project.testClasspath = List.of(library.toString());
         escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+    }
+
+    /**
+     * A class loader follows the references in the manifest of a jar, and takes a type from there before it looks at
+     * the next entry. The build names them in the class path that it sends. One that it did not name is a part of the
+     * class path that the gate does not know.
+     */
+    @Test
+    void referenceInAManifestThatTheClassPathLacksEscalates() throws Exception {
+        Path plain = project.library("plain", "library/SharedComponent.java", annotation("SharedComponent", ""));
+        Path stereotype = jar("stereotype", library, null);
+        Path harmless = jar("harmless", plain, null);
+        Path facade = jar("facade", null, "missing.jar stereotype.jar");
+        project.libraries.clear();
+        project.libraries.addAll(List.of(facade, harmless));
+        addTest("@library.SharedComponent");
+        String unknown = "library.SharedComponent, which cannot be read from the class path of the tests that the "
+                + "gate was given";
+
+        project.testClasspath = List.of(facade.toString(), harmless.toString());
+        escalates(unknown);
+        project.testClasspath = List.of(facade.toString(), stereotype.toString(), harmless.toString());
+        escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+
+        // A reference that is no file: nothing says what a class loader finds there.
+        Path remote = jar("remote", null, "ftp://localhost/stereotype.jar");
+        project.testClasspath = List.of(remote.toString(), harmless.toString());
+        project.plan();
+        assertTrue(project.output.contains(unknown), project.output);
+
+        // An entry before the jar decides, as for a class loader.
+        project.libraries.clear();
+        project.libraries.addAll(List.of(harmless, facade));
+        project.testClasspath = List.of(harmless.toString(), facade.toString());
+        project.graph();
+        assertEquals(null, project.runTest("UpperTest"));
+        assertEquals("SCOPED", project.plan().get("decision"), project.output);
     }
 
     /** The class that the tests load from such a jar depends on the Java version that runs them. */

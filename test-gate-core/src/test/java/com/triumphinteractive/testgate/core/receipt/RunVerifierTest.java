@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.Reason;
@@ -41,8 +42,13 @@ class RunVerifierTest {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, String> plannedFiles = new TreeMap<>();
     private final SortedMap<String, String> files = new TreeMap<>();
+    /** The files of the source directories that the commit has, and those that it does not have. */
     private final SortedMap<String, String> plannedSources = new TreeMap<>();
+    private final SortedMap<String, String> plannedLocal = new TreeMap<>();
     private final SortedMap<String, String> sources = new TreeMap<>();
+    private final SortedMap<String, String> local = new TreeMap<>();
+    private String plannedSeal = "sha256";
+    private String seal = "sha256";
     private String project = "app";
     private final SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
     private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
@@ -98,15 +104,21 @@ class RunVerifierTest {
 
     private RunVerifier.Result verify() {
         Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
-                escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
+                escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun, List.of());
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app", plannedSources,
-                new TreeSet<>());
+                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app",
+                digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
-        return RunVerifier.verify(new RunInput(plan, project,
-                new WorkingTree(head, false, List.of(), files, sources, new TreeSet<>()), graph.data(null), graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure,
-                killSwitch));
+        return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files),
+                digest(sources, local), local, seal, graph.data(null), graphDigest, baseline, baselineDigest,
+                toolchain, markers, reports, infrastructure, killSwitch));
+    }
+
+    private static String digest(SortedMap<String, String> tracked, SortedMap<String, String> untracked) {
+        SortedMap<String, String> all = new TreeMap<>(tracked);
+        all.putAll(untracked);
+        return SourcesDigest.of(all);
     }
 
     private void problems(String... codes) {
@@ -261,15 +273,76 @@ class RunVerifierTest {
     /** The plan names a baseline that it could not compare the sources with, so it knows no edit of a test. */
     @Test
     void editDoesNotExplainAMissingTestWithoutACommitToCompareWith() {
+        fullRun();
         weakened();
         report("p.ATest", counts(0, "one()"));
         problems();
         base = null;
         problems("FEWER_TESTS", "FEWER_TESTS");
         assertEquals("p.ATest ran 'two()' 0 times in :test, and 1 times in the baseline. The plan could not compare "
-                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: see the "
+                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: See the "
                 + "reasons for the complete run.", verify().problems().getFirst().message());
         report("p.ATest", counts(0, "one()", "two()", "three()"));
+        problems();
+    }
+
+    /**
+     * A class of the baseline that is no test any more has no result and is not selected. With a commit to compare
+     * with, the plan saw the edit. Without one, nothing explains it, and the message says why there was none.
+     */
+    @Test
+    void testOfTheBaselineThatIsGoneFailsWithoutACommitToCompareWith() {
+        decision = Decision.FULL;
+        graph.tests.get(":test").remove("p.BTest");
+        problems();
+        base = null;
+        String start = "p.BTest ran 1 tests in :test in the baseline, and this run has no result of it. The plan could "
+                + "not compare the sources with the commit of the baseline, so an edit of the test cannot explain it: ";
+        problems("FEWER_TESTS");
+        assertEquals(start + "See the reasons for the complete run.", verify().problems().getFirst().message());
+        escalations.add(new Reason("BASELINE_COMMIT_UNAVAILABLE", "", "The baseline commit b is not in this clone. "
+                + "Fetch more history.", List.of()));
+        assertEquals(start + "The baseline commit b is not in this clone. Fetch more history.",
+                verify().problems().getFirst().message());
+        escalations.clear();
+        escalations.add(new Reason("BASELINE_UNSEALED", "", "The baseline has no receipt.", List.of()));
+        assertEquals(start + "The baseline has no receipt. A run that can check the seal of the baseline decides, "
+                + "normally that of CI with the seal key.", verify().problems().getFirst().message());
+
+        // A task of the baseline that does not take part any more has lost its tests in the same way.
+        inventory.put(":gone", new TreeMap<>(Map.of("p.CTest", counts(0, "c()"))));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        base = "b";
+        problems();
+    }
+
+    /**
+     * Two tasks ran parts of one class. The class is a test of one of them only now, and that task runs its part as
+     * before, which says nothing about the part of the other task.
+     */
+    @Test
+    void partOfASharedClassThatATaskLosesMustRunInTheOtherTasks() {
+        fullRun();
+        inventory.put(":it", new TreeMap<>(Map.of("p.BTest", counts(0, "y()"))));
+        graph.test(":it", "p/BTest");
+        selected.put(":it", set("p.BTest"));
+        markers.put(":it", "plan");
+        report(":it", "p.BTest", counts(0, "y()"));
+        problems();
+
+        graph.tests.get(":test").remove("p.BTest");
+        selected.put(":test", set("p.ATest"));
+        reports.get(":test").remove("p.BTest");
+        problems("FEWER_TESTS");
+        assertEquals("p.ATest ran 'x()' 0 times in the other tasks, and 1 times in the baseline of :test, which does "
+                + "not have the class any more.", verify().problems().getFirst().message());
+        report(":it", "p.BTest", counts(0, "x()", "y()"));
+        problems();
+
+        // An edit that may remove tests explains it, as in the task itself.
+        report(":it", "p.BTest", counts(0, "y()"));
+        graph.put("p/BTest", A_SOURCE, true);
+        weakened();
         problems();
     }
 
@@ -414,23 +487,58 @@ class RunVerifierTest {
 
     @Test
     void fileOfASourceDirectoryThatChangedAfterThePlanFails() {
-        plannedSources.put("src/x.local", "1");
-        sources.put("src/x.local", "1");
+        plannedLocal.put("src/x.local", "1");
+        local.put("src/x.local", "1");
+        plannedSources.put("src/a.txt", "1");
+        sources.put("src/a.txt", "1");
         problems();
-        sources.put("src/x.local", "2");
+        local.put("src/x.local", "2");
         problems("WORKING_TREE_CHANGED");
         assertEquals("src/x.local changed after the tests were selected.", verify().problems().getFirst().message());
-        sources.clear();
+        local.clear();
         problems("WORKING_TREE_CHANGED");
-        plannedSources.clear();
-        sources.put("src/y.local", "1");
+        plannedLocal.clear();
+        local.put("src/y.local", "1");
         problems("WORKING_TREE_CHANGED");
+        assertEquals("src/y.local changed after the tests were selected.", verify().problems().getFirst().message());
 
         // Once for a file that Git also reports.
-        plannedSources.put("src/y.local", "0");
+        plannedLocal.put("src/y.local", "0");
         plannedFiles.put("src/y.local", "0");
         files.put("src/y.local", "1");
         assertEquals(1, verify().problems().size());
+    }
+
+    /** The plan has one digest for all files, so it cannot name a file about which Git says nothing. */
+    @Test
+    void fileOfTheCommitThatChangedInAWayThatGitCallsEqualFailsWithoutAName() {
+        plannedSources.put("src/a.txt", "with line feeds");
+        sources.put("src/a.txt", "with carriage returns");
+        problems("WORKING_TREE_CHANGED");
+        assertEquals("The files of the source directories are not the ones that the tests were selected with. Git "
+                + "reports no difference, and the commit contains them, so a file changed in a way that Git calls "
+                + "equal, such as its line endings, or the source directories are other ones.",
+                verify().problems().getFirst().message());
+    }
+
+    /** The digests of the files depend on the key, and so does what the plan trusted. */
+    @Test
+    void runWithAnotherSealThanThePlanFails() {
+        plannedSeal = "hmac-sha256 1";
+        seal = "hmac-sha256 2";
+        // With another key every digest is another one. That is no change of a file.
+        plannedLocal.put("src/x.local", "1");
+        local.put("src/x.local", "2");
+        problems("SEAL_CHANGED");
+        assertEquals("The tests were selected with a seal key, and this run has another one. Both need the same "
+                + "value of TEST_GATE_SEAL_KEY.", verify().problems().getFirst().message());
+        seal = "sha256";
+        assertEquals("The tests were selected with a seal key, and this run has none. Both need the same value of "
+                + "TEST_GATE_SEAL_KEY.", verify().problems().getFirst().message());
+        plannedSeal = "sha256";
+        seal = "hmac-sha256 2";
+        assertEquals("The tests were selected with no seal key, and this run has one. Both need the same value of "
+                + "TEST_GATE_SEAL_KEY.", verify().problems().getFirst().message());
     }
 
     @Test

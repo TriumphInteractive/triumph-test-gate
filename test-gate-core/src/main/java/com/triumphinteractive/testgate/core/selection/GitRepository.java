@@ -1,9 +1,11 @@
 package com.triumphinteractive.testgate.core.selection;
 
+import com.triumphinteractive.testgate.core.graph.LineEnding;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,13 +30,13 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -52,12 +53,15 @@ public final class GitRepository {
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final List<String> SETTINGS = List.of(
             "core.quotepath=false", "core.fsmonitor=false", "core.untrackedCache=false", "core.sparseCheckout=false",
-            "core.splitIndex=false", "core.safecrlf=false", "core.hooksPath=/dev/null", "diff.autoRefreshIndex=true");
+            "core.splitIndex=false", "core.safecrlf=false", "diff.autoRefreshIndex=true");
 
     private static final String GITLINK_MODE = "160000";
     private static final int ATTEMPTS = 3;
-    private static final int CHECKOUT_PROCESSES = 4;
-    private static final int CHECKOUT_FILES_PER_PROCESS = 200;
+    /** Git writes carriage return and line feed where a setting says "native": its build for Windows does. */
+    private static final boolean CRLF_IS_NATIVE = System.getProperty("os.name", "").startsWith("Windows");
+    /** {@code i/<in the index> w/<in the working tree> attr/<attributes>}, a tab, and the path. */
+    private static final Pattern EOL_ENTRY = Pattern.compile("i/(\\S*) +w/\\S* +attr/([^\t]*)\t(.*)",
+            Pattern.DOTALL);
 
     private static final Executor THREADS = call -> Thread.ofPlatform().daemon().name("test-gate-git").start(call);
 
@@ -224,11 +228,7 @@ public final class GitRepository {
 
         Index(String commit) {
             requireCommit(commit);
-            try {
-                scratch = Files.createTempDirectory("test-gate-git");
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
+            scratch = scratch();
             environment = Map.of("GIT_INDEX_FILE", scratch.resolve("index").toString());
             // From the commit and not from the index, which the next commands write.
             CompletableFuture<List<String>> listed = start(
@@ -254,14 +254,7 @@ public final class GitRepository {
         }
 
         void delete() {
-            try (var files = Files.list(scratch)) {
-                for (Path file : files.toList()) {
-                    Files.deleteIfExists(file);
-                }
-                Files.deleteIfExists(scratch);
-            } catch (IOException e) {
-                scratch.toFile().deleteOnExit();
-            }
+            GitRepository.delete(scratch);
         }
     }
 
@@ -418,80 +411,117 @@ public final class GitRepository {
     }
 
     /**
-     * What a checkout of a commit writes for files of it: the content after the conversions that this working tree
-     * is configured with, such as line endings. Git compares a file with a commit before these conversions, so two
-     * files that it calls equal can still differ in their bytes.
+     * The line ending with which a checkout of a commit writes each of its text files into this working tree.
      *
-     * @param paths repository-relative
-     * @return path to the SHA-256 of what Git would write, for each path that is a regular file of the commit. Not for
-     *         a file of a repository inside this one, and not for a path that Git cannot take on one line
+     * <p>A checkout changes line endings in one way only: it writes a line feed as carriage return and line feed,
+     * and only in a file that has line feeds alone. So the answer follows from what the commit has and from whether
+     * Git converts the path, which the attributes and two settings decide. Git says the first two for every file
+     * ({@code ls-files --eol}, with an index of the commit). No filter runs, and no content leaves Git.
+     *
+     * @return path to the ending, for each regular file of the commit that Git takes for text with one kind of
+     *         line ending, or with none. No entry for anything else, and none at all if a setting cannot be read
      */
-    public Map<String, String> checkoutDigests(String commit, Collection<String> paths) {
-        Map<String, String> blobs = new HashMap<>();
-        for (String entry : split(run(Map.of(), null, "ls-tree", "-r", "-z", "--full-tree", requireCommit(commit))
-                .checked())) {
-            // <mode> <type> <object>, a tab, and the path
-            int tab = entry.indexOf('\t');
-            if (entry.startsWith("100")) {
-                blobs.put(entry.substring(tab + 1), entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
-            }
+    public Map<String, LineEnding> checkoutEndings(String commit) {
+        requireCommit(commit);
+        String autoCrlf = setting("core.autocrlf").orElse("false");
+        boolean input = autoCrlf.equalsIgnoreCase("input");
+        Result converts = run(Map.of(), null, "config", "--type=bool", "--get", "core.autocrlf");
+        if (!input && converts.exitCode() > 1) {
+            return Map.of();
         }
-        List<String> wanted = paths.stream().filter(path -> blobs.containsKey(path) && path.indexOf('\n') < 0
-                && !path.startsWith(" ") && !path.startsWith("\t")).sorted().toList();
-        // Git converts one file after the other, so a large number of them is split among several processes.
-        int parts = Math.max(1, Math.min(CHECKOUT_PROCESSES, wanted.size() / CHECKOUT_FILES_PER_PROCESS));
-        List<CompletableFuture<Map<String, String>>> answers = new ArrayList<>();
-        for (int part = 0; part < parts; part++) {
-            List<String> files = wanted.subList(part * wanted.size() / parts, (part + 1) * wanted.size() / parts);
-            answers.add(start(() -> checkoutDigests(commit, files, blobs)));
-        }
-        Map<String, String> digests = new HashMap<>();
+        boolean always = !input && text(converts.output()).strip().equals("true");
+        String eol = setting("core.eol").orElse("native").toLowerCase(Locale.ROOT);
+        boolean inText = always || !input && (eol.equals("crlf") || !eol.equals("lf") && CRLF_IS_NATIVE);
+        List<String> entries;
+        Path scratch = scratch();
         try {
-            for (CompletableFuture<Map<String, String>> answer : answers) {
-                digests.putAll(join(answer));
-            }
+            Map<String, String> environment = Map.of("GIT_INDEX_FILE", scratch.resolve("index").toString());
+            run(environment, null, "read-tree", commit).checked();
+            entries = split(run(environment, null, "ls-files", "--eol", "-z").checked());
         } finally {
-            settle();
+            delete(scratch);
         }
-        return digests;
-    }
-
-    /** @param blobs path to the object of each file of the commit */
-    private Map<String, String> checkoutDigests(String commit, List<String> files, Map<String, String> blobs) {
-        Map<String, String> digests = new HashMap<>();
-        if (files.isEmpty()) {
-            return digests;
-        }
-        // Git prints the size of the object and not of what it writes, so a line that cannot be an object marks the
-        // end of each file.
-        String mark = "end-" + UUID.randomUUID();
-        StringBuilder input = new StringBuilder();
-        for (String path : files) {
-            input.append(blobs.get(path)).append(' ').append(path).append('\n').append(mark).append('\n');
-        }
-        byte[] output = run(Map.of(), input.toString().getBytes(StandardCharsets.UTF_8), "cat-file", "--batch",
-                "--filters").checked();
-        byte[] end = ("\n" + mark + " missing\n").getBytes(StandardCharsets.UTF_8);
-        int at = 0;
-        for (String path : files) {
-            int content = indexOf(output, new byte[] {'\n'}, at) + 1;
-            int stop = content == 0 ? -1 : indexOf(output, end, content);
-            if (stop < 0) {
-                throw new GitException("git cat-file did not print " + path + " of " + commit + " as expected");
+        Map<String, LineEnding> endings = new HashMap<>();
+        for (String entry : entries) {
+            Matcher parts = EOL_ENTRY.matcher(entry);
+            if (!parts.matches()) {
+                throw new GitException("git ls-files --eol printed an entry that the gate does not know: " + entry);
             }
-            digests.put(path, Digests.sha256(Arrays.copyOfRange(output, content, stop)));
-            at = stop + end.length;
-        }
-        return digests;
-    }
-
-    private static int indexOf(byte[] bytes, byte[] wanted, int from) {
-        for (int i = Math.max(from, 0); i <= bytes.length - wanted.length; i++) {
-            if (Arrays.equals(bytes, i, i + wanted.length, wanted, 0, wanted.length)) {
-                return i;
+            LineEnding ending = checkoutEnding(parts.group(1), parts.group(2).strip().replaceAll(" +", " "), always,
+                    inText);
+            if (ending != null) {
+                endings.put(parts.group(3), ending);
             }
         }
-        return -1;
+        return endings;
+    }
+
+    /**
+     * @param inCommit   the line endings of the content in the commit, as Git names them: {@code lf}, {@code crlf},
+     *                   {@code none}; {@code mixed}, {@code -text} for a binary file, empty for a link
+     * @param attributes what the attributes say about the conversion of the path, as Git names it
+     * @param always     Git converts a text file without such an attribute ({@code core.autocrlf=true})
+     * @param inText     Git converts a file that an attribute calls text without naming its line ending
+     * @return {@code null} if Git writes the content as it is and that is not one kind of line ending, or if the
+     *         gate does not know the attributes
+     */
+    static LineEnding checkoutEnding(String inCommit, String attributes, boolean always, boolean inText) {
+        if (inCommit.equals("none")) {
+            return LineEnding.LF;
+        }
+        if (inCommit.equals("crlf")) {
+            return LineEnding.CRLF;
+        }
+        if (!inCommit.equals("lf")) {
+            return null;
+        }
+        Boolean converted = switch (attributes) {
+            case "-text", "text eol=lf", "text=auto eol=lf" -> false;
+            case "text eol=crlf", "text=auto eol=crlf" -> true;
+            case "text", "text=auto" -> inText;
+            case "" -> always;
+            default -> null;
+        };
+        return converted == null ? null : converted ? LineEnding.CRLF : LineEnding.LF;
+    }
+
+    /** The value of a setting as it is written, empty if it is not set. */
+    private Optional<String> setting(String name) {
+        Result value = run(Map.of(), null, "config", "--get", name);
+        return value.exitCode() == 0 ? Optional.of(text(value.output()).strip()) : Optional.empty();
+    }
+
+    /**
+     * Where Git finds its hooks while the engine runs it: an empty directory outside of every working tree. Git runs
+     * the filters of a repository when it compares files, and a filter such as that of Git LFS installs its hooks in
+     * the directory that Git names. A path that no system has would be created inside of the working tree.
+     */
+    private static final class NoHooks {
+
+        static final String DIRECTORY = scratch().toString().replace(File.separatorChar, '/');
+
+        static {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(Path.of(DIRECTORY)), "test-gate-git-hooks"));
+        }
+    }
+
+    private static Path scratch() {
+        try {
+            return Files.createTempDirectory("test-gate-git");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void delete(Path scratch) {
+        try (var files = Files.list(scratch)) {
+            for (Path file : files.toList()) {
+                Files.deleteIfExists(file);
+            }
+            Files.deleteIfExists(scratch);
+        } catch (IOException e) {
+            scratch.toFile().deleteOnExit();
+        }
     }
 
     private static String contentDigest(Path file) throws IOException {
@@ -566,6 +596,8 @@ public final class GitRepository {
             command.add("-c");
             command.add(setting);
         }
+        command.add("-c");
+        command.add("core.hooksPath=" + NoHooks.DIRECTORY);
         command.addAll(List.of(arguments));
         ProcessBuilder builder = new ProcessBuilder(command).directory(root.toFile());
         builder.environment().keySet().removeIf(name -> name.toUpperCase(Locale.ROOT).startsWith("GIT_"));

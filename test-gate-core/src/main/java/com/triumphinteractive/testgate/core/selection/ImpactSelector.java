@@ -12,6 +12,7 @@ import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRule;
+import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -31,7 +32,12 @@ import java.util.TreeSet;
 public final class ImpactSelector {
 
     private static final List<Glob> DEFAULT_IGNORED = List.of("**/*.md", "**/*.adoc", "LICENSE", "NOTICE",
-            ".gitignore", ".gitattributes", ".editorconfig").stream().map(Glob::of).toList();
+            ".gitignore", ".editorconfig").stream().map(Glob::of).toList();
+    /** In any directory. It decides which bytes a checkout writes for other files. */
+    private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
+    /** Such a file is in no listing of changes that Git prints, so the message says where it comes from. */
+    private static final String LOCAL = " Git does not track the file, so it is compared with what the baseline "
+            + "recorded. If each build writes it with other bytes, policy.ignored can name it.";
 
     private final SelectionInput input;
     private final DependencyGraph head;
@@ -39,10 +45,16 @@ public final class ImpactSelector {
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
+    private final List<Glob> userIgnored;
+    private final SortedSet<String> ignoredChanges = new TreeSet<>();
+    /** Whether the baseline may narrow the run. One that can only be read still says which tests there are. */
+    private final boolean comparable;
 
     private ImpactSelector(SelectionInput input) {
         this.input = input;
         this.head = input.head();
+        this.comparable = input.baseline() != null && input.base() != null && input.baseCommit() != null;
+        this.userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
     }
 
     /** @throws ConfigurationException for a canary or a source-reading test that does not exist */
@@ -61,8 +73,9 @@ public final class ImpactSelector {
         checkFiles(changes);
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
+        // A file that is a reason for a complete run after all was not left out.
+        escalations.forEach(reason -> ignoredChanges.removeIf(path -> NodeIds.fileNode(path).equals(reason.subject())));
 
-        boolean comparable = input.baseline() != null && input.base() != null;
         if (comparable) {
             checkTasks();
             followChanges(changes);
@@ -89,7 +102,8 @@ public final class ImpactSelector {
         Decision decision = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
         return new Selection(decision, natural, input.baseCommit(), input.tree().headCommit(), input.tree().dirty(),
                 input.tree().changes().stream().map(ChangedFile::path).sorted().toList(), List.copyOf(escalations),
-                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun);
+                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun,
+                List.copyOf(ignoredChanges));
     }
 
     /**
@@ -155,6 +169,9 @@ public final class ImpactSelector {
      * settled both: a class without a report has nothing to run in that task, until something changes that decides
      * what its tests are. Call it only for a task that still finds its tests in the same way: a filter of the recording
      * proves nothing about a run without it.
+     *
+     * <p>A baseline that may not narrow the run takes no class out of it. Such a class may still be without a result,
+     * as far as the baseline can tell: else every complete run of a project with such a class would fail.
      */
     private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
         SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
@@ -164,10 +181,11 @@ public final class ImpactSelector {
                 return false;
             }
             TestFamily family = new TestFamily(test, input.base(), head);
-            if (family.sameShapes() && !family.sameBodies()) {
+            boolean proven = comparable && family.sameBodies();
+            if (family.sameShapes() && !proven) {
                 undecided.add(test);
             }
-            return family.sameShapes() && family.sameBodies();
+            return family.sameShapes() && proven;
         });
         if (!undecided.isEmpty()) {
             mayNotRun.put(task, undecided);
@@ -185,27 +203,42 @@ public final class ImpactSelector {
 
     private void checkPolicy(List<ChangedFile> changes) {
         for (ChangedFile change : changes) {
+            String path = change.path();
+            boolean ignored = matches(userIgnored, path);
             for (PolicyRule rule : input.policy().rules()) {
-                if (Glob.of(rule.glob()).matches(change.path())) {
-                    String node = NodeIds.fileNode(change.path());
-                    escalations.add(new Reason("POLICY_PATH", node,
-                            change.path() + " matches the rule " + rule.id() + " (" + rule.glob() + "): "
-                                    + rule.reason(), List.of(node)));
-                    break;
+                if (!Glob.of(rule.glob()).matches(path)) {
+                    continue;
                 }
+                if (ignored && isLocal(path) && !rule.id().equals(PolicyRules.USER_RULE)) {
+                    // A file that the build writes cannot be told from one that it reads, so the build
+                    // configuration says which one it is. About a file of the commit it has no such say.
+                    ignoredChanges.add(path);
+                    continue;
+                }
+                String node = NodeIds.fileNode(path);
+                escalations.add(new Reason("POLICY_PATH", node, path + " matches the rule " + rule.id() + " ("
+                        + rule.glob() + "): " + rule.reason() + (isLocal(path) ? LOCAL : ignored
+                                ? " policy.ignored names the file, which leaves out a rule only for a file that Git "
+                                        + "does not track."
+                                : ""), List.of(node)));
+                break;
             }
         }
     }
 
+    /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
+    private boolean isLocal(String path) {
+        return input.tree().localFiles().contains(path);
+    }
+
     private void checkFiles(List<ChangedFile> changes) {
-        List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
+        List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
         Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
         for (DependencyGraph graph : graphs) {
             modeled.addAll(graph.declaredFiles());
             modeled.addAll(ImpactGraph.sources(graph));
         }
-        List<Glob> userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
         for (ChangedFile change : changes) {
             String path = change.path();
             String node = NodeIds.fileNode(path);
@@ -224,14 +257,19 @@ public final class ImpactSelector {
                 continue;
             }
             String problem = null;
-            if (change.status() == Status.DELETED && headSources.contains(path)) {
+            if (GIT_ATTRIBUTES.matches(path)) {
+                // No option turns this off: the comparison of the sources takes two files with the same text for
+                // the same if each has the line ending of a checkout, and this file decides what that is.
+                problem = path + " changed. It decides which bytes a checkout writes for other files, and Git calls a "
+                        + "file the same after such a change.";
+            } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && !matches(userIgnored, path)
-                    && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
-                // Such a file is in no listing of changes that Git prints, so the message says where it comes from.
-                problem = "Nothing is known about what depends on " + path + "." + (input.tree().localFiles()
-                        .contains(path) ? " Git does not track it, so it is compared with what the baseline recorded."
-                        : "");
+            } else if (!modeled.contains(path) && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
+                if (!matches(userIgnored, path)) {
+                    problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
+                } else {
+                    ignoredChanges.add(path);
+                }
             }
             if (problem != null) {
                 escalations.add(new Reason("UNMAPPED_FILE", node, problem, List.of(node)));
