@@ -193,6 +193,7 @@ The receipt then has the outcome `FAILED` and lists the problems. A pipeline tha
 |`FEWER_TESTS`, `NEW_SKIP` |A test class has fewer invocations or more skips than in the baseline
 |`STALE_EXECUTION` |The results belong to another plan
 |`HEAD_CHANGED`, `WORKING_TREE_CHANGED`, `HEAD_GRAPH_CHANGED` |The sources are not those that were planned
+|`SEAL_CHANGED` |Planning and verification used different seal keys. Use the same `TEST_GATE_SEAL_KEY` for both, or leave it unset for both.
 |`BASELINE_CHANGED`, `TOOLCHAIN_CHANGED` |The baseline or the toolchain is not the one of the plan
 |`KILLSWITCH_ACTIVE` |The switch was tripped after a scoped plan
 |`MISSED_FAILURE` |A full run found a failure that a scoped run would have skipped

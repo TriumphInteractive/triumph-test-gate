@@ -785,9 +785,7 @@ No callbacks are:
 - the contracts that the project names itself (**New**). The recorder reads the system property
   `testgate.perCallCallbacks`: entries with commas between them, each `a.b.Type.method` or `a.b.Type.*` with the binary
   name of the library type that declares the method. An entry that is not of this form makes the recording uncertain
-  (`aProjectAddsContractsThatAreAskedEachTime`). The engine and the plugin do not pass this setting yet: it has to be a
-  policy entry that is part of the policy digest, so that a change of it is a full run. Until then it is a setting of
-  the recorder alone and no supported option.
+  (`aProjectAddsContractsThatAreAskedEachTime`). Section 10 describes how the plugin passes this policy.
 
 Cost, which is precision only:
 
@@ -1531,6 +1529,12 @@ named as limits in this section.
   changes the digest of the library, and which of two such files wins is the order of the class path.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
+- `testGate.policy.perCallCallbacks` names the library contracts of section 6. Only name methods whose
+  answers are never reused. A wrong entry can hide an affected test. The plugin passes the same sorted,
+  distinct entries in `policy.perCallCallbacks` of `plan`, `merge` and `verify` and, only in the test JVMs
+  of a recording, as `-Dtestgate.perCallCallbacks` with commas between the entries. The default empty set
+  adds nothing. A separate assignment of this recorder property in the task or the JVM options is refused.
+  An engine without support for binding this policy refuses a nonempty set. It cannot create a baseline.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
   time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
   argument provider, added directly before the tests start. So it goes before a value in the build script and in
@@ -1592,9 +1596,10 @@ named as limits in this section.
   the run stays scoped if no framework type is behind it; an annotation that is on the compile class path only
   cannot be read and gives a full run (`FRAMEWORK_CLASS_CHANGED`).
 - The plugin reads of a plan only the members that it needs (`planId`, `decision`, `selectedTests`, `escalations`)
-  and nothing of a receipt, so `project`, `sourceFiles`, and `localFiles` in a plan and `project` and
-  `sourceFilesSha256` in a
-  receipt need nothing from it. `output` of a request is an absolute, normalized path that no other member of the
+  and nothing of a receipt. The engine owns `sourceFiles` of the baseline, `sourceFilesSha256`, the
+  `localFiles` map, `seal` and `ignoredChanges` of the plan. The plugin passes on the extra summary
+  line for ignored changes and the `SEAL_CHANGED` failure (sections 5 and 9).
+  `output` of a request is an absolute, normalized path that no other member of the
   request has; the stub engine of the tests of the plugin refuses every request that breaks this.
 - The toolchain that the engine gets has `gradle`, `os`, `arch`, and `plugin`, and no Java (**Changed**). The Java
   that runs the tests of a task, its runtime version and vendor, is the entry `java` of the discovery settings of
@@ -1657,11 +1662,8 @@ named as limits in this section.
   sources that a task generates below `build/` with a new time in a comment in every build change nothing, other
   code in a generated production source selects the test of that code, which fails, and a generated test with a
   weaker assertion is `TEST_WEAKENED`.
-  Named cost: a generated resource that is new in every build is a changed file in every run. For the build
-  information of Spring Boot (`springBoot { buildInfo() }`, `build/bootBuildInfo/META-INF/build-info.properties`
-  with the time of the build) that is a full run each time, and `policy.ignored` does not help, because the file
-  also matches the rule `core:meta-inf` (`POLICY_PATH`); a test shows it. Without the time
-  (`buildInfo { excludes = ['time'] }`) the file is the same in every build and the run stays `SCOPED`.
+  With `springBoot { buildInfo() }` at its defaults, the plan stays `SCOPED` across builds with different
+  timestamps (section 5). Adding another property gives `FULL` with `POLICY_PATH`.
 - One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate. A changed jar of an
   included build outside of the repository is `TEST_CLASSPATH_CHANGED`. Gate files of an included build count as changes.
 

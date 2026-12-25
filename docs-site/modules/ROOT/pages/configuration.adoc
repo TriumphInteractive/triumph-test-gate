@@ -24,6 +24,7 @@ testGate {
             enforceAppendOnlyTestEdits = true
         }
         // canaries = ['com.example.LoginFlowSpec']
+        // perCallCallbacks = ['a.b.Type.method', 'a.b.Other.*']
         // sourceReadingTests = ['com.example.ArchitectureSpec': ['src/main/java/**']]
         // ignored = ['design/**']
         // disabledRules = ['spring-boot:layout-file']
@@ -61,7 +62,8 @@ Globs are relative to the root of the Git repository. `+*+` stays within a direc
 `alwaysFullRun.enforceAppendOnlyTestEdits`:: If `false`, a changed existing test is only selected and does not escalate. A weakened test can then pass a scoped run.
 `canaries`:: Test classes that are part of every selection. A name that does not exist is an error.
 `sourceReadingTests`:: Tests that read files of the repository, for example architecture tests or tests that check a template. Maps the test class to globs. A matching change selects the test, in addition to everything else.
-`ignored`:: Files that can't affect any test, in addition to the built-in list. A wrong entry here causes missed tests.
+`perCallCallbacks`:: Library callbacks whose answers are never reused. Give the binary type name and a method name or `*` for every method of that type. Naming a cached callback can hide affected tests. This requires an engine that checks the recording policy. Earlier engines reject a nonempty list.
+`ignored`:: Files that can't affect any test, in addition to the built-in list. A wrong entry here causes missed tests. For source or resource files absent from the commit, this can also suppress core and adapter rules. The summary names up to five ignored changes. The full list is in `ignoredChanges` of the plan.
 `disabledRules`:: Ids of built-in rules to turn off. A disabled rule only removes that one escalation; the file can still escalate as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
 
 === Built-In Rules
@@ -72,7 +74,9 @@ The Spring Boot adapter adds application and bootstrap configuration, logging co
 
 === Built-In Ignored Files
 
-`+*.md+`, `+*.adoc+`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig`, unless they are in a source or resource directory. If a test class contains the name of such a file as a string, a change to the file selects that test.
+`+*.md+`, `+*.adoc+`, `LICENSE`, `NOTICE`, `.gitignore`, and `.editorconfig`, unless they are in a source or resource directory. If a test class contains the name of such a file as a string, a change to the file selects that test.
+
+A change to any `.gitattributes` file always forces a full run, even if a glob in `ignored` matches it. Git uses it to decide which bytes a checkout writes.
 
 == `shadow`
 
