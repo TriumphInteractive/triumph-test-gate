@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
-import java.util.TreeSet;
+
 import java.util.UUID;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
@@ -25,7 +25,7 @@ import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.Nested;
-import org.gradle.jvm.toolchain.JavaInstallationMetadata;
+
 import org.gradle.util.GradleVersion;
 import org.gradle.work.DisableCachingByDefault;
 
@@ -92,14 +92,8 @@ public abstract class ProjectEngineTask extends EngineTask {
         result.put("os", System.getProperty("os.name"));
         result.put("arch", System.getProperty("os.arch"));
         result.put("plugin", getPluginVersion().get());
-        // Every Java that runs tests, and not which task it runs: a task with a new name would be another toolchain,
-        // and the engine compares nothing with a baseline of another toolchain. The Java of a task is among its
-        // settings.
-        SortedSet<String> javas = new TreeSet<>();
-        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            javas.add(TestSetup.java(test.getJavaLauncher().get().getMetadata()));
-        }
-        result.put("java", String.join(", ", javas));
+        // Not the Java that runs the tests: that is among the settings of each task, where another Java is one
+        // difference of that task, and the engine still compares the run with the baseline.
         return result;
     }
 

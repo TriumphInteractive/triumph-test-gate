@@ -79,17 +79,14 @@ public final class TestSetup {
     public static Map<String, String> whenRun(Map<String, String> settings, JavaInstallationMetadata java,
             List<String> options) {
         Map<String, String> result = new TreeMap<>(settings);
-        result.put("java", java(java));
+        result.put("java", java.getJavaRuntimeVersion() + " " + java.getVendor());
         if (!options.isEmpty()) {
             result.put(JunitOptions.NAME, JsonOutput.toJson(options));
         }
         return result;
     }
 
-    /** A Java installation as the settings of a task and the toolchain of a build name it. */
-    public static String java(JavaInstallationMetadata java) {
-        return java.getJavaRuntimeVersion() + " " + java.getVendor();
-    }
+
 
     /**
      * What a plan was told about the task, read from the task itself while it runs. Only here are the argument

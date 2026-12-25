@@ -83,12 +83,10 @@ class RequestTest {
         assertEquals(plan.get("toolchain"), verify.get("toolchain"));
 
         Map<?, ?> toolchain = (Map<?, ?>) plan.get("toolchain");
-        assertEquals(Set.of("arch", "gradle", "java", "os", "plugin"), toolchain.keySet());
-        String java = (String) toolchain.get("java");
+        assertEquals(Set.of("arch", "gradle", "os", "plugin"), toolchain.keySet());
+        // The Java of a task is one of its settings and nowhere else, so another Java is one difference and not two.
+        String java = (String) discovery(project).get("java");
         assertTrue(java.startsWith(System.getProperty("java.runtime.version") + " "), java);
-        assertFalse(java.contains(","), java);
-        // The Java of a task is one of its settings, so two tasks that exchange theirs differ from the baseline.
-        assertEquals(java, discovery(project).get("java"));
     }
 
     @Test

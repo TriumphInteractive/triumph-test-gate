@@ -172,19 +172,23 @@ class ProjectShapesTest {
         BuildResult probe = project.runner(MERGE, COLLECT).run();
         assumeTrue(!probe.getOutput().contains("Cannot find a Java installation"), "needs Java " + other);
         assertEquals(TaskOutcome.SUCCESS, probe.task(":" + MERGE).getOutcome(), probe.getOutput());
-        Map<?, ?> toolchain = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("toolchain");
-        assertTrue(((String) toolchain.get("java")).startsWith(other + "."), toolchain.toString());
+        Map<?, ?> tasks = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("testTasks");
+        Map<?, ?> discovery = (Map<?, ?>) ((Map<?, ?>) tasks.get(":test")).get("discovery");
+        assertTrue(((String) discovery.get("java")).startsWith(other + "."), discovery.toString());
         breakCircle(project);
         assertTrue(project.fail(VERIFY).getOutput().contains("TEST_FAILED"));
         assertEquals("SCOPED", decision(project, ""));
 
         project.fail(VERIFY, "-Ptests=" + Runtime.version().feature());
         assertEquals("FULL", decision(project, ""));
+        // One reason for one difference: the Java of a task is among its settings, and not in the toolchain as well.
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"),
+                RealEngineSelectionTest.codes(project, "build/test-gate/selection.json"));
     }
 
     /**
-     * The toolchain names every Java that runs tests, and not which task it runs, so that a task with a new name is not
-     * another toolchain. Which Java a task has is one of its settings: two tasks that exchange theirs run everything.
+     * Which Java a task has is one of its settings, and nothing of the toolchain, so that a task with a new name is
+     * not another toolchain. Two tasks that exchange theirs run everything.
      */
     @Test
     void twoTestTasksThatExchangeTheirJavaRunEverything() throws Exception {
@@ -209,7 +213,7 @@ class ProjectShapesTest {
         assumeTrue(!probe.getOutput().contains("Cannot find a Java installation"), "needs Java " + other);
         assertEquals(TaskOutcome.SUCCESS, probe.task(":" + MERGE).getOutcome(), probe.getOutput());
         Map<?, ?> toolchain = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("toolchain");
-        assertEquals(2, ((String) toolchain.get("java")).split(", ").length, toolchain.toString());
+        assertFalse(toolchain.containsKey("java"), toolchain.toString());
         project.run(VERIFY);
         assertEquals("SCOPED", decision(project, ""));
 

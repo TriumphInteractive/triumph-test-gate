@@ -183,8 +183,8 @@ class RealEngineSelectionTest {
 
         project.runTwice(VERIFY, "-Prenamed");
         assertEquals("FULL", project.json(SELECTION).get("decision"));
-        // Nothing else: the toolchain names every Java that runs tests and not the task that it runs, so the baseline
-        // stays usable and the engine can compare the task with the one that it replaces.
+        // Nothing else: the toolchain names no task, so the baseline stays usable and the engine can compare the
+        // task with the one that it replaces.
         assertEquals(Set.of("NEW_TEST_TASK", "TEST_TASK_MISSING"), Set.copyOf(codes(project, SELECTION)));
         assertEquals(all, project.reports("unitTest"));
         assertTrue(project.passed());
