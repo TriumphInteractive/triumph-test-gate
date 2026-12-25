@@ -4,8 +4,8 @@ description = 'Spring Boot adapter: route and template graph contributors, and d
 
 // The upper lane. The lower one comes from the version catalog.
 def next = [springFramework: '7.1.0', springBoot: '4.2.0', junit: '6.1.3', groovy: '6.0.1', spock: '2.5-groovy-6.0',
-        jackson: '3.3.1']
-def lower = [groovy: '5.1.4', spock: '2.4-groovy-5.0', jackson: '3.1.5']
+        jackson: '3.3.1', security: '7.2.0']
+def lower = [groovy: '5.1.4', spock: '2.4-groovy-5.0', jackson: '3.1.5', security: '7.1.3']
 
 // The same specifications, compiled with the Groovy and Spock of each lane. The tests launch them on their own.
 sourceSets {
@@ -64,10 +64,16 @@ dependencies {
     // A library that keeps a future, and the reactive filters that Spring asks each time.
     testImplementation 'com.github.ben-manes.caffeine:caffeine:3.2.3'
     testImplementation "org.springframework:spring-webflux:${libs.versions.springFramework.get()}"
+    // What Spring Security asks a reactive application for an exchange, as each lane of Spring Boot manages it.
+    testImplementation "org.springframework.security:spring-security-config:${lower.security}"
+    testImplementation "org.springframework.security:spring-security-web:${lower.security}"
 
     springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
     ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc', 'webflux', 'jdbc', 'tx'].each {
         springNextRuntimeClasspath "org.springframework:spring-${it}:${next.springFramework}"
+    }
+    ['core', 'crypto', 'web', 'config'].each {
+        springNextRuntimeClasspath "org.springframework.security:spring-security-${it}:${next.security}"
     }
     springNextRuntimeClasspath "tools.jackson.core:jackson-databind:${next.jackson}"
     springNextRuntimeClasspath "org.springframework.boot:spring-boot:${next.springBoot}"
