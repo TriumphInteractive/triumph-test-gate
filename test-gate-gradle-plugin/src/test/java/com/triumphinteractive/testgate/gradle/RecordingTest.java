@@ -154,7 +154,13 @@ class RecordingTest {
     @Test
     void recordingRunsParallelJupiterClassesOneAfterTheOther() {
         String parallel = "junit.jupiter.execution.parallel.enabled";
-        TestProject project = TestProject.java(directory, "test { systemProperty '" + parallel + "', 'true' }");
+        TestProject project = TestProject.java(directory, """
+                test {
+                    systemProperty '%1$s', 'true'
+                    // As a plugin does that sets options of the test JVM late. The last value on the command line wins.
+                    doFirst { jvmArgumentProviders.add({ ['-D%1$s=true'] } as CommandLineArgumentProvider) }
+                }
+                """.formatted(parallel));
         project.write("src/test/resources/junit-platform.properties", parallel + """
                 =true
                 junit.jupiter.execution.parallel.mode.default=concurrent

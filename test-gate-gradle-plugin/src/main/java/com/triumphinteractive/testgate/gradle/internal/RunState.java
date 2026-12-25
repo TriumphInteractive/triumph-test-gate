@@ -65,7 +65,7 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     }
 
     /**
-     * Called after the tests, because an action of the user can run before or after a first action of ours.
+     * Called directly after the tests: an action can have changed the task since the engine was told about it.
      *
      * @param planned tells which of the class files the test gate left in the task
      */

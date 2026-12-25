@@ -70,16 +70,16 @@ public final class RecordedTest {
         FileCollection original = test.getClasspath();
         test.setClasspath(objects.fileCollection().from(
                 original.getElements().map(new ReplaceJars(recorder.own)), recorder.runtime));
-        test.getJvmArgumentProviders().add(new SequentialJupiterClasses());
-        test.doFirst("attachTestGateRecorder", new Attach(test.getPath(), recorder));
-        test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker, recorder.own));
+        AroundTests.add(test, new Attach(test.getPath(), recorder, original),
+                new Finish(recorder.state, recorder.marker, recorder.own));
     }
 
     /**
      * The recorder cannot tell test classes apart that run at the same time in one JVM. An argument provider, because
      * Gradle turns a -D among the JVM arguments into a system property of the task, and those are settings that the
-     * engine compares and that a gate run does not have. Providers come last on the command line, so this goes
-     * before a value of the build script, and a system property goes before a junit-platform.properties file.
+     * engine compares and that a gate run does not have. Providers come last on the command line, and this one is added
+     * last, directly before the tests start, so it goes before a value of the build script and of another provider,
+     * and a system property goes before a junit-platform.properties file.
      */
     private static final class SequentialJupiterClasses implements CommandLineArgumentProvider {
 
@@ -127,10 +127,13 @@ public final class RecordedTest {
 
         private final String path;
         private final Recorder recorder;
+        private final FileCollection original;
 
-        Attach(String path, Recorder recorder) {
+        /** @param original the class path of the task as the project set it up, with its jars */
+        Attach(String path, Recorder recorder, FileCollection original) {
             this.path = path;
             this.recorder = recorder;
+            this.original = original;
         }
 
         @Override
@@ -147,7 +150,9 @@ public final class RecordedTest {
                         + agents + ".");
             }
             rejectOtherArchives(test);
+            recorder.own.requireJarsLikeDirectories(original.getFiles(), path);
             writeClassesList();
+            test.getJvmArgumentProviders().add(new SequentialJupiterClasses());
             test.jvmArgs(
                     "-javaagent:" + agents.get(0).getAbsolutePath(),
                     "-Dtestgate.record=true",

@@ -22,8 +22,8 @@ public final class GatedTest {
         test.getFailOnNoDiscoveredTests().set(false);
         TestChecks.check(test);
         test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
-        test.doFirst("applyTestGateSelection", new ApplySelection(selection, path));
-        test.doLast("writeTestGateMarker", new WriteMarker(selection, state, path, marker, own));
+        AroundTests.add(test, new ApplySelection(selection, path, own),
+                new WriteMarker(selection, state, path, marker, own));
     }
 
     // Plain classes, because the configuration cache of older Gradle versions cannot restore records.
@@ -47,16 +47,19 @@ public final class GatedTest {
 
         private final File selection;
         private final String path;
+        private final OwnFiles own;
 
-        ApplySelection(File selection, String path) {
+        ApplySelection(File selection, String path, OwnFiles own) {
             this.selection = selection;
             this.path = path;
+            this.own = own;
         }
 
         @Override
         public void execute(Task task) {
             Test test = (Test) task;
             TestChecks.check(test);
+            own.requireJarsLikeDirectories(test.getClasspath().getFiles(), path);
             // testGateVerify reads the reports and fails the build. It must also run after a failure.
             test.setIgnoreFailures(true);
             // A selected class can turn out to have no tests. testGateVerify knows which ones may.

@@ -13,6 +13,7 @@ import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Things that ordinary builds do, and that the gate must neither break nor answer with a needless full run. */
@@ -107,6 +108,39 @@ class OrdinaryProjectsTest {
         assertEquals(recorded, project.request("plan").get("testTasks"));
     }
 
+    /**
+     * A recording runs with the class directories in the place of the jar, and the plan does not compare the jar. Both
+     * are only right for a jar that is a plain copy of the directories.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
+            "jar { exclude '**/Unused.class' } | demo/Unused.class is not in the jar",
+            "jar { from 'extra' } | added.txt is only in the jar",
+            "jar { filesMatching('note.txt') { filter { it.replace('one', 'two') } } } "
+                    + "| note.txt has other content in the jar",
+            "jar { eachFile { if (it.path.startsWith('demo/')) { it.path = 'moved/' + it.path } } } "
+                    + "| demo/Calculator.class is not in the jar, demo/Unused.class is not in the jar, "
+                    + "moved/demo/Calculator.class is only in the jar, moved/demo/Unused.class is only in the jar"})
+    void projectJarOnATestClassPathMustBeAPlainCopyOfTheDirectories(String script, String difference) {
+        TestProject project = TestProject.java(directory, """
+                testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
+                """ + script);
+        project.write("src/main/java/demo/Unused.java", "package demo; class Unused { }");
+        project.write("src/main/resources/note.txt", "one");
+        project.write("extra/added.txt", "more");
+        project.test("integrationTest", "FlowTest", "");
+        for (String task : List.of(MERGE, VERIFY)) {
+            BuildResult result = project.fail(arguments(task));
+            assertTrue(result.getOutput().contains("The test gate cannot follow :integrationTest: its class path has "
+                    + "sample.jar of this project, and that jar is not a plain copy of the class and resource "
+                    + "directories that it is built from: " + difference + ". "), result.getOutput());
+            assertFalse(project.exists("build/test-gate/executions/integrationTest.txt"));
+            assertEquals(Set.of(), project.reports("integrationTest"));
+            assertFalse(project.passed());
+            assertFalse(project.exists(".test-gate/baseline/receipt.json"));
+        }
+    }
+
     @Test
     void customSourceSetsWithATaskOfTheirOwnAndSharedHelpers() {
         TestProject project = TestProject.java(directory, """
@@ -180,7 +214,8 @@ class OrdinaryProjectsTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "test { testNameIncludePatterns = ['*AlphaTest'] }",
-            "test { doFirst { testNameIncludePatterns = ['*AlphaTest'] } }"})
+            "test { doFirst { testNameIncludePatterns = ['*AlphaTest'] } }",
+            "test { doFirst { testNameIncludePatterns = ['*AlphaTest'] }; doLast { testNameIncludePatterns = [] } }"})
     void patternsOfTheTestsOptionAreRejectedAlsoIfABuildScriptSetsThem(String script) {
         TestProject project = TestProject.java(directory, script);
         for (String task : List.of(VERIFY, MERGE)) {

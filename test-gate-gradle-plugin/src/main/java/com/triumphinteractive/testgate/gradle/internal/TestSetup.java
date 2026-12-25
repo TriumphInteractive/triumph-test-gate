@@ -141,7 +141,7 @@ public final class TestSetup {
     }
 
     /** The files below a directory by their relative path with forward slashes. */
-    private static SortedMap<String, Path> files(Path directory) {
+    static SortedMap<String, Path> files(Path directory) {
         SortedMap<String, Path> result = new TreeMap<>();
         if (!Files.isDirectory(directory)) {
             return result;

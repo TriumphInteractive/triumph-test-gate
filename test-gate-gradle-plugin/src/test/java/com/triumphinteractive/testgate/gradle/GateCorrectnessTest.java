@@ -17,6 +17,7 @@ import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class GateCorrectnessTest {
@@ -139,6 +140,30 @@ class GateCorrectnessTest {
         BuildResult result = project.fail(task, "-PtestGateCollect=" + task.equals(MERGE));
         assertTrue(result.getOutput().contains("The filters or the options of :test changed while the build ran"),
                 result.getOutput());
+    }
+
+    /**
+     * The checks of the gate are directly around the tests, so no other action runs between them: one that narrows
+     * the task before the tests cannot put it back before the gate looks again.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
+            "test.doFirst { exclude '**/BetaTest.class' }; test.doLast { excludes = [] } "
+                    + "| The filters or the options of :test changed while the build ran",
+            "test.doFirst { filter.excludeTestsMatching '*BetaTest' }; test.doLast { filter.excludePatterns = [] } "
+                    + "| The filters or the options of :test changed while the build ran",
+            "gradle.taskGraph.whenReady { test.doFirst { exclude '**/BetaTest.class' }; "
+                    + "test.doLast { excludes = [] } } "
+                    + "| The filters or the options of :test changed while the build ran"})
+    void actionsCannotNarrowATaskAndPutItBack(String script, String message) {
+        TestProject project = TestProject.java(directory, script);
+        for (String task : List.of(VERIFY, MERGE)) {
+            BuildResult result = project.fail(task, "-PtestGateCollect=" + task.equals(MERGE));
+            assertTrue(result.getOutput().contains(message), result.getOutput());
+            assertFalse(project.exists("build/test-gate/executions/test.txt"));
+            assertFalse(project.passed());
+            assertFalse(project.exists(".test-gate/baseline/receipt.json"));
+        }
     }
 
     @ParameterizedTest

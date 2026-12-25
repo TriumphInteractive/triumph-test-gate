@@ -411,8 +411,11 @@ named as limits in this section.
 
 - Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
-- While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), read `selection.json` in a `doFirst`, are skipped if nothing is selected
-  for them, write their execution marker in a `doLast`, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache.
+- While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), are skipped if nothing is selected
+  for them, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache. They read
+  `selection.json` in an action directly before the action of Gradle that runs the tests, and check themselves and write
+  their execution marker in an action directly after it (**Changed**: not `doFirst` and `doLast`). The same holds for the two
+  actions of a recording. Gradle's own action is found by its class; a task that does not have exactly one fails.
 - Every step of a run needs the step before it from the same build (**Changed**). One build service per project knows
   what this build has done: `testGateGraph` asks it for the tasks that write classes, `testGatePlan` and the start of a
   recording for the graph, `testGateVerify` for the plan, and `testGateMergeCoverage` for the start of the recording. A
@@ -443,7 +446,8 @@ named as limits in this section.
   Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
 - A test task fails if its filters, options, candidate classes, or the content of its libraries differ after its tests from
   what the engine was told, for example because of a `doFirst`. It then writes no marker, so there is no receipt and no
-  baseline. An action of a task that the plan skips does not run, so it is not seen. A class file that was not there
+  baseline. No other action runs between this check and the tests, so an action that narrows the task and a later one
+  that puts it back are seen. An action of a task that the plan skips does not run, so it is not seen. A class file that was not there
   when the run started does not count: tests may write into the class and resource directories of the project, and no
   pattern can have hidden a file that did not exist. A directory on the class path that the project does not build must
   stay as it is.
@@ -452,10 +456,16 @@ named as limits in this section.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
-  time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, so it goes
-  before a value in the build script and in `junit-platform.properties`, and it is not among the compared settings: a
-  gate run runs the tests as the project configures them and finds the settings of the recording unchanged. The task
-  prints one line about it. Other test engines (Spock with `runner.parallel`) are not changed: their recording fails,
+  time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
+  argument provider, added directly before the tests start. So it goes before a value in the build script, in
+  `junit-platform.properties`, and of a provider that a plugin or an action adds, and it is not among the compared
+  settings: a gate run runs the tests as the project configures them and finds the settings of the recording
+  unchanged. The task prints one line about it. What decides in the end is what the test JVM does: code in that JVM
+  that turns parallel execution on again (a launcher session listener that sets the system property, for example) is
+  not prevented here, and the recorder then reports the overlap and the recording fails.
+  Known limit: a test that runs only while parallel execution of Jupiter is on, for example with
+  `@EnabledIfSystemProperty` on that property, is skipped in a recording. The baseline has no coverage of it, so a
+  change that only this test would catch does not select it. Other test engines (Spock with `runner.parallel`) are not changed: their recording fails,
   and the failure of `testGateMergeCoverage` says how to turn parallel execution off while `testgate.record` is set.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
   to `testGateVerify`, but fails a recording.
@@ -476,6 +486,11 @@ named as limits in this section.
   engine only: the engine command is not in this revision.
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
   because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
+  The jar of a source set on a test class path must be a plain copy of the class and resource directories of that
+  source set (**Changed**): the same entries with the same content (CRC-32), apart from `META-INF/MANIFEST.MF`. A jar
+  that excludes or renames entries, filters their content, or has added files fails the test task before its tests,
+  in a recording and in a gate run, and the message names the entries. In a gate run the tests use the jar, and the
+  compared class path leaves it out because the directories stand for it; that is only right for a plain copy.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in
   all configurations cannot change them. A gate run does not resolve `testGateRuntime`.
 - Only the JUnit Platform is supported. Another framework, `testDefinitionDirs`, and `dryRun` fail the build when the task
