@@ -264,6 +264,19 @@ class CallbacksTest {
         }
     }
 
+    /** Only the list of the recorder may speak for all types. */
+    @Test
+    void anEntryOfAProjectNamesOneType() {
+        for (String entry : List.of("*.load", "a.*.load", "a.b*.load", "*.*", ".load", "a..B.load", "a.b.Type#load",
+                "a.2b.Type.load")) {
+            List<String> problems = new ArrayList<>();
+
+            assertEquals(List.of(), Callbacks.entries(entry, problems::add), entry);
+            assertEquals(1, problems.size(), entry);
+            assertTrue(problems.getFirst().contains("'" + entry + "'"), problems.toString());
+        }
+    }
+
     /**
      * The engine and the Gradle plugin check the same entries. docs/callback-cases.json is the one table that all
      * three are tested against, so that the recorder takes no entry that they refuse and refuses none that they take.

@@ -10,7 +10,9 @@ import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -276,15 +278,39 @@ class RecorderStateTest {
         assertEquals(Set.of("a.One"), shard().get("contextTests"));
     }
 
-    /** Nothing says who reads a container that no test framework hands out. So every test class may, while it lives. */
+    /**
+     * Nothing says who reads a container that no test framework hands out. So every test class may, while it lives. A
+     * note names the test class that left it, because that costs the later ones their precision.
+     */
     @Test
     void aTestClassThatRunsWhileAKeptContainerLivesUsesIt() {
-        recorder.testStarted("a.One");
-        recorder.containerStarted("x");
-        recorder.keepStarted("x");
-        run("a/Made");
-        recorder.keepFinished("x");
-        recorder.testFinished("a.One");
+        java.io.PrintStream before = System.err;
+        java.io.ByteArrayOutputStream notes = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(notes, true));
+        try {
+            recorder.testStarted("a.Zero");
+            recorder.containerStarted("own");
+            recorder.keepStarted("own");
+            recorder.keepFinished("own");
+            recorder.containerDestroyed("own");
+            recorder.containerStarted("shared", true);
+            recorder.keepStarted("shared");
+            recorder.keepFinished("shared");
+            recorder.testFinished("a.Zero");
+            assertEquals("", notes.toString());
+            recorder.containerDestroyed("shared");
+
+            recorder.testStarted("a.One");
+            recorder.containerStarted("x");
+            recorder.keepStarted("x");
+            run("a/Made");
+            recorder.keepFinished("x");
+            recorder.testFinished("a.One");
+        } finally {
+            System.setErr(before);
+        }
+        assertTrue(notes.toString().startsWith("Test Gate: a bean factory or an application context that was made "
+                + "during test class a.One was not destroyed when the class ended."), notes.toString());
         recorder.testStarted("a.Two");
         recorder.keepStarted(BootRecorder.CALLBACKS);
         run("a/Asked");
@@ -298,7 +324,7 @@ class RecorderStateTest {
         recorder.testFinished("a.Three");
 
         assertEquals(Set.of("a/Made", "a/Asked"), boot().keySet());
-        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
+        assertEquals(Set.of("a.One", "a.Two", "a.Zero"), shard().get("contextTests"));
         assertEquals(Set.of(), uncertain());
     }
 
@@ -539,10 +565,10 @@ class RecorderStateTest {
                         ContextLoads.callbackStarted();
                         MethodEntry.hit(0);
                         ContextLoads.callbackStarted();
-                        ContextLoads.keepFinished();
-                        ContextLoads.keptStarted();
-                        ContextLoads.keepFinished();
-                        ContextLoads.keepFinished();
+                        ContextLoads.callbackReturned("value", "a.Called.inner");
+                        ContextLoads.keptStarted("ROW a.Library.keep");
+                        ContextLoads.keepFinished("value", "ROW a.Library.keep");
+                        ContextLoads.callbackFinished();
                     }
                 });
             }
@@ -551,6 +577,165 @@ class RecorderStateTest {
             assertTrue(bytes < 100_000, "bytes for 100,000 windows: " + bytes);
             assertEquals(Set.of("a/Called"), boot().keySet());
             assertEquals(Set.of(), uncertain());
+        } finally {
+            ContextLoads.current = before;
+        }
+    }
+
+    /** The value of a future is made after the callback has returned, by whoever completes it. */
+    @Test
+    void aFutureThatAWindowReturnsKeepsTheWindowOpenUntilItIsComplete() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            recorder.contextUsed();
+            CompletableFuture<String> ofCallback = new CompletableFuture<>();
+            CompletableFuture<String> ofObject = new CompletableFuture<>();
+            ContextLoads.callbackStarted();
+            run("a/Callback");
+            ContextLoads.callbackReturned(ofCallback, "a.Callback.load");
+            run("a/CompletesCallback");
+            ofCallback.complete("value");
+            run("a/Between");
+            ContextLoads.keptStarted("ROW a.Library.keep");
+            ContextLoads.keepFinished(ofObject, "ROW a.Library.keep");
+            run("a/CompletesObject");
+            ofObject.completeExceptionally(new IllegalStateException());
+            run("a/After");
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned(CompletableFuture.completedFuture("value"), "a.Callback.load");
+            run("a/AfterComplete");
+            recorder.testFinished("a.One");
+
+            assertEquals(Set.of("a/Callback", "a/CompletesCallback", "a/CompletesObject"), boot().keySet());
+            assertEquals(Set.of(), uncertain());
+        });
+    }
+
+    /** A publisher or a future of another kind tells nobody when its value is made. */
+    @Test
+    void aResultThatCannotBeFollowedIsUncertainOnlyWhereItsWindowIsKept() throws Exception {
+        FutureTask<String> pending = new FutureTask<>(() -> "value");
+        FutureTask<String> done = new FutureTask<>(() -> "value");
+        done.run();
+        String text = " returned a java.util.concurrent.Future of the class java.util.concurrent.FutureTask, whose "
+                + "value may be made after the method has returned: the recorder cannot follow that";
+        withWindows(() -> {
+            recorder.testStarted("a.Plain");
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned(pending, "a.Plain.load");
+            // Not a window: the bean factory has not asked a scope.
+            ContextLoads.pendingStarted(new Object(), "SCOPED_BEAN a.Factory.doGetBean");
+            ContextLoads.keepFinished(pending, "SCOPED_BEAN a.Factory.doGetBean");
+            recorder.testFinished("a.Plain");
+            assertEquals(Set.of(), uncertain());
+
+            recorder.testStarted("a.Kept");
+            recorder.contextUsed();
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned(done, "a.Kept.done");
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned("value", "a.Kept.plain");
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned(pending, "a.Kept.load");
+            recorder.testFinished("a.Kept");
+            assertEquals(Set.of("The callback a.Kept.load" + text + ". If its library asks the method each time and "
+                    + "keeps nothing, name the contract in testgate.perCallCallbacks"), uncertain());
+        });
+    }
+
+    /** What an object keeps is in the boot set whoever runs, and a message names the method that a cache is asked for. */
+    @Test
+    void aResultOfAnOperationThatCannotBeFollowedNamesTheOperation() throws Exception {
+        FutureTask<String> pending = new FutureTask<>(() -> "value");
+        String text = " returned a java.util.concurrent.Future of the class java.util.concurrent.FutureTask, whose "
+                + "value may be made after the method has returned: the recorder cannot follow that";
+        withWindows(() -> {
+            recorder.testStarted("a.Plain");
+            ContextLoads.keptStarted("CONVERTER a.Library.find");
+            ContextLoads.keepFinished(pending, "CONVERTER a.Library.find");
+            ContextLoads.cacheStarted(Object.class.getMethod("toString"), "CACHE a.Aspect.execute");
+            ContextLoads.cacheOperations(List.of("an operation that is no eviction"));
+            ContextLoads.cachePartStarted("CACHED_METHOD a.Aspect.invokeOperation");
+            ContextLoads.keepFinished(pending, "CACHED_METHOD a.Aspect.invokeOperation");
+            ContextLoads.keepFinished("CACHE a.Aspect.execute");
+            // Spring keeps nothing of a method without operations.
+            ContextLoads.cacheStarted(Object.class.getMethod("hashCode"), "CACHE a.Aspect.execute");
+            ContextLoads.cacheOperations(null);
+            ContextLoads.cachePartStarted("CACHED_METHOD a.Aspect.invokeOperation");
+            ContextLoads.keepFinished(pending, "CACHED_METHOD a.Aspect.invokeOperation");
+            ContextLoads.keepFinished("CACHE a.Aspect.execute");
+            recorder.testFinished("a.Plain");
+
+            assertEquals(Set.of("The operation CONVERTER a.Library.find" + text,
+                    "The operation CACHED_METHOD a.Aspect.invokeOperation, for the cached method "
+                            + "java.lang.Object.toString," + text), uncertain());
+        });
+    }
+
+    /** What is uncertain only for the boot set does not disturb a test class that keeps nothing. */
+    @Test
+    void aDoubtCountsOnlyWhereItsWindowBelongsToTheBootSet() {
+        recorder.testStarted("a.Plain");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.uncertainIfKept("callback of a class that keeps nothing");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.containerStarted("own");
+        recorder.keepStarted("own");
+        recorder.uncertainIfKept("container that ends with its class");
+        recorder.keepFinished("own");
+        recorder.containerDestroyed("own");
+        recorder.uncertainIfKept("test");
+        recorder.testFinished("a.Plain");
+        recorder.testStarted("a.WithContext");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.uncertainIfKept("callback");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.containerStarted("left");
+        recorder.keepStarted("left");
+        recorder.uncertainIfKept("container");
+        recorder.keepFinished("left");
+        recorder.keepStarted(BootRecorder.KEPT);
+        recorder.uncertainIfKept("object");
+        recorder.keepFinished(BootRecorder.KEPT);
+        recorder.bootStarted("context");
+        recorder.uncertainIfKept("boot");
+        recorder.bootFinished("context");
+        // Only now does the test class turn out to use a context.
+        recorder.contextUsed();
+        recorder.testFinished("a.WithContext");
+
+        assertEquals(Set.of("boot", "callback", "container", "object"), uncertain());
+    }
+
+    /** The segments of many containers become one, and what was uncertain in each of them stays. */
+    @Test
+    void aDoubtStaysWhenSegmentsBecomeOne() {
+        recorder.testStarted("a.One");
+        for (int i = 0; i < 3; i++) {
+            recorder.containerStarted("left-" + i, true);
+            recorder.keepStarted("left-" + i);
+            recorder.uncertainIfKept("doubt " + i);
+            recorder.keepFinished("left-" + i);
+        }
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("doubt 0", "doubt 1", "doubt 2"), uncertain());
+        // Without that, each container would have its own.
+        assertTrue(state.segments() < 6, "segments: " + state.segments());
+    }
+
+    private interface Windows {
+        void run() throws Exception;
+    }
+
+    /** Runs with the calls of the observed classes going to the recorder of this test. */
+    private void withWindows(Windows work) {
+        ContextLoads before = ContextLoads.current;
+        ContextLoads.current = new ContextLoads(recorder);
+        try {
+            work.run();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         } finally {
             ContextLoads.current = before;
         }

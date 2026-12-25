@@ -59,6 +59,8 @@ final class RecorderState {
     private final Set<String> keptForAll = new HashSet<>();
     /** Segments that get no more hits, until the store is told after the next switch. */
     private final List<Segment> closing = new ArrayList<>();
+    /** The segment that gets the hits now. */
+    private Segment running;
     private String lastTest;
     private int runningPlans;
     private int boots;
@@ -108,6 +110,11 @@ final class RecorderState {
 
     void uncertain(String reason) {
         uncertain.add(reason);
+    }
+
+    /** Uncertain only if what runs now turns out to belong to the boot set. */
+    synchronized void uncertainIfKept(String reason) {
+        running.doubts.add(reason);
     }
 
     synchronized void agentAttached() {
@@ -176,7 +183,14 @@ final class RecorderState {
             }
             openTests.remove(testClass);
             // Whatever lives on now is there for the test classes that follow.
+            int readByAll = keptForAll.size();
             List.copyOf(fresh.keySet()).forEach(container -> settle(container, true));
+            if (keptForAll.size() > readByAll) {
+                // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set.
+                System.err.println("Test Gate: a bean factory or an application context that was made during test class "
+                        + testClass + " was not destroyed when the class ended. Nothing says who reads it, so every "
+                        + "test class after it counts as a user of what is kept");
+            }
             forget(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
             begin();
@@ -302,6 +316,7 @@ final class RecorderState {
         Map<String, Set<String>> tests = new TreeMap<>();
         Set<String> initialized = new TreeSet<>();
         Set<String> contextUsers = new TreeSet<>(contextTests);
+        Set<String> reasons = new TreeSet<>(uncertain);
         startedTests.forEach(test -> tests.put(test, new TreeSet<>()));
         for (Segment segment : segments) {
             // A container that nothing has destroyed so far counts as kept.
@@ -317,6 +332,9 @@ final class RecorderState {
             // A library that a context user calls may live as long as the context.
             boolean inBoot = segment.boot || !segment.fresh.isEmpty()
                     || (segment.callbacks && !Collections.disjoint(users(segment), contextUsers));
+            if (inBoot || segment.first) {
+                reasons.addAll(segment.doubts);
+            }
             segment.entered.stream().mapToObj(store::method).forEach(method -> {
                 String className = method.className();
                 if (method.signature().equals(INITIALIZER)) {
@@ -339,7 +357,7 @@ final class RecorderState {
                 Map.entry("schemaVersion", 1),
                 Map.entry("task", task),
                 Map.entry("complete", complete),
-                Map.entry("uncertain", new TreeSet<>(uncertain)),
+                Map.entry("uncertain", reasons),
                 Map.entry("classes", store.digests()),
                 Map.entry("boot", boot),
                 Map.entry("initialized", initialized),
@@ -366,6 +384,7 @@ final class RecorderState {
             resume();
         } else {
             store.switchTo(segment);
+            running = segment;
         }
     }
 
@@ -409,6 +428,7 @@ final class RecorderState {
             return segment;
         });
         store.switchTo(current);
+        running = current;
         known[combination()] = current;
         closing.forEach(store::close);
         closing.clear();
@@ -450,6 +470,7 @@ final class RecorderState {
                         !segment.boot && segment.callbacks, false), segment);
         if (same != null) {
             store.merge(segment, same);
+            same.doubts.addAll(segment.doubts);
             segments.remove(segment);
         }
         if (same != null || segment.gap) {
@@ -476,8 +497,8 @@ final class RecorderState {
         try {
             shard.write(ShardJson.write(toShard(complete)));
         } catch (Throwable e) {
-            uncertain("The shard could not be written: " + e);
-            System.err.println("Test Gate: the shard could not be written: " + e);
+            uncertain("The shard could not be written: " + Failures.text(e));
+            System.err.println("Test Gate: the shard could not be written: " + Failures.text(e));
             shard.invalidate();
         }
     }

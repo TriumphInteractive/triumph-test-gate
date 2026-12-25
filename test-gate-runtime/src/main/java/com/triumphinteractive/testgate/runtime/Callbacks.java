@@ -47,7 +47,8 @@ final class Callbacks {
     /**
      * Contracts whose library calls the method each time it needs the result and keeps nothing of it beyond the call,
      * as {@code Type#method}, with {@code *} for all types or all methods. An entry is a claim about the library: without
-     * it, an edit of such a method is a full run in a project with a shared context, which is safe.
+     * it, an edit of such a method is a full run in a project with a shared context, which is safe. Only this list
+     * names all types: an entry of a project names one type.
      */
     static final List<String> EACH_TIME = List.of(
             // The Groovy runtime asks for every call and every property. The compiler writes these methods itself.
@@ -99,6 +100,13 @@ final class Callbacks {
             "jakarta/validation/ConstraintValidator#isValid",
             // Operation.ADVICE observes the choice. The advice runs for each call, around all that the method does.
             "org/aopalliance/intercept/MethodInterceptor#invoke",
+            // Asked for every exchange. What they return is the exchange that goes on, which nothing keeps.
+            "org/springframework/web/server/WebFilter#filter",
+            "org/springframework/web/server/WebHandler#handle",
+            "org/springframework/web/server/WebExceptionHandler#handle",
+            "org/springframework/web/reactive/function/server/HandlerFunction#handle",
+            "org/springframework/web/reactive/function/server/HandlerFilterFunction#filter",
+            "org/springframework/web/reactive/function/client/ExchangeFilterFunction#filter",
             // Asked for every request.
             "org/springframework/web/servlet/HandlerInterceptor#preHandle",
             "grails/artefact/Interceptor#before",
@@ -158,6 +166,8 @@ final class Callbacks {
      * {@code a.b.Type.*} with the binary name of the type that declares the method. The engine and the Gradle plugin
      * check each entry with the same rule (docs/callback-cases.json), so nothing is trimmed or skipped here: what
      * they refuse makes the recording uncertain.
+     * Each part of the type name must be a name: an entry that could mean every type, like {@code *.load}, would
+     * take the methods of that name out of every class. Only {@link #EACH_TIME} speaks for all types.
      */
     static List<String> entries(String setting, Consumer<String> uncertain) {
         List<String> result = new ArrayList<>();
@@ -341,7 +351,8 @@ final class Callbacks {
                     }
                     types.addAll(List.of(reader.getInterfaces()));
                 } catch (IOException | RuntimeException e) {
-                    uncertain.accept("The supertypes of the class file " + file + " could not be read: " + e);
+                    uncertain.accept("The supertypes of the class file " + file + " could not be read: "
+                            + Failures.text(e));
                 }
             }
         }

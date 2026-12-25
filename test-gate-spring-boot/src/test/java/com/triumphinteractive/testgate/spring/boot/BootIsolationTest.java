@@ -80,11 +80,16 @@ class BootIsolationTest {
                 [ AfterClassDirty | context test AfterClassDirty | AfterClassDirty.a | AfterClassDirty.afterEach | afterAll
                 destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "UsesTwo", "BeforeMethodDirty", "UsesThree", "AfterClassDirty");
-        assertEquals(List.of(4, 1, 1), spring.statistics());
+        // No reboot: another test class had booted that configuration, and the recorder compares no configurations.
+        assertEquals(List.of(4, 0, 1), spring.statistics());
     }
 
+    /**
+     * A reboot is a boot for a test class that has booted its context before. Whether the configuration of another test
+     * class is the same one, only the classes of the project could say, and the recorder does not ask them.
+     */
     @Test
-    void returningToAnEvictedContextIsAReboot() {
+    void returningToAnEvictedContextIsABootAndAnEviction() {
         spring.maxSize(1);
         expect("""
                 [ UsesOne | context test UsesOne | -> context-1 | create 1 | <- context-1 | UsesOne.a | ] UsesOne
@@ -92,7 +97,7 @@ class BootIsolationTest {
                 [ AfterClassDirty | context test AfterClassDirty | -> context-1 | destroy 2 | create 1 | <- context-1
                 AfterClassDirty.a | AfterClassDirty.afterEach | afterAll | destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "UsesTwo", "AfterClassDirty");
-        assertEquals(List.of(3, 1, 2), spring.statistics());
+        assertEquals(List.of(3, 0, 2), spring.statistics());
     }
 
     @Test
@@ -131,7 +136,7 @@ class BootIsolationTest {
                 -> context-1 | create 1 | <- context-1 | NAME.b | NAME.afterEach | destroy 1 | afterAll | ] NAME
                 [ UsesOne | context test UsesOne | -> context-1 | create 1 | <- context-1 | UsesOne.a | ] UsesOne
                 """.replace("NAME", name), name, "UsesOne");
-        assertEquals(List.of(3, 2, 0), spring.statistics());
+        assertEquals(List.of(3, 1, 0), spring.statistics());
     }
 
     @ParameterizedTest
@@ -163,7 +168,7 @@ class BootIsolationTest {
                 [ Sibling | context test Sibling | -> context-3 | -> context-2 | create 1 | <- context-2 | create 3
                 <- context-3 | Sibling.a | ] Sibling
                 """, "Child", "ChildDirtyExhaustive", "Sibling");
-        assertEquals(List.of(4, 1, 0), spring.statistics());
+        assertEquals(List.of(4, 0, 0), spring.statistics());
     }
 
     @Test

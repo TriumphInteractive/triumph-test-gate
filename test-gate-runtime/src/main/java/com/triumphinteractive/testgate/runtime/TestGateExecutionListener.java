@@ -92,7 +92,7 @@ public final class TestGateExecutionListener implements TestExecutionListener {
         try {
             action.run();
         } catch (Throwable e) {
-            recorder.uncertain("Internal error in the listener: " + e);
+            recorder.uncertain("Internal error in the listener: " + Failures.text(e));
         }
     }
 
@@ -128,7 +128,7 @@ public final class TestGateExecutionListener implements TestExecutionListener {
             }
             return type.getName();
         } catch (RuntimeException | LinkageError e) {
-            recorder.uncertain("The top-level class of " + name + " is not known: " + e);
+            recorder.uncertain("The top-level class of " + name + " is not known: " + Failures.text(e));
             return name;
         }
     }

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.spring.boot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -48,13 +49,30 @@ class RecordedBootTest {
         assertStatistics(shard, 1, 0, 0);
     }
 
+    /** The third class boots the context of the first one again. That is a boot and an eviction: see the reboots. */
     @Test
-    void evictionsAndRebootsAreReported() throws Exception {
+    void evictionsAreReported() throws Exception {
         Map<String, Object> shard = record(List.of("-Dspring.test.context.cache.maxSize=1"),
                 "FirstRecorded", "OtherContextRecorded", "SecondRecorded");
 
         assertEquals(List.of("Orders", "SecondRecorded"), members(shard, "tests").get("SecondRecorded"));
-        assertStatistics(shard, 3, 1, 2);
+        assertStatistics(shard, 3, 0, 2);
+    }
+
+    /**
+     * The key of a context is an object of Spring that asks the customizers of the project when it is compared. The
+     * recorder compares no key and puts none into a table, so it does not run their code.
+     */
+    @Test
+    void theRecorderCallsNoMethodOfTheKeyOfAContext() throws Exception {
+        Map<String, Object> shard = record(List.of(), "WatchedFirstRecorded", "WatchedSecondRecorded");
+
+        assertEquals(null, members(shard, "boot").get("Asked"), shard::toString);
+        assertFalse(members(shard, "tests").get("WatchedFirstRecorded").contains("Asked"), shard::toString);
+        assertFalse(members(shard, "tests").get("WatchedSecondRecorded").contains("Asked"), shard::toString);
+        // Spring has compared them: both test classes have the same context.
+        assertTrue(members(shard, "tests").get("WatchedSecondRecorded").contains("WatchingCustomizer"), shard::toString);
+        assertStatistics(shard, 1, 0, 0);
     }
 
     /** The context stops and starts again. That needs a boot window, but it is no boot. */
@@ -93,6 +111,7 @@ class RecordedBootTest {
         assertEquals(List.of("Hierarchy", "Primed"), strings(shard.get("contextTests")));
     }
 
+    /** The second boot is a reboot: the same test class boots its context again. */
     @Test
     void closingADirtyContextBelongsToTheTest() throws Exception {
         Map<String, Object> shard = record(List.of(), "DirtyRecorded");
@@ -391,15 +410,21 @@ class RecordedBootTest {
         assertUses(shard, "DecisionSecondRecorded", List.of("Rule"), List.of("Decision", "Body"));
     }
 
-    /** A reactive result is made when somebody subscribes, and a future of the project is not asked anything. */
+    /**
+     * A reactive result is made when somebody subscribes, and a future of the project is not asked anything. The reason
+     * names the operation of Spring, the cached method, and what it returned.
+     */
     @Test
     void aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain() throws Exception {
         Map<String, Object> shard = recordAny(List.of(), "StreamRecorded");
 
-        List<String> uncertain = strings(shard.get("uncertain"));
-        assertEquals(2, uncertain.size(), shard::toString);
-        assertTrue(uncertain.get(0).contains("OwnFuture"), uncertain::toString);
-        assertTrue(uncertain.get(1).contains("reactive"), uncertain::toString);
+        String operation = "The operation CACHED_METHOD org.springframework.cache.interceptor.CacheAspectSupport"
+                + ".invokeOperation, for the cached method Streams.";
+        String rest = ", whose value may be made after the method has returned: the recorder cannot follow that";
+        assertEquals(List.of(
+                operation + "own, returned a java.util.concurrent.Future of the class OwnFuture" + rest,
+                operation + "reactive, returned a org.reactivestreams.Publisher of the class "
+                        + "reactor.core.publisher.MonoSupplier" + rest), strings(shard.get("uncertain")));
     }
 
     private static List<String> names(List<String> methods) {
@@ -629,6 +654,110 @@ class RecordedBootTest {
         assertUses(shard, "MemoSecondRecorded", List.of("Memo"), List.of("OwnKeys", "Chosen"));
         assertEquals(List.of("MemoFirstRecorded", "MemoSecondRecorded", "MemoStartRecorded"),
                 strings(shard.get("contextTests")));
+    }
+
+    /**
+     * A library that keeps a future keeps the value that the future gets later. Caffeine asks its loader once and
+     * hands the future to every later caller, so what completes it belongs to the boot set as well.
+     */
+    @Test
+    void whatCompletesAFutureThatACallbackReturnedBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LoaderFirstRecorded", "LoaderSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("completed", "loaded"), names(boot.get("Later")), shard::toString);
+        assertTrue(names(boot.get("PendingLoader")).contains("run"), shard::toString);
+        assertUses(shard, "LoaderSecondRecorded", List.of(), List.of("Later", "OwnLoader", "PendingLoader"));
+    }
+
+    /** A result of a callback that the recorder cannot follow: the message names the callback and the class. */
+    @Test
+    void aCallbackWhoseResultCannotBeFollowedIsUncertainWhereSomethingIsKept() throws Exception {
+        List<String> uncertain = strings(recordAny(List.of(), "LazyKeptRecorded").get("uncertain"));
+
+        assertEquals(List.of("The callback LazyKeys.generate returned a org.reactivestreams.Publisher of the class "
+                + "reactor.core.publisher.MonoSupplier, whose value may be made after the method has returned: the "
+                + "recorder cannot follow that. If its library asks the method each time and keeps nothing, name the "
+                + "contract in testgate.perCallCallbacks"), uncertain);
+    }
+
+    /** The same callback in a test class that uses nothing that is kept: the library ends with the class. */
+    @Test
+    void aCallbackWhoseResultCannotBeFollowedIsNoProblemWhereNothingIsKept() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LazyAloneRecorded");
+
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+    }
+
+    /** An ordinary method that runs on another thread: nothing keeps its future. */
+    @Test
+    void anAsynchronousMethodStaysWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "MailerFirstRecorded", "MailerSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(null, boot.get("Later"), shard::toString);
+        assertEquals(List.of("<init>"), names(boot.get("Mailer")), shard::toString);
+        assertUses(shard, "MailerSecondRecorded", List.of("Later", "Mailer"), List.of());
+    }
+
+    /** Ordinary controllers that return a future or a reactive type: Spring MVC keeps neither. */
+    @Test
+    void controllersWhoseResultsAreMadeLaterStayWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LaterFirstRecorded", "LaterSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(null, boot.get("Later"), shard::toString);
+        assertEquals(List.of("<init>"), names(boot.get("LaterController")), shard::toString);
+        assertUses(shard, "LaterSecondRecorded", List.of("Later", "LaterController"), List.of());
+    }
+
+    /**
+     * Spring asks the filter of a WebClient, and the filter, the handler, and the exception handler of a reactive
+     * server, for every exchange, and a functional endpoint and its filter for every request. What they return is a
+     * publisher, and the recording stays certain.
+     */
+    @Test
+    void whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ReactiveFirstRecorded", "ReactiveSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(null, boot.get("Later"), shard::toString);
+        for (String contract : List.of("Stamp", "Tag", "Answer", "Recovery", "Routed", "Around")) {
+            assertEquals(List.of("<init>"), names(boot.get(contract)), contract + " in " + shard);
+        }
+        assertUses(shard, "ReactiveSecondRecorded",
+                List.of("Later", "Stamp", "Tag", "Answer", "Recovery", "Routed", "Around"), List.of());
+    }
+
+    /** A context keeps a bean that is a future, and with it the value that the future gets after the boot. */
+    @Test
+    void whatCompletesAFutureThatIsABeanBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "PromisedFirstRecorded", "PromisedSecondRecorded");
+
+        assertEquals(List.of("promised"), names(members(shard, "boot").get("Later")), shard::toString);
+        assertUses(shard, "PromisedSecondRecorded", List.of(), List.of("Later"));
+    }
+
+    /** A bean that is a publisher cannot be followed. The reason names the operation of Spring and the bean. */
+    @Test
+    void aBeanWhoseValueCannotBeFollowedIsUncertain() throws Exception {
+        assertEquals(List.of("The operation SINGLETON org.springframework.beans.factory.support"
+                + ".DefaultSingletonBeanRegistry.getSingleton, for the bean remembered, returned a "
+                + "org.reactivestreams.Publisher of the class reactor.core.publisher.MonoCacheTime, whose value may be "
+                + "made after the method has returned: the recorder cannot follow that"),
+                strings(recordAny(List.of(), "RememberedRecorded").get("uncertain")));
+    }
+
+    /**
+     * Nothing tells the recorder that a bean factory which a test made and did not destroy is gone, and nothing says
+     * who reads it. So the test classes after it count as its users, and their callbacks are in the boot set.
+     */
+    @Test
+    void aBeanFactoryThatATestLeavesMakesTheLaterTestClassesItsUsers() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LeftFactoryRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of("AfterFactoryRecorded", "LeftFactoryRecorded"), strings(shard.get("contextTests")));
+        assertTrue(names(members(shard, "boot").get("PlainKeys")).contains("generate"), shard::toString);
     }
 
     /** Hibernate Validator makes and initializes the validator of a constraint once. It asks it each time. */

@@ -97,7 +97,7 @@ public final class TestGateRecorder implements BootRecorder {
             try {
                 state.keepStarted(container);
             } catch (Throwable e) {
-                state.uncertain("Internal error in the recorder: " + e);
+                state.uncertain("Internal error in the recorder: " + Failures.text(e));
             }
         }
     }
@@ -108,7 +108,7 @@ public final class TestGateRecorder implements BootRecorder {
             try {
                 state.keepFinished(container);
             } catch (Throwable e) {
-                state.uncertain("Internal error in the recorder: " + e);
+                state.uncertain("Internal error in the recorder: " + Failures.text(e));
             }
         }
     }
@@ -143,6 +143,11 @@ public final class TestGateRecorder implements BootRecorder {
         run(recorder -> recorder.uncertain(String.valueOf(reason)));
     }
 
+    @Override
+    public void uncertainIfKept(String reason) {
+        run(recorder -> recorder.uncertainIfKept(String.valueOf(reason)));
+    }
+
     void planStarted() {
         run(RecorderState::planStarted);
     }
@@ -162,7 +167,7 @@ public final class TestGateRecorder implements BootRecorder {
         try {
             action.accept(state);
         } catch (Throwable e) {
-            state.uncertain("Internal error in the recorder: " + e);
+            state.uncertain("Internal error in the recorder: " + Failures.text(e));
         }
     }
 }

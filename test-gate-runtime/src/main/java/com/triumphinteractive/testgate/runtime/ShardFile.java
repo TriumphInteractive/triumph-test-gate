@@ -49,7 +49,7 @@ final class ShardFile {
                 Files.write(file, new byte[0]);
             }
         } catch (IOException e) {
-            System.err.println("Test Gate: the shard could not be invalidated: " + e);
+            System.err.println("Test Gate: the shard could not be invalidated: " + Failures.text(e));
         }
     }
 

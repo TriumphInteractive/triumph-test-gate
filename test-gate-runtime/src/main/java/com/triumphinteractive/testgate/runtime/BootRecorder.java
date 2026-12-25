@@ -38,4 +38,10 @@ interface BootRecorder {
     void contextUsed();
 
     void uncertain(String reason);
+
+    /**
+     * Something happened that makes the recording uncertain only if what runs now belongs to the boot set. In a window
+     * that turns out to keep nothing, it was the business of the test class alone.
+     */
+    void uncertainIfKept(String reason);
 }

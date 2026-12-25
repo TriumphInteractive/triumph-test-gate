@@ -37,7 +37,7 @@ public final class TestGateAgent {
             observeLoaded(instrumentation, project, operations, state::uncertain);
             state.agentAttached();
         } catch (Throwable e) {
-            state.uncertain("The recording agent could not start: " + e);
+            state.uncertain("The recording agent could not start: " + Failures.text(e));
         }
     }
 
@@ -85,7 +85,8 @@ public final class TestGateAgent {
         for (Class<?> loaded : early) {
             if (failed.containsKey(loaded) || !seen.contains(loaded)) {
                 uncertain.accept("Class " + loaded.getName() + " was loaded before the recording agent, which could not "
-                        + "observe it afterwards" + (failed.containsKey(loaded) ? ": " + failed.get(loaded) : ""));
+                        + "observe it afterwards"
+                        + (failed.containsKey(loaded) ? ": " + Failures.text(failed.get(loaded)) : ""));
             }
         }
     }

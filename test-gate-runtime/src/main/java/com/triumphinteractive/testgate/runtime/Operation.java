@@ -9,6 +9,11 @@ import java.util.List;
  *
  * <p>A row names the class that declares the method, or none: then every class with such a method counts, also one of
  * another library or of the project. In a method name and a descriptor, {@code *} stands for any text.
+ *
+ * <p>A window that puts what runs into the boot set tells what the method returns, where that is an object: the value of
+ * a future is made after the method has returned. The windows of a boot, of a context that pauses, and of a method
+ * that returns nothing or a description have no such result, and the cache aspect as a whole returns what the cached
+ * method returned or what the cache had.
  */
 enum Operation {
 
@@ -22,20 +27,21 @@ enum Operation {
             new Entry("loadStarted", 2, null, true), new Entry("loadFinished", Entry.RESULT),
             new Inside("org/springframework/test/context/cache/ContextCache", "get",
                     "(Lorg/springframework/test/context/MergedContextConfiguration;)"
-                            + "Lorg/springframework/context/ApplicationContext;", false, "cacheAnswered",
+                            + "Lorg/springframework/context/ApplicationContext;", false, false, "cacheAnswered",
                     "(Ljava/lang/Object;)V")),
     /** A context that the cache has paused starts again, or pauses. Counts inside of a cache hit. */
     SWITCH(null, "restart|pause", "()V", false, Check.CONTEXT,
             new Entry("switchStarted", 0), new Entry("switchFinished", 0)),
     /** A bean factory creates a singleton, or waits for the thread that does. */
     SINGLETON(null, "getSingleton", "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)"
-            + "Ljava/lang/Object;", true, Check.BEAN_FACTORY, new Entry("keepStarted", 1), new Entry("keepFinished", 0)),
+            + "Ljava/lang/Object;", true, Check.BEAN_FACTORY, new Entry("singletonStarted", 2),
+            new Entry("keepFinished", Entry.RESULT)),
     /** A bean factory asks a factory bean for its object. Its parameters vary between the versions. */
     OBJECT(null, "getObjectFromFactoryBean", "(Lorg/springframework/beans/factory/FactoryBean;*)Ljava/lang/Object;",
-            true, Check.BEAN_FACTORY, new Entry("objectStarted", 1), new Entry("keepFinished", 0),
-            new Inside(null, "containsSingleton", "(Ljava/lang/String;)Z", false, "objectKept", "(Z)V"),
-            new Inside("org/springframework/beans/factory/FactoryBean", "isSingleton", "()Z", false, "objectKept",
-                    "(Z)V")),
+            true, Check.BEAN_FACTORY, new Entry("objectStarted", 1), new Entry("keepFinished", Entry.RESULT),
+            new Inside(null, "containsSingleton", "(Ljava/lang/String;)Z", false, false, "objectKept", "(Z)V"),
+            new Inside("org/springframework/beans/factory/FactoryBean", "isSingleton", "()Z", false, false,
+                    "objectKept", "(Z)V")),
     /** A bean factory finds out what the object of a factory bean is, for one that exists and for one that it must create. */
     OBJECT_TYPE(null, "getTypeForFactoryBean", "*Lorg/springframework/*", true, Check.BEAN_FACTORY,
             new Entry("keepStarted", 1), new Entry("keepFinished", 0)),
@@ -49,17 +55,17 @@ enum Operation {
      * request and gets no window.
      */
     SCOPED_BEAN(null, "doGetBean", "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Object;Z)Ljava/lang/Object;", true,
-            Check.BEAN_FACTORY, new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            Check.BEAN_FACTORY, new Entry("pendingStarted", 1), new Entry("keepFinished", Entry.RESULT),
             new Inside("org/springframework/beans/factory/config/Scope", "get",
                     "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;", true,
-                    "scopeAsked", "(Ljava/lang/Object;)V")),
+                    true, "scopeAsked", "(Ljava/lang/Object;)V")),
     /**
      * A bean factory makes an object of a class for a caller, which keeps it for as long as it likes: a validator, a
      * converter of the JPA, a job.
      */
     CREATED(null, "createBean|autowire", "(Ljava/lang/Class;*)Ljava/lang/Object;", false, Check.BEAN_FACTORY,
             new Entry("keepStartedIf", 1, "org.springframework.beans.factory.BeanFactory"),
-            new Entry("keepFinished", 0)),
+            new Entry("keepFinished", Entry.RESULT)),
     /**
      * A bean factory shows the definition of a bean to its post processors, once, when it first creates the bean. What
      * they do to the definition stays, also for a bean that is made for every caller.
@@ -87,18 +93,18 @@ enum Operation {
      */
     ARGUMENT_RESOLVER("org/springframework/web/method/support/HandlerMethodArgumentResolverComposite",
             "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true, Check.OWNER,
-            new Entry("choicePending", 0), new Entry("keepFinished", 0),
-            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
-                    "()V")),
+            new Entry("choicePending", 0), new Entry("keepFinished", Entry.RESULT),
+            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, true,
+                    "choiceMade", "()V")),
     /** The same in the other modules of Spring that have such a class, for example for messages. */
     OTHER_ARGUMENT_RESOLVER(null, "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true,
-            Check.NONE, new Entry("choicePending", 0), new Entry("keepFinished", 0),
-            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
-                    "()V")),
+            Check.NONE, new Entry("choicePending", 0), new Entry("keepFinished", Entry.RESULT),
+            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, true,
+                    "choiceMade", "()V")),
     /** A conversion service remembers which converter converts one type to another. Runs only when it does not know. */
     CONVERTER("org/springframework/core/convert/support/GenericConversionService$Converters", "find",
             "(Lorg/springframework/core/convert/TypeDescriptor;Lorg/springframework/core/convert/TypeDescriptor;)*", true,
-            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /**
      * A conversion service asks the factory of a field annotation for a printer or a parser, inside of a conversion,
      * and keeps it for the annotation and the type. The window opens at that question.
@@ -106,25 +112,25 @@ enum Operation {
     FORMAT_PRINTER("org/springframework/format/support/FormattingConversionService$AnnotationPrinterConverter",
             "convert", "(Ljava/lang/Object;Lorg/springframework/core/convert/TypeDescriptor;"
                     + "Lorg/springframework/core/convert/TypeDescriptor;)Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("choicePending", 0), new Entry("keepFinished", 0),
+            new Entry("choicePending", 0), new Entry("keepFinished", Entry.RESULT),
             new Inside("org/springframework/format/AnnotationFormatterFactory", "getPrinter",
                     "(Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Printer;", true,
-                    "choiceMade", "()V")),
+                    true, "choiceMade", "()V")),
     FORMAT_PARSER("org/springframework/format/support/FormattingConversionService$AnnotationParserConverter",
             "convert", "(Ljava/lang/Object;Lorg/springframework/core/convert/TypeDescriptor;"
                     + "Lorg/springframework/core/convert/TypeDescriptor;)Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("choicePending", 0), new Entry("keepFinished", 0),
+            new Entry("choicePending", 0), new Entry("keepFinished", Entry.RESULT),
             new Inside("org/springframework/format/AnnotationFormatterFactory", "getParser",
                     "(Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Parser;", true,
-                    "choiceMade", "()V")),
+                    true, "choiceMade", "()V")),
     /** An event multicaster remembers which listeners get an event of a type. Runs only when it does not know. */
     LISTENERS("org/springframework/context/event/AbstractApplicationEventMulticaster", "retrieveApplicationListeners",
             "(Lorg/springframework/core/ResolvableType;*)Ljava/util/Collection;", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /** A proxy of Spring AOP remembers which advice applies to a method. Runs only when it does not know. */
     ADVICE("org/springframework/aop/framework/DefaultAdvisorChainFactory", "getInterceptorsAndDynamicInterceptionAdvice",
             "(Lorg/springframework/aop/framework/Advised;Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/List;",
-            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /**
      * The cache aspect of Spring handles a call. Once it has the operations of the method, and they are more than
      * evictions, all that follows decides what a cache gets: the conditions and the keys of the annotations, the caches
@@ -133,17 +139,17 @@ enum Operation {
     CACHE("org/springframework/cache/interceptor/CacheAspectSupport", "execute",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/Object;Ljava/lang/reflect/Method;"
                     + "[Ljava/lang/Object;)Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("cacheStarted", 0), new Entry("keepFinished", 0),
+            Entry.ofLocal("cacheStarted", 3), new Entry("keepFinished", 0),
             new Inside("org/springframework/cache/interceptor/CacheOperationSource", "getCacheOperations",
-                    "(Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/Collection;", false, "cacheOperations",
-                    "(Ljava/lang/Object;)V")),
+                    "(Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/Collection;", false, true,
+                    "cacheOperations", "(Ljava/lang/Object;)V")),
     /**
      * The cache aspect runs the method: there was no entry, or the method always runs. A result that is a future gets its
      * value later.
      */
     CACHED_METHOD("org/springframework/cache/interceptor/CacheAspectSupport", "invokeOperation",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("cachePartStarted", 0), new Entry("resultFinished", Entry.RESULT)),
+            new Entry("cachePartStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /**
      * The cache aspect goes on after the lookup: it runs the method, asks the conditions of the puts, and writes. For a
      * future from the cache, it does so when the future is complete, on whatever thread.
@@ -152,7 +158,7 @@ enum Operation {
             "(Ljava/lang/Object;Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/reflect/Method;"
                     + "Lorg/springframework/cache/interceptor/CacheAspectSupport$CacheOperationContexts;)"
                     + "Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("cachePartStarted", 0), new Entry("keepFinished", 0)),
+            Entry.ofLocal("cacheEvaluationStarted", 3), new Entry("keepFinished", 0)),
     /** The cache aspect writes an entry: it asks the veto and, for the result, the key. Also after a future is complete. */
     CACHE_PUT("org/springframework/cache/interceptor/CacheAspectSupport$CachePutRequest", "performCachePut",
             "(Ljava/lang/Object;)V", true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
@@ -160,19 +166,11 @@ enum Operation {
     CACHE_EVICTION("org/springframework/cache/interceptor/CacheAspectSupport", "performCacheEvicts",
             "(Ljava/util/List;Ljava/lang/Object;)V", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
-    /**
-     * The cache aspect has a reactive result, whose value is made when somebody subscribes. Nothing follows that, so
-     * the recording is uncertain.
-     */
-    CACHE_REACTIVE_PUT("org/springframework/cache/interceptor/CacheAspectSupport$ReactiveCachingHandler",
-            "processPutRequest", "*", true, Check.OWNER, null, new Entry("reactiveResult", Entry.RESULT)),
-    CACHE_REACTIVE_SYNC("org/springframework/cache/interceptor/CacheAspectSupport$ReactiveCachingHandler",
-            "executeSynchronized", "*", true, Check.OWNER, null, new Entry("reactiveResult", Entry.RESULT)),
     /** The cache aspect for the annotations of JCache gets a result, from the cache or from the method. */
     JCACHE_RESULT("org/springframework/cache/jcache/interceptor/CacheResultInterceptor", "invoke",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvocationContext;"
                     + "Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true,
-            Check.OWNER, new Entry("keptStarted", 0), new Entry("resultFinished", Entry.RESULT)),
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /** A servlet container initializes a servlet or a filter, at its start or at the first request. */
     SERVLET(null, "init", "(Ljakarta/servlet/ServletConfig;)V", true, Check.NONE, new Entry("keptStarted", 0),
             new Entry("keepFinished", 0)),
@@ -182,7 +180,7 @@ enum Operation {
     CONSTRAINT_VALIDATOR(
             "org/hibernate/validator/internal/engine/constraintvalidation/AbstractConstraintValidatorManagerImpl",
             "createAndInitializeValidator", "*Ljakarta/validation/ConstraintValidator;", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /**
      * Jackson 3 and 2 build the serializer or the deserializer of a type and keep it. After that, they ask the one that
      * they have which one to use for a property or for a root value, and they make the resolver of the type ids of a
@@ -190,26 +188,26 @@ enum Operation {
      */
     SERIALIZER("tools/jackson/databind/SerializationContext",
             "_createAndCache*|handle*Contextualization|findTypeSerializer|findPropertyTypeSerializer", "*", true,
-            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     DESERIALIZER("tools/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     DESERIALIZER_CONTEXT("tools/jackson/databind/DeserializationContext",
             "handle*Contextualization|findTypeDeserializer|findPropertyTypeDeserializer"
                     + "|findPropertyContentTypeDeserializer", "*", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     SERIALIZER_2("com/fasterxml/jackson/databind/SerializerProvider",
             "_createAndCache*|handle*Contextualization|findTypeSerializer", "*", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     DESERIALIZER_2("com/fasterxml/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     DESERIALIZER_CONTEXT_2("com/fasterxml/jackson/databind/DeserializationContext", "handle*Contextualization", "*",
-            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     DESERIALIZER_TYPE_2("com/fasterxml/jackson/databind/deser/BasicDeserializerFactory", "findTypeDeserializer", "*",
-            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
     /** Grails remembers which URL mapping matches an address. Runs only when it does not know. */
     URL_MAPPING("org/grails/web/mapping/DefaultUrlMappingsHolder", "matchMapping",
             "(Lgrails/web/mapping/UrlMapping;*)Lgrails/web/mapping/UrlMappingInfo;", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0));
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT));
 
     /** Which check needs the operation. */
     enum Check {
@@ -225,31 +223,42 @@ enum Operation {
     }
 
     /**
-     * A call to {@link ContextLoads}.
+     * A call to {@link ContextLoads}. After the arguments that are named here, each call gets the row and the method
+     * that it comes from as a text, for the messages.
      *
-     * @param arguments how many of the first local variables, beginning with {@code this}, it gets, or {@link #RESULT}
-     *                  for what the method returns (null if it throws), or {@link #THIS}, only when the method returns
-     * @param type      a second argument: the name of the type that the object must have for the window to count, or
+     * @param arguments how many local variables it gets, or {@link #RESULT} for what the method returns (null if it
+     *                  throws or returns no object), or {@link #THIS}, only when the method returns
+     * @param from      the first of these local variables; 0 is {@code this}
+     * @param type      a next argument: the name of the type that the object must have for the window to count, or
      *                  null
-     * @param asksInside a last argument: whether the method has every call of the row that it is told of inside
+     * @param asksInside a next argument: whether the method has every call of the row that it is told of inside
      */
-    record Entry(String name, int arguments, String type, boolean asksInside) {
+    record Entry(String name, int arguments, int from, String type, boolean asksInside) {
 
         static final int RESULT = -1;
         static final int THIS = -2;
 
         Entry(String name, int arguments) {
-            this(name, arguments, null, false);
+            this(name, arguments, 0, null, false);
         }
 
         Entry(String name, int arguments, String type) {
-            this(name, arguments, type, false);
+            this(name, arguments, 0, type, false);
+        }
+
+        Entry(String name, int arguments, String type, boolean asksInside) {
+            this(name, arguments, 0, type, asksInside);
+        }
+
+        /** A call that gets one local variable. */
+        static Entry ofLocal(String name, int local) {
+            return new Entry(name, 1, local, null, false);
         }
 
         String descriptor() {
             int objects = arguments == RESULT || arguments == THIS ? 1 : arguments;
             return "(" + "Ljava/lang/Object;".repeat(objects) + (type == null ? "" : "Ljava/lang/String;")
-                    + (asksInside ? "Z" : "") + ")V";
+                    + (asksInside ? "Z" : "") + "Ljava/lang/String;)V";
         }
     }
 
@@ -259,10 +268,14 @@ enum Operation {
      * @param owner           the class of the called method, or null for any
      * @param before          before the call, with the object that is called if the entry takes one; otherwise after
      *                        it, with its result
+     * @param required        a method without this call is not the operation. False only where the recorder then
+     *                        takes the safe side by itself: a load without an answer of the cache is a boot, and an
+     *                        object of a factory bean without an answer is kept
      * @param entry           the method of {@link ContextLoads}
      * @param entryDescriptor its descriptor
      */
-    record Inside(String owner, String name, String descriptor, boolean before, String entry, String entryDescriptor) {
+    record Inside(String owner, String name, String descriptor, boolean before, boolean required, String entry,
+            String entryDescriptor) {
 
         boolean matches(String calledOwner, String calledName, String calledDescriptor) {
             return calledName.equals(name) && calledDescriptor.equals(descriptor)
@@ -299,14 +312,12 @@ enum Operation {
                 && like(descriptor, methodDescriptor);
     }
 
-    /** The method names of the row. */
+    /**
+     * The method names of the row. A row with a class needs a method for each of them. A row without a class finds
+     * any of them in any class, and a class may have only some.
+     */
     List<String> names() {
         return List.of(method.split("\\|"));
-    }
-
-    /** Whether the window opens only at a call inside of the method. Then a method without such a call is not observed. */
-    boolean needsInside() {
-        return inside.stream().anyMatch(Inside::before);
     }
 
     /**

@@ -41,6 +41,11 @@ class ClubPageTest {
     }
 
     @Test
+    void wishesAMemberWell() throws Exception {
+        mvc.perform(get("/club/quote").param("member", "Di")).andExpect(content().string("Steep well, Di"));
+    }
+
+    @Test
     void makesTheOfferOfTheShift() throws Exception {
         mvc.perform(get("/club/offer")).andExpect(content().string("Today: Oolong"));
     }
