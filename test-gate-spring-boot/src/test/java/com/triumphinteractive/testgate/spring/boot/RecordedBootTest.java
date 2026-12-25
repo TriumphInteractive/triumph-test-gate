@@ -354,9 +354,8 @@ class RecordedBootTest {
         assertEquals(List.of("<init>()V"), boot.get("OwnInterceptor"), shard::toString);
         // The bean of a request ends with it.
         assertTrue(!boot.get("ResolverConfiguration").contains("basket()Ljava/lang/StringBuilder;"), shard::toString);
-        // Asked for every call, so every test class enters it. Its contract is not known as such: see the callbacks.
-        assertEquals(List.of("<init>()V", "supportsReturnType(Lorg/springframework/core/MethodParameter;)Z"),
-                boot.get("OwnHandler"), shard::toString);
+        // Asked for every call, so every test class enters it.
+        assertEquals(List.of("<init>()V"), boot.get("OwnHandler"), shard::toString);
     }
 
     /** The second test class gets the result from the cache. Behind an interface of the JDK, nothing else leads to it. */
@@ -535,6 +534,40 @@ class RecordedBootTest {
         assertEquals(List.of("forProperty", "readIds", "writtenIds"), names(boot.get("Json")),
                 shard::toString);
         assertUses(shard, "ContextualThirdRecorded", List.of("SentIds", "ScaledSerializer"), List.of("Json"));
+    }
+
+    /** A JdbcTemplate and a TransactionTemplate pass on what their callbacks return, for every call, and keep nothing. */
+    @Test
+    void whatAJdbcTemplateAndATransactionTemplateAskStaysWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "JdbcFirstRecorded", "JdbcSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of(), Stream.of("OwnRows", "OwnExtractor", "OwnWork", "Each").filter(boot::containsKey).toList(),
+                shard::toString);
+        assertUses(shard, "JdbcSecondRecorded", List.of("OwnRows", "OwnExtractor", "OwnWork", "Each"), List.of());
+    }
+
+    /** Spring MVC asks its message converters for every request. Only what a resolver asks when it is made is kept. */
+    @Test
+    void whatSpringAsksAMessageConverterForARequestStaysWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "NotesFirstRecorded", "NotesSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(null, boot.get("Each"), shard::toString);
+        assertTrue(names(boot.get("OwnNotes")).contains("<init>") && !names(boot.get("OwnNotes")).contains("readInternal"),
+                shard::toString);
+        assertUses(shard, "NotesSecondRecorded", List.of("OwnNotes", "Notes", "Each"), List.of());
+    }
+
+    /** Jackson 2 makes the deserializer of a type once, like Jackson 3. Reading runs each time. */
+    @Test
+    void theConstructionOfADeserializerOfJackson2BelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OldFirstRecorded", "OldSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V"), boot.get("OldDeserializer"), shard::toString);
+        assertEquals(null, boot.get("Each"), shard::toString);
+        assertUses(shard, "OldSecondRecorded", List.of("OldDeserializer", "Each"), List.of());
     }
 
     /**

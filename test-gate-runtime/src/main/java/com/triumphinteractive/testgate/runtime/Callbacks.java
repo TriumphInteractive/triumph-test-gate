@@ -62,7 +62,38 @@ final class Callbacks {
             "org/springframework/core/convert/converter/Converter#convert",
             "org/springframework/core/convert/converter/GenericConverter#convert",
             "org/springframework/web/method/support/HandlerMethodArgumentResolver#resolveArgument",
-            // Operation.DESERIALIZER observes the construction. The use runs each time.
+            // Spring MVC asks every handler for every call until one says yes.
+            "org/springframework/web/method/support/HandlerMethodReturnValueHandler#supportsReturnType",
+            // Spring asks the converters for every request and every response, and keeps neither the answer nor what
+            // was read. Not the media types of a converter: a resolver keeps them when it is made.
+            "org/springframework/http/converter/HttpMessageConverter#canRead",
+            "org/springframework/http/converter/HttpMessageConverter#canWrite",
+            "org/springframework/http/converter/HttpMessageConverter#read",
+            "org/springframework/http/converter/GenericHttpMessageConverter#canRead",
+            "org/springframework/http/converter/GenericHttpMessageConverter#canWrite",
+            "org/springframework/http/converter/GenericHttpMessageConverter#read",
+            "org/springframework/http/converter/SmartHttpMessageConverter#canRead",
+            "org/springframework/http/converter/SmartHttpMessageConverter#canWrite",
+            "org/springframework/http/converter/SmartHttpMessageConverter#read",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#supports",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#canRead",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#canWrite",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#readInternal",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#getDefaultContentType",
+            "org/springframework/http/converter/AbstractHttpMessageConverter#getContentLength",
+            // A JdbcTemplate passes on what these return and keeps nothing.
+            "org/springframework/jdbc/core/RowMapper#mapRow",
+            "org/springframework/jdbc/core/ResultSetExtractor#extractData",
+            "org/springframework/jdbc/core/ConnectionCallback#doInConnection",
+            "org/springframework/jdbc/core/StatementCallback#doInStatement",
+            "org/springframework/jdbc/core/PreparedStatementCallback#doInPreparedStatement",
+            "org/springframework/jdbc/core/CallableStatementCallback#doInCallableStatement",
+            "org/springframework/jdbc/core/PreparedStatementCreator#createPreparedStatement",
+            "org/springframework/jdbc/core/CallableStatementCreator#createCallableStatement",
+            // A TransactionTemplate returns what the callback returned.
+            "org/springframework/transaction/support/TransactionCallback#doInTransaction",
+            // Operation.DESERIALIZER and Operation.DESERIALIZER_2 observe the construction. The use runs each time.
+            "com/fasterxml/jackson/databind/JsonDeserializer#deserialize",
             "tools/jackson/databind/ValueDeserializer#deserialize",
             // Operation.CONSTRAINT_VALIDATOR observes the creation. The question runs each time.
             "jakarta/validation/ConstraintValidator#isValid",
@@ -82,8 +113,11 @@ final class Callbacks {
     /** The accessors of the fields of a Groovy trait. The compiler writes them into each class that has the trait. */
     private static final String TRAIT_FIELDS = "$Trait$FieldHelper";
 
-    /** @param methods name and descriptor of the methods that a subtype can override, or of those that may be callbacks */
-    private record Shape(String superName, List<String> interfaces, Set<String> methods) {
+    /**
+     * @param methods  name and descriptor of the methods that a subtype can override, or of those that may be callbacks
+     * @param eachTime of the methods that a subtype can override, those whose contract is asked each time
+     */
+    private record Shape(String superName, List<String> interfaces, Set<String> methods, Set<String> eachTime) {
     }
 
     /** The shapes that the class files of one loader gave. Loaders are compared by identity: they can define equality. */
@@ -171,7 +205,8 @@ final class Callbacks {
 
         private final ClassLoader loader;
         private final Set<String> inherited;
-        private final Set<String> visited = new HashSet<>();
+        /** The methods that a type and its supertypes declare as asked each time, for each type that was visited. */
+        private final Map<String, Set<String>> visited = new HashMap<>();
         private boolean unreadable;
 
         private Walk(ClassLoader loader, Set<String> inherited) {
@@ -179,30 +214,42 @@ final class Callbacks {
             this.inherited = inherited;
         }
 
-        /** @param throughLibrary a library type has this supertype, so the library can call through it */
-        private void visit(String name, boolean throughLibrary) {
-            if (name == null || name.equals(OBJECT) || !visited.add(name + throughLibrary)) {
-                return;
+        /**
+         * @param throughLibrary a library type has this supertype, so the library can call through it
+         * @return the methods that this type of a library and its supertypes declare as asked each time. A type that
+         *         declares such a method again is asked through the same contract, so its method is no callback either.
+         */
+        private Set<String> visit(String name, boolean throughLibrary) {
+            if (name == null || name.equals(OBJECT)) {
+                return Set.of();
             }
+            Set<String> known = visited.get(name + throughLibrary);
+            if (known != null) {
+                return known;
+            }
+            Set<String> eachTime = new HashSet<>();
+            visited.put(name + throughLibrary, eachTime);
             boolean ofJdk = jdk.computeIfAbsent(name, Callbacks::isOfJdk);
             if (ofJdk && !throughLibrary) {
-                return;
+                return eachTime;
             }
             if (!ofJdk && !project.files(name).isEmpty()) {
                 hierarchy();
                 supertypes.getOrDefault(name, Set.of()).forEach(type -> visit(type, false));
-                return;
+                return eachTime;
             }
             Shape shape = read(name, ofJdk).orElse(null);
             if (shape == null) {
                 unreadable = true;
-                return;
+                return eachTime;
             }
+            eachTime.addAll(shape.eachTime);
+            eachTime.addAll(visit(shape.superName, true));
+            shape.interfaces.forEach(type -> eachTime.addAll(visit(type, true)));
             if (!name.endsWith(TRAIT_FIELDS)) {
-                inherited.addAll(shape.methods);
+                shape.methods.stream().filter(method -> !eachTime.contains(method)).forEach(inherited::add);
             }
-            visit(shape.superName, true);
-            shape.interfaces.forEach(type -> visit(type, true));
+            return eachTime;
         }
 
         private Optional<Shape> read(String name, boolean ofJdk) {
@@ -287,18 +334,19 @@ final class Callbacks {
     private Shape overridable(byte[] classFile, String name) {
         ClassReader reader = new ClassReader(classFile);
         Set<String> methods = new TreeSet<>();
+        Set<String> eachTime = new TreeSet<>();
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(int access, String method, String descriptor, String signature,
                     String[] exceptions) {
                 int never = Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL;
-                if ((access & never) == 0 && returnsValue(method, descriptor) && !isEachTime(name, method)) {
-                    methods.add(method + descriptor);
+                if ((access & never) == 0 && returnsValue(method, descriptor)) {
+                    (isEachTime(name, method) ? eachTime : methods).add(method + descriptor);
                 }
                 return null;
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return new Shape(reader.getSuperName(), List.of(reader.getInterfaces()), methods);
+        return new Shape(reader.getSuperName(), List.of(reader.getInterfaces()), methods, eachTime);
     }
 
     /**

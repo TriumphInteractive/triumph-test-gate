@@ -57,9 +57,13 @@ dependencies {
     testImplementation 'org.hibernate.validator:hibernate-validator:9.1.6.Final'
     // With it, the cache aspect of Spring handles reactive results.
     testImplementation 'io.projectreactor:reactor-core:3.8.10'
+    // What a JdbcTemplate, a TransactionTemplate, and Jackson 2 ask each time.
+    testImplementation "org.springframework:spring-jdbc:${libs.versions.springFramework.get()}"
+    testImplementation 'com.h2database:h2:2.4.240'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.21.9'
 
     springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
-    ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc'].each {
+    ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc', 'jdbc', 'tx'].each {
         springNextRuntimeClasspath "org.springframework:spring-${it}:${next.springFramework}"
     }
     springNextRuntimeClasspath "tools.jackson.core:jackson-databind:${next.jackson}"

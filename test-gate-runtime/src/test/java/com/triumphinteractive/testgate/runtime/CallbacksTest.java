@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.support.TypeBasedParameterResolver;
 import org.junit.jupiter.api.function.ThrowingSupplier;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.AnnotationVisitor;
@@ -37,6 +38,14 @@ class CallbacksTest {
             + "Lorg/junit/jupiter/api/extension/ExtensionContext;)Z";
     private static final String RESOLVE = "resolveParameter(Lorg/junit/jupiter/api/extension/ParameterContext;"
             + "Lorg/junit/jupiter/api/extension/ExtensionContext;)Ljava/lang/Object;";
+
+    static class Typed extends TypeBasedParameterResolver<String> {
+
+        @Override
+        public String resolveParameter(ParameterContext parameter, ExtensionContext extension) {
+            return "typed";
+        }
+    }
 
     static class Resolver implements ParameterResolver {
 
@@ -247,6 +256,47 @@ class CallbacksTest {
             assertEquals(Set.of(RESOLVE), new Callbacks(project(), entries, problems::add).of(in.readAllBytes(),
                     getClass().getClassLoader()));
         }
+    }
+
+    /**
+     * A class of the library that declares the method of such a contract again is asked through the contract too. The
+     * same method under another contract of the library stays a callback.
+     */
+    @Test
+    void aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary() throws Exception {
+        List<String> entries = Callbacks.entries("org.junit.jupiter.api.extension.ParameterResolver.resolveParameter",
+                problem -> { });
+        try (InputStream in = Typed.class.getResourceAsStream("CallbacksTest$Typed.class")) {
+            byte[] classFile = in.readAllBytes();
+            assertEquals(Set.of(RESOLVE), new Callbacks(project()).of(classFile, getClass().getClassLoader()));
+            assertEquals(Set.of(), new Callbacks(project(), entries, problem -> { }).of(classFile,
+                    getClass().getClassLoader()));
+        }
+        Map<String, byte[]> library = Map.of(
+                "lib/Asked.class", type("lib/Asked", "answer"),
+                "lib/Kept.class", type("lib/Kept", "answer"),
+                "lib/Base.class", answering("lib/Base", "java/lang/Object", "lib/Asked"));
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                byte[] bytes = library.get(name);
+                return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+            }
+        };
+        Callbacks callbacks = new Callbacks(project(), Callbacks.entries("lib.Asked.answer", problem -> { }),
+                problem -> { });
+
+        assertEquals(Set.of(), callbacks.of(answering("app/Below", "lib/Base"), loader));
+        assertEquals(Set.of("answer()Ljava/lang/Object;"), callbacks.of(answering("app/Both", "lib/Base", "lib/Kept"),
+                loader));
+    }
+
+    /** A class with the method {@code answer}. */
+    private static byte[] answering(String name, String superName, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, superName, interfaces);
+        declare(writer, Opcodes.ACC_PUBLIC, "answer", "()Ljava/lang/Object;");
+        return writer.toByteArray();
     }
 
     /** Groovy writes the accessors of the fields of a trait into each class that has the trait. */
