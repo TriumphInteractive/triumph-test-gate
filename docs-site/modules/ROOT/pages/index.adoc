@@ -1,6 +1,6 @@
 = Triumph Test Gate
 
-Triumph Test Gate runs the tests that a Git diff can affect, checks that exactly those tests ran and passed, and runs the complete suite whenever it can't be sure. It is a set of Gradle plugins for Java and Groovy projects, with adapters for Spring Boot and Grails. It needs no server and no account.
+Triumph Test Gate runs the tests that a Git diff can affect, xref:how-it-works.adoc#verification[checks the run] against its plan, and runs the complete suite whenever it can't be sure. It is a set of Gradle plugins for Java and Groovy projects, with adapters for Spring Boot and Grails. It needs no server and no account.
 
 [IMPORTANT]
 ====
@@ -30,7 +30,7 @@ Anything uncertain means a full run. Every such decision has a xref:escalations.
 * Many changes are local: the body of a method in a service or a controller, a template, a helper class.
 * The tests share Spring contexts, and one JVM per test class would be too slow.
 
-It helps little if most changes touch build files, configuration, migrations, security code, layouts, or startup code, or add members to Spring beans, because those escalate to a full run on purpose. The same goes for changes in other Gradle projects of the repository.
+It helps little if most changes touch build files, configuration, migrations, security code, layouts, or startup code, or add members to Spring beans, because those require all tests on purpose. The same goes for changes in other Gradle projects of the repository.
 
 On the two small applications that this project has measured, the gate saved little or no time. See the {repo-url}/docs/PROOF-REPORT.md[proof report] for the numbers and what they do not show.
 
