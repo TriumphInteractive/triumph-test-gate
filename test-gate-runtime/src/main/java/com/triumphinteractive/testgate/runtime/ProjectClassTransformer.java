@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
@@ -24,11 +25,14 @@ import java.util.function.Consumer;
 final class ProjectClassTransformer implements ClassFileTransformer {
 
     private final ProjectClasses project;
+    private final Callbacks callbacks;
     private final HitStore store;
     private final Consumer<String> uncertain;
 
     ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain) {
         this.project = project;
+        this.callbacks = new Callbacks(project, Callbacks.entries(System.getProperty(Callbacks.SETTING), uncertain),
+                uncertain);
         this.store = store;
         this.uncertain = uncertain;
     }
@@ -64,7 +68,9 @@ final class ProjectClassTransformer implements ClassFileTransformer {
                 methods = EntryInstrumenter.methods(classFile);
             }
             Map<String, Integer> ids = store.register(className, sha256(original), new TreeSet<>(methods), page);
-            return ids.isEmpty() ? null : EntryInstrumenter.instrument(classFile, ids);
+            // A page is no callback: it runs each time, and a page in the boot set would make every edit of it a full run.
+            return ids.isEmpty() ? null
+                    : EntryInstrumenter.instrument(classFile, ids, page ? Set.of() : callbacks.of(original, loader));
         } catch (Throwable e) {
             uncertain.accept("Class " + className + " could not be instrumented: " + e);
             return null;

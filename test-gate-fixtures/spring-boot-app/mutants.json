@@ -554,6 +554,343 @@
             "killedBy": [
                 "com.example.teashop.architecture.FinalClassesTest"
             ]
+        },
+        {
+            "id": "gift-ribbon-is-blue",
+            "category": "prototype-bean",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/GiftWrap.java",
+                    "find": "ribbon = \"red\"",
+                    "replace": "ribbon = \"blue\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.GiftServiceTest"
+            ]
+        },
+        {
+            "id": "basket-without-a-sample",
+            "category": "request-scoped-bean",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/Basket.java",
+                    "find": "teas.add(\"a free sample\");",
+                    "replace": "teas.add(\"nothing\");"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.BasketTest"
+            ]
+        },
+        {
+            "id": "sampler-has-fewer-cups",
+            "category": "factory-bean-for-each-caller",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/SamplerFactory.java",
+                    "find": "new Sampler(3)",
+                    "replace": "new Sampler(2)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.GiftServiceTest"
+            ]
+        },
+        {
+            "id": "print-shop-uses-other-paper",
+            "category": "context-of-one-test",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/print/PrintShopBeans.java",
+                    "find": "new Paper(\"A7\")",
+                    "replace": "new Paper(\"A8\")"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.print.PrintShopTest"
+            ]
+        },
+        {
+            "id": "house-blend-recipe",
+            "category": "factory-bean",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/HouseBlendFactory.java",
+                    "find": "\"Ceylon\"",
+                    "replace": "\"Keemun\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "delivery-slots-are-made-on-another-thread",
+            "category": "lazy-bean-on-another-thread",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/admin/DeliveryConfiguration.java",
+                    "find": "\"morning\"",
+                    "replace": "\"night\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "poster-is-kept-by-test-classes",
+            "category": "context-kept-by-tests",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/poster/PosterConfiguration.java",
+                    "find": "\"Open daily\"",
+                    "replace": "\"Closed\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "courier-resolver-takes-every-record",
+            "category": "argument-resolver-choice",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/HeaderParameters.java",
+                    "find": "type == Courier.class",
+                    "replace": "type.isRecord()"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "club-rate-rises",
+            "category": "cached-result",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubRate.java",
+                    "find": "return 5;",
+                    "replace": "return 6;"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "offer-of-the-shift-is-assam",
+            "category": "bean-of-a-long-lived-scope",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubConfiguration.java",
+                    "find": "new Offer(\"Oolong\")",
+                    "replace": "new Offer(\"Assam\")"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "every-coupon-counts-as-printed",
+            "category": "converter-choice",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/PrintedCouponConverter.java",
+                    "find": "target.hasAnnotation(Printed.class)",
+                    "replace": "true"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "farewell-listener-hears-every-event",
+            "category": "listener-choice",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubEvents.java",
+                    "find": "type == MemberLeft.class",
+                    "replace": "type != null"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "courier-without-a-name",
+            "category": "argument-resolver-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/CourierResolver.java",
+                    "find": "\"nobody\"",
+                    "replace": "\"somebody\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "tea-code-without-prefix",
+            "category": "converter-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/TeaCodeConverter.java",
+                    "find": "\"T\" + source.strip()",
+                    "replace": "source.strip()"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "new-member-hears-hello",
+            "category": "listener-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/WelcomeListener.java",
+                    "find": "\"Welcome\"",
+                    "replace": "\"Hello\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "club-desk-hands-out-packages",
+            "category": "controller-in-a-shared-context",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubController.java",
+                    "find": "\"Parcel for \"",
+                    "replace": "\"Package for \""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "club-notes-without-comma",
+            "category": "component-in-a-shared-context",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubNotes.java",
+                    "find": "greeting + \", \" + member",
+                    "replace": "greeting + \" \" + member"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "short-name-allows-one-letter",
+            "category": "constraint-validator-initialization",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ShortNameValidator.java",
+                    "find": "max = constraint.max();",
+                    "replace": "max = 1;"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "short-name-must-be-long",
+            "category": "constraint-validator-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ShortNameValidator.java",
+                    "find": "value.length() <= max",
+                    "replace": "value.length() > max"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "printed-coupon-in-small-letters",
+            "category": "generic-converter-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/PrintedCouponConverter.java",
+                    "find": "toUpperCase(Locale.ROOT)",
+                    "replace": "toLowerCase(Locale.ROOT)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
+        },
+        {
+            "id": "samples-run-low-sooner",
+            "category": "cache-veto",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubRules.java",
+                    "find": "left < 3",
+                    "replace": "left < 4"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "label-without-the-kind",
+            "category": "row-mapper-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/TeaLabels.java",
+                    "find": " + \" (\" + row.getString(\"kind\") + \")\"",
+                    "replace": ""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.TeaRepositoryTest"
+            ]
         }
     ]
 }

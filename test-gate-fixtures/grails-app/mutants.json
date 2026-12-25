@@ -27,6 +27,8 @@
       {"path": "src/main/java/com/example/store/StoreLimits.java", "find": "MAX_QUANTITY = 50", "replace": "MAX_QUANTITY = 60"}]},
     {"id": "deleted-override", "category": "deleted-override", "expected": "SCOPED", "killedBy": ["com.example.store.BulkPricingPolicySpec", "com.example.store.PricingServiceSpec"], "edits": [
       {"path": "src/main/groovy/com/example/store/BulkPricingPolicy.groovy", "find": "    @Override\n    BigDecimal discount(int quantity) {\n        quantity >= 10 ? 0.1G : 0.0G\n    }\n", "replace": ""}]},
+    {"id": "data-service-rule", "category": "gorm-data-service", "expected": "SCOPED", "killedBy": ["com.example.store.StockSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/StockService.groovy", "find": "stock < 5", "replace": "stock < 2"}]},
     {"id": "application-config", "category": "config", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "grails-app/conf/application.yml", "find": "adminToken: open-sesame", "replace": "adminToken: closed"}]},
     {"id": "migration", "category": "migration", "expected": "FULL", "killedBy": [], "edits": [
@@ -41,6 +43,8 @@
       {"path": "grails-app/views/shell/frame.gsp", "find": "Shell ready", "replace": "Shell broken"}]},
     {"id": "boot-method", "category": "boot-class", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "grails-app/services/com/example/store/PageShellService.groovy", "find": "title: 'Corner Store'", "replace": "title: ''"}]},
+    {"id": "lazy-bean-of-resources-groovy", "category": "lazy-bean", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "src/main/groovy/com/example/store/ShippingTable.groovy", "find": "abroad: 12.00G", "replace": "abroad: 15.00G"}]},
     {"id": "messages", "category": "i18n", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "grails-app/i18n/messages.properties", "find": "Welcome to the store", "replace": "Welcome"}]},
     {"id": "build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
@@ -53,6 +57,14 @@
       {"path": "grails-app/controllers/com/example/store/ReportController.groovy", "create": "package com.example.store\n\nclass ReportController {\n\n    def index() {\n        render(text: 'report')\n    }\n}\n"},
       {"path": "src/test/groovy/com/example/store/ReportControllerSpec.groovy", "create": "package com.example.store\n\nimport grails.testing.web.controllers.ControllerUnitTest\nimport spock.lang.Specification\n\nclass ReportControllerSpec extends Specification implements ControllerUnitTest<ReportController> {\n\n    void 'renders text'() {\n        when:\n        controller.index()\n\n        then:\n        response.text == 'report'\n    }\n}\n"}]},
     {"id": "unknown-file", "category": "unknown-file", "expected": "FULL", "killedBy": [], "edits": [
-      {"path": "data/rates.dat", "create": "1.19\n"}]}
+      {"path": "data/rates.dat", "create": "1.19\n"}]},
+    {"id": "tracking-code-rule", "category": "url-mapping-match", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "src/main/groovy/com/example/store/TrackingCodes.groovy", "find": "[A-Z]{2}", "replace": "[A-Z]{3}"}]},
+    {"id": "tracking-text", "category": "controller-behind-a-constraint", "expected": "SCOPED", "killedBy": ["com.example.store.ShippingAbroadSpec", "com.example.store.ShippingSpec"], "edits": [
+      {"path": "grails-app/controllers/com/example/store/ShippingController.groovy", "find": "is on its way", "replace": "has left"}]},
+    {"id": "admin-token-check", "category": "helper-of-an-interceptor", "expected": "SCOPED", "killedBy": ["com.example.store.AdminAccessSpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/AdminTokens.groovy", "find": "given == expected", "replace": "given != expected"}]},
+    {"id": "admin-checker-name", "category": "helper-of-an-interceptor", "expected": "SCOPED", "killedBy": ["com.example.store.AdminAccessSpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/AdminTokens.groovy", "find": "'desk'", "replace": "'door'"}]}
   ]
 }

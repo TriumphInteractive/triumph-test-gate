@@ -19,6 +19,14 @@ sourceSets {
 }
 
 configurations {
+    // The libraries whose methods the table of observed operations names, in the lowest and in the newest supported
+    // version. A test reads their class files; nothing loads them.
+    operationLibraries {
+        transitive = false
+    }
+    operationNextLibraries {
+        transitive = false
+    }
     samplesNextJunitClasspath {
         extendsFrom samplesRuntimeClasspath
         attributes {
@@ -54,6 +62,22 @@ dependencies {
     jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.16:runtime'
     // Uses its probe variable in another way.
     jacocoOldAgent 'org.jacoco:org.jacoco.agent:0.8.13:runtime'
+}
+
+def librariesOfOperations = { String spring, String boot, String jackson, String oldJackson, String grails ->
+    ['core', 'beans', 'aop', 'context', 'context-support', 'web', 'test', 'messaging'].collect {
+        "org.springframework:spring-$it:$spring"
+    } + ["org.springframework.boot:spring-boot:$boot", "tools.jackson.core:jackson-databind:$jackson",
+         "com.fasterxml.jackson.core:jackson-databind:$oldJackson",
+         "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0',
+         // Both lanes of Spring Boot manage this version.
+         'org.hibernate.validator:hibernate-validator:9.1.6.Final']
+}
+
+dependencies {
+    librariesOfOperations(libs.versions.springFramework.get(), libs.versions.springBoot.get(), '3.1.5', '2.21.9',
+            '8.1.1').each { operationLibraries it }
+    librariesOfOperations('7.1.0', '4.2.0', '3.3.1', '2.23.1', '9.0.0-M1').each { operationNextLibraries it }
 }
 
 tasks.named('jar') {
@@ -118,10 +142,18 @@ abstract class SamplePaths implements CommandLineArgumentProvider {
     @Classpath
     abstract ConfigurableFileCollection getJacoco()
 
+    @Classpath
+    abstract ConfigurableFileCollection getOperationLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getOperationNextLibraries()
+
     @Override
     Iterable<String> asArguments() {
         ["-Dsample.agent=$agent.asPath", "-Dsample.classes=$classes.asPath", "-Dsample.libraries=$libraries.asPath",
-         "-Dsample.nextLibraries=$nextLibraries.asPath", "-Dsample.jacoco=$jacoco.asPath"].collect { it.toString() }
+         "-Dsample.nextLibraries=$nextLibraries.asPath", "-Dsample.jacoco=$jacoco.asPath",
+         "-Doperation.libraries=$operationLibraries.asPath",
+         "-Doperation.nextLibraries=$operationNextLibraries.asPath"].collect { it.toString() }
     }
 }
 
@@ -132,6 +164,8 @@ tasks.named('test') {
     paths.libraries.from(configurations.samplesRuntimeClasspath)
     paths.nextLibraries.from(configurations.samplesNextJunitClasspath)
     paths.jacoco.from(configurations.jacocoAgent, configurations.jacocoOldAgent)
+    paths.operationLibraries.from(configurations.operationLibraries)
+    paths.operationNextLibraries.from(configurations.operationNextLibraries)
     jvmArgumentProviders.add(paths)
     // Only EndToEndTest opts in: its tests wait for other JVMs. The others share static state.
     systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'

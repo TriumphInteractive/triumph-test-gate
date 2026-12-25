@@ -55,17 +55,62 @@ public final class TestGateRecorder implements BootRecorder {
     }
 
     /**
-     * A shared context begins to create something that it keeps, after its boot. Everything until
-     * {@link #creationFinished} belongs to the boot set and, unlike in a boot, also to the test classes that run.
+     * A container, which is a bean factory or an application context, makes something for the first time. It counts as
+     * kept by somebody, and what it makes as part of the boot set, unless {@link #containerDestroyed} follows before a
+     * test class ends: then the test class that ran had it for itself. A container that was never announced is kept.
+     *
+     * <p>The TestContext framework hands a context to the test classes that ask for it, and the recorder sees that.
+     * Nothing says who reads another container, for example one in a static field. So while such a container is kept
+     * and has not been destroyed, every test class counts as a user of it.
+     *
+     * @param handedOut the container is part of a context that the TestContext framework loads
      */
     @Override
-    public void creationStarted(String contextId) {
-        run(recorder -> recorder.creationStarted(contextId));
+    public void containerStarted(String container, boolean handedOut) {
+        run(recorder -> recorder.containerStarted(container, handedOut));
+    }
+
+    /** A container that nothing hands out. */
+    public void containerStarted(String container) {
+        containerStarted(container, false);
     }
 
     @Override
-    public void creationFinished(String contextId) {
-        run(recorder -> recorder.creationFinished(contextId));
+    public void containerDestroyed(String container) {
+        run(recorder -> recorder.containerDestroyed(container));
+    }
+
+    /** The first container ends when the second one does, or never if that is null: a Spring Boot application and its context. */
+    @Override
+    public void containerFollows(String container, String other) {
+        run(recorder -> recorder.containerFollows(container, other));
+    }
+
+    /**
+     * A container begins to make something that it keeps. Everything until {@link #keepFinished}, on all threads, belongs
+     * to the test classes that run and, if the container is kept, to the boot set.
+     */
+    @Override
+    public void keepStarted(String container) {
+        // Without an object for the call: a library may call a callback for every row of a result.
+        if (state != null) {
+            try {
+                state.keepStarted(container);
+            } catch (Throwable e) {
+                state.uncertain("Internal error in the recorder: " + e);
+            }
+        }
+    }
+
+    @Override
+    public void keepFinished(String container) {
+        if (state != null) {
+            try {
+                state.keepFinished(container);
+            } catch (Throwable e) {
+                state.uncertain("Internal error in the recorder: " + e);
+            }
+        }
     }
 
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */

@@ -11,10 +11,16 @@ class AccessInterceptor {
     }
 
     boolean before() {
-        if (request.getHeader('X-Admin-Token') == grailsApplication.config.getProperty('store.adminToken')) {
+        String expected = grailsApplication.config.getProperty('store.adminToken')
+        if (AdminTokens.matches(request.getHeader('X-Admin-Token'), expected)) {
             return true
         }
         render(status: 403, text: 'Forbidden')
         false
+    }
+
+    boolean after() {
+        response.setHeader('X-Checked-By', AdminTokens.checker())
+        true
     }
 }

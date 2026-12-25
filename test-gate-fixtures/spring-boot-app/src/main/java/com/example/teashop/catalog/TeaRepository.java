@@ -24,6 +24,10 @@ public class TeaRepository {
                 .param("kind", kind).query(Tea.class).list();
     }
 
+    public List<String> labels() {
+        return jdbc.sql("select name, kind from tea order by name").query(new TeaLabels()).list();
+    }
+
     public Optional<Tea> findById(long id) {
         return jdbc.sql("select id, name, kind, price_cents, stock from tea where id = :id")
                 .param("id", id).query(Tea.class).optional();

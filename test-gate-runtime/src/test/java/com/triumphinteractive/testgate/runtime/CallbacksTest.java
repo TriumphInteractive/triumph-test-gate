@@ -1,0 +1,484 @@
+package com.triumphinteractive.testgate.runtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ParameterContext;
+import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.support.TypeBasedParameterResolver;
+import org.junit.jupiter.api.function.ThrowingSupplier;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+/** The classes of these tests are the project; JUnit and ASM are its libraries. */
+class CallbacksTest {
+
+    private static final String SUPPORTS = "supportsParameter(Lorg/junit/jupiter/api/extension/ParameterContext;"
+            + "Lorg/junit/jupiter/api/extension/ExtensionContext;)Z";
+    private static final String RESOLVE = "resolveParameter(Lorg/junit/jupiter/api/extension/ParameterContext;"
+            + "Lorg/junit/jupiter/api/extension/ExtensionContext;)Ljava/lang/Object;";
+
+    static class Typed extends TypeBasedParameterResolver<String> {
+
+        @Override
+        public String resolveParameter(ParameterContext parameter, ExtensionContext extension) {
+            return "typed";
+        }
+    }
+
+    static class Resolver implements ParameterResolver {
+
+        @Override
+        public boolean supportsParameter(ParameterContext parameter, ExtensionContext extension) {
+            return own();
+        }
+
+        @Override
+        public Object resolveParameter(ParameterContext parameter, ExtensionContext extension) {
+            return helper();
+        }
+
+        boolean own() {
+            return true;
+        }
+
+        private Object helper() {
+            return this;
+        }
+
+        static Object shared() {
+            return null;
+        }
+    }
+
+    /** The compiler adds the method that overrides the one of the library: it returns an object and calls this one. */
+    static class Text implements ThrowingSupplier<String> {
+
+        @Override
+        public String get() {
+            return "text";
+        }
+    }
+
+    static class OfTheJdk implements Supplier<String>, Comparator<String> {
+
+        @Override
+        public String get() {
+            return "text";
+        }
+
+        @Override
+        public int compare(String left, String right) {
+            return 0;
+        }
+
+        @Override
+        public String toString() {
+            return "text";
+        }
+    }
+
+    interface OfTheProject {
+
+        String name();
+    }
+
+    static class Named implements OfTheProject {
+
+        @Override
+        public String name() {
+            return "name";
+        }
+    }
+
+    /** A class of the project between the callback and the library. */
+    abstract static class Base implements ParameterResolver {
+
+        @Override
+        public boolean supportsParameter(ParameterContext parameter, ExtensionContext extension) {
+            return false;
+        }
+    }
+
+    static class Derived extends Base {
+
+        @Override
+        public Object resolveParameter(ParameterContext parameter, ExtensionContext extension) {
+            return null;
+        }
+
+        @Override
+        public boolean supportsParameter(ParameterContext parameter, ExtensionContext extension) {
+            return true;
+        }
+    }
+
+    /** Knows nothing of a library. */
+    static class Lookup {
+
+        public boolean supportsParameter(ParameterContext parameter, ExtensionContext extension) {
+            return true;
+        }
+
+        public Object resolveParameter(ParameterContext parameter, ExtensionContext extension) {
+            return null;
+        }
+
+        public String other() {
+            return "other";
+        }
+    }
+
+    /** Gives the methods of its superclass to the library, and has none of its own. */
+    static class Loader extends Lookup implements ParameterResolver {
+    }
+
+    /** A class of a library: only what returns a value can be kept. */
+    static class Visitor extends ClassVisitor {
+
+        Visitor() {
+            super(Opcodes.ASM9);
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                String[] exceptions) {
+            return null;
+        }
+
+        @Override
+        public void visitEnd() {
+        }
+    }
+
+    @Test
+    void aMethodThatOverridesOneOfALibraryAndReturnsAValueIsACallback() throws Exception {
+        assertEquals(Set.of(SUPPORTS, RESOLVE), callbacks(Resolver.class));
+        assertEquals(Set.of("get()Ljava/lang/Object;"), callbacks(Text.class));
+        assertEquals(Set.of("visitMethod(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)"
+                + "Lorg/objectweb/asm/MethodVisitor;"), callbacks(Visitor.class));
+    }
+
+    @Test
+    void aTypeOfTheJdkOrOfTheProjectDeclaresNoCallback() throws Exception {
+        assertEquals(Set.of(), callbacks(OfTheJdk.class));
+        assertEquals(Set.of(), callbacks(Named.class));
+        assertEquals(Set.of(), callbacks(CallbacksTest.class));
+    }
+
+    @Test
+    void aClassOfTheProjectInBetweenChangesNothing() throws Exception {
+        assertEquals(Set.of(SUPPORTS), callbacks(Base.class));
+        assertEquals(Set.of(SUPPORTS, RESOLVE), callbacks(Derived.class));
+    }
+
+    /** The class with the code is loaded first, and nothing in it names the library. */
+    @Test
+    void aMethodThatASubclassGivesToALibraryIsACallback() throws Exception {
+        assertEquals(Set.of(SUPPORTS, RESOLVE), callbacks(Lookup.class));
+        assertEquals(Set.of(), callbacks(Loader.class));
+    }
+
+    /** Such a class may be a subclass that gives the methods of any class to a library. */
+    @Test
+    void aClassFileOfTheProjectThatCannotBeReadIsReported(@TempDir Path directory) throws Exception {
+        Files.write(directory.resolve("Broken.class"), new byte[] {1, 2, 3});
+        List<String> problems = new ArrayList<>();
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object", null);
+        declare(writer, Opcodes.ACC_PUBLIC, "value", "()Ljava/lang/Object;");
+
+        new Callbacks(new ProjectClasses(List.of(directory)), List.of(), problems::add).of(writer.toByteArray(),
+                getClass().getClassLoader());
+
+        assertEquals(1, problems.size(), problems.toString());
+        assertTrue(problems.getFirst().contains("Broken.class"), problems.toString());
+    }
+
+    /** It may declare anything, so every method that could be a callback is one. */
+    @Test
+    void aSupertypeThatCannotBeReadMakesEveryMethodACallback() throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "a/Missing", null);
+        declare(writer, Opcodes.ACC_PUBLIC, "value", "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PUBLIC, "nothing", "()V");
+        declare(writer, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "shared", "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PRIVATE, "own", "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PUBLIC, "<init>", "()V");
+
+        assertEquals(Set.of("value()Ljava/lang/Object;"), new Callbacks(project()).of(writer.toByteArray(),
+                getClass().getClassLoader()));
+    }
+
+    @Test
+    void contractsThatALibraryAsksEachTimeAreNoCallbacks() throws Exception {
+        Callbacks callbacks = new Callbacks(project());
+        assertTrue(callbacks.isEachTime("org/springframework/core/convert/converter/Converter", "convert"));
+        assertFalse(callbacks.isEachTime("org/springframework/core/convert/converter/ConditionalConverter", "matches"));
+        assertTrue(callbacks.isEachTime("groovy/lang/GroovyObject", "getMetaClass"));
+        assertTrue(callbacks.isEachTime("a/Any", "$getStaticMetaClass"));
+        assertFalse(callbacks.isEachTime("org/springframework/beans/factory/FactoryBean", "getObjectType"));
+    }
+
+    /** A project names the contracts of its libraries that are asked each time, as the policy has them. */
+    @Test
+    void aProjectAddsContractsThatAreAskedEachTime() throws Exception {
+        List<String> problems = new ArrayList<>();
+        List<String> entries = Callbacks.entries(" org.junit.jupiter.api.extension.ParameterResolver.supportsParameter,"
+                + ",a.b.Outer$Inner.*, nodot, a.b.Type., a/b/Type.method, a.b.Type.two words", problems::add);
+
+        assertEquals(List.of("org/junit/jupiter/api/extension/ParameterResolver#supportsParameter", "a/b/Outer$Inner#*"),
+                entries);
+        assertEquals(4, problems.size(), problems.toString());
+        assertEquals(List.of(), Callbacks.entries(null, problems::add));
+        try (InputStream in = Resolver.class.getResourceAsStream("CallbacksTest$Resolver.class")) {
+            assertEquals(Set.of(RESOLVE), new Callbacks(project(), entries, problems::add).of(in.readAllBytes(),
+                    getClass().getClassLoader()));
+        }
+    }
+
+    /**
+     * A class of the library that declares the method of such a contract again is asked through the contract too. The
+     * same method under another contract of the library stays a callback.
+     */
+    @Test
+    void aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary() throws Exception {
+        List<String> entries = Callbacks.entries("org.junit.jupiter.api.extension.ParameterResolver.resolveParameter",
+                problem -> { });
+        try (InputStream in = Typed.class.getResourceAsStream("CallbacksTest$Typed.class")) {
+            byte[] classFile = in.readAllBytes();
+            assertEquals(Set.of(RESOLVE), new Callbacks(project()).of(classFile, getClass().getClassLoader()));
+            assertEquals(Set.of(), new Callbacks(project(), entries, problem -> { }).of(classFile,
+                    getClass().getClassLoader()));
+        }
+        Map<String, byte[]> library = Map.of(
+                "lib/Asked.class", type("lib/Asked", "answer"),
+                "lib/Kept.class", type("lib/Kept", "answer"),
+                "lib/Base.class", answering("lib/Base", "java/lang/Object", "lib/Asked"));
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                byte[] bytes = library.get(name);
+                return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+            }
+        };
+        Callbacks callbacks = new Callbacks(project(), Callbacks.entries("lib.Asked.answer", problem -> { }),
+                problem -> { });
+
+        assertEquals(Set.of(), callbacks.of(answering("app/Below", "lib/Base"), loader));
+        assertEquals(Set.of("answer()Ljava/lang/Object;"), callbacks.of(answering("app/Both", "lib/Base", "lib/Kept"),
+                loader));
+    }
+
+    /** A class with the method {@code answer}. */
+    private static byte[] answering(String name, String superName, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, superName, interfaces);
+        declare(writer, Opcodes.ACC_PUBLIC, "answer", "()Ljava/lang/Object;");
+        return writer.toByteArray();
+    }
+
+    /** Groovy writes the accessors of the fields of a trait into each class that has the trait. */
+    @Test
+    void anAccessorOfAFieldOfATraitIsNoCallback() throws Exception {
+        String accessor = "lib_Named__name$get";
+        Map<String, byte[]> library = Map.of(
+                "lib/Named$Trait$FieldHelper.class", type("lib/Named$Trait$FieldHelper", accessor),
+                "lib/Named.class", type("lib/Named", "name"));
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                byte[] bytes = library.get(name);
+                return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+            }
+        };
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object",
+                new String[] {"lib/Named", "lib/Named$Trait$FieldHelper"});
+        declare(writer, Opcodes.ACC_PUBLIC, accessor, "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PUBLIC, "name", "()Ljava/lang/Object;");
+
+        assertEquals(Set.of("name()Ljava/lang/Object;"), new Callbacks(project()).of(writer.toByteArray(), loader));
+    }
+
+    /** Two loaders that call themselves equal have different classes of the same name. */
+    @Test
+    void loadersAreToldApartByIdentity() throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object", new String[] {"lib/Named"});
+        declare(writer, Opcodes.ACC_PUBLIC, "name", "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PUBLIC, "title", "()Ljava/lang/Object;");
+        Callbacks callbacks = new Callbacks(project());
+
+        assertEquals(Set.of("name()Ljava/lang/Object;"), callbacks.of(writer.toByteArray(), new Same("name")));
+        assertEquals(Set.of("title()Ljava/lang/Object;"), callbacks.of(writer.toByteArray(), new Same("title")));
+    }
+
+    private final class Same extends ClassLoader {
+
+        private final byte[] named;
+
+        Same(String method) {
+            super(CallbacksTest.class.getClassLoader());
+            this.named = type("lib/Named", method);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            return name.equals("lib/Named.class") ? new ByteArrayInputStream(named) : super.getResourceAsStream(name);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Same;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
+
+    /**
+     * Groovy writes two methods into a class for a method of a trait: one with the type of the class, which calls the
+     * code of the trait, and one with the erased type, which calls the first.
+     */
+    @Test
+    void aBridgeToAMethodOfATraitOfALibraryIsNoCallback() throws Exception {
+        assertEquals(Set.of(), new Callbacks(project()).of(withTrait("lib/Entity"), library("lib/Entity", "save")));
+    }
+
+    /** The code of a trait of the project is code of the project, and a library that calls it may keep the result. */
+    @Test
+    void aBridgeToAMethodOfATraitOfTheProjectIsACallback() throws Exception {
+        String trait = OfTheProject.class.getName().replace('.', '/');
+
+        assertEquals(Set.of("save()Ljava/lang/Object;"),
+                new Callbacks(project()).of(withTrait(trait), library("lib/Entity", "save")));
+    }
+
+    private static byte[] withTrait(String trait) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object", new String[] {"lib/Entity"});
+        MethodVisitor typed = writer.visitMethod(Opcodes.ACC_PUBLIC, "save", "()La/Sub;", null, null);
+        AnnotationVisitor bridge = typed.visitAnnotation("Lorg/codehaus/groovy/transform/trait/Traits$TraitBridge;", true);
+        bridge.visit("traitClass", Type.getObjectType(trait));
+        bridge.visit("desc", "()Ljava/lang/Object;");
+        bridge.visitEnd();
+        returnNull(typed);
+        returnNull(writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_BRIDGE | Opcodes.ACC_SYNTHETIC, "save",
+                "()Ljava/lang/Object;", null, null));
+        return writer.toByteArray();
+    }
+
+    /** Such a getter has no code that an edit could change, and it calls nothing. */
+    @Test
+    void aGetterThatTheCompilerWroteForAFieldIsNoCallback() throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object", new String[] {"lib/Entity"});
+        getter(writer, "getName", true, "a/Sub");
+        getter(writer, "getTitle", false, "a/Sub");
+        getter(writer, "getOther", true, "a/Other");
+        returnNull(generated(writer.visitMethod(Opcodes.ACC_PUBLIC, "getCode", "()Ljava/lang/Object;", null, null)));
+
+        assertEquals(Set.of("getTitle()Ljava/lang/Object;", "getOther()Ljava/lang/Object;", "getCode()Ljava/lang/Object;"),
+                new Callbacks(project()).of(writer.toByteArray(),
+                        library("lib/Entity", "getName", "getTitle", "getOther", "getCode")));
+    }
+
+    private static void getter(ClassWriter writer, String name, boolean generated, String owner) {
+        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, name, "()Ljava/lang/Object;", null, null);
+        if (generated) {
+            generated(method);
+        }
+        method.visitCode();
+        method.visitVarInsn(Opcodes.ALOAD, 0);
+        method.visitFieldInsn(Opcodes.GETFIELD, owner, "field", "Ljava/lang/Object;");
+        method.visitInsn(Opcodes.ARETURN);
+        method.visitMaxs(1, 1);
+        method.visitEnd();
+    }
+
+    private static MethodVisitor generated(MethodVisitor method) {
+        method.visitAnnotation("Lgroovy/transform/Generated;", true).visitEnd();
+        return method;
+    }
+
+    private static void returnNull(MethodVisitor method) {
+        method.visitCode();
+        method.visitInsn(Opcodes.ACONST_NULL);
+        method.visitInsn(Opcodes.ARETURN);
+        method.visitMaxs(1, 1);
+        method.visitEnd();
+    }
+
+    /** A loader that has an interface of a library with these methods. */
+    private ClassLoader library(String name, String... methods) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE, name, null,
+                "java/lang/Object", null);
+        for (String method : methods) {
+            writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, method, "()Ljava/lang/Object;", null, null)
+                    .visitEnd();
+        }
+        byte[] bytes = writer.toByteArray();
+        return new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String resource) {
+                return resource.equals(name + ".class") ? new ByteArrayInputStream(bytes)
+                        : super.getResourceAsStream(resource);
+            }
+        };
+    }
+
+    private static byte[] type(String name, String method) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE, name, null,
+                "java/lang/Object", null);
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, method, "()Ljava/lang/Object;", null, null)
+                .visitEnd();
+        return writer.toByteArray();
+    }
+
+    private Set<String> callbacks(Class<?> type) throws IOException, URISyntaxException {
+        try (InputStream in = type.getResourceAsStream('/' + type.getName().replace('.', '/') + ".class")) {
+            return new Callbacks(project()).of(in.readAllBytes(), type.getClassLoader());
+        }
+    }
+
+    private ProjectClasses project() throws IOException, URISyntaxException {
+        return new ProjectClasses(List.of(Path.of(getClass().getProtectionDomain().getCodeSource().getLocation().toURI())));
+    }
+
+    private static void declare(ClassWriter writer, int access, String name, String descriptor) {
+        MethodVisitor method = writer.visitMethod(access, name, descriptor, null, null);
+        method.visitCode();
+        method.visitInsn(descriptor.endsWith("V") ? Opcodes.RETURN : Opcodes.ACONST_NULL);
+        if (!descriptor.endsWith("V")) {
+            method.visitInsn(Opcodes.ARETURN);
+        }
+        method.visitMaxs(1, 1);
+        method.visitEnd();
+    }
+}
