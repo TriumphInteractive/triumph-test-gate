@@ -1,7 +1,8 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
-import java.nio.file.Files;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -51,11 +52,16 @@ public final class ClassBytes {
         List<String> changes = new ArrayList<>();
         directories.forEach((directory, before) -> {
             before.forEach((name, digest) -> {
-                Path file = directory.resolve(name);
-                if (!Files.isRegularFile(file)) {
+                try {
+                    // One question to the file system for a file that the cache of digests knows.
+                    if (!digest.equals(digests.ofFile(directory.resolve(name)))) {
+                        changes.add(name + " has other content");
+                    }
+                } catch (UncheckedIOException e) {
+                    if (!(e.getCause() instanceof NoSuchFileException)) {
+                        throw e;
+                    }
                     changes.add(name + " is gone");
-                } else if (!digest.equals(digests.ofFile(file))) {
-                    changes.add(name + " has other content");
                 }
             });
             if (complete) {
