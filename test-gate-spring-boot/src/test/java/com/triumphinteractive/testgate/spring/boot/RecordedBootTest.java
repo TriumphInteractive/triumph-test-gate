@@ -454,6 +454,48 @@ class RecordedBootTest {
         assertEquals(List.of("CallbackFirstRecorded", "CallbackSecondRecorded"), strings(shard.get("contextTests")));
     }
 
+    /** Hibernate Validator makes and initializes the validator of a constraint once. It asks it each time. */
+    @Test
+    void theCreationOfAConstraintValidatorBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ValidatorFirstRecorded", "ValidatorSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "initialize(LBrief;)V",
+                "initialize(Ljava/lang/annotation/Annotation;)V"), boot.get("OwnValidator"), shard::toString);
+        assertEquals(List.of("limit()I"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertEquals(null, boot.get("Label"), shard::toString);
+        assertUses(shard, "ValidatorSecondRecorded", List.of("Label", "OwnValidator", "Used"), List.of("Chosen"));
+    }
+
+    /** A bean factory makes an object by class for a caller that keeps it. */
+    @Test
+    void whatABeanFactoryCreatesForACallerBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "CreatedFirstRecorded", "CreatedSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V"), boot.get("Tool"), shard::toString);
+        assertEquals(List.of("tool()Ljava/lang/String;"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "CreatedSecondRecorded", List.of("Tool", "Used", "Workshop"), List.of("Chosen"));
+    }
+
+    /** A proxy in a static field: no context is involved. The advice itself runs for each call. */
+    @Test
+    void theChoiceOfTheAdviceOfAMethodBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "AdviceFirstRecorded", "AdviceSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("matches(Ljava/lang/reflect/Method;Ljava/lang/Class;)Z"), boot.get("OwnPointcut"),
+                shard::toString);
+        assertEquals(List.of("advised()Z"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("OwnAdvice"), shard::toString);
+        assertEquals(null, boot.get("PlainGreeter"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "AdviceSecondRecorded", List.of("OwnAdvice", "PlainGreeter", "Used"),
+                List.of("OwnPointcut", "Chosen"));
+    }
+
     /** The price of asking: what the factory bean does for the answer is in the boot set, what it makes is not. */
     @Test
     void aFactoryBeanForEveryCallerIsAskedBeforeSpringKnowsThatItKeepsNothing() throws Exception {

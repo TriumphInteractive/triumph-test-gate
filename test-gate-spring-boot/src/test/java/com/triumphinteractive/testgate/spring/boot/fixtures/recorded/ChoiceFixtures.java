@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.lang.reflect.Method;
 import java.util.Comparator;
 import java.util.List;
@@ -21,6 +25,14 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Constraint;
+import jakarta.validation.ConstraintValidator;
+import jakarta.validation.ConstraintValidatorContext;
+import jakarta.validation.Payload;
+import jakarta.validation.Validator;
+import org.aopalliance.intercept.MethodInterceptor;
+import org.aopalliance.intercept.MethodInvocation;
+import org.hibernate.validator.messageinterpolation.ParameterMessageInterpolator;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
@@ -32,8 +44,12 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.json.JsonMapper;
 
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.aop.support.StaticMethodMatcherPointcut;
 import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.beans.factory.config.CustomScopeConfigurer;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
@@ -65,6 +81,7 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.support.WebDataBinderFactory;
@@ -131,6 +148,18 @@ class Chosen {
     static String asked() {
         return "asked";
     }
+
+    static int limit() {
+        return 0;
+    }
+
+    static String tool() {
+        return "tool";
+    }
+
+    static boolean advised() {
+        return true;
+    }
 }
 
 /** Stands for the code that a framework runs each time. Every test class that uses it enters it. */
@@ -194,6 +223,22 @@ class Used {
 
     static String piece() {
         return "piece";
+    }
+
+    static boolean valid() {
+        return true;
+    }
+
+    static String work() {
+        return "work";
+    }
+
+    static String around() {
+        return "around ";
+    }
+
+    static String greeted() {
+        return "greeted";
     }
 }
 
@@ -909,5 +954,194 @@ class AskedPieceRecorded {
     @Test
     void test() {
         assertNotSame(context.getBean("piece"), context.getBean("piece"));
+    }
+}
+
+/** A constraint with a validator of the project. */
+@Target(ElementType.FIELD)
+@Retention(RetentionPolicy.RUNTIME)
+@Constraint(validatedBy = OwnValidator.class)
+@interface Brief {
+
+    String message() default "too long";
+
+    Class<?>[] groups() default {};
+
+    Class<? extends Payload>[] payload() default {};
+
+    int max();
+}
+
+/** Hibernate Validator creates and initializes it once for a constraint, and asks it each time. */
+class OwnValidator implements ConstraintValidator<Brief, String> {
+
+    private int max;
+
+    @Override
+    public void initialize(Brief constraint) {
+        max = constraint.max() + Chosen.limit();
+    }
+
+    @Override
+    public boolean isValid(String value, ConstraintValidatorContext context) {
+        return value.length() <= max && Used.valid();
+    }
+}
+
+class Label {
+
+    @Brief(max = 3)
+    final String text;
+
+    Label(String text) {
+        this.text = text;
+    }
+}
+
+@Configuration
+class ValidatorConfiguration {
+
+    @Bean
+    LocalValidatorFactoryBean validator() {
+        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+        validator.setMessageInterpolator(new ParameterMessageInterpolator());
+        return validator;
+    }
+}
+
+@SpringJUnitConfig(ValidatorConfiguration.class)
+class ValidatorFirstRecorded {
+
+    @Test
+    void test(@Autowired Validator validator) {
+        assertEquals(1, validator.validate(new Label("long")).size());
+        assertEquals(0, validator.validate(new Label("ok")).size());
+    }
+}
+
+@SpringJUnitConfig(ValidatorConfiguration.class)
+class ValidatorSecondRecorded {
+
+    @Test
+    void test(@Autowired Validator validator) {
+        assertEquals(1, validator.validate(new Label("long")).size());
+        assertEquals(0, validator.validate(new Label("ok")).size());
+    }
+}
+
+/** What a library has a bean factory make by class, to keep it: a validator, a converter of the JPA, a job. */
+class Tool {
+
+    private final String name = Chosen.tool();
+
+    String work() {
+        return name + " at " + Used.work();
+    }
+}
+
+/** Stands for the library. */
+class Workshop {
+
+    private final AutowireCapableBeanFactory factory;
+    private Tool tool;
+
+    Workshop(AutowireCapableBeanFactory factory) {
+        this.factory = factory;
+    }
+
+    synchronized Tool tool() {
+        if (tool == null) {
+            tool = factory.createBean(Tool.class);
+        }
+        return tool;
+    }
+}
+
+@Configuration
+class CreatedConfiguration {
+
+    @Bean
+    Workshop workshop(AutowireCapableBeanFactory factory) {
+        return new Workshop(factory);
+    }
+}
+
+@SpringJUnitConfig(CreatedConfiguration.class)
+class CreatedFirstRecorded {
+
+    @Test
+    void test(@Autowired Workshop workshop) {
+        assertEquals("tool at work", workshop.tool().work());
+    }
+}
+
+@SpringJUnitConfig(CreatedConfiguration.class)
+class CreatedSecondRecorded {
+
+    @Test
+    void test(@Autowired Workshop workshop) {
+        assertEquals("tool at work", workshop.tool().work());
+    }
+}
+
+interface Greeter {
+
+    String greet();
+}
+
+class PlainGreeter implements Greeter {
+
+    @Override
+    public String greet() {
+        return Used.greeted();
+    }
+}
+
+/** A proxy asks once for each method whether the advice applies, and remembers the answer. */
+class OwnPointcut extends StaticMethodMatcherPointcut {
+
+    @Override
+    public boolean matches(Method method, Class<?> targetClass) {
+        return Chosen.advised();
+    }
+}
+
+/** Runs for each call, around all that the method does. */
+class OwnAdvice implements MethodInterceptor {
+
+    @Override
+    public Object invoke(MethodInvocation invocation) throws Throwable {
+        return Used.around() + invocation.proceed();
+    }
+}
+
+/** A proxy in a static field. No context is involved. */
+final class Advised {
+
+    static final Greeter GREETER = greeter();
+
+    private Advised() {
+    }
+
+    private static Greeter greeter() {
+        ProxyFactory factory = new ProxyFactory(new PlainGreeter());
+        factory.addAdvisor(new DefaultPointcutAdvisor(new OwnPointcut(), new OwnAdvice()));
+        return (Greeter) factory.getProxy();
+    }
+}
+
+class AdviceFirstRecorded {
+
+    @Test
+    void test() {
+        assertEquals("around greeted", Advised.GREETER.greet());
+    }
+}
+
+class AdviceSecondRecorded {
+
+    @Test
+    void test() {
+        assertEquals("around greeted", Advised.GREETER.greet());
     }
 }

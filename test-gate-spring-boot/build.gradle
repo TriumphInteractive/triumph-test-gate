@@ -53,6 +53,8 @@ dependencies {
     testImplementation 'jakarta.servlet:jakarta.servlet-api:6.1.0'
     // The JSON library of each lane of Spring Boot.
     testImplementation "tools.jackson.core:jackson-databind:${lower.jackson}"
+    // Both lanes of Spring Boot manage this version.
+    testImplementation 'org.hibernate.validator:hibernate-validator:9.1.6.Final'
 
     springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
     ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc'].each {
