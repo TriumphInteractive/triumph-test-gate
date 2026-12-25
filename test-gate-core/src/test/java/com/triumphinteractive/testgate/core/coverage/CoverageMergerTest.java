@@ -32,6 +32,9 @@ class CoverageMergerTest {
 
     private Path shards;
     private Path reports;
+    private Path owners;
+    /** Else every result is one of the class that its report names. */
+    private boolean written;
     private DependencyGraph graph = RuntimePagesTest.graph(List.of());
     private final SortedSet<String> excluded = new TreeSet<>();
     private Set<String> finished = Set.of(":test");
@@ -45,6 +48,13 @@ class CoverageMergerTest {
         Files.writeString(directory.resolve("main/p/A.class"), "A");
         Files.writeString(directory.resolve("test/p/ATest.class"), "ATest");
         report("p.ATest", "");
+        owners = directory.resolve("owners.json");
+    }
+
+    /** @param ledger the test owners, without what the reports have of other classes */
+    private void owners(Ledger ledger) throws IOException {
+        ledger.addReports(JunitXmlReports.read(reports)).write(owners, ":test", "recording");
+        written = true;
     }
 
     @Test
@@ -136,12 +146,43 @@ class CoverageMergerTest {
         report("p.ATest", "<skipped/>");
         assertEquals(1, merge().inventory().get(":test").get("p.ATest").skipped());
         Files.delete(reports.resolve("TEST-p.ATest.xml"));
-        assertEquals(List.of("Test class p.ATest of :test is in a shard but has no report: it started, and no result "
-                + "says what it ran. Either its report is missing, or it ran no test, as a class whose only test is a "
-                + "@TestFactory without tests, for which Gradle 9.0.0 writes no report. Give such a class a test, or "
-                + "leave it out of the task."), problems());
+        assertEquals(List.of("Test class p.ATest of :test is in a shard but has no result: it started, and nothing "
+                + "says what it ran. Give it a test, or leave it out of the task."), problems());
         Files.delete(reports);
         assertEquals(List.of("The test reports of :test are missing"), problems());
+    }
+
+    /** A report names an inherited nested class as it is declared. The test owners say that p.ATest ran it. */
+    @Test
+    void resultsCountForTheTestClassThatTheTestOwnersName() throws IOException {
+        write(1, shard());
+        report("p.Base$Cases", "");
+        owners(new Ledger().tests(List.of("p.ATest", "p.Base$Cases"), "a", 1, 0, 0));
+        TestCounts counts = merge().inventory().get(":test").get("p.ATest");
+        assertEquals(2, counts.tests());
+        assertEquals(Map.of("p.ATest", Map.of("a", 1), "p.Base$Cases", Map.of("a", 1)), counts.methods());
+    }
+
+    /** The recorder names the class that ran, which is the suite and not the class that it lists. */
+    @Test
+    void recorderAndTestOwnersMustNameTheSameClass() throws IOException {
+        write(1, shard());
+        owners(new Ledger().tests(List.of("p.AllSuite", "p.ATest"), "a", 1, 0, 0));
+        assertEquals(List.of("Test class p.ATest of :test is in a shard but has no result: it started, and nothing "
+                + "says what it ran. Give it a test, or leave it out of the task.",
+                "Test class p.AllSuite of :test ran but is in no shard. It ran tests of p.ATest."), problems());
+    }
+
+    /** Nothing says which class ran what, so the other checks of the reports say nothing either. */
+    @Test
+    void recordingWithoutUsableTestOwnersIsRefused() throws IOException {
+        write(1, shard());
+        written = true;
+        assertEquals(List.of(":test has no test owners (" + owners + "). The task writes them each time it runs for "
+                + "the gate or for a recording. Run the build again."), problems());
+        new Ledger().write(owners, ":test", "earlier");
+        assertEquals(List.of(":test has test owners that are not usable (" + owners + "): they belong to another run "
+                + "than the execution marker of the task. Run the build again."), problems());
     }
 
     @Test
@@ -164,9 +205,12 @@ class CoverageMergerTest {
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
                 new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")))), List.of(), List.of(), List.of(),
                 List.of(), new TreeSet<>());
-        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), new TreeMap<>(Map.of(":test",
-                new TestTaskSetup(new TreeMap<>(), excluded, List.of()))), finished, "0".repeat(40),
-                new TreeMap<>(Map.of("java", "21")));
+        if (!written && Files.isDirectory(reports)) {
+            new Ledger().addReports(JunitXmlReports.read(reports)).write(owners, ":test", "recording");
+        }
+        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), Map.of(":test", owners),
+                "recording", new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), excluded, List.of()))),
+                finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
     }
 
     private void write(int pid, Map<String, Object> shard) throws IOException {

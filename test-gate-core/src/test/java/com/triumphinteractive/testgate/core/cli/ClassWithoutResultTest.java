@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -61,6 +63,78 @@ class ClassWithoutResultTest {
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperCaseTest");
     }
 
+    private static final String LEFT_BEHIND = "TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run. "
+            + "It still has tests, or a base class from a library that can have some, and no test class runs them: the "
+            + "class cannot run on its own, for example because it is abstract, and no test class extends it. Add a "
+            + "subclass, or delete the class or its tests.";
+
+    @ParameterizedTest
+    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    void classMadeAbstractWithoutASubclassLostItsTests(boolean appendOnly, boolean inherited) throws Exception {
+        project.policy.put("enforceAppendOnlyTestEdits", appendOnly);
+        project.createWithBaseline();
+        String test = EngineProject.test("Upper", "one", "new Upper().of(\"x\");");
+        if (inherited) {
+            // Another class runs the same tests, but that is a run of its own.
+            project.repo.write("src/test/java/p/Base.java", test.replace("class UpperTest", "abstract class Base"));
+            project.repo.write("src/test/java/p/OtherTest.java", "package p;\nclass OtherTest extends Base { }\n");
+            test = "package p;\nclass UpperTest extends Base { }\n";
+            project.repo.write(EngineProject.UPPER_TEST, test);
+            project.repo.commit();
+            project.graph();
+            List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+            project.repo.delete("build/results/TEST-p.UpperTest.xml");
+            project.report("build/results", results, true);
+            project.shards(results, null);
+            project.expect(0, "merge", project.mergeRequest());
+        }
+        project.repo.commit();
+        project.repo.write(EngineProject.UPPER_TEST, test.replace("class UpperTest", "abstract class UpperTest"));
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> appendOnly).toList(), true);
+        project.expectRefusedReceipt(LEFT_BEHIND);
+
+        project.repo.delete(EngineProject.UPPER_TEST);
+        project.repo.commit();
+        project.graph();
+        List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+        project.plan();
+        project.clearResults();
+        project.report("build/results", results.stream().filter(ran -> appendOnly).toList(), true);
+        project.expect(0, "verify", project.verifyRequest());
+    }
+
+    /** Nothing in the project says which tests a base class from a library has. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classWithTheTestsOfALibraryMadeAbstractLostThem(boolean appendOnly) throws Exception {
+        project.policy.put("enforceAppendOnlyTestEdits", appendOnly);
+        project.createWithBaseline();
+        project.library("contract", "q/Contract.java", "package q;\npublic abstract class Contract {\n"
+                + "    @org.junit.jupiter.api.Test void one() { }\n}\n");
+        project.repo.write(EngineProject.UPPER_TEST, "package p;\nclass UpperTest extends q.Contract { }\n");
+        project.repo.commit();
+        project.graph();
+        List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+        project.repo.delete("build/results/TEST-p.UpperTest.xml");
+        project.report("build/results", results, true);
+        project.shards(results, null);
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.commit();
+        project.repo.write(EngineProject.UPPER_TEST, "package p;\nabstract class UpperTest extends q.Contract { }\n");
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> appendOnly).toList(), true);
+        project.expectRefusedReceipt(LEFT_BEHIND);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void classThatLostItsLastTestAndStaysNeedsNoResult(boolean appendOnly) throws Exception {
@@ -82,11 +156,12 @@ class ClassWithoutResultTest {
     }
 
     /**
-     * A class whose only test is a factory without tests starts and runs nothing. Gradle 9.4.1, 9.8.0 and 9.9.4 report
-     * the method as one test. Gradle 9.0.0 writes no report for the class.
+     * A class whose only test is a factory without tests starts and runs nothing. Gradle 9.4.1 and 9.9.4 report the
+     * method as one test. Gradle 9.0.0 writes no report for the class, but the test owners have the method.
      */
-    @Test
-    void classWithAnEmptyTestFactory() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classWithAnEmptyTestFactory(boolean reported) throws Exception {
         project.createWithBaseline();
         project.repo.write("src/test/java/p/EmptyFactoryTest.java", """
                 package p;
@@ -99,17 +174,16 @@ class ClassWithoutResultTest {
                 """);
         project.repo.commit();
         project.graph();
-        assertEquals(List.of(), project.launch("EmptyFactoryTest"));
         project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
                 "EmptyFactoryTest", List.of("Upper")));
-        // As Gradle 9.0.0 leaves it: nothing tells this class from one whose report is lost.
+        // Neither the reports nor the test owners know it, as after a worker that was killed.
         project.expect(2, "merge", project.mergeRequest());
-        assertTrue(project.errors.contains("Test class p.EmptyFactoryTest of :test is in a shard but has no report: it "
-                + "started, and no result says what it ran. Either its report is missing, or it ran no test, as a "
-                + "class whose only test is a @TestFactory without tests, for which Gradle 9.0.0 writes no report. "
-                + "Give such a class a test, or leave it out of the task."), project.errors);
+        assertTrue(project.errors.contains("Test class p.EmptyFactoryTest of :test is in a shard but has no result: it "
+                + "started, and nothing says what it ran. Give it a test, or leave it out of the task."),
+                project.errors);
 
-        project.report("EmptyFactoryTest", "none()");
+        project.report("build/results", project.launchTask(null, null, "test"), reported);
+        assertEquals(reported, Files.exists(project.root.resolve("build/results/TEST-p.EmptyFactoryTest.xml")));
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
         project.repo.write("src/main/java/p/Upper.java",
@@ -120,7 +194,9 @@ class ClassWithoutResultTest {
         project.clearResults();
         project.report("UpperTest", "one()");
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.EmptyFactoryTest");
-        project.report("EmptyFactoryTest", "none()");
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> !ran.runner().equals("p.AdderTest")).toList(), reported);
         project.expect(0, "verify", project.verifyRequest());
     }
 

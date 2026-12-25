@@ -1504,7 +1504,14 @@ the class stays as a helper, or its tests get a tag with which another test task
   for that file, or, without the append-only check, a changed file. The graph decides with the same rules both
   times, so this is not the case of a class that another test engine runs: such a class was no test for the graph
   at the baseline either, and it stays selected. Without a base commit no edit is known, the class stays selected,
-  and the message says why (section 5).
+  and the message says why (section 5). It also stays selected if it **left tests behind** (**Changed**: such a run
+  passed): a class of its family still has an annotation that makes a test certainly (a test annotation of JUnit,
+  TestNG, jqwik, or ArchUnit, or a feature method of Spock), or it inherits from a type outside of the project that
+  could declare tests, and it is in the family of no test class of the head graph. An example is a class made abstract
+  without a subclass. Its tests are in the sources and run nowhere, so the run fails with `TEST_NOT_EXECUTED`, and the
+  message says to add a subclass, or to delete the class or its tests. This is not the case of a weakened test: that
+  edit excuses a lower count of a class that ran, and never a class without any result. Known limit: if the only sign
+  of a test is an annotation of a library that the engine does not know, the class counts as one without tests.
 - *Tests in another task.* The graph does not evaluate tags, so a class of two tasks that share their classes stays
   a test of both. If a selected class of the baseline has no result in its task, the plan names an edit of its
   sources as above, and the class has results in other tasks of this plan, `verify` adds up what all tasks of the
@@ -1521,7 +1528,8 @@ the class stays as a helper, or its tests get a tag with which another test task
   say which they are (below).
 
 Tested with real runs of the JUnit Platform for the sources: a class made abstract with a new subclass and a class
-that lost its last test (both with and without the append-only check), a class that gets the tag of the other task
+that lost its last test (both with and without the append-only check), a class made abstract without a subclass (with
+tests of its own, of a base class that another class still runs, and of a base class in a library), a class that gets the tag of the other task
 (also with another test name and with no result), a class that loses its tag and runs nowhere, and a class with a
 test for each task whose test moves by tag.
 
@@ -1615,10 +1623,25 @@ default path. A request without the member is a usage error (exit code 3), as fo
    `reports.junitXml.mergeReruns` off, which writes several results as one test case. A result with an empty chain is
    refused with a sentence of its own: a gate that selects test classes can neither select nor miss it.
 
+*Retries.* A plugin that repeats failed tests, such as `org.gradle.test-retry`, makes each attempt a result of its own.
+
+- In a **recording** a marker says that no test failed for good, because the task does not ignore failures there. So a
+  failed result with a success of the same row is an attempt, and it does not count: the baseline has what a clean run
+  has. A retry can also repeat tests that passed: a method with all its invocations, or a nested class for each class
+  that inherits it. So if a row has an attempt, every row of the same test class or of the same reported class needs
+  exactly one result that did not fail. Else nothing says whether two results are two tests with one name or one test
+  that was repeated, and `merge` refuses the recording: record again. A row without any success has failed, also
+  if the retry reported its success under another name or chain.
+- In a **gate run** every failed result is `TEST_FAILED`, also with a success of the same row. The gate itself sets
+  `ignoreFailures`, so that `verify` can report all failures, and the task goes on after a test that failed for good.
+  The file cannot tell the retry of a flaky test from a second test with the same name, for example the invocation
+  `[1] x` of another method, of which one is broken. So no number of attempts stands for a missing test either.
+  With a retry plugin a flaky test therefore still fails the gate, and the run has to be repeated.
+
 *The recorder names the same class.* A shard names the test class that ran: the outermost class of the chain. `merge`
 compares the two: a class that ran a test and is in no shard of its task, and a class that a shard names and that has
-no result, refuse the recording, and the message has the chain. For a JUnit 4 suite (`@RunWith(Suite.class)`,
-`Enclosed`) the recorder names the suite. For a suite of the JUnit Platform (`@Suite`) it has to name the suite as well
+no result, refuse the recording. The message for the first one names the other classes whose tests it
+ran, if there are any. For a JUnit 4 suite (`@RunWith(Suite.class)`, `Enclosed`) the recorder names the suite. For a suite of the JUnit Platform (`@Suite`) it has to name the suite as well
 (**Changed**; it named the listed classes, "a suite class only lists test classes"). The reasons: a member class of a
 suite normally runs on its own too. If the results of both runs count for the member, every run that selects only
 the member has half of the results that the baseline has, and fails with `FEWER_TESTS`; a suite that is selected
@@ -1659,6 +1682,14 @@ all of them refused and not passed: with Gradle 9.0.0, a factory that aborts aft
 version writes a test case for it although it has children; tests of an engine without classes in a `@Suite`, with
 Gradle 9.4.1, which reports them under the suite and not under the name that their descriptor has; and with Gradle 9.4
 and later, descriptors with the same names on the whole path, which are one node there.
+
+Tested with the engine: the form and each way to break it; both forms of the reports; every change above with real runs
+of the JUnit Platform, for inherited nested classes and for classes with tests of their own; every combination of one
+to three classes, one or two tests, one or two tasks, and eight changes, where the complete run passes and the missing
+run of any one known class is named; every small case of a model against an independent rule; both kinds of suites with
+their engines, beside their member classes; childless composites; and attempts of a retry in a recording and in a
+gate run. The harness makes the file from the events of the JUnit Platform. That Gradle and the plugin write the
+same is for the tests of the plugin to show.
 
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this

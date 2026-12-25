@@ -122,7 +122,7 @@ public final class CoverageJson {
         }
     }
 
-    private static int count(Object value, String name) {
+    static int count(Object value, String name) {
         long number = CanonicalJson.number(value, name);
         if (number < 0 || number > Integer.MAX_VALUE) {
             throw new JsonException("Not a count: '" + name + "'");

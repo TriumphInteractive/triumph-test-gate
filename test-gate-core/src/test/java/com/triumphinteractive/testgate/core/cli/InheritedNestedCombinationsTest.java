@@ -1,15 +1,18 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.cli.EngineProject.Ran;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,8 +26,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  *
  * <p>Each combination has a base class of its own, and all of them are in one project, so that one recording, one
  * plan, and one real run of the JUnit Platform for each test task serve them all. The checked run must pass with the
- * results of that run, and it must fail for each combination if the results of the nested class of one of its
- * classes are taken away.
+ * results of that run. If the results of the nested class of one of its classes are taken away, it must fail for each
+ * combination and name that class. The exception is a class that the baseline does not know and that still ran a test
+ * of its own, because nothing says how many tests a new class has.
  */
 class InheritedNestedCombinationsTest {
 
@@ -205,6 +209,8 @@ class InheritedNestedCombinationsTest {
         }
         project.repo.commit();
         project.graph();
+        SortedSet<String> known = new TreeSet<>();
+        Stream.concat(first.stream(), second.stream()).forEach(ran -> known.add(ran.runner()));
         first = run(false);
         second = run(true);
         for (Group group : groups) {
@@ -219,7 +225,7 @@ class InheritedNestedCombinationsTest {
         for (boolean last : List.of(false, true)) {
             List<Ran> firstLeft = new ArrayList<>(first);
             List<Ran> secondLeft = new ArrayList<>(second);
-            List<Group> incomplete = new ArrayList<>();
+            Set<String> incomplete = new TreeSet<>();
             for (Group group : groups) {
                 SortedSet<String> runners = runners(group, first, second);
                 if (!runners.isEmpty()) {
@@ -228,22 +234,21 @@ class InheritedNestedCombinationsTest {
                         results.removeIf(ran -> ran.reportedClass().equals(group.nested())
                                 && ran.runner().equals(missing));
                     }
-                    incomplete.add(group);
+                    if (known.contains(missing) || !group.own()) {
+                        incomplete.add(missing);
+                    }
                 }
             }
             project.clearResults();
             writeResults(firstLeft, secondLeft);
             project.expect(2, "verify", project.verifyRequest());
-            List<String> unnoticed = new ArrayList<>();
-            for (Group group : incomplete) {
-                String classes = "p." + group.name("");
-                if (project.errors.lines().noneMatch(line -> line.contains(classes)
-                        && (line.startsWith("FEWER_TESTS: ") || line.startsWith("TEST_NOT_EXECUTED: ")))) {
-                    unnoticed.add(group.toString());
-                }
+            Set<String> named = new TreeSet<>();
+            Matcher problem = Pattern.compile("(?m)^(?:FEWER_TESTS: \\S+ \\(run by (\\S+)\\) ran 'first|"
+                    + "TEST_NOT_EXECUTED: (\\S+) )").matcher(project.errors);
+            while (problem.find()) {
+                named.add(problem.group(1) == null ? problem.group(2) : problem.group(1));
             }
-            assertTrue(unnoticed.isEmpty(), "A missing run of the nested class went unnoticed for:\n"
-                    + String.join("\n", unnoticed));
+            assertEquals(incomplete, named, project.errors);
         }
     }
 }

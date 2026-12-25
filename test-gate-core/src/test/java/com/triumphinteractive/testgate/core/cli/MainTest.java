@@ -795,7 +795,7 @@ class MainTest {
         assertTrue(project.errors.contains("p.AdderTest"), project.errors);
         project.repo.write("build/results/TEST-p.AdderTest.xml", "<testsuite name='p.AdderTest'/>");
         project.expect(2, "merge", project.mergeRequest());
-        assertTrue(project.errors.contains("p.AdderTest of :test is in a shard but has no report"), project.errors);
+        assertTrue(project.errors.contains("p.AdderTest of :test is in a shard but has no result"), project.errors);
     }
 
     @Test

@@ -1,9 +1,7 @@
 package com.triumphinteractive.testgate.core.receipt;
 
-import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
-import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
@@ -11,10 +9,8 @@ import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -45,9 +41,7 @@ public final class RunVerifier {
 
     private final RunInput input;
     private final Selection selection;
-    /** The results of nested classes that several test classes run. They are in no other check. */
-    private final SharedResults shared;
-    /** Test task to what each class has of its own in this run, which is all it has unless it shares a nested class. */
+    /** Test task to the results of this run, each for the test class that ran it. */
     private final SortedMap<String, SortedMap<String, TestCounts>> reports;
     /** The same for the baseline; empty without one. */
     private final SortedMap<String, SortedMap<String, TestCounts>> inventory;
@@ -56,71 +50,24 @@ public final class RunVerifier {
     /** Empty if no test of the baseline is missing; {@code null} until it is needed. */
     private Optional<String> lostTest;
 
-    private RunVerifier(RunInput input, ReportOwners owners) {
+    private RunVerifier(RunInput input) {
         this.input = input;
         this.selection = input.plan().selection();
-        SortedMap<String, SortedMap<String, TestCounts>> recorded = input.baseline() == null ? new TreeMap<>()
-                : input.baseline().inventory();
-        List<String> current = input.executions().entrySet().stream()
-                .filter(marker -> marker.getValue().equals(input.plan().planId())).map(Map.Entry::getKey).toList();
-        this.shared = new SharedResults(recorded, input.reports(), current, owners, new SharedResults.Plan() {
-                    @Override
-                    public Collection<String> tasks() {
-                        return selection.selectedTests().keySet();
-                    }
-
-                    @Override
-                    public boolean expects(String task, String test) {
-                        return expectedIn(task, test);
-                    }
-
-                    @Override
-                    public boolean mayLoseTests(String className) {
-                        return RunVerifier.this.mayLoseTests(className);
-                    }
-
-                    @Override
-                    public boolean compared() {
-                        return selection.baseCommit() != null;
-                    }
-                });
-        this.reports = shared.own(input.reports());
-        this.inventory = shared.own(recorded);
+        this.reports = input.reports();
+        this.inventory = input.baseline() == null ? new TreeMap<>() : input.baseline().inventory();
     }
 
     public static Result verify(RunInput input) {
-        return verify(input, owners(input.head(), input.plan().selection()));
-    }
-
-    /** @param owners as {@link #owners} makes them: the ones that the reports were read with */
-    public static Result verify(RunInput input, ReportOwners owners) {
-        return new RunVerifier(input, owners).verify();
-    }
-
-    /** Who ran a reported class in a checked run: the selected classes are the ones that can have run. */
-    public static ReportOwners owners(DependencyGraph head, Selection selection) {
-        return new ReportOwners(head, selection.selectedTests());
+        return new RunVerifier(input).verify();
     }
 
     private Result verify() {
         boolean sameSources = checkInputs();
         checkMarkers();
         checkExecution();
-        input.reports().forEach((task, tests) -> tests.forEach((test, counts) -> {
-            if (counts.failed() > 0) {
-                problem("TEST_FAILED", test, test + " failed in " + task + ".");
-            }
-        }));
         reports.forEach((task, tests) -> tests.forEach((test, counts) -> checkResult(task, test, counts)));
         checkMovedSkips();
         checkTestsWithoutResult();
-        shared.problems().forEach(found -> problem(found.code(), found.subject(), found.message()
-                + (found.code().equals("FEWER_TESTS") ? withoutComparison() : "")));
-        if (input.baseline() != null) {
-            shared.skips().forEach(skip -> checkNewSkip(skip.nestedClass(), skip.skip(), skip.explained(),
-                    knownToBaseline(skip.nestedClass(), skip.name())));
-        }
-        notices.addAll(shared.notices());
         SortedMap<String, SortedSet<String>> missed = sameSources ? missedFailures() : new TreeMap<>();
         missed.forEach((task, tests) -> tests.forEach(test -> problem("MISSED_FAILURE", test, test + " failed in "
                 + task + ", but the selector would not have chosen it.")));
@@ -208,11 +155,9 @@ public final class RunVerifier {
             for (String test : tests) {
                 if (!executed(task, test) && !excludedFrom(task, test) && expectedIn(task, test)) {
                     if (provenEmpty(task, test)) {
-                        notices.add(test + " was selected for " + task + ", which found no test in it. The graph cannot "
-                                + "tell whether it is a test, because it depends on a library.");
-                    } else if (!baselineCounts(task, test).isEmpty() || !shared.decides(test)) {
-                        // Else it has nothing of its own, and the results of the nested class that it inherits say
-                        // whether it ran.
+                        notices.add(test + " was selected for " + task + ", which found no test in it. The graph "
+                                + "cannot tell whether it is a test, because it depends on a library.");
+                    } else {
                         String why = missingResult(task, test);
                         if (why != null) {
                             problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task
@@ -222,12 +167,12 @@ public final class RunVerifier {
                 }
             }
         });
-        input.reports().forEach((task, reports) -> {
+        reports.forEach((task, tests) -> {
             SortedSet<String> selected = selection.selectedTests().get(task);
             if (selected == null) {
                 problem("UNSELECTED_TEST_EXECUTED", task, "The plan does not know the test task " + task + ".");
             } else if (selection.decision() == Decision.SCOPED) {
-                for (String test : reports.keySet()) {
+                for (String test : tests.keySet()) {
                     if (!selected.contains(test)) {
                         problem("UNSELECTED_TEST_EXECUTED", test, test + " ran in " + task + " but was not selected.");
                     }
@@ -238,7 +183,7 @@ public final class RunVerifier {
 
     /**
      * Two test tasks can share their classes and split them by tag. A class that this task did not run in the baseline
-     * either only has to run in some other task. Only a result of its own says that it did.
+     * either only has to run in some other task.
      */
     private boolean excludedFrom(String task, String test) {
         return baselineCounts(task, test).isEmpty() && selection.selectedTests().entrySet().stream()
@@ -251,9 +196,8 @@ public final class RunVerifier {
      * no explanation for a class that had tests in the baseline.
      */
     private boolean provenEmpty(String task, String test) {
-        boolean hadTests = input.baseline() != null
-                && input.baseline().inventory().values().stream().anyMatch(tests -> tests.containsKey(test));
-        boolean reported = input.reports().getOrDefault(task, new TreeMap<>()).containsKey(test);
+        boolean hadTests = inventory.values().stream().anyMatch(tests -> tests.containsKey(test));
+        boolean reported = reports.getOrDefault(task, new TreeMap<>()).containsKey(test);
         return input.head().undecidedTests().contains(test) && !hadTests && !reported
                 && input.plan().planId().equals(input.executions().get(task));
     }
@@ -266,13 +210,18 @@ public final class RunVerifier {
      * @return the end of a message, or {@code null} if the missing result is no problem
      */
     private String missingResult(String task, String test) {
-        if (!inBaseline(task, test)) {
+        if (baselineCounts(task, test).isEmpty()) {
             return "";
         }
         if (selection.baseCommit() == null) {
             return withoutComparison();
         }
         if (input.head().tests().values().stream().noneMatch(tests -> tests.contains(test))) {
+            if (TestFamily.leftTestsBehind(test, input.head())) {
+                return " It still has tests, or a base class from a library that can have some, and no test class runs "
+                        + "them: the class cannot run on its own, for example because it is abstract, and no test "
+                        + "class extends it. Add a subclass, or delete the class or its tests.";
+            }
             return " The baseline has results of it, the graph finds no test in it, and the plan names no edit of "
                     + "its sources that explains a class without tests. If the graph found its tests before, restore "
                     + "them or delete the class; if another test engine runs it, it has to run.";
@@ -293,7 +242,7 @@ public final class RunVerifier {
             for (var method : ofClass.getValue().entrySet()) {
                 int ran = count(now.methods(), ofClass.getKey(), method.getKey());
                 if (ran < method.getValue()) {
-                    return start + ofClass.getKey() + " ran '" + method.getKey() + "' " + ran
+                    return start + named(test, ofClass.getKey()) + " ran '" + method.getKey() + "' " + ran
                             + " times in the other tasks, and " + method.getValue() + " times in the baseline.";
                 }
             }
@@ -307,13 +256,15 @@ public final class RunVerifier {
         return null;
     }
 
-    /** Whether the class has a result of its own in the task. */
     private boolean executed(String task, String test) {
         SortedMap<String, TestCounts> ofTask = reports.get(task);
         return ofTask != null && ofTask.containsKey(test) && ofTask.get(test).tests() > 0;
     }
 
     private void checkResult(String task, String test, TestCounts counts) {
+        if (counts.failed() > 0) {
+            problem("TEST_FAILED", test, test + " failed in " + task + ".");
+        }
         baselineCounts(task, test).forEach(before -> {
             checkSkips(task, test, counts, before);
             checkCounts(test, counts, "in " + task, before, "in the baseline");
@@ -412,8 +363,8 @@ public final class RunVerifier {
         counts.skippedMethods().forEach((reportedClass, methods) -> methods.forEach((method, now) -> {
             int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
-                checkNewSkip(test, reportedClass + " skipped '" + method + "' " + now + " times in " + tasks,
-                        "and " + then + " times in the baseline.", knownToBaseline(reportedClass, method));
+                checkNewSkip(test, named(test, reportedClass) + " skipped '" + method + "' " + now + " times in "
+                        + tasks, "and " + then + " times in the baseline.", knownToBaseline(test, reportedClass, method));
             }
         }));
     }
@@ -434,8 +385,8 @@ public final class RunVerifier {
         before.methods().forEach((reportedClass, methods) -> methods.forEach((method, then) -> {
             int now = count(counts.methods(), reportedClass, method);
             if (now < then) {
-                problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times " + where
-                        + ", and " + then + " times " + origin + "." + withoutComparison());
+                problem("FEWER_TESTS", test, named(test, reportedClass) + " ran '" + method + "' " + now + " times "
+                        + where + ", and " + then + " times " + origin + "." + withoutComparison());
             }
         }));
         if (counts.tests() < before.tests()) {
@@ -451,8 +402,8 @@ public final class RunVerifier {
     }
 
     /**
-     * A skip takes a test away, unless the test never ran before. That is certain only if the baseline does not know the
-     * name in any task, and if every test that it does know is still there: else the skipped test may be a renamed,
+     * A skip takes a test away, unless the test never ran before. That is certain only if the baseline does not know
+     * the name in any task, and if every test that it does know is still there: else the skipped test may be a renamed,
      * moved, or replaced one.
      *
      * @param skip      what was skipped, as the beginning of a sentence
@@ -472,8 +423,13 @@ public final class RunVerifier {
         }
     }
 
-    private boolean knownToBaseline(String reportedClass, String method) {
-        return input.baseline().inventory().values().stream().flatMap(tests -> tests.values().stream())
+    /**
+     * Whether the baseline has the test for this test class, in any task. A nested class that test classes inherit is
+     * reported under one name for all of them, and a class that inherits it for the first time has new tests, as a
+     * class that declares them.
+     */
+    private boolean knownToBaseline(String test, String reportedClass, String method) {
+        return inventory.values().stream().map(tests -> tests.get(test)).filter(Objects::nonNull)
                 .anyMatch(counts -> count(counts.methods(), reportedClass, method) > 0
                         || count(counts.skippedMethods(), reportedClass, method) > 0);
     }
@@ -488,14 +444,6 @@ public final class RunVerifier {
     private String lostTest() {
         Set<String> headTests = new HashSet<>();
         input.head().tests().values().forEach(headTests::addAll);
-        // Also a class that has nothing but the tests of a nested class which it inherits.
-        for (SortedMap<String, TestCounts> tests : input.baseline().inventory().values()) {
-            for (String test : tests.keySet()) {
-                if (!headTests.contains(test)) {
-                    return test + " of the baseline is not a test class any more";
-                }
-            }
-        }
         Set<String> reported = new HashSet<>();
         reports.values().forEach(tests -> reported.addAll(tests.keySet()));
         for (var inTask : inventory.entrySet()) {
@@ -504,6 +452,9 @@ public final class RunVerifier {
             for (var known : inTask.getValue().entrySet()) {
                 String test = known.getKey();
                 TestCounts now = ofTask.get(test);
+                if (!headTests.contains(test)) {
+                    return test + " of the baseline is not a test class any more";
+                }
                 if (now == null) {
                     if (reported.contains(test)
                             || selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)) {
@@ -515,14 +466,20 @@ public final class RunVerifier {
                     for (var method : ofClass.getValue().entrySet()) {
                         int ran = count(now.methods(), ofClass.getKey(), method.getKey());
                         if (ran < method.getValue()) {
-                            return ofClass.getKey() + " ran '" + method.getKey() + "' " + ran + " times in " + task
-                                    + " and " + method.getValue() + " times in the baseline";
+                            return named(test, ofClass.getKey()) + " ran '" + method.getKey() + "' " + ran
+                                    + " times in " + task + " and " + method.getValue() + " times in the baseline";
                         }
                     }
                 }
             }
         }
-        return shared.lost();
+        return null;
+    }
+
+    /** A reported class for a message, with the test class that ran it if its name does not say that. */
+    private static String named(String test, String reportedClass) {
+        return reportedClass.equals(test) || reportedClass.startsWith(test + "$") ? reportedClass
+                : reportedClass + " (run by " + test + ")";
     }
 
     private static int count(SortedMap<String, SortedMap<String, Integer>> methods, String reportedClass,
@@ -578,9 +535,9 @@ public final class RunVerifier {
         if (selection.naturalDecision() != Decision.SCOPED || selection.decision() != Decision.FULL) {
             return missed;
         }
-        input.reports().forEach((task, reports) -> {
+        reports.forEach((task, tests) -> {
             SortedSet<String> failed = new TreeSet<>();
-            reports.forEach((test, counts) -> {
+            tests.forEach((test, counts) -> {
                 if (counts.failed() > 0) {
                     failed.add(test);
                 }
@@ -601,24 +558,15 @@ public final class RunVerifier {
      * with, as for a task that was added.
      */
     private List<String> baselineTasks(String task) {
-        if (input.baseline() == null) {
-            return List.of();
-        }
-        Set<String> recorded = input.baseline().inventory().keySet();
+        Set<String> recorded = inventory.keySet();
         return recorded.contains(task) ? List.of(task)
                 : recorded.stream().filter(known -> !selection.selectedTests().containsKey(known)).toList();
     }
 
-    /** What the baseline counted for a class of its own, in each task that {@code task} is compared with. */
+    /** What the baseline counted for a class, in each task that {@code task} is compared with. */
     private List<TestCounts> baselineCounts(String task, String test) {
         return baselineTasks(task).stream().map(known -> inventory.get(known).get(test)).filter(Objects::nonNull)
                 .toList();
-    }
-
-    /** Whether the baseline has results of the class, of its own or not, in a task that {@code task} is compared with. */
-    private boolean inBaseline(String task, String test) {
-        SortedMap<String, SortedMap<String, TestCounts>> all = input.baseline().inventory();
-        return baselineTasks(task).stream().anyMatch(known -> all.get(known).containsKey(test));
     }
 
     private void problem(String code, String subject, String message) {

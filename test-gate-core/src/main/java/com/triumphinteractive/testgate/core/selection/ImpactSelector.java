@@ -1,7 +1,6 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
-import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
@@ -86,7 +85,6 @@ public final class ImpactSelector {
         for (String canary : input.policy().canaries()) {
             choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
         }
-        chooseSharedResults();
 
         SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
         Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
@@ -145,7 +143,8 @@ public final class ImpactSelector {
      * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
      * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
      * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
-     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays.
+     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays. It also
+     * stays if it left tests behind that no test class runs now.
      */
     private boolean lostItsTests(String task, String test) {
         if (input.baseCommit() == null || !input.base().tests().getOrDefault(task, new TreeSet<>()).contains(test)
@@ -157,7 +156,7 @@ public final class ImpactSelector {
             input.tree().changes().forEach(change -> edited.add(change.path()));
         }
         return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
-                .map(ClassInfo::sourceFile).anyMatch(edited::contains);
+                .map(ClassInfo::sourceFile).anyMatch(edited::contains) && !TestFamily.leftTestsBehind(test, head);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */
@@ -502,31 +501,6 @@ public final class ImpactSelector {
                 }
             }
         });
-    }
-
-    /**
-     * Test classes that run the same nested class, because they inherit it, run together, in every task that has one
-     * of them: a report names the nested class and not the class that ran it, so its results can only be compared
-     * for all of them at once.
-     */
-    private void chooseSharedResults() {
-        SortedMap<String, SortedSet<String>> shared = new ReportOwners(head, known).shared();
-        // A class can run several such nested classes.
-        for (boolean added = true; added; ) {
-            added = false;
-            for (var group : shared.entrySet()) {
-                String first = group.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
-                for (String test : group.getValue()) {
-                    if (first != null && !chosen.containsKey(test)) {
-                        choose(test, "SHARED_RESULTS", "It runs " + group.getKey() + ", and so does " + first
-                                + ", which is selected. The reports do not say which class ran a test of it.",
-                                List.of(NodeIds.testNode(first), NodeIds.classNode(group.getKey()),
-                                        NodeIds.testNode(test)));
-                        added = true;
-                    }
-                }
-            }
-        }
     }
 
     private void choose(String test, String code, String message, List<String> path) {

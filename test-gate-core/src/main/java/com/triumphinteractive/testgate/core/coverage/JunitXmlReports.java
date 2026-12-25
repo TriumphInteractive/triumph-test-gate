@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
@@ -39,15 +38,44 @@ public final class JunitXmlReports {
     }
 
     /**
-     * The results of a nested class count for the test classes that run it, as {@link ReportOwners} says: normally
-     * its top-level class.
+     * The results of one name.
      *
-     * @param task   the test task that wrote the reports
-     * @param owners of the commit that ran
-     * @return counts by top-level test class name
+     * @param executed results that were not skipped, failed ones included
+     * @param skipped  skipped results without a failure
+     * @param failed   those of {@code executed} with a failure or an error
+     */
+    public record Tally(int executed, int skipped, int failed) {
+
+        public Tally plus(Tally other) {
+            return new Tally(Math.addExact(executed, other.executed), Math.addExact(skipped, other.skipped),
+                    Math.addExact(failed, other.failed));
+        }
+    }
+
+    /**
+     * What the reports have of one reported class.
+     *
+     * @param names         test name, with identity hash codes replaced, to its results
+     * @param otherFailures failures and errors of a suite with the name of the class that no test case has
+     */
+    public record Reported(SortedMap<String, Tally> names, int otherFailures) {
+    }
+
+    /**
+     * @param files         number of {@code TEST-*.xml} files
+     * @param mergedRetries whether a test case stands for several attempts, as with {@code mergeReruns} of Gradle
+     * @param classes       by reported class: the class of a test case, or else the name of its suite
+     */
+    public record Reports(int files, boolean mergedRetries, SortedMap<String, Reported> classes) {
+    }
+
+    /**
+     * The results as the reports name them. Which test class ran them is another question, which {@link TestOwners}
+     * answers.
+     *
      * @throws IOException if the directory does not exist or a report cannot be parsed
      */
-    public static SortedMap<String, TestCounts> read(Path dir, String task, ReportOwners owners) throws IOException {
+    public static Reports read(Path dir) throws IOException {
         List<Path> files;
         try (Stream<Path> entries = Files.list(dir)) {
             files = entries.filter(file -> {
@@ -66,18 +94,10 @@ public final class JunitXmlReports {
                 throw new IOException("Cannot read the test report " + file + ": " + e.getMessage(), e);
             }
         }
-        SortedMap<String, List<TestCounts>> byTest = new TreeMap<>();
-        handler.classes.forEach((reportedClass, counter) -> {
-            TestCounts counts = new TestCounts(counter.tests, counter.skipped, counter.failed,
-                    Collections.unmodifiableSortedMap(counter.methods),
-                    Collections.unmodifiableSortedMap(counter.skippedMethods));
-            for (String test : owners.of(task, reportedClass)) {
-                byTest.computeIfAbsent(test, key -> new ArrayList<>()).add(counts);
-            }
-        });
-        SortedMap<String, TestCounts> result = new TreeMap<>();
-        byTest.forEach((test, counts) -> result.put(test, TestCounts.sum(counts)));
-        return result;
+        SortedMap<String, Reported> classes = new TreeMap<>();
+        handler.classes.forEach((reportedClass, counter) -> classes.put(reportedClass,
+                new Reported(Collections.unmodifiableSortedMap(counter.names), counter.otherFailures)));
+        return new Reports(files.size(), handler.mergedRetries, Collections.unmodifiableSortedMap(classes));
     }
 
     /**
@@ -89,11 +109,8 @@ public final class JunitXmlReports {
     }
 
     private static final class Counter {
-        private int tests;
-        private int skipped;
-        private int failed;
-        private final SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>();
-        private final SortedMap<String, SortedMap<String, Integer>> skippedMethods = new TreeMap<>();
+        private final SortedMap<String, Tally> names = new TreeMap<>();
+        private int otherFailures;
     }
 
     private static final class Suite {
@@ -113,8 +130,8 @@ public final class JunitXmlReports {
         private final SortedMap<String, Counter> classes = new TreeMap<>();
         private final Deque<String> path = new ArrayDeque<>();
         private final Deque<Suite> suites = new ArrayDeque<>();
+        private boolean mergedRetries;
         private Counter testClass;
-        private String reportedClass;
         private String testName;
         private boolean failed;
         private boolean skipped;
@@ -146,9 +163,7 @@ public final class JunitXmlReports {
                         throw new SAXException("<testcase> without a name");
                     }
                     String className = attributes.getValue("classname");
-                    reportedClass = className == null ? suites.peek().name : className;
-                    testClass = counter(reportedClass);
-                    testClass.tests++;
+                    testClass = counter(className == null ? suites.peek().name : className);
                     testName = normalize(name);
                     failed = false;
                     skipped = false;
@@ -157,10 +172,11 @@ public final class JunitXmlReports {
                     if ("testcase".equals(parent)) {
                         failed = true;
                     } else if ("testsuite".equals(parent)) {
-                        counter(suites.peek().name).failed++;
+                        counter(suites.peek().name).otherFailures++;
                         suites.peek().failures++;
                     }
                 }
+                case "flakyFailure", "flakyError", "rerunFailure", "rerunError" -> mergedRetries = true;
                 case "skipped" -> skipped |= "testcase".equals(parent);
                 default -> {
                     // Properties and output do not matter.
@@ -173,18 +189,16 @@ public final class JunitXmlReports {
             path.pop();
             if (element.equals("testcase")) {
                 if (failed) {
-                    testClass.failed++;
                     suites.peek().failures++;
-                } else if (skipped) {
-                    testClass.skipped++;
                 }
-                (skipped && !failed ? testClass.skippedMethods : testClass.methods)
-                        .computeIfAbsent(reportedClass, key -> new TreeMap<>()).merge(testName, 1, Integer::sum);
+                // A failed test ran, also if the report calls it skipped as well.
+                testClass.names.merge(testName, failed ? new Tally(1, 0, 1) : skipped ? new Tally(0, 1, 0)
+                        : new Tally(1, 0, 0), Tally::plus);
             } else if (element.equals("testsuite")) {
                 Suite suite = suites.pop();
                 int missing = suite.reportedFailures - suite.failures;
                 if (missing > 0) {
-                    counter(suite.name).failed += missing;
+                    counter(suite.name).otherFailures += missing;
                 }
                 if (!suites.isEmpty()) {
                     suites.peek().failures += Math.max(suite.failures, suite.reportedFailures);

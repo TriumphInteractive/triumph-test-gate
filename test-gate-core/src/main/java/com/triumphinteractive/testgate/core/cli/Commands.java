@@ -5,9 +5,9 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
-import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
-import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
+import com.triumphinteractive.testgate.core.coverage.TestOwnersException;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
@@ -45,6 +45,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -223,11 +224,21 @@ final class Commands {
         return markers;
     }
 
+    /** The test owners file of every task that has a report directory. */
+    private static SortedMap<String, Path> testOwners(StrictObject request, SortedMap<String, Path> junitXml) {
+        SortedMap<String, Path> testOwners = Request.pathMap(request, "testOwners");
+        if (!testOwners.keySet().equals(junitXml.keySet())) {
+            throw new IllegalArgumentException("testOwners must name the test tasks of junitXml: "
+                    + junitXml.keySet() + ", not " + testOwners.keySet());
+        }
+        return testOwners;
+    }
+
     /** The classes behind the graph must come from the sources on disk. */
     private static void requireCurrent(DependencyGraph head, SortedMap<String, FileContent> sourceFiles) {
         if (!sourcesDigest(sourceFiles).equals(head.sourcesDigest())) {
-            throw new IllegalStateException("The sources changed after the graph was built. Compile and build the graph "
-                    + "again.");
+            throw new IllegalStateException("The sources changed after the graph was built. Compile and build the "
+                    + "graph again.");
         }
     }
 
@@ -245,6 +256,7 @@ final class Commands {
         List<Path> gateFiles = Request.paths(request, "gateFiles");
         Path shards = Request.path(request, "shards");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
+        SortedMap<String, Path> testOwners = testOwners(request, junitXml);
         String recordingId = request.string("recordingId");
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
@@ -275,8 +287,8 @@ final class Commands {
                 content.ending() != null && content.ending() == checkedOut.get(path), seal::fileDigest)));
         CoverageBaseline coverage;
         try {
-            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
-                    tree.headCommit(), toolchain).withSourceFiles(recorded);
+            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
+                    finished.keySet(), tree.headCommit(), toolchain).withSourceFiles(recorded);
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
@@ -337,6 +349,7 @@ final class Commands {
         Path headGraph = Request.path(request, "headGraph");
         Path baselineCoverage = Request.nullablePath(request, "baselineCoverage");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
+        SortedMap<String, Path> testOwners = testOwners(request, junitXml);
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         Path killSwitchFile = Request.path(request, "killSwitch");
@@ -362,25 +375,34 @@ final class Commands {
                 coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
             }
         }
-        DependencyGraph head = GraphJson.parse(headGraphFile.text());
-        ReportOwners owners = RunVerifier.owners(head, plan.selection());
+        SortedMap<String, String> markers = markers(executions);
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
+        List<String> ownerProblems = new ArrayList<>();
         for (var entry : junitXml.entrySet()) {
-            if (Files.isDirectory(entry.getValue())) {
-                SortedMap<String, TestCounts> found = JunitXmlReports.read(entry.getValue(), entry.getKey(), owners);
+            String task = entry.getKey();
+            try {
+                SortedMap<String, TestCounts> found = TestOwners.results(task, entry.getValue(), testOwners.get(task),
+                        markers.get(task));
                 if (!found.isEmpty()) {
-                    reports.put(entry.getKey(), found);
+                    reports.put(task, found);
                 }
+            } catch (TestOwnersException e) {
+                e.problems().forEach(problem -> ownerProblems.add("TEST_OWNERS: " + problem));
             }
+        }
+        if (!ownerProblems.isEmpty()) {
+            // Nothing says which class ran what, so there is nothing to compare, and no receipt.
+            throw new GateFailedException(ownerProblems);
         }
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
         RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
-                tree.localFileDigests(seal::fileDigest), seal.policy(), head, headGraphFile.sha256(), coverage,
-                coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
-        RunVerifier.Result result = RunVerifier.verify(input, owners);
+                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.parse(headGraphFile.text()),
+                headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers, reports,
+                infrastructureFailures, killSwitch.active());
+        RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }

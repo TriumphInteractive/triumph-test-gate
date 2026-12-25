@@ -68,14 +68,20 @@ class TaggedTestsTest {
         assertEquals(Map.of(":test", List.of("p.UpperTest")), plan.get("selectedTests"));
         project.clearResults();
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperTest");
-        // The report names the nested class as it is declared, and not the class that ran it.
+        // The report names the nested class as it is declared, and not the class that ran it. The test owners do.
         project.report("Base$Cases", "!fast()");
+        project.expect(2, "verify", project.verifyRequest());
+        // If p.Base ran it itself, that is no run of p.UpperTest.
+        assertTrue(project.errors.contains("TEST_NOT_EXECUTED: p.UpperTest") && project.errors.contains(
+                "TEST_FAILED: p.Base") && project.errors.contains("UNSELECTED_TEST_EXECUTED: p.Base"), project.errors);
+        project.owner("UpperTest", "Base$Cases", "!fast()");
         project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
         project.repo.write(path, base.replace("// additional", "@Test void fast() { }"));
         project.graph();
         project.plan();
         project.clearResults();
         project.report("Base$Cases", "fast()");
+        project.owner("UpperTest", "Base$Cases", "fast()");
         project.expect(0, "verify", project.verifyRequest());
     }
 

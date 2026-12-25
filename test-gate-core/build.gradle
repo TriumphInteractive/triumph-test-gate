@@ -20,7 +20,34 @@ dependencies {
     testRuntimeOnly 'jakarta.persistence:jakarta.persistence-api:3.2.0'
 }
 
+configurations {
+    // JUnit 4 and both kinds of suites, for the tests that run projects with them. Our own tests do not see them.
+    suiteEngines {
+        canBeConsumed = false
+        attributes.addAllLater(configurations.testRuntimeClasspath.attributes)
+    }
+}
+
+dependencies {
+    suiteEngines platform(libs.junit.bom)
+    suiteEngines 'org.junit.vintage:junit-vintage-engine'
+    suiteEngines 'org.junit.platform:junit-platform-suite'
+}
+
+abstract class SuiteEngines implements CommandLineArgumentProvider {
+    @Classpath
+    abstract ConfigurableFileCollection getLibraries()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dtestgate.suiteEngines=$libraries.asPath".toString()]
+    }
+}
+
 tasks.named('test') {
+    def engines = objects.newInstance(SuiteEngines)
+    engines.libraries.from(configurations.suiteEngines)
+    jvmArgumentProviders.add(engines)
     // Many tests wait for Git processes. Each test class uses its own temporary repository.
     maxParallelForks = Math.min(6, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
     // The tables of cases that the engine shares with the plugin and the recorder.

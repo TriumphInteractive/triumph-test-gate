@@ -5,7 +5,12 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.graph.TestDiscovery;
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
@@ -48,6 +53,35 @@ public final class TestFamily {
             }
         }
         return members;
+    }
+
+    /**
+     * Whether a class that no test task runs any more left tests behind: it or a part of its family still has some,
+     * or it has a base class or an interface from a library that can declare some, and no test class has it in its
+     * family. An abstract class without a subclass is the case that this is for.
+     */
+    public static boolean leftTestsBehind(String test, DependencyGraph head) {
+        SortedMap<String, ClassInfo> family = members(test, head);
+        String name = test.replace('.', '/');
+        return (family.values().stream().anyMatch(TestDiscovery::marksTests) || inheritsFromALibrary(name, head))
+                && head.tests().values().stream().flatMap(Collection::stream).distinct()
+                        .noneMatch(other -> members(other, head).containsKey(name));
+    }
+
+    private static boolean inheritsFromALibrary(String name, DependencyGraph graph) {
+        ArrayDeque<String> open = new ArrayDeque<>(List.of(name));
+        Set<String> seen = new HashSet<>();
+        while (!open.isEmpty()) {
+            String type = open.remove();
+            ClassInfo info = graph.classes().get(type);
+            if (info == null && TestDiscovery.canDeclareTests(type)) {
+                return true;
+            }
+            if (info != null && seen.add(type)) {
+                open.addAll(info.supertypes());
+            }
+        }
+        return false;
     }
 
     boolean sameShapes() {

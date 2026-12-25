@@ -5,10 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
-import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
-import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
-import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
@@ -60,8 +58,6 @@ class RunVerifierTest {
     private Decision natural = Decision.SCOPED;
     private boolean appendOnly = true;
     private boolean killSwitch;
-    /** Whether there is a baseline. */
-    private boolean recorded = true;
     private String head = "h";
     private String base = "b";
     private String graphDigest = "g";
@@ -115,8 +111,7 @@ class RunVerifierTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
         return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files),
-                digest(sources, local), local, seal, graph.data(null), graphDigest, recorded ? baseline : null,
-                baselineDigest,
+                digest(sources, local), local, seal, graph.data(null), graphDigest, baseline, baselineDigest,
                 toolchain, markers, reports, infrastructure, killSwitch));
     }
 
@@ -197,8 +192,8 @@ class RunVerifierTest {
         assertEquals("p.ATest was selected for :test but did not run.", verify().problems().getFirst().message());
         escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
         problems();
-        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The plan names an edit of its "
-                + "sources, and the other test tasks ran every test that the baseline has of it."), verify().notices());
+        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The plan names an edit of "
+                + "its sources, and the other test tasks ran every test that the baseline has of it."), verify().notices());
 
         // What the other task ran of it in the baseline has to be there too. In that task alone the edit excuses it.
         inventory.put(":it", new TreeMap<>(Map.of("p.ATest", counts(0, "three()"))));
@@ -229,10 +224,10 @@ class RunVerifierTest {
     void selectedClassInWhichTheGraphFindsNoTestSaysSo() {
         graph.tests.get(":test").remove("p.ATest");
         reports.clear();
-        assertEquals(List.of("p.ATest was selected for :test but did not run. The baseline has results of it, the graph "
-                + "finds no test in it, and the plan names no edit of its sources that explains a class without tests. "
-                + "If the graph found its tests before, restore them or delete the class; if another test engine runs "
-                + "it, it has to run."), verify().problems().stream().map(Reason::message).toList());
+        assertEquals(List.of("p.ATest was selected for :test but did not run. The baseline has results of it, the "
+                + "graph finds no test in it, and the plan names no edit of its sources that explains a class without "
+                + "tests. If the graph found its tests before, restore them or delete the class; if another test "
+                + "engine runs it, it has to run."), verify().problems().stream().map(Reason::message).toList());
     }
 
     @Test
@@ -389,8 +384,8 @@ class RunVerifierTest {
         selected.put(":test", set("p.ATest"));
         reports.get(":test").remove("p.BTest");
         problems("FEWER_TESTS");
-        assertEquals("p.ATest ran 'x()' 0 times in the other tasks, and 1 times in the baseline of :test, which does "
-                + "not have the class any more.", verify().problems().getFirst().message());
+        assertEquals("p.ATest (run by p.BTest) ran 'x()' 0 times in the other tasks, and 1 times in the baseline of "
+                + ":test, which does not have the class any more.", verify().problems().getFirst().message());
         report(":it", "p.BTest", counts(0, "x()", "y()"));
         problems();
 
@@ -673,7 +668,7 @@ class RunVerifierTest {
     private TestCounts read(String className, String name) throws IOException {
         Files.writeString(directory.resolve("TEST-p.ATest.xml"), "<testsuite name='" + className
                 + "'><testcase classname='" + className + "' name='" + name + "'/></testsuite>");
-        return JunitXmlReports.read(directory, ":test", new ReportOwners(graph.data(null), selected)).get("p.ATest");
+        return TestOwners.withoutOwners(directory).get("p.ATest");
     }
 
     @Test
@@ -750,25 +745,7 @@ class RunVerifierTest {
         problems("TEST_FAILED");
     }
 
-    /**
-     * p.ATest and p.BTest inherit {@code p.Base$Cases}, in a complete run.
-     *
-     * @param before names of the nested class in the baseline; a leading {@code ~} is a skip
-     */
-    private void inheritNestedClass(String... before) {
-        graph.put("p/Base$Cases", "src/test/java/p/Base.java", true);
-        graph.edge(NodeIds.testNode("p.ATest"), NodeIds.classNode("p/Base$Cases"), "test");
-        graph.edge(NodeIds.testNode("p.BTest"), NodeIds.classNode("p/Base$Cases"), "test");
-        fullRun();
-        inventory.get(":test").replaceAll((test, counts) -> withNested(counts, before));
-    }
-
-    /** The results of the nested class in this run. The entry of each class that inherits it lists them. */
-    private void reportNested(String... now) {
-        report("p.ATest", withNested(counts(0, "one()", "two()"), now));
-        report("p.BTest", withNested(counts(0, "x()"), now));
-    }
-
+    /** The results of a class, and what it ran of the nested class {@code p.Base$Cases} that it inherits. */
     private static TestCounts withNested(TestCounts own, String... names) {
         TestCounts nested = counts(0, names);
         SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>(own.methods());
@@ -779,34 +756,66 @@ class RunVerifierTest {
                 skipped);
     }
 
+    /** p.ATest and p.BTest inherit a nested class, and each one has the results that it ran of it. */
     @Test
-    void resultsOfANestedClassThatTwoClassesInheritAreComparedOnce() {
-        inheritNestedClass("inherited()", "inherited()");
-        reportNested("inherited()", "inherited()");
+    void resultsOfAnInheritedNestedClassAreComparedForTheClassThatRanThem() {
+        fullRun();
+        inventory.get(":test").put("p.ATest", withNested(counts(0, "one()", "two()"), "inherited()"));
+        inventory.get(":test").put("p.BTest", withNested(counts(0, "x()"), "inherited()"));
+        report("p.ATest", withNested(counts(0, "one()", "two()"), "inherited()"));
+        report("p.BTest", withNested(counts(0, "x()"), "inherited()"));
         problems();
-        reportNested("inherited()");
-        List<Reason> problems = verify().problems();
-        assertEquals(List.of(new Reason("FEWER_TESTS", "p.Base$Cases", "p.Base$Cases ran 'inherited()' 1 times in "
-                + ":test, and 2 times in the baseline.", List.of())), problems);
+        // The results of one class do not stand for the other one.
+        report("p.ATest", withNested(counts(0, "one()", "two()"), "inherited()", "inherited()"));
+        report("p.BTest", counts(0, "x()"));
+        assertEquals(List.of(new Reason("FEWER_TESTS", "p.BTest", "p.Base$Cases (run by p.BTest) ran "
+                + "'inherited()' 0 times in :test, "
+                + "and 1 times in the baseline.", List.of()), new Reason("FEWER_TESTS", "p.BTest", "p.BTest ran 1 "
+                + "tests in :test, and 2 in the baseline.", List.of())), verify().problems());
+        report("p.BTest", withNested(counts(0, "x()"), "~inherited()"));
+        assertEquals(List.of("NEW_SKIP", "FEWER_TESTS"), verify().problems().stream().map(Reason::code).toList());
+        assertEquals("p.Base$Cases (run by p.BTest) skipped 'inherited()' 1 times in :test, and 0 times in the "
+                        + "baseline.",
+                verify().problems().getFirst().message());
     }
 
+    /**
+     * A class that inherits the nested class for the first time may skip what the other classes run: it is a new test
+     * of that class, as a disabled test that it declares would be.
+     */
     @Test
-    void newSkipOfANestedClassThatTwoClassesInheritIsOneProblem() {
-        inheritNestedClass("inherited()", "inherited()");
-        reportNested("inherited()", "~inherited()");
-        List<Reason> problems = verify().problems();
-        assertEquals(List.of("FEWER_TESTS", "NEW_SKIP"), problems.stream().map(Reason::code).toList());
-        assertEquals("p.Base$Cases skipped 'inherited()' 1 times in :test, and 0 times in the baseline.",
-                problems.getLast().message());
+    void skipOfAnInheritedTestIsNewOnlyForTheClassThatHadIt() {
+        fullRun();
+        inventory.get(":test").put("p.ATest", withNested(counts(0, "one()", "two()"), "inherited()", "~off()"));
+        report("p.ATest", withNested(counts(0, "one()", "two()"), "inherited()", "~off()"));
+        report("p.BTest", withNested(counts(0, "x()"), "~inherited()", "~off()"));
+        problems();
+        assertEquals(2, verify().notices().size());
+        // The class that ran it before may not skip it.
+        report("p.ATest", withNested(counts(0, "one()", "two()"), "~inherited()", "~off()"));
+        problems("NEW_SKIP", "FEWER_TESTS", "NEW_SKIP", "NEW_SKIP");
     }
 
-    /** Nothing says what a first run skipped before. */
+    /**
+     * An edit that can remove tests excuses a lower count, and a new disabled test alone would pass with a notice.
+     * Together they can be one test that was renamed and disabled.
+     */
     @Test
-    void skipOfANestedClassThatTwoClassesInheritIsNoProblemWithoutABaseline() {
-        recorded = false;
-        base = null;
-        inheritNestedClass();
-        reportNested("inherited()", "inherited()", "~off()", "~off()");
+    void skippedTestInThePlaceOfARemovedTestOfAnInheritedNestedClassIsANewSkip() {
+        fullRun();
+        inventory.get(":test").put("p.BTest", withNested(counts(0, "x()"), "inherited()"));
+        escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/BTest.java", "", List.of()));
+        report("p.BTest", withNested(counts(0, "x()"), "inherited()", "~fresh()"));
+        problems();
+        assertEquals(1, verify().notices().size());
+        report("p.BTest", withNested(counts(0, "x()"), "~fresh()"));
+        assertEquals(List.of(new Reason("NEW_SKIP", "p.BTest", "p.Base$Cases (run by p.BTest) skipped "
+                + "'fresh()' 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but "
+                + "p.Base$Cases (run by p.BTest) ran 'inherited()' 0 "
+                + "times in :test and 1 times in the baseline, so the skipped test may stand in for it.", List.of())),
+                verify().problems());
+        // The removed test alone is what the edit explains.
+        report("p.BTest", counts(0, "x()"));
         problems();
     }
 

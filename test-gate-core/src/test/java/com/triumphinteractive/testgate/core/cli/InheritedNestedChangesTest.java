@@ -1,349 +1,237 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import static com.triumphinteractive.testgate.core.cli.RealRun.BASE;
+import static com.triumphinteractive.testgate.core.cli.RealRun.LOWER_TEST;
+import static com.triumphinteractive.testgate.core.cli.RealRun.SLOW_TEST;
+import static com.triumphinteractive.testgate.core.cli.RealRun.base;
+import static com.triumphinteractive.testgate.core.cli.RealRun.heir;
+import static com.triumphinteractive.testgate.core.cli.RealRun.ran;
+import static com.triumphinteractive.testgate.core.cli.RealRun.testClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.triumphinteractive.testgate.core.cli.EngineProject.Ran;
-import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Changes of the test classes that inherit a {@code @Nested} class: a report names the nested class and not the class
- * that ran it, so a result of it is no evidence for one of them.
- *
- * <p>Every baseline and every checked run is a real run of the JUnit Platform for the sources, with the tag filter or
- * the class directories of its test task. A test takes results away from such a run to show a class that did not run.
+ * Changes of test classes that inherit a {@code @Nested} class, and the same changes of classes that declare their
+ * tests: the test owners say which class ran a result, so both follow the same rules.
  */
 class InheritedNestedChangesTest {
 
-    private static final String BASE = "src/test/java/p/Base.java";
-    private static final String LOWER_TEST = "src/test/java/p/LowerTest.java";
-    private static final String SLOW_TEST = "src/test/java/p/SlowTest.java";
     private static final String NESTED = "p.Base$Cases";
+    private static final String UPPER_TEST = EngineProject.UPPER_TEST;
+    private static final String NEW_TEST = "src/test/java/p/NewTest.java";
 
-    /** How the project has two test tasks, if it does. */
-    private enum Tasks {
-        ONE,
-        /** {@code :test} leaves out the tag "slow", the other task runs nothing else. Both have the same classes. */
-        WITHOUT_SLOW,
-        /** {@code :test} runs the tag "fast", the other task the tag "slow". Both have the same classes. */
-        FAST_AND_SLOW,
-        /** Each task has its source set. */
-        SOURCE_SETS
-    }
-
-    private EngineProject project;
-    private Tasks tasks;
-    private List<Ran> first;
-    private List<Ran> second;
-
-    @BeforeEach
-    void create(@TempDir Path temp) throws Exception {
-        project = new EngineProject(temp.toRealPath());
-    }
+    @TempDir
+    private Path temp;
+    private RealRun run;
 
     private void start(Tasks tasks) throws Exception {
-        this.tasks = tasks;
-        if (tasks == Tasks.WITHOUT_SLOW) {
-            project.discovery.put("excludeTags", "[slow]");
-        } else if (tasks == Tasks.FAST_AND_SLOW) {
-            project.discovery.put("includeTags", "[fast]");
-        }
-        project.createWithBaseline();
-        if (tasks != Tasks.ONE) {
-            project.secondTask = ":integrationTest";
-            project.splitByTag = tasks != Tasks.SOURCE_SETS;
-        }
-        if (tasks == Tasks.FAST_AND_SLOW) {
-            project.repo.write("src/test/java/p/AdderTest.java", "package p;\n@org.junit.jupiter.api.Tag(\"fast\")\n"
-                    + "class AdderTest {\n    @org.junit.jupiter.api.Test void one() { new Adder().add(1, 2); }\n}\n");
-        }
+        run = new RealRun(temp, tasks);
     }
 
-    private static String base(String modifier, String... tests) {
-        StringBuilder source = new StringBuilder("package p;\nimport org.junit.jupiter.api.Nested;\n"
-                + "import org.junit.jupiter.api.Test;\n" + modifier + "abstract class Base {\n    @Nested " + modifier
-                + "class Cases {\n");
-        for (String test : tests) {
-            source.append("        @Test void ").append(test).append("() { new Upper().of(\"x\"); }\n");
-        }
-        return source.append("    }\n}\n").toString();
+    private void assertDecision(String decision, Map<String, Object> plan) {
+        assertEquals(decision, plan.get("decision"), run.project.output);
     }
 
-    /**
-     * @param tag  for the class, or {@code null}
-     * @param body the members of the class; {@code own} for a test of its own
-     */
-    private static String heir(String name, String tag, String body) {
-        return "package p;\n" + (tag == null ? "" : "@org.junit.jupiter.api.Tag(\"" + tag + "\")\n") + "class " + name
-                + " extends Base {\n" + (body.equals("own")
-                        ? "    @org.junit.jupiter.api.Test void own() { new Upper().of(\"x\"); }\n" : body) + "}\n";
-    }
-
-    /** Compiles, and runs each test task for real. */
-    private void run() throws Exception {
-        project.graph();
-        switch (tasks) {
-            case ONE -> {
-                first = project.launchTask(null, null, "test");
-                second = null;
-            }
-            case WITHOUT_SLOW -> {
-                first = project.launchTask(null, "slow", "test");
-                second = project.launchTask("slow", null, "test", "it");
-            }
-            case FAST_AND_SLOW -> {
-                first = project.launchTask("fast", null, "test");
-                second = project.launchTask("slow", null, "test", "it");
-            }
-            default -> {
-                first = project.launchTask(null, null, "test");
-                second = project.launchTask(null, null, "it");
-            }
-        }
-    }
-
-    /** Commits, and records a baseline with a real run. */
-    private void record() throws Exception {
-        project.repo.commit();
-        run();
-        project.repo.delete("build/results/TEST-p.AdderTest.xml");
-        project.repo.delete("build/results/TEST-p.UpperTest.xml");
-        project.report("build/results", first, true);
-        if (second != null) {
-            project.report("build/itresults", second, true);
-        }
-        project.shards(first, second);
-        project.expect(0, "merge", project.mergeRequest());
-        project.repo.commit();
-    }
-
-    /** Plans, runs the tests for real, and writes the results of the classes that the plan selected. */
-    private Map<String, Object> planAndRun() throws Exception {
-        run();
-        Map<String, Object> plan = project.plan();
-        Map<String, Object> selected = CanonicalJson.object(plan.get("selectedTests"), "selectedTests");
-        first = selected(first, selected.get(":test"));
-        if (second != null) {
-            second = selected(second, selected.get(":integrationTest"));
-        }
-        writeResults();
-        return plan;
-    }
-
-    private static List<Ran> selected(List<Ran> results, Object selected) {
-        return results.stream().filter(ran -> CanonicalJson.strings(selected, "selected").contains(ran.runner()))
-                .toList();
-    }
-
-    private void writeResults() throws Exception {
-        project.clearResults();
-        project.report("build/results", first, true);
-        if (second != null) {
-            project.report("build/itresults", second, true);
-        }
-    }
-
-    /** Takes away what a class ran of the nested class, in both tasks. */
-    private void withoutNestedRunOf(String runner) throws Exception {
-        first = without(first, runner);
-        if (second != null) {
-            second = without(second, runner);
-        }
-        writeResults();
-    }
-
-    private static List<Ran> without(List<Ran> results, String runner) {
-        List<Ran> kept = new ArrayList<>(results);
-        assertTrue(kept.removeIf(ran -> ran.runner().equals(runner) && ran.reportedClass().equals(NESTED))
-                || results.stream().noneMatch(ran -> ran.runner().equals(runner)),
-                runner + " ran nothing of the nested class");
-        return kept;
-    }
-
-    /** What ran of the nested class in a task: {@code a() by p.UpperTest}. */
-    private static List<String> nested(List<Ran> results) {
-        return results.stream().filter(ran -> ran.reportedClass().equals(NESTED))
-                .map(ran -> (ran.skipped() ? "?" : "") + ran.name() + " by " + ran.runner()).sorted().toList();
-    }
-
-    private void expectProblems(String... problems) throws Exception {
-        project.expect(2, "verify", project.verifyRequest());
-        for (String problem : problems) {
-            assertTrue(project.errors.contains(problem), project.errors);
-        }
-        Map<String, Object> check = project.checkReceiptRequest();
-        check.put("allowDirty", true);
-        String verify = project.errors;
-        project.expect(2, "check-receipt", check);
-        assertTrue(project.errors.contains("RECEIPT_NOT_PASSED"), project.errors);
-        project.errors = verify;
-    }
-
-    /** One class inherits two tests. A second class that does not run must not pass for two results. */
     @Test
-    void newClassThatDoesNotRunFailsAlthoughTheNestedClassHasTwoResults() throws Exception {
+    void newClassHasToRunTheNestedClass() throws Exception {
         start(Tasks.ONE);
-        project.repo.write(BASE, base("", "a", "b"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
-        record();
-        project.repo.write("src/test/java/p/NewTest.java", heir("NewTest", null, ""));
-        planAndRun();
+        run.write(BASE, base("", "a", "b"));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.record();
+        run.write(NEW_TEST, heir("NewTest", null, ""));
+        assertDecision("SCOPED", run.commitPlanAndRun());
         assertEquals(List.of("a() by p.NewTest", "a() by p.UpperTest", "b() by p.NewTest", "b() by p.UpperTest"),
-                nested(first));
-        project.expect(0, "verify", project.verifyRequest());
+                ran(run.first, NESTED));
+        run.passes();
 
-        withoutNestedRunOf("p.NewTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'a()' 1 times in :test", "TEST_NOT_EXECUTED: p.NewTest");
+        run.withoutRunOf("p.NewTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.NewTest was selected for :test but did not run.");
     }
 
-    /** After a typing error in its tag no task runs SlowTest. What UpperTest ran in the other task is not its. */
+    /** After a typing error in its tag no task runs SlowTest. */
     @Test
     void classThatNoTaskRunsAfterAnEditOfItsTagFails() throws Exception {
         start(Tasks.FAST_AND_SLOW);
-        project.repo.write(BASE, base("", "a", "b"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", "fast", "own"));
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slow", ""));
-        project.repo.write("src/test/java/p/OtherSlowTest.java", "package p;\n@org.junit.jupiter.api.Tag(\"slow\")\n"
-                + "class OtherSlowTest {\n    @org.junit.jupiter.api.Test void two() { new Upper().of(\"x\"); }\n}\n");
-        record();
-        assertEquals(List.of("a() by p.UpperTest", "b() by p.UpperTest"), nested(first));
-        assertEquals(List.of("a() by p.SlowTest", "b() by p.SlowTest"), nested(second));
+        run.write(BASE, base("", "a", "b"));
+        run.write(UPPER_TEST, heir("UpperTest", "fast", "own"));
+        run.write(SLOW_TEST, heir("SlowTest", "slow", ""));
+        run.write("src/test/java/p/OtherSlowTest.java", testClass("OtherSlowTest", "slow", "own"));
+        run.record();
+        assertEquals(List.of("a() by p.UpperTest", "b() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(List.of("a() by p.SlowTest", "b() by p.SlowTest"), ran(run.second, NESTED));
 
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slwo", ""));
-        project.repo.commit();
-        Map<String, Object> plan = planAndRun();
-        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(plan), project.output);
-        assertEquals(List.of("a() by p.UpperTest", "b() by p.UpperTest"), nested(first));
-        assertEquals(List.of(), nested(second));
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'a()' 1 times in :integrationTest and :test together",
-                "TEST_NOT_EXECUTED: p.SlowTest");
+        run.write(SLOW_TEST, heir("SlowTest", "slwo", ""));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(run.commitPlanAndRun()), run.project.output);
+        assertEquals(List.of("a() by p.UpperTest", "b() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(List.of(), ran(run.second, NESTED));
+        // The proof that the first task leaves the class out was one for the tag that it had.
+        run.fails("TEST_NOT_EXECUTED: p.SlowTest was selected for :integrationTest but did not run.",
+                "TEST_NOT_EXECUTED: p.SlowTest was selected for :test but did not run.");
     }
 
-    /** A class that moves into a task which already has a class of the nested class brings its run along. */
+    /** Both classes run in both tasks. After a typing error in one of its two tags, UpperTest runs in one task. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classOfTwoTasksThatLosesOneByAnEditOfItsTagFails(boolean inherited) throws Exception {
+        start(Tasks.FAST_AND_SLOW);
+        run.write(BASE, base("", "inherited"));
+        String upper = "@org.junit.jupiter.api.Tag(\"fast\")\n" + (inherited ? heir("UpperTest", "slow", "")
+                : testClass("UpperTest", "slow", "own")).substring("package p;\n".length());
+        run.write(UPPER_TEST, "package p;\n" + upper);
+        run.write(LOWER_TEST, "package p;\n" + upper.replace("UpperTest", "LowerTest"));
+        run.record();
+        String reported = inherited ? NESTED : "p.UpperTest";
+        String test = inherited ? "inherited()" : "own()";
+        assertEquals(1, ran(run.first, reported).stream().filter((test + " by p.UpperTest")::equals).count());
+        assertEquals(1, ran(run.second, reported).stream().filter((test + " by p.UpperTest")::equals).count());
+
+        run.write(UPPER_TEST, "package p;\n" + upper.replace("\"slow\"", "\"slwo\""));
+        run.commitPlanAndRun();
+        assertEquals(List.of(), run.second.stream().filter(ran -> ran.runner().equals("p.UpperTest")).toList());
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :integrationTest but did not run. The plan names an "
+                + "edit of its sources, which explains a class whose tests run in another test task now. But "
+                + reported + (inherited ? " (run by p.UpperTest)" : "") + " ran '" + test
+                + "' 1 times in the other tasks, and 2 times in the baseline.");
+    }
+
     @Test
-    void classThatMovesToTheSourceSetOfAnotherTaskMustRunTheNestedClassThere() throws Exception {
+    void classThatMovesToTheSourceSetOfAnotherTaskHasToRunTheNestedClassThere() throws Exception {
         start(Tasks.SOURCE_SETS);
-        project.repo.write("src/main/java/p/Base.java", base("public ", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
-        project.repo.write(EngineProject.SECOND_SOURCES + "/p/SlowTest.java", heir("SlowTest", null, "own"));
-        record();
-        assertEquals(List.of("inherited() by p.UpperTest"), nested(first));
-        assertEquals(List.of("inherited() by p.SlowTest"), nested(second));
+        run.write("src/main/java/p/Base.java", base("public ", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(EngineProject.SECOND_SOURCES + "/p/SlowTest.java", heir("SlowTest", null, "own"));
+        run.record();
+        assertEquals(List.of("inherited() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(List.of("inherited() by p.SlowTest"), ran(run.second, NESTED));
 
-        project.repo.git("mv", EngineProject.UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("inherited() by p.SlowTest", "inherited() by p.UpperTest"), nested(second));
-        project.expect(0, "verify", project.verifyRequest());
+        run.project.repo.git("mv", UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
+        run.commitPlanAndRun();
+        assertEquals(List.of("inherited() by p.SlowTest", "inherited() by p.UpperTest"), ran(run.second, NESTED));
+        run.passes();
 
-        withoutNestedRunOf("p.UpperTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 1 times in :integrationTest");
+        run.withoutRunOf("p.UpperTest", NESTED);
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'inherited()' 0 times in the other tasks, and 1 "
+                + "times in the baseline of :test, which does not have the class any more.",
+                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
+    }
+
+    /**
+     * The other task runs only the tag "slow". The nested class or one test of the moved class has it, the other
+     * tests do not, so they run nowhere any more.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classThatMovesToATaskThatLeavesItsOtherTestsOutFails(boolean inherited) throws Exception {
+        start(Tasks.SLOW_SOURCE_SET);
+        String slow = "@org.junit.jupiter.api.Tag(\"slow\") ";
+        run.write("src/main/java/p/Base.java", base("public ", "inherited").replace("@Nested", slow + "@Nested"));
+        run.write(UPPER_TEST, inherited ? heir("UpperTest", null, "own")
+                : testClass("UpperTest", null, RealRun.test("own") + "    " + slow + RealRun.test("tagged").strip()
+                        + "\n"));
+        run.write(EngineProject.SECOND_SOURCES + "/p/SlowTest.java", heir("SlowTest", null, ""));
+        run.record();
+        assertEquals(2, run.first.stream().filter(ran -> ran.runner().equals("p.UpperTest")).count());
+
+        run.project.repo.git("mv", UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
+        run.commitPlanAndRun();
+        assertEquals(1, run.second.stream().filter(ran -> ran.runner().equals("p.UpperTest")).count());
+        run.fails("FEWER_TESTS: p.UpperTest ran 'own()' 0 times in the other tasks, and 1 times in the "
+                + "baseline of :test",
+                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
     }
 
     @Test
-    void classThatGetsTheTagOfATaskWithAnotherClassMustRunTheNestedClassThere() throws Exception {
+    void classThatGetsTheTagOfAnotherTaskHasToRunTheNestedClassThere() throws Exception {
         start(Tasks.WITHOUT_SLOW);
-        project.repo.write(BASE, base("", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slow", "own"));
-        record();
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(LOWER_TEST, heir("LowerTest", null, "own"));
+        run.write(SLOW_TEST, heir("SlowTest", "slow", "own"));
+        run.record();
+        assertEquals(List.of("inherited() by p.LowerTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
 
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", "slow", "own"));
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("inherited() by p.SlowTest", "inherited() by p.UpperTest"), nested(second));
-        project.expect(0, "verify", project.verifyRequest());
+        run.write(UPPER_TEST, heir("UpperTest", "slow", "own"));
+        run.commitPlanAndRun();
+        assertEquals(List.of("inherited() by p.LowerTest"), ran(run.first, NESTED));
+        assertEquals(List.of("inherited() by p.SlowTest", "inherited() by p.UpperTest"), ran(run.second, NESTED));
+        run.passes();
 
-        withoutNestedRunOf("p.UpperTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 1 times in :integrationTest");
+        run.withoutRunOf("p.UpperTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run. The plan names an edit of "
+                + "its sources, which explains a class whose tests run in another test task now. But p.Base$Cases (run "
+                + "by p.UpperTest) ran 'inherited()' 0 times in the other tasks, and 1 times in the baseline.");
     }
 
-    /** One of two classes of a task moves to the other task by its tag. Everything ran, in two tasks now. */
+    /** One class is deleted and another one gets the tag of the other task, in one commit. */
     @Test
-    void classThatLeavesItsSiblingForAnotherTaskTakesItsRunAlong() throws Exception {
+    void twoChangesAtOnceAreComparedForEachClass() throws Exception {
         start(Tasks.WITHOUT_SLOW);
-        project.repo.write(BASE, base("", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
-        project.repo.write(LOWER_TEST, heir("LowerTest", null, "own"));
-        project.repo.write(SLOW_TEST, "package p;\n@org.junit.jupiter.api.Tag(\"slow\")\nclass SlowTest {\n"
-                + "    @org.junit.jupiter.api.Test void two() { new Upper().of(\"x\"); }\n}\n");
-        record();
-        assertEquals(List.of("inherited() by p.LowerTest", "inherited() by p.UpperTest"), nested(first));
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.write(SLOW_TEST, heir("SlowTest", "slow", ""));
+        run.record();
 
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", "slow", "own"));
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("inherited() by p.LowerTest"), nested(first));
-        assertEquals(List.of("inherited() by p.UpperTest"), nested(second));
-        project.expect(0, "verify", project.verifyRequest());
+        run.delete(LOWER_TEST);
+        run.write(UPPER_TEST, heir("UpperTest", "slow", ""));
+        run.commitPlanAndRun();
+        assertEquals(List.of("inherited() by p.SlowTest", "inherited() by p.UpperTest"), ran(run.second, NESTED));
+        run.passes();
 
-        withoutNestedRunOf("p.UpperTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 1 times in :integrationTest and :test together");
+        run.withoutRunOf("p.UpperTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.",
+                "TEST_NOT_EXECUTED: p.UpperTest was selected for :integrationTest but did not run.");
     }
 
-    /** A new test in a class of one task: the class of the other task that inherits the same nested class runs too. */
     @Test
     void newTestInAClassOfOneTaskLeavesTheClassOfTheOtherTaskAlone() throws Exception {
         start(Tasks.WITHOUT_SLOW);
-        project.repo.write(BASE, base("", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slow", "own"));
-        record();
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(SLOW_TEST, heir("SlowTest", "slow", "own"));
+        run.record();
 
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slow", "    @org.junit.jupiter.api.Test void own() { "
-                + "new Upper().of(\"x\"); }\n    @org.junit.jupiter.api.Test void extra() { "
-                + "new Upper().of(\"y\"); }\n"));
-        project.repo.commit();
-        Map<String, Object> plan = planAndRun();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
+        run.write(SLOW_TEST, heir("SlowTest", "slow", RealRun.test("own") + RealRun.test("extra")));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertDecision("SCOPED", plan);
         assertEquals(Map.of(":integrationTest", List.of("p.SlowTest"), ":test", List.of("p.SlowTest", "p.UpperTest")),
                 plan.get("selectedTests"));
-        assertEquals(List.of("inherited() by p.UpperTest"), nested(first));
-        assertEquals(List.of("inherited() by p.SlowTest"), nested(second));
-        project.expect(0, "verify", project.verifyRequest());
+        assertEquals(List.of("inherited() by p.SlowTest"), ran(run.second, NESTED));
+        run.passes();
 
-        withoutNestedRunOf("p.UpperTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :test, and 1 times in the baseline");
+        run.withoutRunOf("p.SlowTest", NESTED);
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.SlowTest) ran 'inherited()' 0 times in :integrationTest, and 1 "
+                + "times in the baseline.");
     }
 
-    /** A class with a disabled test gets the tag of the other task: its skip moves with it, and is no new one. */
+    /** The skip of a class that gets the tag of the other task moves with it, and is no new one. */
     @Test
     void skipOfAClassThatGetsTheTagOfAnotherTaskMovesWithIt() throws Exception {
         start(Tasks.WITHOUT_SLOW);
-        String source = """
-                package p;
-                import org.junit.jupiter.api.Disabled;
-                import org.junit.jupiter.api.Test;
-                class UpperTest {
-                    @Test void one() { new Upper().of("x"); }
-                    @Test @Disabled void off() { }
-                }
-                """;
-        project.repo.write(EngineProject.UPPER_TEST, source);
-        project.repo.write(SLOW_TEST, "package p;\n@org.junit.jupiter.api.Tag(\"slow\")\nclass SlowTest {\n"
-                + "    @org.junit.jupiter.api.Test void two() { new Upper().of(\"x\"); }\n}\n");
-        record();
+        String members = RealRun.test("one") + "    @org.junit.jupiter.api.Disabled\n" + RealRun.test("off");
+        run.write(UPPER_TEST, testClass("UpperTest", null, members));
+        run.write(SLOW_TEST, testClass("SlowTest", "slow", "own"));
+        run.record();
 
-        String tagged = source.replace("class UpperTest", "@org.junit.jupiter.api.Tag(\"slow\")\nclass UpperTest");
-        project.repo.write(EngineProject.UPPER_TEST, tagged);
-        project.repo.commit();
-        planAndRun();
-        assertEquals(3, second.size());
-        project.expect(0, "verify", project.verifyRequest());
+        run.write(UPPER_TEST, testClass("UpperTest", "slow", members));
+        run.commitPlanAndRun();
+        assertEquals(List.of("?off() by p.UpperTest", "one() by p.UpperTest"), ran(run.second, "p.UpperTest"));
+        run.passes();
 
         // The move must not bring a new skip.
-        project.repo.write(EngineProject.UPPER_TEST, tagged.replace("@Test void one()", "@Test @Disabled void one()"));
-        project.repo.commit();
-        planAndRun();
-        expectProblems("NEW_SKIP: p.UpperTest skipped 'one()' 1 times in :integrationTest");
+        run.write(UPPER_TEST, testClass("UpperTest", "slow", "    @org.junit.jupiter.api.Disabled\n" + members
+                + RealRun.test("two")));
+        run.commitPlanAndRun();
+        run.fails("NEW_SKIP: p.UpperTest skipped 'one()' 1 times in :integrationTest, and 0 times in the baseline.",
+                "TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
 
     private static final String CONDITIONAL_BASE = """
@@ -362,124 +250,358 @@ class InheritedNestedChangesTest {
             """;
     private static final String WITH_EXTRA = "    boolean extra() { return true; }\n";
 
-    /** Only UpperTest runs the conditional test. */
-    private void recordConditionalTest() throws Exception {
-        start(Tasks.ONE);
-        project.repo.write(BASE, CONDITIONAL_BASE);
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, WITH_EXTRA));
-        project.repo.write(LOWER_TEST, heir("LowerTest", null, ""));
-        project.repo.write("src/test/java/p/ThirdTest.java", heir("ThirdTest", null, ""));
-        record();
-        assertEquals(List.of("?conditional() by p.LowerTest", "?conditional() by p.ThirdTest",
-                "conditional() by p.UpperTest", "inherited() by p.LowerTest", "inherited() by p.ThirdTest",
-                "inherited() by p.UpperTest"), nested(first));
-    }
-
-    /** The skip of a class that is gone must not stand in for a new skip of a class that is left. */
+    /** The skip of a class that is gone does not stand in for a new skip of a class that is left. */
     @Test
     void deletedClassThatSkippedATestDoesNotHideANewSkipOfAnotherClass() throws Exception {
-        recordConditionalTest();
-        project.repo.delete("src/test/java/p/ThirdTest.java");
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("?conditional() by p.LowerTest", "conditional() by p.UpperTest",
-                "inherited() by p.LowerTest", "inherited() by p.UpperTest"), nested(first));
-        project.expect(0, "verify", project.verifyRequest());
+        start(Tasks.ONE);
+        run.write(BASE, CONDITIONAL_BASE);
+        run.write(UPPER_TEST, heir("UpperTest", null, WITH_EXTRA));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.write("src/test/java/p/ThirdTest.java", heir("ThirdTest", null, ""));
+        run.record();
+        assertEquals(List.of("?conditional() by p.LowerTest", "?conditional() by p.ThirdTest",
+                "conditional() by p.UpperTest", "inherited() by p.LowerTest", "inherited() by p.ThirdTest",
+                "inherited() by p.UpperTest"), ran(run.first, NESTED));
 
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
-        project.repo.commit();
-        planAndRun();
+        run.delete("src/test/java/p/ThirdTest.java");
+        run.commitPlanAndRun();
+        run.passes();
+
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.commitPlanAndRun();
         assertEquals(List.of("?conditional() by p.LowerTest", "?conditional() by p.UpperTest",
-                "inherited() by p.LowerTest", "inherited() by p.UpperTest"), nested(first));
-        expectProblems("NEW_SKIP: p.Base$Cases skipped 'conditional()' 2 times in :test");
+                "inherited() by p.LowerTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
+        run.fails("NEW_SKIP: p.Base$Cases (run by p.UpperTest) skipped 'conditional()' 1 times in :test, and 0 times "
+                + "in the baseline.");
     }
 
-    /**
-     * Two of three classes run the conditional test, and one of them is deleted. The reports cannot say whether the
-     * class that is gone ran the test or skipped it, so the run fails, and the message says what to do.
-     */
+    /** Two of three classes run the conditional test. One of them is deleted, and the others do what they did. */
     @Test
-    void deletedClassThatRanWhatAnotherClassSkipsCannotBeDecidedAndTheMessageSaysWhatToDo() throws Exception {
+    void deletedClassThatRanWhatAnotherClassSkipsTakesItsRunAlong() throws Exception {
         start(Tasks.ONE);
-        project.repo.write(BASE, CONDITIONAL_BASE);
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, WITH_EXTRA));
-        project.repo.write(LOWER_TEST, heir("LowerTest", null, ""));
-        project.repo.write("src/test/java/p/FourthTest.java", heir("FourthTest", null, WITH_EXTRA));
-        record();
+        run.write(BASE, CONDITIONAL_BASE);
+        run.write(UPPER_TEST, heir("UpperTest", null, WITH_EXTRA));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.write("src/test/java/p/FourthTest.java", heir("FourthTest", null, WITH_EXTRA));
+        run.record();
 
-        project.repo.delete(EngineProject.UPPER_TEST);
-        project.repo.commit();
-        planAndRun();
+        run.delete(UPPER_TEST);
+        run.commitPlanAndRun();
         assertEquals(List.of("?conditional() by p.LowerTest", "conditional() by p.FourthTest",
-                "inherited() by p.FourthTest", "inherited() by p.LowerTest"), nested(first));
-        expectProblems("NEW_SKIP: p.Base$Cases skipped 'conditional()' 1 times in :test",
-                "Declare 'conditional()' in the test classes that run it instead of in p.Base$Cases");
-
-        // What the message says: the test moves to the class that runs it.
-        project.repo.write(BASE, CONDITIONAL_BASE.replace(
-                "        @Test @EnabledIf(\"extra\") void conditional() { new Upper().of(\"y\"); }\n", ""));
-        project.repo.write("src/test/java/p/FourthTest.java", heir("FourthTest", null, WITH_EXTRA
-                + "    @org.junit.jupiter.api.Test void conditional() { new Upper().of(\"y\"); }\n"));
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("inherited() by p.FourthTest", "inherited() by p.LowerTest"), nested(first));
-        project.expect(0, "verify", project.verifyRequest());
+                "inherited() by p.FourthTest", "inherited() by p.LowerTest"), ran(run.first, NESTED));
+        run.passes();
     }
 
-    /** A class is renamed, which is a class that is gone and a new one. The new one has to run the nested class. */
+    /** A parameterized nested test with five values for one class and one for the other, which stays. */
     @Test
-    void renamedClassMustRunTheNestedClass() throws Exception {
+    void deletedClassWithMoreInvocationsThanTheOtherTakesThemAlong() throws Exception {
         start(Tasks.ONE);
-        project.repo.write(BASE, base("", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
-        project.repo.write(LOWER_TEST, heir("LowerTest", null, "own"));
-        record();
+        run.write(BASE, """
+                package p;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.params.ParameterizedTest;
+                import org.junit.jupiter.params.provider.ArgumentsSource;
+                abstract class Base {
+                    @Nested class Cases {
+                        @ParameterizedTest @ArgumentsSource(Values.class) void each(String value) {
+                            new Upper().of(value);
+                        }
+                    }
+                }
+                """);
+        run.write("src/test/java/p/Values.java", """
+                package p;
+                import java.util.stream.Stream;
+                import org.junit.jupiter.api.extension.ExtensionContext;
+                import org.junit.jupiter.params.provider.Arguments;
+                import org.junit.jupiter.params.provider.ArgumentsProvider;
+                import org.junit.jupiter.params.support.ParameterDeclarations;
+                class Values implements ArgumentsProvider {
+                    public Stream<Arguments> provideArguments(ParameterDeclarations all, ExtensionContext context) {
+                        return Stream.of("a", "b", "c", "d", "e").map(Arguments::of)
+                                .limit(context.getUniqueId().contains("LowerTest") ? 5 : 1);
+                    }
+                }
+                """);
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        assertEquals(6, ran(run.first, NESTED).size());
 
-        project.repo.delete(LOWER_TEST);
-        project.repo.write("src/test/java/p/RenamedTest.java", heir("RenamedTest", null, "own"));
-        project.repo.commit();
-        planAndRun();
-        assertEquals(List.of("inherited() by p.RenamedTest", "inherited() by p.UpperTest"), nested(first));
-        project.expect(0, "verify", project.verifyRequest());
+        run.delete(LOWER_TEST);
+        run.commitPlanAndRun();
+        assertEquals(1, ran(run.first, NESTED).size());
+        run.passes();
+        run.withoutRunOf("p.UpperTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
+    }
 
-        withoutNestedRunOf("p.RenamedTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 1 times in :test");
+    @Test
+    void renamedClassHasToRunTheNestedClass() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+
+        run.delete(LOWER_TEST);
+        run.write("src/test/java/p/RenamedTest.java", heir("RenamedTest", null, ""));
+        run.commitPlanAndRun();
+        assertEquals(List.of("inherited() by p.RenamedTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
+        run.passes();
+
+        run.withoutRunOf("p.RenamedTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.RenamedTest was selected for :test but did not run.");
+    }
+
+    /** Each task runs what the other one leaves out, by tags of methods: SlowTest never runs the nested class. */
+    @Test
+    void classThatNeverRanTheNestedClassOwesNoRunOfIt() throws Exception {
+        start(Tasks.FAST_AND_SLOW);
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", "fast", ""));
+        run.write(SLOW_TEST, heir("SlowTest", null, "    @org.junit.jupiter.api.Tag(\"slow\")\n"
+                + RealRun.test("own")));
+        run.record();
+        assertEquals(List.of("inherited() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(List.of(), ran(run.second, NESTED));
+
+        run.editUpper();
+        assertDecision("SCOPED", run.commitPlanAndRun());
+        assertEquals(List.of("own() by p.SlowTest"), ran(run.second, "p.SlowTest"));
+        run.passes();
+    }
+
+    /** UpperTest runs the nested class in one task and a test of its own in each. An edit does not change that. */
+    @Test
+    void editedClassWithTestsInTwoTasksOwesTheNestedClassOnlyWhereItRan() throws Exception {
+        start(Tasks.FAST_AND_SLOW);
+        String fast = "    @org.junit.jupiter.api.Tag(\"fast\")\n";
+        String slow = "    @org.junit.jupiter.api.Tag(\"slow\")\n";
+        run.write(BASE, base("", "inherited").replace("    @Nested", fast + "    @Nested"));
+        String upper = heir("UpperTest", null, fast + RealRun.test("fastOwn") + slow + RealRun.test("slowOwn"));
+        run.write(UPPER_TEST, upper);
+        run.write(LOWER_TEST, heir("LowerTest", null, fast + RealRun.test("fastOwn")));
+        run.record();
+        assertEquals(List.of("inherited() by p.LowerTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(List.of(), ran(run.second, NESTED));
+
+        run.write(UPPER_TEST, upper.replaceFirst("\"x\"", "\"changed\""));
+        assertDecision("FULL", run.commitPlanAndRun());
+        run.passes();
+    }
+
+    /** A second task with the same classes and no filter. What a class skips in the first task is no new skip there. */
+    @Test
+    void newTaskMaySkipWhatTheOldTaskSkips() throws Exception {
+        start(Tasks.ONE);
+        String off = "    @org.junit.jupiter.api.Disabled\n" + RealRun.test("off");
+        run.write(BASE, base("", "inherited").replace("class Cases {\n", "class Cases {\n" + off));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, off + RealRun.test("own")));
+        run.record();
+        assertEquals(List.of("?off() by p.LowerTest", "?off() by p.UpperTest", "inherited() by p.LowerTest",
+                "inherited() by p.UpperTest"), ran(run.first, NESTED));
+
+        run.project.secondTask = ":integrationTest";
+        run.project.splitByTag = true;
+        run.commitPlanAndRun();
+        run.second = run.first;
+        run.writeResults();
+        run.passes();
+    }
+
+    /** A complete run after an edit of production code: each class owes each nested class that it ran, at any depth. */
+    @Test
+    void eachClassOwesEachNestedClassThatItRan() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, """
+                package p;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.api.Test;
+                abstract class Base {
+                    @Nested class Outer {
+                        @Test void outer() { new Upper().of("x"); }
+                        @Nested class Inner {
+                            @Test void inner() { new Upper().of("y"); }
+                        }
+                    }
+                    @Nested class Other {
+                        @Test void other() { new Upper().of("z"); }
+                    }
+                }
+                """);
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        run.editUpper();
+        assertDecision("SCOPED", run.commitPlanAndRun());
+        run.passes();
+        var all = run.first;
+        for (String nested : List.of("Outer$Inner inner()", "Outer outer()", "Other other()")) {
+            String reported = "p.Base$" + nested.substring(0, nested.indexOf(' '));
+            run.first = all;
+            run.withoutRunOf("p.LowerTest", reported);
+            run.fails("FEWER_TESTS: " + reported + " (run by p.LowerTest) ran '"
+                    + nested.substring(nested.indexOf(' ') + 1) + "' 0 times in :test, and 1 times in the baseline.",
+                    "FEWER_TESTS: p.LowerTest ran 2 tests in :test, and 3 in the baseline.");
+        }
+    }
+
+    /** The project has no class file of the base class: only the test owners know that its nested class ran twice. */
+    @Test
+    void baseClassOfALibraryIsNoDifference() throws Exception {
+        start(Tasks.ONE);
+        run.project.library("shared-tests", "lib/SharedBase.java", """
+                package lib;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.api.Test;
+                public abstract class SharedBase {
+                    @Nested public class Cases {
+                        @Test void inherited() { }
+                    }
+                }
+                """);
+        run.write(UPPER_TEST, "package p;\nclass UpperTest extends lib.SharedBase {\n}\n");
+        run.write(LOWER_TEST, "package p;\nclass LowerTest extends lib.SharedBase {\n}\n");
+        run.record();
+        assertEquals(List.of("inherited() by p.LowerTest", "inherited() by p.UpperTest"),
+                ran(run.first, "lib.SharedBase$Cases"));
+        run.editUpper();
+        run.commitPlanAndRun();
+        run.passes();
+        run.withoutRunOf("p.UpperTest", "lib.SharedBase$Cases");
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
 
     /**
-     * Two tasks, each with one class of the nested class. A change that only the class of one task ran selects the
-     * class of the other task too: the results of the nested class are compared for all its classes.
+     * An edit of a base class that is no plain addition explains a missing test of each class below it. The plan
+     * names it as a weakened test and runs everything, and a person decides. It explains no class without any result.
+     * That holds for a test of the nested class and for one that the base class declares alike.
      */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void namedEditOfTheBaseClassExplainsAMissingTestButNoClassWithoutResults(boolean nested) throws Exception {
+        start(Tasks.ONE);
+        String source = nested ? base("", "first", "second") : "package p;\nabstract class Base {\n"
+                + RealRun.test("first") + RealRun.test("second") + "}\n";
+        run.write(BASE, source);
+        run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+
+        run.write(BASE, source.replaceFirst("\"x\"", "\"y\""));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(plan), run.project.output);
+        run.passes();
+        var all = run.first;
+        run.without(ran -> ran.runner().equals("p.UpperTest") && !ran.name().equals("own()"));
+        run.passes();
+        run.first = all;
+        run.without(ran -> ran.runner().equals("p.LowerTest"));
+        run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
+    }
+
+    /** Probe B: the child inherits what the base class ran itself, and its own run of that is all that is left. */
     @Test
-    void classOfAnotherTaskThatInheritsTheSameNestedClassIsSelectedToo() throws Exception {
-        start(Tasks.WITHOUT_SLOW);
-        project.repo.write(BASE, base("", "inherited"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
-        project.repo.write(SLOW_TEST, heir("SlowTest", "slow", ""));
-        project.repo.commit();
-        run();
-        project.repo.delete("build/results/TEST-p.AdderTest.xml");
-        project.repo.delete("build/results/TEST-p.UpperTest.xml");
-        project.report("build/results", first, true);
-        project.report("build/itresults", second, true);
-        project.shards(first, second);
-        // Of the two, only SlowTest ran Adder.
-        Map<String, Object> shard = new TreeMap<>(project.json("build/shards/worker-2-1.json"));
-        shard.put("tests", Map.of("p.SlowTest", List.of("p/Adder", "p/Upper")));
-        CanonicalJson.writeFile(project.root.resolve("build/shards/worker-2-1.json"), shard);
-        project.expect(0, "merge", project.mergeRequest());
-        project.repo.commit();
+    void baseClassMadeAbstractLeavesItsTestsToTheSubclass() throws Exception {
+        start(Tasks.ONE);
+        String file = "src/test/java/p/ConcreteBaseTest.java";
+        String source = base("", "inherited").replace("abstract class Base {\n",
+                "class ConcreteBaseTest {\n" + RealRun.test("own"));
+        run.write(file, source);
+        run.write("src/test/java/p/ChildTest.java", "package p;\nclass ChildTest extends ConcreteBaseTest { }\n");
+        run.record();
+        run.write(file, source.replace("class ConcreteBaseTest", "abstract class ConcreteBaseTest"));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertDecision("FULL", plan);
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.ChildTest", "p.UpperTest")), plan.get("selectedTests"));
+        run.passes();
+        run.without(ran -> ran.runner().equals("p.ChildTest"));
+        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.");
+    }
 
-        project.repo.write("src/main/java/p/Adder.java", EngineProject.adder("b + a"));
-        Map<String, Object> plan = planAndRun();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
-        assertEquals(Map.of(":integrationTest", List.of("p.SlowTest"), ":test", List.of("p.AdderTest", "p.UpperTest")),
-                plan.get("selectedTests"));
-        assertEquals("SHARED_RESULTS", CanonicalJson.object(CanonicalJson.object(plan.get("testReasons"),
-                "testReasons").get("p.UpperTest"), "reason").get("code"));
-        project.expect(0, "verify", project.verifyRequest());
+    /** Probe A: a bridge or a type argument changes nothing about the class that runs the nested class. */
+    @Test
+    void genericBaseClassCountsForEachSubclass() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited").replace("class Base", "class Base<T>")
+                .replace("    @Nested", "    abstract T value();\n    @Nested"));
+        run.write(UPPER_TEST, heir("UpperTest", null, "    String value() { return \"x\"; }\n")
+                .replace("extends Base", "extends Base<String>"));
+        run.write(LOWER_TEST, heir("LowerTest", null, "    Integer value() { return 1; }\n")
+                .replace("extends Base", "extends Base<Integer>"));
+        run.record();
+        run.editUpper();
+        assertDecision("SCOPED", run.commitPlanAndRun());
+        run.passes();
+        run.withoutRunOf("p.LowerTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
+    }
 
-        withoutNestedRunOf("p.UpperTest");
-        expectProblems("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :test, and 1 times in the baseline");
+    /** ADV 4: the baseline has nothing of a new task, so nothing says which classes it has to run. */
+    @Test
+    void newTaskOwesNothingThatOnlyTheOldTaskRan() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        run.project.secondTask = ":integrationTest";
+        run.project.splitByTag = true;
+        run.project.graph();
+        assertDecision("FULL", run.project.plan());
+        run.writeResults();
+        run.project.reportSecond("AdderTest", "one()");
+        run.passes();
+        run.project.reportSecond("AdderTest", "!one()");
+        run.fails("TEST_FAILED: p.AdderTest failed in :integrationTest.");
+    }
+
+    /** ADV 7c: the annotation of JUnit 4, which Jupiter does not run. The graph does not know which engines there are. */
+    @Test
+    void testThatNoEngineRunsAfterAWrongImportFails() throws Exception {
+        start(Tasks.ONE);
+        run.project.library("junit4", "org/junit/Test.java", "package org.junit;\nimport java.lang.annotation.*;\n"
+                + "@Retention(RetentionPolicy.RUNTIME)\npublic @interface Test { }\n");
+        run.record();
+        run.write(UPPER_TEST, "package p;\nclass UpperTest {\n    @org.junit.Test public void one() { }\n}\n");
+        assertDecision("FULL", run.commitPlanAndRun());
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
+    }
+
+    /**
+     * A skipped test that the baseline does not know takes nothing away, unless a test of the baseline is missing:
+     * then it may be that one with another name.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void skippedTestThatReplacesARemovedOneIsANewSkip(boolean inherited) throws Exception {
+        start(Tasks.ONE);
+        String off = "    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test void later() { }\n";
+        String before = base("", "inherited", "removed");
+        if (inherited) {
+            run.write(BASE, before);
+            run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+            run.write(LOWER_TEST, heir("LowerTest", null, "own"));
+        } else {
+            run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + RealRun.test("removed")));
+        }
+        run.record();
+        if (inherited) {
+            run.write(BASE, base("", "inherited").replace("class Cases {\n", "class Cases {\n" + off));
+        } else {
+            run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + off));
+        }
+        assertDecision("FULL", run.commitPlanAndRun());
+        String lost = " 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but ";
+        if (inherited) {
+            String why = "p.Base$Cases (run by p.LowerTest) ran 'removed()' 0 times in :test and 1 times in the baseline";
+            run.fails("NEW_SKIP: p.Base$Cases (run by p.LowerTest) skipped 'later()'" + lost + why,
+                    "NEW_SKIP: p.Base$Cases (run by p.UpperTest) skipped 'later()'" + lost + why);
+        } else {
+            run.fails("NEW_SKIP: p.UpperTest skipped 'later()'" + lost
+                    + "p.UpperTest ran 'removed()' 0 times in :test and 1 times in the baseline");
+        }
     }
 }
