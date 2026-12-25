@@ -3,9 +3,11 @@ package com.triumphinteractive.testgate.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassWriter;
@@ -118,6 +120,60 @@ class ContextLoadTransformerTest {
         assertEquals(4, uncertain.size(), uncertain.toString());
     }
 
+    /** A version of a framework that has the class without the method must not go unnoticed. */
+    @Test
+    void aClassOfTheTableWithoutItsMethodIsUncertain() {
+        assertNull(transform(declaring(Operation.CONVERTER.owner, "find", "()V")));
+        assertEquals(1, uncertain.size(), uncertain.toString());
+        assertTrue(uncertain.get(0).contains("has no method find("), uncertain.toString());
+    }
+
+    @Test
+    void aClassOfTheTableWithItsMethodIsObserved() {
+        ClassWriter holder = classFile(Operation.URL_MAPPING.owner);
+        declare(holder, Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "matchMapping",
+                "(Lgrails/web/mapping/UrlMapping;Ljava/lang/String;I)Lgrails/web/mapping/UrlMappingInfo;");
+        assertNotNull(transform(holder));
+        assertEquals(List.of(), uncertain);
+    }
+
+    /** Such a window needs the object, and the method has none. */
+    @Test
+    void aStaticMethodIsNoOperationOfAnObject() {
+        ClassWriter registry = classFile("a/Singletons");
+        declare(registry, Opcodes.ACC_STATIC, "getSingleton", SINGLETON);
+        assertNull(transform(registry));
+    }
+
+    /** Without the call of the scope there is nothing to observe, and a bean factory with such a method is uncertain. */
+    @Test
+    void aMethodThatKeepsOnlyAfterACallIsObservedOnlyWithThatCall() {
+        String scoped = "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Object;Z)Ljava/lang/Object;";
+        assertEquals(Set.of(), ContextLoadTransformer.operations(declaring("a/Factory", "doGetBean", scoped).toByteArray()));
+
+        ClassWriter factory = classFile("a/Factory");
+        MethodVisitor method = factory.visitMethod(Opcodes.ACC_PROTECTED, "doGetBean", scoped, null, null);
+        method.visitCode();
+        method.visitInsn(Opcodes.ACONST_NULL);
+        method.visitInsn(Opcodes.ACONST_NULL);
+        method.visitInsn(Opcodes.ACONST_NULL);
+        method.visitMethodInsn(Opcodes.INVOKEINTERFACE, "org/springframework/beans/factory/config/Scope", "get",
+                SINGLETON, true);
+        method.visitInsn(Opcodes.ARETURN);
+        method.visitMaxs(3, 5);
+        method.visitEnd();
+        assertEquals(Set.of(Operation.SCOPED_BEAN), ContextLoadTransformer.operations(factory.toByteArray()));
+        assertNotNull(transform(factory));
+    }
+
+    @Test
+    void bracketsTheInitializationOfServletsAndFilters() {
+        assertNotNull(transform(declaring("a/Servlet", "init", "(Ljakarta/servlet/ServletConfig;)V")));
+        assertNotNull(transform(declaring("a/Filter", "init", "(Ljakarta/servlet/FilterConfig;)V")));
+        assertNull(transform(declaring("a/Other", "init", "()V")));
+        assertNull(transform(declaring("a/Other", "init", "(Ljava/lang/Object;)V")));
+    }
+
     @Test
     void aClassThatCannotBeReadMakesTheRecordingUncertain() {
         byte[] broken = declaring("a/Delegate", "loadContext", LOAD).toByteArray();
@@ -143,7 +199,11 @@ class ContextLoadTransformerTest {
     }
 
     private static void declare(ClassWriter writer, String name, String descriptor) {
-        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, null);
+        declare(writer, Opcodes.ACC_PUBLIC, name, descriptor);
+    }
+
+    private static void declare(ClassWriter writer, int access, String name, String descriptor) {
+        MethodVisitor method = writer.visitMethod(access, name, descriptor, null, null);
         method.visitCode();
         if (descriptor.endsWith("V")) {
             method.visitInsn(Opcodes.RETURN);

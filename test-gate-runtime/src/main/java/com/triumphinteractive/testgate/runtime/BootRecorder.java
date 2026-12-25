@@ -3,6 +3,15 @@ package com.triumphinteractive.testgate.runtime;
 /** The part of {@link TestGateRecorder} that {@link ContextLoads} reports to. */
 interface BootRecorder {
 
+    /** The container of what an object keeps that nothing sees end. It counts as kept. */
+    String KEPT = "kept";
+
+    /**
+     * The container of what a library may keep of a callback. Kept if the test class uses something that is kept: then
+     * the library may live as long as that.
+     */
+    String CALLBACKS = "callbacks";
+
     boolean enabled();
 
     void bootStarted(String contextId);

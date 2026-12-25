@@ -21,6 +21,10 @@ final class Segment {
     boolean boot;
     /** Containers that have not outlived a test class yet. If one of them does, the hits also belong to the boot set. */
     final Set<String> fresh = new HashSet<>();
+    /** A callback ran. The hits also belong to the boot set if a test class of the segment uses something that is kept. */
+    boolean callbacks;
+    /** An object that nothing sees end kept something. If the segment has hits, its test classes use what is kept. */
+    boolean usedIfEntered;
     /** No test class was running. */
     boolean gap;
     /** A gap that no test class precedes. */

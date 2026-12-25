@@ -8,19 +8,23 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 
 /**
- * Receives the calls that {@link ContextLoadTransformer} puts into the Spring TestContext framework, into bean factories,
- * and into application contexts. Public only because the callers are the observed classes. It calls no method of the
- * application; what it asks, it asks Spring.
+ * Receives the calls that {@link ContextLoadTransformer} puts into the operations of {@link Operation}, and those that
+ * {@link ProjectClassTransformer} puts around the callbacks of the project. Public only because the callers are the
+ * observed classes. It calls no method of the application; what it asks, it asks Spring.
  *
  * <p><b>Boot windows.</b> The cache itself says at the start of a load whether it is a hit. A load that misses is a
  * window from its start to its end: that includes evictions, parent contexts, and what Spring Boot runs after the
@@ -28,11 +32,12 @@ import java.util.Set;
  * window, and a thread that works in the background of a test is not disturbed by ordinary hits. Pausing or closing
  * outside of a load, for example because of {@code @DirtiesContext}, belongs to the running test.
  *
- * <p><b>Keep windows.</b> A container, which is a bean factory or an application context, keeps what it makes: singletons,
- * the objects of factory beans, what it learns from a factory bean about its object, and what a refresh sets up. Later
- * users get that from the container and enter none of the methods that made it. So each such step is a window, on
- * whatever thread, in whatever container, and the recorder adds its hits to the boot set. Who owns a container is not asked, with one exception that needs no guess: a container
- * that is destroyed before a test class ends cannot have served a later one.
+ * <p><b>Keep windows.</b> The result of project code that a framework may keep beyond the test class belongs to the boot
+ * set, with everything that it calls: later users get the result and enter none of the methods that made it. So each
+ * operation that keeps something is a window, on whatever thread, and the recorder adds its hits to the boot set. A
+ * container, which is a bean factory, an application context, or a Spring Boot application, keeps what it makes; a
+ * container that is destroyed before a test class ends cannot have served a later one. Nothing says when another object
+ * of a framework ends, so what it keeps is kept.
  */
 public final class ContextLoads {
 
@@ -40,25 +45,43 @@ public final class ContextLoads {
     private static final String TEST_CONTEXT = "org.springframework.test.context.TestContext";
     private static final String CONFIGURATION = "org.springframework.test.context.MergedContextConfiguration";
     private static final String CONTEXT = "org.springframework.context.ConfigurableApplicationContext";
-    private static final String OBJECT_FACTORY = "org.springframework.beans.factory.ObjectFactory";
-    private static final String BEAN_FACTORY = "org.springframework.beans.factory.BeanFactory";
+    /** Ends with the request, and the request with the test at the latest. */
+    private static final String REQUEST_SCOPE = "org.springframework.web.context.request.RequestScope";
+    private static final String EVICTION = "org.springframework.cache.interceptor.CacheEvictOperation";
 
-    private static final ObservedClasses LOADS = new ObservedClasses();
-    private static final ObservedClasses SWITCHES = new ObservedClasses();
-    private static final ObservedClasses CREATIONS = new ObservedClasses();
-    /** Other classes than contexts have a method with the name and the descriptor of {@code refresh}. */
-    private static final ClassValue<Boolean> IS_CONTEXT = subtypesOf(CONTEXT);
-    /** The same for the questions about the scope of a bean. */
-    private static final ClassValue<Boolean> IS_BEAN_FACTORY = subtypesOf(BEAN_FACTORY);
+    private static final Map<Operation, ObservedClasses> OBSERVED = new EnumMap<>(Operation.class);
+    /** Whether a class is a subtype of the type with a name. Other classes have methods with the same signature. */
+    private static final Map<String, ClassValue<Boolean>> SUBTYPES = new ConcurrentHashMap<>();
+
+    static {
+        for (Operation operation : Operation.values()) {
+            OBSERVED.put(operation, new ObservedClasses());
+        }
+    }
 
     static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
 
-    private enum Kind { MISS, HIT, SWITCH, KEEP, OBJECT, IGNORED }
+    private enum Kind {
+        MISS, HIT, SWITCH, KEEP, OBJECT,
+        /** Not a window, but it becomes one if the method asks project code for something that it keeps. */
+        PENDING,
+        /** The cache aspect runs for a method whose result it may keep. */
+        CACHED,
+        /** The cache aspect runs for a method, and Spring has said that it keeps no result of it. */
+        UNCACHED,
+        IGNORED
+    }
 
     /** @param window id of the context or of the container whose window this call opened, or null */
     private record Call(Kind kind, Object key, String window, List<Object> activeBefore) {
 
         private static final Call IGNORED = new Call(Kind.IGNORED, null, null, null);
+        private static final Call UNCACHED = new Call(Kind.UNCACHED, null, null, null);
+        private static final Call CACHED = new Call(Kind.CACHED, null, null, null);
+
+        private static Call kept(String window) {
+            return new Call(Kind.KEEP, null, window, null);
+        }
 
         private boolean keeps() {
             return kind == Kind.KEEP || kind == Kind.OBJECT;
@@ -84,19 +107,9 @@ public final class ContextLoads {
         this.recorder = recorder;
     }
 
-    /** The next class of this name and loader has calls in its {@code loadContext}. */
-    static void loadObserved(ClassLoader loader, String className) {
-        LOADS.add(loader, className);
-    }
-
-    /** The next class of this name and loader has calls in its {@code restart} or its {@code pause}. */
-    static void switchObserved(ClassLoader loader, String className) {
-        SWITCHES.add(loader, className);
-    }
-
-    /** The next class of this name and loader has calls in a method that creates singletons or objects of factory beans. */
-    static void creationObserved(ClassLoader loader, String className) {
-        CREATIONS.add(loader, className);
+    /** The next class of this name and loader has the calls of the operation. */
+    static void observed(Operation operation, ClassLoader loader, String className) {
+        OBSERVED.get(operation).add(loader, className);
     }
 
     /** {@code loadContext} of a delegate, or of a context loader, begins. */
@@ -123,11 +136,21 @@ public final class ContextLoads {
 
     /**
      * A bean factory begins to create a singleton, or waits for another thread that does. A call that finds the singleton
-     * in the meantime is rare and short, so it is not told apart. Or a Spring Boot application begins to run.
+     * in the meantime is rare and short, so it is not told apart. Or a bean factory finds out what a factory bean makes,
+     * or a Spring Boot application begins to run.
      */
     public static void keepStarted(Object container) {
         ContextLoads loads = current;
         loads.push(() -> loads.startKeep(Kind.KEEP, container));
+    }
+
+    /**
+     * The same for a method whose signature other classes have too: a container of the named type keeps something, any
+     * other object is ignored.
+     */
+    public static void keepStartedIf(Object container, String type) {
+        ContextLoads loads = current;
+        loads.push(() -> isA(container, type) ? loads.startKeep(Kind.KEEP, container) : Call.IGNORED);
     }
 
     /**
@@ -153,23 +176,74 @@ public final class ContextLoads {
      */
     public static void objectKept(boolean kept) {
         if (!kept) {
-            current.endObject();
+            current.replace(Kind.OBJECT, object -> Call.IGNORED);
         }
     }
 
-    /**
-     * {@code isSingleton} or {@code isPrototype} begins, of a bean factory or of something else. A bean factory asks a
-     * factory bean for the answer, creates it for that if it has to, and remembers which beans of a type are singletons.
-     */
-    public static void questionStarted(Object beanFactory) {
-        ContextLoads loads = current;
-        loads.push(() -> IS_BEAN_FACTORY.get(beanFactory.getClass()) ? loads.startKeep(Kind.KEEP, beanFactory) : Call.IGNORED);
+    /** An object of a framework, which nothing sees end, begins to make something that it keeps. */
+    public static void keptStarted() {
+        current.push(() -> Call.kept(BootRecorder.KEPT));
     }
 
-    /** {@code refresh} begins, of a context or of something else. */
-    public static void refreshStarted(Object context) {
+    /** A method begins that keeps something only if it gets as far as {@link #scopeAsked} or {@link #choiceMade}. */
+    public static void pendingStarted(Object owner) {
+        current.push(() -> new Call(Kind.PENDING, owner, null, null));
+    }
+
+    /**
+     * A bean factory asks a scope for a bean. The scope keeps it for as long as it likes, and the bean factory that has
+     * the scope is the container.
+     */
+    public static void scopeAsked(Object scope) {
         ContextLoads loads = current;
-        loads.push(() -> IS_CONTEXT.get(context.getClass()) ? loads.startKeep(Kind.KEEP, context) : Call.IGNORED);
+        if (scope == null || !scope.getClass().getName().equals(REQUEST_SCOPE)) {
+            loads.replace(Kind.PENDING, pending -> loads.startKeep(Kind.KEEP, pending.key));
+        }
+    }
+
+    /** The method asks project code which of several objects to use, and remembers the answer. */
+    public static void choiceMade() {
+        current.replace(Kind.PENDING, pending -> Call.kept(BootRecorder.KEPT));
+    }
+
+    /** The cache aspect of Spring begins to handle the call of a method. Until Spring says more, it keeps the result. */
+    public static void cacheStarted() {
+        current.push(() -> Call.CACHED);
+    }
+
+    /**
+     * Spring has found the cache operations of the method, or none. It keeps the result of the method unless there is
+     * none, or all that the method does to a cache is to evict.
+     */
+    public static void cacheOperations(Object operations) {
+        if (!keepsResult(operations)) {
+            current.replace(Kind.CACHED, cached -> Call.UNCACHED);
+        }
+    }
+
+    /** The cache aspect runs the method itself. Called from elsewhere, it counts as kept. */
+    public static void operationStarted() {
+        ContextLoads loads = current;
+        loads.push(() -> {
+            Call outer = loads.calls.get().peek();
+            return outer != null && outer.kind == Kind.UNCACHED ? Call.IGNORED : Call.kept(BootRecorder.KEPT);
+        });
+    }
+
+    /**
+     * A method of the project begins that a library calls for a value, and nothing says that the library asks again
+     * the next time. Inside of another one of this thread, it adds nothing.
+     */
+    public static void callbackStarted() {
+        ContextLoads loads = current;
+        loads.push(() -> {
+            for (Call open : loads.calls.get()) {
+                if (BootRecorder.CALLBACKS.equals(open.window)) {
+                    return Call.IGNORED;
+                }
+            }
+            return Call.kept(BootRecorder.CALLBACKS);
+        });
     }
 
     public static void keepFinished() {
@@ -212,8 +286,8 @@ public final class ContextLoads {
         for (Object delegate : delegates) {
             Class<?> type = delegate.getClass();
             Class<?> configuration = Class.forName(CONFIGURATION, false, type.getClassLoader());
-            Class<?> declaring = type.getMethod("loadContext", configuration).getDeclaringClass();
-            if (!LOADS.contains(declaring)) {
+            Class<?> declaring = type.getMethod(Operation.LOAD.method, configuration).getDeclaringClass();
+            if (!OBSERVED.get(Operation.LOAD).contains(declaring)) {
                 recorder.uncertain("Context loads of the delegate class " + declaring.getName() + " cannot be observed");
             }
         }
@@ -232,26 +306,13 @@ public final class ContextLoads {
                 }
                 field.setAccessible(true);
                 Object value = field.get(holder);
-                if (value != null && isInstance(value, DELEGATE)) {
+                if (value != null && isA(value, DELEGATE)) {
                     delegates.add(value);
-                } else if (value != null && isInstance(value, TEST_CONTEXT)) {
+                } else if (value != null && isA(value, TEST_CONTEXT)) {
                     findDelegates(value, delegates, visited);
                 }
             }
         }
-    }
-
-    private static ClassValue<Boolean> subtypesOf(String name) {
-        return new ClassValue<>() {
-            @Override
-            protected Boolean computeValue(Class<?> type) {
-                try {
-                    return Class.forName(name, false, type.getClassLoader()).isAssignableFrom(type);
-                } catch (ClassNotFoundException | LinkageError e) {
-                    return false;
-                }
-            }
-        };
     }
 
     private interface Start {
@@ -304,9 +365,39 @@ public final class ContextLoads {
         }
     }
 
+    /**
+     * The method that this thread is in has learned something about itself. Its call is the innermost one: every call
+     * that began later has ended.
+     */
+    private void replace(Kind expected, UnaryOperator<Call> change) {
+        if (!recorder.enabled()) {
+            return;
+        }
+        Deque<Call> open = calls.get();
+        Call call = open.peek();
+        if (call == null || call.kind != expected) {
+            return;
+        }
+        Call next;
+        try {
+            next = change.apply(call);
+        } catch (Throwable e) {
+            recorder.uncertain("Internal error inside of an observed call: " + e);
+            return;
+        }
+        open.pop();
+        open.push(next);
+        if (call.keeps()) {
+            recorder.keepFinished(call.window);
+        }
+        if (next.keeps()) {
+            recorder.keepStarted(next.window);
+        }
+    }
+
     private Call startLoad(Object delegate, Object key) throws Exception {
         ClassLoader loader = delegate.getClass().getClassLoader();
-        if (!isInstance(delegate, DELEGATE)) {
+        if (!isA(delegate, DELEGATE)) {
             return Call.IGNORED;
         }
         recorder.contextUsed();
@@ -337,17 +428,20 @@ public final class ContextLoads {
         return new Call(kind, null, id, null);
     }
 
-    private void endObject() {
-        if (!recorder.enabled()) {
-            return;
+    /** A collection of the JDK is read. One of another kind may be of the application, and counts as keeping. */
+    private static boolean keepsResult(Object operations) {
+        if (operations == null) {
+            return false;
         }
-        Deque<Call> open = calls.get();
-        Call call = open.peek();
-        if (call != null && call.kind == Kind.OBJECT) {
-            open.pop();
-            open.push(Call.IGNORED);
-            recorder.keepFinished(call.window);
+        if (!(operations instanceof Collection<?> collection) || !operations.getClass().getName().startsWith("java.")) {
+            return true;
         }
+        for (Object operation : collection) {
+            if (operation == null || !operation.getClass().getName().equals(EVICTION)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void finishRun(Call call, Object context) {
@@ -397,8 +491,7 @@ public final class ContextLoads {
         }
         // A delegate that calls another one finishes twice with the same context.
         if (isNew) {
-            requireObservedSwitches(context);
-            requireObservedCreations(context);
+            requireObserved(context);
             if (call.kind == Kind.HIT) {
                 // For example dirtied by another thread just after the cache was asked.
                 recorder.uncertain("A context booted although it was cached when its load began");
@@ -443,28 +536,24 @@ public final class ContextLoads {
         }
     }
 
-    /** Spring pauses and restarts contexts during a hit. Without a bracket around that, it would look like test code. */
-    private void requireObservedSwitches(Object context) {
-        if (!isInstance(context, CONTEXT)) {
+    /**
+     * Looks at the classes of a context that the TestContext framework has loaded, and of its bean factory. Without a
+     * bracket, a restart during a hit would look like code of a test, and so would a bean that is created in a test.
+     */
+    private void requireObserved(Object context) throws ReflectiveOperationException {
+        if (!isA(context, CONTEXT)) {
             return;
         }
-        for (String name : List.of("restart", "pause")) {
+        for (String name : Operation.SWITCH.names()) {
             try {
                 Class<?> declaring = context.getClass().getMethod(name).getDeclaringClass();
-                if (!SWITCHES.contains(declaring)) {
+                if (!OBSERVED.get(Operation.SWITCH).contains(declaring)) {
                     recorder.uncertain("Calls of " + name + " of the application context class " + declaring.getName()
                             + " cannot be observed");
                 }
             } catch (NoSuchMethodException e) {
                 // This version of Spring does not pause contexts.
             }
-        }
-    }
-
-    /** Without brackets in the bean factory of a context, a bean that it creates in a test would look like code of that test. */
-    private void requireObservedCreations(Object context) throws ReflectiveOperationException {
-        if (!isInstance(context, CONTEXT)) {
-            return;
         }
         ClassLoader loader = context.getClass().getClassLoader();
         Method getter = Class.forName(CONTEXT, false, loader).getMethod("getBeanFactory");
@@ -478,42 +567,29 @@ public final class ContextLoads {
                 return;
             }
         }
-        boolean observed = false;
-        if (type != null) {
-            try {
-                observed = CREATIONS.contains(type.getMethod("getSingleton", String.class,
-                        Class.forName(OBJECT_FACTORY, false, loader)).getDeclaringClass())
-                        && CREATIONS.contains(type.getMethod("isSingleton", String.class).getDeclaringClass())
-                        && CREATIONS.contains(type.getMethod("isPrototype", String.class).getDeclaringClass())
-                        && allObserved(type, ContextLoadTransformer::asksFactoryBean)
-                        && allObserved(type, ContextLoadTransformer::asksTypeOfObject);
-            } catch (NoSuchMethodException e) {
-                // Not a bean factory of Spring.
+        for (Operation operation : Operation.values()) {
+            if (operation.check == Operation.Check.BEAN_FACTORY && (type == null || !allObserved(type, operation))) {
+                recorder.uncertain("Beans that the bean factory of the application context class "
+                        + context.getClass().getName() + " creates after the start of the context cannot be observed");
+                return;
             }
         }
-        if (!observed) {
-            recorder.uncertain("Beans that the bean factory of the application context class "
-                    + context.getClass().getName() + " creates after the start of the context cannot be observed");
-        }
-    }
-
-    private interface Signature {
-        boolean matches(String name, String descriptor);
     }
 
     /**
-     * Whether a bean factory of this type has methods with such a signature, and the classes that declare them were all
-     * observed. These methods are not public, their parameters differ between the versions of Spring, and a method with
-     * the same name and other parameters is none of them.
+     * Whether a bean factory of this type has methods of the operation, and the classes that declare them were all
+     * observed. Most of these methods are not public, their parameters differ between the versions of Spring, and a
+     * method with the same name and other parameters is none of them.
      */
-    private static boolean allObserved(Class<?> beanFactory, Signature signature) {
+    private static boolean allObserved(Class<?> beanFactory, Operation operation) {
         boolean found = false;
         for (Class<?> type = beanFactory; type != null; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
                 if (!Modifier.isStatic(method.getModifiers()) && !Modifier.isAbstract(method.getModifiers())
-                        && signature.matches(method.getName(), MethodType.methodType(method.getReturnType(),
-                                method.getParameterTypes()).toMethodDescriptorString())) {
-                    if (!CREATIONS.contains(type)) {
+                        && operation.matches(type.getName().replace('.', '/'), method.getName(),
+                                MethodType.methodType(method.getReturnType(), method.getParameterTypes())
+                                        .toMethodDescriptorString())) {
+                    if (!OBSERVED.get(operation).contains(type)) {
                         return false;
                     }
                     found = true;
@@ -571,7 +647,7 @@ public final class ContextLoads {
 
     /** Only for the statistics. A context with a method of its own for this is not asked and counts as active. */
     private static boolean isActive(Object context) throws ReflectiveOperationException {
-        if (!isInstance(context, CONTEXT) || !declaredBySpring(context.getClass().getMethod("isActive"))) {
+        if (!isA(context, CONTEXT) || !declaredBySpring(context.getClass().getMethod("isActive"))) {
             return true;
         }
         return (boolean) Class.forName(CONTEXT, false, context.getClass().getClassLoader())
@@ -582,11 +658,16 @@ public final class ContextLoads {
         return method.getDeclaringClass().getName().startsWith("org.springframework.");
     }
 
-    private static boolean isInstance(Object object, String type) {
-        try {
-            return Class.forName(type, false, object.getClass().getClassLoader()).isInstance(object);
-        } catch (ClassNotFoundException e) {
-            return false;
-        }
+    private static boolean isA(Object object, String type) {
+        return SUBTYPES.computeIfAbsent(type, name -> new ClassValue<>() {
+            @Override
+            protected Boolean computeValue(Class<?> candidate) {
+                try {
+                    return Class.forName(name, false, candidate.getClassLoader()).isAssignableFrom(candidate);
+                } catch (ClassNotFoundException | LinkageError e) {
+                    return false;
+                }
+            }
+        }).get(object.getClass());
     }
 }

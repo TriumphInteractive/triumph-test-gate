@@ -204,6 +204,72 @@ class RecorderStateTest {
         assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
     }
 
+    /** A library that a test class without anything kept calls ends with that class, as far as anything tells. */
+    @Test
+    void aCallbackBelongsToTheBootSetIfItsTestClassUsesSomethingThatIsKept() {
+        recorder.testStarted("a.Plain");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/PlainCallback");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.Plain");
+        recorder.testStarted("a.WithContext");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/Callback");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        run("a/Other");
+        // Only now does the test class turn out to use a context.
+        recorder.contextUsed();
+        recorder.testFinished("a.WithContext");
+
+        assertEquals(Set.of("a/Callback"), boot().keySet());
+        assertEquals(Map.of("a.Plain", Set.of("a/PlainCallback"), "a.WithContext", Set.of("a/Callback", "a/Other")),
+                shard().get("tests"));
+        assertEquals(Set.of("a.WithContext"), shard().get("contextTests"));
+    }
+
+    /** The library is not the container: it may live on when the container of the test class is gone. */
+    @Test
+    void aCallbackInAContainerThatEndsWithItsTestClassIsStillACallback() {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/Callback");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        run("a/Bean");
+        recorder.keepFinished("x");
+        recorder.containerDestroyed("x");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Callback"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Bean", "a/Callback")), shard().get("tests"));
+    }
+
+    /** Nothing says when the object ends or who else uses it. Only what ran in the window tells that it was used. */
+    @Test
+    void whatAnObjectKeepsBelongsToTheBootSetAlsoInAContainerThatEnds() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        recorder.keepStarted(BootRecorder.KEPT);
+        run("a/Chosen");
+        recorder.keepFinished(BootRecorder.KEPT);
+        run("a/Bean");
+        recorder.keepFinished("x");
+        recorder.containerDestroyed("x");
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Two");
+        recorder.keepStarted(BootRecorder.KEPT);
+        recorder.keepFinished(BootRecorder.KEPT);
+        run("a/Used");
+        recorder.testFinished("a.Two");
+
+        assertEquals(Set.of("a/Chosen"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Bean", "a/Chosen"), "a.Two", Set.of("a/Used")), shard().get("tests"));
+        assertEquals(Set.of("a.One"), shard().get("contextTests"));
+    }
+
     @Test
     void aBootDuringAKeepWindowBelongsToTheBootSetOnly() {
         recorder.testStarted("a.One");
@@ -544,6 +610,27 @@ class RecorderStateTest {
         try (var files = Files.list(directory)) {
             assertEquals(2, files.count());
         }
+    }
+
+    /**
+     * The hooks at the end of a JVM run next to each other: Spring closes its contexts while the shard is written. Every
+     * test has its result by then, so what they do changes nothing.
+     */
+    @Test
+    void whatHappensAfterTheLastPlanIsNotRecorded() throws Exception {
+        RecorderState recording = new RecorderState(":test", new ShardFile(directory, 7));
+        recording.agentAttached();
+        Path file = directory.resolve("worker-7-1.json");
+        recording.planStarted();
+        recording.testStarted("a.One");
+        recording.testFinished("a.One");
+        recording.planFinished();
+
+        recording.keepStarted("a context that closes");
+        recording.shutdown();
+
+        assertEquals(List.of(), CanonicalJson.readFile(file).get("contextTests"));
+        assertEquals(true, CanonicalJson.readFile(file).get("complete"));
     }
 
     @Test

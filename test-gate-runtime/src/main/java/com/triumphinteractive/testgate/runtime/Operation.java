@@ -1,0 +1,245 @@
+package com.triumphinteractive.testgate.runtime;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The table of observed operations: the methods of frameworks that get calls to {@link ContextLoads}. The transformer
+ * and the checks that an operation could be observed both read it, so they cannot differ.
+ *
+ * <p>A row names the class that declares the method, or none: then every class with such a method counts, also one of
+ * another library or of the project. In a method name and a descriptor, {@code *} stands for any text.
+ */
+enum Operation {
+
+    /** Spring TestContext: a delegate gets a context, from its cache or by loading it. */
+    LOAD(null, "loadContext", "(Lorg/springframework/test/context/MergedContextConfiguration;)"
+            + "Lorg/springframework/context/ApplicationContext;", true, Check.DELEGATE,
+            new Entry("loadStarted", 2), new Entry("loadFinished", Entry.RESULT)),
+    /** A context that the cache has paused starts again, or pauses. Counts inside of a cache hit. */
+    SWITCH(null, "restart|pause", "()V", false, Check.CONTEXT,
+            new Entry("switchStarted", 0), new Entry("switchFinished", 0)),
+    /** A bean factory creates a singleton, or waits for the thread that does. */
+    SINGLETON(null, "getSingleton", "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)"
+            + "Ljava/lang/Object;", true, Check.BEAN_FACTORY, new Entry("keepStarted", 1), new Entry("keepFinished", 0)),
+    /** A bean factory asks a factory bean for its object. Its parameters vary between the versions. */
+    OBJECT(null, "getObjectFromFactoryBean", "(Lorg/springframework/beans/factory/FactoryBean;*)Ljava/lang/Object;",
+            true, Check.BEAN_FACTORY, new Entry("objectStarted", 1), new Entry("keepFinished", 0),
+            new Inside(null, "containsSingleton", "(Ljava/lang/String;)Z", false, "objectKept", "(Z)V"),
+            new Inside("org/springframework/beans/factory/FactoryBean", "isSingleton", "()Z", false, "objectKept",
+                    "(Z)V")),
+    /** A bean factory finds out what the object of a factory bean is, for one that exists and for one that it must create. */
+    OBJECT_TYPE(null, "getTypeForFactoryBean", "*Lorg/springframework/*", true, Check.BEAN_FACTORY,
+            new Entry("keepStarted", 1), new Entry("keepFinished", 0)),
+    /** A bean factory asks a factory bean how long its object lives, and remembers which beans of a type are singletons. */
+    QUESTION(null, "isSingleton|isPrototype", "(Ljava/lang/String;)Z", false, Check.BEAN_FACTORY,
+            new Entry("keepStartedIf", 1, "org.springframework.beans.factory.BeanFactory"),
+            new Entry("keepFinished", 0)),
+    /**
+     * A bean factory gets a bean of another scope than singleton and prototype. The window opens at the call of the
+     * scope and lasts until the method ends; the bean factory is the container. The scope of a request ends with the
+     * request and gets no window.
+     */
+    SCOPED_BEAN(null, "doGetBean", "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Object;Z)Ljava/lang/Object;", true,
+            Check.BEAN_FACTORY, new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            new Inside("org/springframework/beans/factory/config/Scope", "get",
+                    "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;", true,
+                    "scopeAsked", "(Ljava/lang/Object;)V")),
+    /** A context sets up what it keeps. */
+    REFRESH(null, "refresh", "()V", false, Check.NONE,
+            new Entry("keepStartedIf", 1, "org.springframework.context.ConfigurableApplicationContext"),
+            new Entry("keepFinished", 0)),
+    /** A Spring Boot application starts. Its context says when it ends. */
+    RUN(null, "run", "([Ljava/lang/String;)Lorg/springframework/context/ConfigurableApplicationContext;", true,
+            Check.NONE, new Entry("keepStarted", 1), new Entry("runFinished", Entry.RESULT)),
+    /** A bean factory or a context ends. */
+    DESTROY(null, "destroySingletons|destroyBeans", "()V", false, Check.NONE, null, new Entry("destroyed", Entry.THIS)),
+    /** A test gets its delegate. */
+    MANAGER("org/springframework/test/context/TestContextManager", "<init>", "*", true, Check.OWNER, null,
+            new Entry("managerCreated", Entry.THIS)),
+
+    /**
+     * Spring MVC remembers which resolver supports a parameter. The window opens when it asks the first resolver, so a
+     * parameter that it knows costs nothing.
+     */
+    ARGUMENT_RESOLVER("org/springframework/web/method/support/HandlerMethodArgumentResolverComposite",
+            "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true, Check.OWNER,
+            new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
+                    "()V")),
+    /** The same in the other modules of Spring that have such a class, for example for messages. */
+    OTHER_ARGUMENT_RESOLVER(null, "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true,
+            Check.NONE, new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
+                    "()V")),
+    /** A conversion service remembers which converter converts one type to another. Runs only when it does not know. */
+    CONVERTER("org/springframework/core/convert/support/GenericConversionService$Converters", "find",
+            "(Lorg/springframework/core/convert/TypeDescriptor;Lorg/springframework/core/convert/TypeDescriptor;)*", true,
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** An event multicaster remembers which listeners get an event of a type. Runs only when it does not know. */
+    LISTENERS("org/springframework/context/event/AbstractApplicationEventMulticaster", "retrieveApplicationListeners",
+            "(Lorg/springframework/core/ResolvableType;*)Ljava/util/Collection;", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** The cache aspect of Spring learns the operations of a method. Only says whether it keeps a result. */
+    CACHE("org/springframework/cache/interceptor/CacheAspectSupport", "execute",
+            "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/Object;Ljava/lang/reflect/Method;"
+                    + "[Ljava/lang/Object;)Ljava/lang/Object;", true, Check.OWNER,
+            new Entry("cacheStarted", 0), new Entry("keepFinished", 0),
+            new Inside("org/springframework/cache/interceptor/CacheOperationSource", "getCacheOperations",
+                    "(Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/Collection;", false, "cacheOperations",
+                    "(Ljava/lang/Object;)V")),
+    /** The cache aspect runs the method: there was no entry, or the method always runs. */
+    CACHED_METHOD("org/springframework/cache/interceptor/CacheAspectSupport", "invokeOperation",
+            "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true, Check.OWNER,
+            new Entry("operationStarted", 0), new Entry("keepFinished", 0)),
+    /** The cache aspect for the annotations of JCache gets a result, from the cache or from the method. */
+    JCACHE_RESULT("org/springframework/cache/jcache/interceptor/CacheResultInterceptor", "invoke",
+            "(Lorg/springframework/cache/interceptor/CacheOperationInvocationContext;"
+                    + "Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true,
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** A servlet container initializes a servlet or a filter, at its start or at the first request. */
+    SERVLET(null, "init", "(Ljakarta/servlet/ServletConfig;)V", true, Check.NONE, new Entry("keptStarted", 0),
+            new Entry("keepFinished", 0)),
+    FILTER(null, "init", "(Ljakarta/servlet/FilterConfig;)V", true, Check.NONE, new Entry("keptStarted", 0),
+            new Entry("keepFinished", 0)),
+    /** Jackson 3 and 2 build the serializer or the deserializer of a type and keep it. */
+    SERIALIZER("tools/jackson/databind/SerializationContext", "_createAndCache*", "*", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    DESERIALIZER("tools/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    SERIALIZER_2("com/fasterxml/jackson/databind/SerializerProvider", "_createAndCache*", "*", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    DESERIALIZER_2("com/fasterxml/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** Grails remembers which URL mapping matches an address. Runs only when it does not know. */
+    URL_MAPPING("org/grails/web/mapping/DefaultUrlMappingsHolder", "matchMapping",
+            "(Lgrails/web/mapping/UrlMapping;*)Lgrails/web/mapping/UrlMappingInfo;", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0));
+
+    /** Which check needs the operation. */
+    enum Check {
+        NONE,
+        /** The class that declares the method of the delegate of a test must have it. */
+        DELEGATE,
+        /** The class that declares the method of a context of the TestContext framework must have it. */
+        CONTEXT,
+        /** Every class of the bean factory of such a context that declares such a method must have it, and one must. */
+        BEAN_FACTORY,
+        /** The class of the row must have it when it is loaded. */
+        OWNER
+    }
+
+    /**
+     * A call to {@link ContextLoads}.
+     *
+     * @param arguments how many of the first local variables, beginning with {@code this}, it gets, or {@link #RESULT}
+     *                  for what the method returns (null if it throws), or {@link #THIS}, only when the method returns
+     * @param type      a second argument: the name of the type that the object must have for the window to count, or
+     *                  null
+     */
+    record Entry(String name, int arguments, String type) {
+
+        static final int RESULT = -1;
+        static final int THIS = -2;
+
+        Entry(String name, int arguments) {
+            this(name, arguments, null);
+        }
+
+        String descriptor() {
+            int objects = arguments == RESULT || arguments == THIS ? 1 : arguments;
+            return "(" + "Ljava/lang/Object;".repeat(objects) + (type == null ? "" : "Ljava/lang/String;") + ")V";
+        }
+    }
+
+    /**
+     * A call inside of the method that the recorder is told of.
+     *
+     * @param owner           the class of the called method, or null for any
+     * @param before          before the call, with the object that is called if the entry takes one; otherwise after
+     *                        it, with its result
+     * @param entry           the method of {@link ContextLoads}
+     * @param entryDescriptor its descriptor
+     */
+    record Inside(String owner, String name, String descriptor, boolean before, String entry, String entryDescriptor) {
+
+        boolean matches(String calledOwner, String calledName, String calledDescriptor) {
+            return calledName.equals(name) && calledDescriptor.equals(descriptor)
+                    && (owner == null || owner.equals(calledOwner));
+        }
+    }
+
+    final String owner;
+    final String method;
+    final String descriptor;
+    /** The signature alone says that this is the operation, so a class that cannot call the recorder is a problem. */
+    final boolean certain;
+    final Check check;
+    /** Null if nothing is called at the start. */
+    final Entry start;
+    final Entry finish;
+    final List<Inside> inside;
+
+    Operation(String owner, String method, String descriptor, boolean certain, Check check, Entry start, Entry finish,
+            Inside... inside) {
+        this.owner = owner;
+        this.method = method;
+        this.descriptor = descriptor;
+        this.certain = certain;
+        this.check = check;
+        this.start = start;
+        this.finish = finish;
+        this.inside = List.of(inside);
+    }
+
+    /** Whether a method with this name and descriptor, declared by this class, is the operation. */
+    boolean matches(String className, String name, String methodDescriptor) {
+        return (owner == null || owner.equals(className)) && names().stream().anyMatch(pattern -> like(pattern, name))
+                && like(descriptor, methodDescriptor);
+    }
+
+    /** The method names of the row. */
+    List<String> names() {
+        return List.of(method.split("\\|"));
+    }
+
+    /** Whether the window opens only at a call inside of the method. Then a method without such a call is not observed. */
+    boolean needsInside() {
+        return inside.stream().anyMatch(Inside::before);
+    }
+
+    /**
+     * What the constant pool of a class with the operation must have: a class that declares a method has its name and
+     * its descriptor as constants. A name that many other classes have says too little, and a pattern is no constant.
+     */
+    List<String> constants() {
+        if (owner != null) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String name : names()) {
+            boolean common = name.equals("run") || name.equals("init");
+            result.add(common ? descriptor : name);
+        }
+        return result;
+    }
+
+    /** Matches a text with a pattern in which {@code *} stands for any text. */
+    static boolean like(String pattern, String text) {
+        int star = pattern.indexOf('*');
+        if (star < 0) {
+            return pattern.equals(text);
+        }
+        String head = pattern.substring(0, star);
+        if (!text.startsWith(head)) {
+            return false;
+        }
+        String rest = pattern.substring(star + 1);
+        for (int from = head.length(); from <= text.length(); from++) {
+            if (like(rest, text.substring(from))) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
