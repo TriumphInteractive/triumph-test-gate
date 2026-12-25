@@ -370,6 +370,19 @@ final class EngineProject {
         }
     }
 
+    void expectRefusedReceipt(String problem) throws Exception {
+        expect(2, "verify", verifyRequest());
+        if (!errors.contains(problem)) {
+            throw new AssertionError(errors);
+        }
+        Map<String, Object> check = checkReceiptRequest();
+        check.put("allowDirty", true);
+        expect(2, "check-receipt", check);
+        if (!errors.contains("RECEIPT_NOT_PASSED")) {
+            throw new AssertionError(errors);
+        }
+    }
+
     int run(String... arguments) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();

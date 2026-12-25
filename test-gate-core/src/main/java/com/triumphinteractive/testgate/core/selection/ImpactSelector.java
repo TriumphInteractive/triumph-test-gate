@@ -181,11 +181,14 @@ public final class ImpactSelector {
                 return false;
             }
             TestFamily family = new TestFamily(test, input.base(), head);
-            boolean proven = comparable && family.sameBodies();
-            if (family.sameShapes() && !proven) {
-                undecided.add(test);
+            if (!family.sameShapes()) {
+                return false;
             }
-            return family.sameShapes() && proven;
+            if (comparable && family.sameBodies()) {
+                return true;
+            }
+            undecided.add(test);
+            return false;
         });
         if (!undecided.isEmpty()) {
             mayNotRun.put(task, undecided);

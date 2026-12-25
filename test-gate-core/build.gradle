@@ -8,6 +8,7 @@ dependencies {
 
     // Lets the tests compile classic call sites, which Grails 8 applications use.
     testRuntimeOnly libs.groovy.callsite
+    testImplementation libs.junit.platform.launcher
     // For tests that compile small test classes against the real libraries and run them: component scanning of
     // Spring, with the annotations that it takes for a bean.
     testRuntimeOnly libs.spring.context

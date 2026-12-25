@@ -248,6 +248,26 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void familyComparesBothDirectionsThroughNestedSupertypesInterfacesAndAnnotations() {
+        base.production("p/Base").supertypes("p/ATest", "p/Base")
+                .production("p/Base$Cases").supertypes("p/Base$Cases", "p/Contract")
+                .production("p/Contract", "one()V=1").interfaceType("p/Contract").annotate("p/Contract", "p/Label")
+                .production("p/Label").annotate("p/Label", "p/Meta").production("p/Meta");
+        var before = base.data("b");
+        head().body("p/Contract", "one()V", "2");
+        TestFamily body = new TestFamily("p.ATest", before, head().data(null));
+        assertTrue(body.sameShapes());
+        assertEquals(false, body.sameBodies());
+        head().remove("p/Meta");
+        var after = head().data(null);
+        for (TestFamily family : List.of(new TestFamily("p.ATest", before, after),
+                new TestFamily("p.ATest", after, before))) {
+            assertEquals(false, family.sameShapes());
+            assertEquals(false, family.sameBodies());
+        }
+    }
+
+    @Test
     void documentationIsIgnoredOutsideOfSourceDirectories() {
         changed("README.md");
         changed("docs/guide.adoc");

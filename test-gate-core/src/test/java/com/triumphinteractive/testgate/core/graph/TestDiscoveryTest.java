@@ -64,6 +64,7 @@ class TestDiscoveryTest {
         assertEquals(Set.of("t.Outer", "t.Static", "t.Sub"), tests());
         assertTrue(TestProject.affectedBy(project.graph(), "t/Outer$A$B").contains("test:t.Outer"));
         assertTrue(project.graph().edges().contains(new Edge("test:t.Static", "class:t/Static$A", EdgeKinds.TEST)));
+        assertTrue(project.graph().edges().contains(new Edge("test:t.Sub", "class:t/Base$A", EdgeKinds.TEST)));
     }
 
     @Test
