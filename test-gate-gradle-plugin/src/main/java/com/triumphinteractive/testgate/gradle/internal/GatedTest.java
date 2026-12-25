@@ -19,7 +19,7 @@ public final class GatedTest {
         test.getInputs().property("testGate", "gate");
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is active", task -> true);
-        test.getReports().getJunitXml().getRequired().set(true);
+        TestChecks.setReports(test);
         test.getFailOnNoDiscoveredTests().set(false);
         TestChecks.check(test);
         test.usesService(build);

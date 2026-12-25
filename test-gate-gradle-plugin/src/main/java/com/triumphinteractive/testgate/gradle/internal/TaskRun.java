@@ -29,7 +29,7 @@ public final class TaskRun {
      * @param state      the setups of the test tasks when the run started
      * @param marker     says that the task finished, and with which plan or recording
      * @param reports    directory of the gate for the JUnit XML of this task
-     * @param owners     file of the gate that says which test class ran what a report names another class for
+     * @param owners     file of the gate with every result of the task and the test class that ran it
      * @param projectDir of the project of the task, which a task may not ask for while it runs
      */
     public TaskRun(File state, File marker, File reports, File owners, File projectDir, TestClassPaths classPaths,
@@ -62,8 +62,8 @@ public final class TaskRun {
     }
 
     void beforeTests(Test test) {
-        // First: if anything from here on fails, what an earlier run noted must not pass for this one.
-        RunFiles.delete(owners);
+        // First: if anything from here on fails, nothing says that this task ran, and nothing old is left.
+        RunFiles.deleteEvidence(marker, owners);
         // Nothing is left out yet: the selection is applied after this.
         requireSameSetup(test, classFile -> true);
         build.get().reportsBefore(test.getPath(), OwnReports.state(publicReports(test)));
@@ -84,10 +84,14 @@ public final class TaskRun {
         TestOwners listener = build.get().owners(test.getPath());
         test.removeTestListener(listener);
         requireSameSetup(test, planned);
-        // With the marker and with its id: a task that has no marker has no owners either, and the engine can tell
-        // the file of another run.
-        listener.write(owners, test.getPath(), id);
-        RunState.writeMarker(marker, id);
+        // The marker comes last and has the id that the file has: it says that both are complete.
+        try {
+            listener.write(owners, test.getPath(), id);
+            RunState.writeMarker(marker, id);
+        } catch (RuntimeException e) {
+            RunFiles.deleteEvidence(marker, owners);
+            throw e;
+        }
     }
 
     private void requireSameSetup(Test test, Predicate<String> planned) {

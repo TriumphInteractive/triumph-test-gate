@@ -838,7 +838,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return file("executions/" + test.getName() + ".txt").get().getAsFile();
         }
 
-        /** Where a test task says which test class ran what its reports name another class for: next to its marker. */
+        /** Where a test task notes every result with the test class that ran it: next to its marker. */
         private Provider<RegularFile> owners(Test test) {
             return file("executions/" + test.getName() + ".owners.json");
         }

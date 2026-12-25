@@ -163,7 +163,7 @@ public final class Main {
 
     /**
      * A task that ran its tests has written its test owners: one file, canonical, for this task and this run, also if
-     * it has nothing to say. The tests of the plugin compare the rows with the reports themselves.
+     * it has no result. The tests of the plugin compare the results with the reports themselves.
      */
     private List<String> ownersProblems(String task, String run) throws IOException {
         Path file = Path.of(string(object(request, "testOwners"), task));
@@ -176,17 +176,16 @@ public final class Main {
         if (!CanonicalJson.write(owners).equals(text)) {
             problems.add("test owners of " + task + " are not canonical");
         }
-        if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "owners"))) {
+        if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "results"))) {
             problems.add("test owners of " + task + " have the members " + owners.keySet());
         }
         if (!task.equals(owners.get("task")) || !run.equals(owners.get("run"))) {
             problems.add("test owners of " + task + " and " + run + " are those of " + owners.get("task") + " and "
                     + owners.get("run"));
         }
-        for (Object row : CanonicalJson.array(owners.get("owners"), "owners")) {
-            if (!object(row).keySet().equals(Set.of("testClass", "reportedClass", "name", "executed", "skipped",
-                    "failed"))) {
-                problems.add("test owners of " + task + " have a row with the members " + object(row).keySet());
+        for (Object entry : CanonicalJson.array(owners.get("results"), "results")) {
+            if (!object(entry).keySet().equals(Set.of("classes", "executed", "skipped", "failed", "childless"))) {
+                problems.add("test owners of " + task + " have an entry with the members " + object(entry).keySet());
             }
         }
         return problems;

@@ -56,7 +56,7 @@ public final class RecordedTest {
         test.getInputs().property("testGate", "record");
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is recording", task -> true);
-        test.getReports().getJunitXml().getRequired().set(true);
+        TestChecks.setReports(test);
         TestChecks.check(test);
         test.usesService(build);
         // Here and not in the action: the configuration cache stores the class path that the test JVM gets. Nothing

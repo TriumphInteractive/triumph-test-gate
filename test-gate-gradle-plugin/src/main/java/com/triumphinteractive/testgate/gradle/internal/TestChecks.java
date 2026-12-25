@@ -16,6 +16,15 @@ final class TestChecks {
     }
 
     /**
+     * Sets the options of the report that the gate reads. Only while the gate or a recording is active: a plain build
+     * keeps what the user configured.
+     */
+    static void setReports(Test test) {
+        test.getReports().getJunitXml().getRequired().set(true);
+        test.getReports().getJunitXml().getMergeReruns().set(false);
+    }
+
+    /**
      * Called when the task graph is ready, so that a wrong setup fails before anything is compiled, and again before
      * and after the tests, because an action of the user can still change the task.
      */
@@ -26,6 +35,12 @@ final class TestChecks {
         }
         if (!test.getReports().getJunitXml().getRequired().get()) {
             throw new GradleException("The test gate needs the JUnit XML report of " + test.getPath() + ".");
+        }
+        // Several results of one name become one test case then, with one outcome, and nobody can count them any more.
+        if (test.getReports().getJunitXml().getMergeReruns().getOrElse(false)) {
+            throw new GradleException("The test gate needs every result in the JUnit XML report of " + test.getPath()
+                    + ". It turns reports.junitXml.mergeReruns off while it is active, but an action of the task or "
+                    + "another plugin turned it on again.");
         }
         // The patterns of --tests are not among the public filters. A build script can set them, too, and the option
         // can name a task of an included build, whose start parameter does not show it.

@@ -1,8 +1,6 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -156,12 +154,6 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     }
 
     static void writeMarker(File marker, String id) {
-        Path file = marker.toPath();
-        try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, id);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot write " + file, e);
-        }
+        RunFiles.write(marker, out -> out.write(id));
     }
 }

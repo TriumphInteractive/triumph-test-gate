@@ -227,8 +227,8 @@ public abstract class ProjectEngineTask extends EngineTask {
             // directory can be that of another task as well; only the reports go.
             RunFiles.deleteIn(test.getJunitXml().get().getAsFile(), "TEST-*.xml");
             RunFiles.deleteIn(test.getOwnReports().get().getAsFile(), "*");
-            RunFiles.delete(test.getTestOwners().get().getAsFile());
-            RunFiles.delete(test.getExecutionMarker().get().getAsFile());
+            RunFiles.deleteEvidence(test.getExecutionMarker().get().getAsFile(),
+                    test.getTestOwners().get().getAsFile());
         }
         RunFiles.deleteIn(getShardsDirectory().get().getAsFile(), "*");
     }

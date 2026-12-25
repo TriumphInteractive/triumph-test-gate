@@ -2,15 +2,9 @@ package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,10 +14,14 @@ import org.gradle.api.tasks.testing.TestListener;
 import org.gradle.api.tasks.testing.TestResult;
 
 /**
- * Notes which test class ran each result of a test task (section 9 of the contract, test owners). A test class that
- * inherits a {@code @Nested} class from a base class runs it, and the JUnit XML names the nested class as the base
- * class declares it: {@code p.Base$Cases}, in the name of the file, in the suite, and in every test case. The
- * descriptors that Gradle gives a listener still have the class that ran: {@code p.LowerTest > p.Base$Cases > a()}.
+ * Notes every result of a test task with the classes that lead to it (section 9 of the contract, test owners). A
+ * report names a result by the class that declares the test: {@code p.Base$Cases} for a nested class that a test class
+ * inherits, whichever class ran it. The descriptors that Gradle gives a listener still have the class that ran:
+ * {@code p.LowerTest > p.Base$Cases > a()}. This class only writes down what Gradle says. What it means for a test
+ * class is decided by the engine.
+ *
+ * <p>A result is a descriptor without children. A test is one, and so is a composite that ends without a child, for
+ * example a disabled {@code @ParameterizedTest}: Gradle calls only {@link #afterSuite} for it.
  *
  * <p>One instance belongs to one execution of one test task. It is made directly before the tests and written directly
  * after them, so nothing of it is part of the configuration cache, and a second execution starts empty. Gradle calls
@@ -32,58 +30,65 @@ import org.gradle.api.tasks.testing.TestResult;
  */
 final class TestOwners implements TestListener {
 
-    private static final String HEX = "0123456789abcdef";
+    private static final String TEST_RUN = "Gradle Test Run ";
+    private static final String TEST_JVM = "Gradle Test Executor ";
 
-    /** Executed, skipped, and failed results of each test class, reported class, and name. */
-    private final Map<Row, int[]> rows = new TreeMap<>();
-    /** Reported classes with a result of a test class that they do not lie in. */
-    private final Set<String> foreign = new HashSet<>();
+    /** The composites that have a child, until they end. By identity: Gradle passes the same object each time. */
+    private final Set<TestDescriptor> parents = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<Chain, Results> results = new TreeMap<>();
 
     @Override
-    public void beforeSuite(TestDescriptor suite) {
-        // Only tests count: a report has a test case for each of them, and for nothing else.
+    public synchronized void beforeSuite(TestDescriptor suite) {
+        noteParent(suite);
     }
 
     @Override
-    public void afterSuite(TestDescriptor suite, TestResult result) {
-        // A container that fails before its tests comes as a test of its own, with the same parents.
+    public synchronized void beforeTest(TestDescriptor test) {
+        noteParent(test);
     }
 
-    @Override
-    public void beforeTest(TestDescriptor test) {
-        // Counted when it ends, with its result.
-    }
-
-    @Override
-    public void afterTest(TestDescriptor test, TestResult result) {
-        if (test.getClassName() == null) {
-            // No report can name a class for it, so there is nothing to tell apart.
-            return;
+    private void noteParent(TestDescriptor child) {
+        if (child.getParent() != null) {
+            parents.add(child.getParent());
         }
-        String reportedClass = reported(test.getClassName());
-        String testClass = reportedClass;
-        // The outermost class: a nested class in a nested class has two classes between itself and the one that ran.
-        for (TestDescriptor parent = test.getParent(); parent != null; parent = parent.getParent()) {
-            if (parent.getClassName() != null) {
-                testClass = reported(parent.getClassName());
-            }
+    }
+
+    @Override
+    public synchronized void afterSuite(TestDescriptor suite, TestResult result) {
+        if (!parents.remove(suite) && !isRunOrJvm(suite)) {
+            count(results(suite).childless.computeIfAbsent(
+                    new Childless(reported(displayName(suite)), reported(suite.getName())), key -> new int[3]), result);
         }
-        // The name that the report has for the test case.
-        String name = test.getDisplayName() == null ? test.getName() : test.getDisplayName();
-        Row row = new Row(testClass, reportedClass, reported(name));
-        synchronized (rows) {
-            if (!liesIn(reportedClass, testClass)) {
-                foreign.add(reportedClass);
+    }
+
+    @Override
+    public synchronized void afterTest(TestDescriptor test, TestResult result) {
+        count(results(test).tests.computeIfAbsent(reported(displayName(test)), key -> new int[3]), result);
+    }
+
+    /** The two outermost levels: the run of the task, and a test JVM. A JVM that got no class has no child. */
+    private static boolean isRunOrJvm(TestDescriptor suite) {
+        TestDescriptor parent = suite.getParent();
+        return parent == null || parent.getParent() == null && suite.getClassName() == null
+                && suite.getName().startsWith(TEST_JVM) && parent.getName().startsWith(TEST_RUN);
+    }
+
+    private Results results(TestDescriptor descriptor) {
+        return results.computeIfAbsent(Chain.of(descriptor), chain -> new Results());
+    }
+
+    private static String displayName(TestDescriptor descriptor) {
+        return descriptor.getDisplayName() == null ? descriptor.getName() : descriptor.getDisplayName();
+    }
+
+    private static void count(int[] counts, TestResult result) {
+        switch (result.getResultType()) {
+            case SKIPPED -> counts[1]++;
+            case FAILURE -> {
+                counts[0]++;
+                counts[2]++;
             }
-            int[] counts = rows.computeIfAbsent(row, key -> new int[3]);
-            switch (result.getResultType()) {
-                case SKIPPED -> counts[1]++;
-                case FAILURE -> {
-                    counts[0]++;
-                    counts[2]++;
-                }
-                default -> counts[0]++;
-            }
+            default -> counts[0]++;
         }
     }
 
@@ -118,168 +123,132 @@ final class TestOwners implements TestListener {
         return out == null ? string : out.toString();
     }
 
-    /** Whether a report that names the one class leads to the other one by the name alone. */
-    static boolean liesIn(String reportedClass, String testClass) {
-        return reportedClass.equals(testClass) || reportedClass.startsWith(testClass + "$");
-    }
-
     /**
-     * The document: all results of every reported class that has a result of a test class that it does not lie in,
-     * in the order of test class, reported class, and name.
+     * Writes the file of the task. Entry by entry: a task can have a hundred thousand results, and they are in memory
+     * once already.
      *
      * @param run the id that the execution marker of the task gets
      */
-    Map<String, Object> document(String task, String run) {
-        List<Object> list = new ArrayList<>();
-        synchronized (rows) {
-            rows.forEach((row, counts) -> {
-                if (foreign.contains(row.reportedClass)) {
-                    Map<String, Object> entry = new TreeMap<>();
-                    entry.put("testClass", row.testClass);
-                    entry.put("reportedClass", row.reportedClass);
-                    entry.put("name", row.name);
-                    entry.put("executed", counts[0]);
-                    entry.put("skipped", counts[1]);
-                    entry.put("failed", counts[2]);
-                    list.add(entry);
-                }
+    synchronized void write(File file, String task, String run) {
+        RunFiles.write(file, out -> {
+            CanonicalWriter json = new CanonicalWriter(out);
+            json.object(() -> {
+                json.member("results").array(results.entrySet(), each -> entry(json, each.getKey(), each.getValue()));
+                json.member("run").string(run);
+                json.member("schemaVersion").number(1);
+                json.member("task").string(task);
             });
-        }
-        Map<String, Object> document = new TreeMap<>();
-        document.put("schemaVersion", 1);
-        document.put("task", task);
-        document.put("run", run);
-        document.put("owners", list);
-        return document;
+            json.end();
+        });
     }
 
-    /** Writes through a temporary file next to the target, so that a reader never sees a part of the document. */
-    void write(File file, String task, String run) {
-        Path target = file.toPath().toAbsolutePath();
-        try {
-            Files.createDirectories(target.getParent());
-            Path temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
-            try {
-                Files.write(temporary, canonical(document(task, run)).getBytes(StandardCharsets.UTF_8));
-                try {
-                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot write " + file, e);
-        }
+    private static void entry(CanonicalWriter json, Chain chain, Results results) throws IOException {
+        json.object(() -> {
+            json.member("childless").array(results.childless.entrySet(), row -> json.object(() -> {
+                json.member("descriptor").string(row.getKey().descriptor);
+                json.member("executed").number(row.getValue()[0]);
+                json.member("failed").number(row.getValue()[2]);
+                json.member("name").string(row.getKey().name);
+                json.member("skipped").number(row.getValue()[1]);
+            }));
+            json.member("classes").array(chain.classes, json::string);
+            tests(json.member("executed"), results.tests, 0);
+            tests(json.member("failed"), results.tests, 2);
+            tests(json.member("skipped"), results.tests, 1);
+        });
     }
 
-    /** Canonical JSON as the engine writes it: sorted keys, two spaces for a level, and a line feed at the end. */
-    static String canonical(Object value) {
-        StringBuilder out = new StringBuilder();
-        write(value, out, 0);
-        return out.append('\n').toString();
-    }
-
-    private static void write(Object value, StringBuilder out, int depth) {
-        if (value instanceof String string) {
-            quote(string, out);
-        } else if (value instanceof Integer number) {
-            out.append(number.intValue());
-        } else if (value instanceof Map<?, ?> map) {
-            if (map.isEmpty()) {
-                out.append("{}");
-                return;
-            }
-            out.append('{');
-            String separator = "";
-            for (Map.Entry<?, ?> entry : new TreeMap<>(map).entrySet()) {
-                out.append(separator);
-                line(out, depth + 1);
-                quote((String) entry.getKey(), out);
-                out.append(": ");
-                write(entry.getValue(), out, depth + 1);
-                separator = ",";
-            }
-            line(out, depth);
-            out.append('}');
-        } else if (value instanceof Collection<?> items) {
-            if (items.isEmpty()) {
-                out.append("[]");
-                return;
-            }
-            out.append('[');
-            String separator = "";
-            for (Object item : items) {
-                out.append(separator);
-                line(out, depth + 1);
-                write(item, out, depth + 1);
-                separator = ",";
-            }
-            line(out, depth);
-            out.append(']');
-        } else {
-            throw new IllegalArgumentException("Not a value of this document: " + value);
-        }
-    }
-
-    private static void line(StringBuilder out, int depth) {
-        out.append('\n').append("  ".repeat(depth));
-    }
-
-    private static void quote(String string, StringBuilder out) {
-        out.append('"');
-        for (int i = 0; i < string.length(); i++) {
-            char c = string.charAt(i);
-            switch (c) {
-                case '"' -> out.append("\\\"");
-                case '\\' -> out.append("\\\\");
-                case '\n' -> out.append("\\n");
-                case '\r' -> out.append("\\r");
-                case '\t' -> out.append("\\t");
-                default -> {
-                    if (c < 0x20 || c == 0x7f || Character.isSurrogate(c)) {
-                        out.append("\\u").append(HEX.charAt(c >> 12)).append(HEX.charAt((c >> 8) & 15))
-                                .append(HEX.charAt((c >> 4) & 15)).append(HEX.charAt(c & 15));
-                    } else {
-                        out.append(c);
-                    }
+    private static void tests(CanonicalWriter json, Map<String, int[]> tests, int kind) throws IOException {
+        json.object(() -> {
+            for (Map.Entry<String, int[]> test : tests.entrySet()) {
+                if (test.getValue()[kind] > 0) {
+                    json.member(test.getKey()).number(test.getValue()[kind]);
                 }
             }
-        }
-        out.append('"');
+        });
     }
 
-    /** A plain class and no record, as everything else that Gradle may want to store. */
-    private static final class Row implements Comparable<Row> {
+    /** What ran below one chain of classes: executed, skipped, and failed results. */
+    private static final class Results {
 
-        private final String testClass;
-        private final String reportedClass;
-        private final String name;
+        private final Map<String, int[]> tests = new TreeMap<>();
+        private final Map<Childless, int[]> childless = new TreeMap<>();
+    }
 
-        Row(String testClass, String reportedClass, String name) {
-            this.testClass = testClass;
-            this.reportedClass = reportedClass;
-            this.name = name;
+    /** The classes from the outermost one down to a result. A shorter list comes before one that it begins. */
+    private static final class Chain implements Comparable<Chain> {
+
+        private final List<String> classes;
+
+        private Chain(List<String> classes) {
+            this.classes = classes;
+        }
+
+        static Chain of(TestDescriptor result) {
+            List<String> classes = new ArrayList<>();
+            for (TestDescriptor level = result; level != null; level = level.getParent()) {
+                // The descriptor of a class has the name of the class. That of a method, of a container of dynamic
+                // tests, or of one invocation of a class only says which class it belongs to, or nothing.
+                if (level.getClassName() != null && level.getClassName().equals(level.getName())) {
+                    classes.add(0, reported(level.getClassName()));
+                }
+            }
+            if (result.getClassName() != null && !result.getClassName().isBlank()) {
+                String own = reported(result.getClassName());
+                if (classes.isEmpty() || !classes.get(classes.size() - 1).equals(own)) {
+                    classes.add(own);
+                }
+            }
+            return new Chain(classes);
         }
 
         @Override
-        public int compareTo(Row other) {
-            int order = testClass.compareTo(other.testClass);
-            if (order == 0) {
-                order = reportedClass.compareTo(other.reportedClass);
+        public int compareTo(Chain other) {
+            for (int i = 0; i < Math.min(classes.size(), other.classes.size()); i++) {
+                int order = classes.get(i).compareTo(other.classes.get(i));
+                if (order != 0) {
+                    return order;
+                }
             }
-            return order == 0 ? name.compareTo(other.name) : order;
+            return Integer.compare(classes.size(), other.classes.size());
         }
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Row row && compareTo(row) == 0;
+            return other instanceof Chain chain && classes.equals(chain.classes);
         }
 
         @Override
         public int hashCode() {
-            return 31 * (31 * testClass.hashCode() + reportedClass.hashCode()) + name.hashCode();
+            return classes.hashCode();
+        }
+    }
+
+    /** A composite without children. Gradle 9.0.0 reports it by the name of its descriptor, later versions do not. */
+    private static final class Childless implements Comparable<Childless> {
+
+        private final String name;
+        private final String descriptor;
+
+        Childless(String name, String descriptor) {
+            this.name = name;
+            this.descriptor = descriptor;
+        }
+
+        @Override
+        public int compareTo(Childless other) {
+            int order = name.compareTo(other.name);
+            return order == 0 ? descriptor.compareTo(other.descriptor) : order;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Childless childless && compareTo(childless) == 0;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * name.hashCode() + descriptor.hashCode();
         }
     }
 }

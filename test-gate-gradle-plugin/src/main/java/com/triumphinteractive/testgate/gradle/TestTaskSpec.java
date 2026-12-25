@@ -65,8 +65,8 @@ public abstract class TestTaskSpec {
     public abstract DirectoryProperty getOwnReports();
 
     /**
-     * The test owners (section 9 of the contract): which test class ran the results that a report names another
-     * class for. Written after the tests of the task, directly before the marker and with its id.
+     * The test owners (section 9 of the contract): every result of the task with the test class
+     * that ran it. Written after the tests of the task, directly before the marker and with its id.
      */
     @Internal
     public abstract RegularFileProperty getTestOwners();

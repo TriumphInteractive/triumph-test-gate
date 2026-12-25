@@ -1949,46 +1949,47 @@ named as limits in this section.
   seconds old when it was read (the rule of Git for its index, with the coarsest clock of a file system). Not
   noticed: a file that is changed in place to the same size and gets its old modification time back.
 - Test owners (section 9, **Changed**): while the gate or a recording is active, a `TestListener` on every participating
-  `Test` task notes for each result the test class that ran it, from the chain of its descriptors. The listener is
-  made and added in the action directly before the tests and taken away in the action directly after them, so it is
-  no part of the configuration cache, and each execution starts with an empty one. The task writes the file in the
-  action that writes the marker: after the comparison of its setup, directly before the marker, with the same id, and
-  through a temporary file. It is `build/test-gate/executions/<task name>.owners.json`, next to the marker
-  `<task name>.txt`, and an output of the task as its reports are. The task writes it also without a result and after
-  a failed test, with an empty `owners` if no reported class has a foreign result. A task that writes no marker
-  writes no file either: one whose setup differed, one whose test JVM ended before its tests did, a recording with a
-  red test, and one for which the plan has nothing. A participating task is never up to date or from the cache
-  (above), so nothing restores an old file; if something did, its `run` is the id of an earlier build and the engine
+  `Test` task notes every result with its chain of classes. The listener is made and added in the action directly before
+  the tests and taken away in the action directly after them, so it is no part of the configuration cache, and each
+  execution starts with an empty one. It follows `beforeSuite` and `beforeTest` as well: a composite that ends and had
+  no child is a childless one. The file is `build/test-gate/executions/<task name>.owners.json`, next to the marker
+  `<task name>.txt`, and an output of the task as its reports are. A participating task is never up to date or from the
+  cache (above), so nothing restores an old file; if something did, its `run` is not the id in the marker and the engine
   refuses it. A plain `test` run has no listener, writes nothing, and uses the build cache as before.
-  - Names. `name` is the display name of the descriptor, which is what Gradle writes as the attribute `name`, and the
-    class names are those of the descriptors. For each character that XML 1.0 cannot have (a control character other
-    than tab, line feed, and carriage return, a surrogate without its partner, U+FFFE, and U+FFFF) the listener writes
-    the question mark that Gradle writes into the report. That is what the writer of Gradle does (`SimpleMarkupWriter`,
-    read in 9.9.4) and no documented rule: with a version that writes something else, rule 3 of the engine refuses a
-    run with such a name, and nothing passes because of it. The tests below have a surrogate without its partner,
-    U+FFFE, and U+FFFF in a name. They have no control character that reaches Gradle: JUnit 6.0.3 replaces those in a
-    display name itself. A result whose descriptor has no class name has no row, because no report can name a class
-    for it.
-  - The listener keeps one entry for each test class, reported class, and name of the task until the task ends, for
-    all results: any reported class can still get a foreign result.
-  - Tested with builds of Gradle 9.0.0, 9.4.1, and 9.9.4 (`TestOwnersTest`, with the stub engine: it requires the file
-    of each task that ran, for that task and that run, in the canonical form of the engine, and the test compares the
-    rows with the copies of the reports as rule 3 does): two test classes, one and two levels below a base class with
-    a nested class in a nested class, in a recording and in gate runs that reuse one configuration cache entry for
-    different plans; and the names and numbers of parameterized tests, tests of a factory of which two have one name,
-    a display name, repetitions, a disabled test, a disabled nested class, a nested class whose `@BeforeAll` fails, a
-    test that fails for one of two classes, and names with characters that a report cannot have.
-  - Tested with Gradle 9.9.4 only: a base class in another project; three test JVMs at once with a new JVM for every
-    two classes, and JUnit Jupiter with several threads in a gate run; with `--build-cache`, where the task runs each
-    time, also after `clean` with the inputs of an earlier gate run, while a plain run of the same project comes from
-    the cache; no file and no marker after a test JVM that ended, after a red recording, and for a task that was
-    changed in a `doFirst`; JUnit 4 and Spock next to JUnit Jupiter, with a listener and an `afterTest` closure of the
-    build script that hear every result, also from the configuration cache; and two tasks that split their classes by
-    tag, where a class with a typing error in its tag has no row in any task and a task without selected tests
-    writes no file.
-  - Seen there: a suite of JUnit 4 (`@RunWith(Suite.class)`) is the outermost class above the tests of its classes.
-    The file then has the rows of such a class for the suite and for its own run, and the suite has no report of its
-    own. Spock has no row: each specification has a report with the feature that it inherits.
+  - Marker and file. The action that ends the task compares its setup, writes the file, and then the marker with the
+    same id, each through a file next to it that it renames. If one of the two cannot be written, it deletes both and
+    fails. The action before the tests deletes both, the marker first. So a marker says that the file is complete. A
+    task without a marker has no file either: one whose setup differed, one whose test JVM ended before its tests did,
+    a recording with a red test, and one for which the plan has nothing. The one exception is a build that is killed
+    between the two writes, which leaves a file without a marker.
+  - Characters. For each one that XML 1.0 cannot have the listener writes the question mark that Gradle writes into the
+    report. That is what the writer of Gradle does (`SimpleMarkupWriter`, read in 9.9.4) and no documented rule: with a
+    version that writes something else, rule 3 of the engine refuses a run with such a name. The tests have a surrogate
+    without its partner, U+FFFE, and U+FFFF in a name, and no control character that reaches Gradle: JUnit 6.0.3
+    replaces those in a display name itself.
+  - Size. The listener has one entry for each chain and name until the task ends, and writes the file entry by entry. A
+    unit test has a hundred thousand results with a name each.
+  - Tested with builds of Gradle 9.0.0, 9.4.1, and 9.9.4 (`TestResultShapesTest`, `TestOwnersTest`, with the stub
+    engine: it requires the file of each task that ran, for that task and that run, in the canonical form of the
+    engine). The tests write down every row of the task and compare the file with all test cases of the copied reports
+    as rule 3 does, for every class and in both directions: inherited nested classes on two levels, in a recording and
+    in gate runs that use one entry of the configuration cache for different plans; a skipped factory that moves from
+    one class to another while the reports stay equal; parameterized, repeated, dynamic, disabled, aborted, and failing
+    tests; childless templates, factories, containers, and classes; failing and aborting `@BeforeAll` and `@AfterAll`;
+    a disabled class and a class without a test left by a tag (it has no result); a nested class of an interface; a
+    suite of the JUnit Platform and of JUnit 4 whose members run on their own as well, a suite in a suite, `Enclosed`
+    and `Parameterized`; Spock; and a listener and a closure of the build script that hear every result.
+  - Tested with Gradle 9.9.4 only: a base class in another project; three test JVMs at once with a new one for every two
+    classes, and JUnit Jupiter with several threads in a gate run; `--build-cache`, where the task runs each time;
+    no marker and no file after a test JVM that ended, after a red recording, for a task changed in a `doFirst`, and if
+    one of the two cannot be written; and two tasks that split their classes by tag, where a class with a typing error
+    in its tag has no row in any task.
+- `reports.junitXml.mergeReruns` is off for a participating task while the gate or a recording is active
+  (**Changed**): it writes all attempts of a retried test as one test case, which does not agree with the results
+  (section 9). The plugin sets it when the task graph is ready, and the comparisons directly before and after the tests
+  refuse a task in which a later hook turned it on again. An action of the task cannot: Gradle has fixed the value by
+  then. A plain build keeps what the user configured. Tested with the test retry plugin 1.6.6 on Gradle 9.0.0 and
+  9.9.4, in a gate run, a recording, and plain builds before and after them.
 - A `--tests` option on a participating task fails the build while the gate or the recording is active, also for a task
   of an included build, and so do the same patterns from a build script (`testNameIncludePatterns`), also in an action.
   The plugin reads them from the task and does not search the command line (**Changed**), so `--tests` and

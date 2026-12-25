@@ -180,8 +180,9 @@ final class TestProject {
 
     BuildResult run(String... arguments) {
         BuildResult result = runner(arguments).build();
-        // What is deprecated now is gone in the next major version of Gradle.
-        assertFalse(result.getOutput().contains("Deprecated Gradle features were used"), result.getOutput());
+        // What is deprecated now is gone in the next major version of Gradle. Each warning names it. The summary that
+        // Gradle prints otherwise is not there with --warning-mode=all.
+        assertFalse(result.getOutput().contains("in Gradle 10"), result.getOutput());
         return result;
     }
 
