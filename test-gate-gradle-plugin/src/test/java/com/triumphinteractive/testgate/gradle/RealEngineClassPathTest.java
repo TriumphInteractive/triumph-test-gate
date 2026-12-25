@@ -57,7 +57,7 @@ class RealEngineClassPathTest {
         return fixture.fixture(script);
     }
 
-    private static void commit(Path repository) throws Exception {
+    static void commit(Path repository) throws Exception {
         for (List<String> command : List.of(List.of("git", "init", "-q"),
                 List.of("git", "-c", "core.autocrlf=false", "add", "-A"),
                 List.of("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "x"))) {
