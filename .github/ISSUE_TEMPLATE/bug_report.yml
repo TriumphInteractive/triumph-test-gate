@@ -28,7 +28,7 @@ body:
     id: toolchain
     attributes:
       label: Gradle and Java versions
-      description: Name both if Gradle and the test JVM use different Java versions.
+      description: Name both if Gradle and the test JVM use different Java versions. The "toolchain" member of build/test-gate/selection.json has the exact values.
     validations:
       required: true
   - type: input
@@ -60,6 +60,6 @@ body:
   - type: textarea
     id: selection
     attributes:
-      label: Sanitized selection.json and testGateExplain output
-      description: Include the decision, the escalation codes, and the test configuration (forks, parallel execution).
+      label: Output of the build, selection.json, receipt.json, and testGateExplain output
+      description: Include the lines of the build output from "> Task :testGatePlan" on, the files from build/test-gate (sanitized), and the test configuration (forks, parallel execution). After a tripped kill-switch, add .test-gate/killswitch.json.
       render: text

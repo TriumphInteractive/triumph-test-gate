@@ -25,7 +25,7 @@ Triumph Test Gate protects against mistakes: stale or mixed-up files, an incompl
 
 The plain seal is a checksum, not a signature. The HMAC uses one shared key, so everybody who can check it can also create it. It does not identify a person and is no substitute for signed releases or build provenance.
 
-A receipt contains the digest of the change set that was tested. Compare the receipt's commit with the commit that you release.
+A receipt contains the digest of the change set that was tested. A step that takes a receipt as evidence must check its `type`, `outcome`, `commitSha`, `dirty`, and `mode` itself: see [receipts in CI](docs-site/modules/ROOT/pages/ci-setup.adoc#receipts). The gate checks the seal of the baseline in every plan. No task of the plugin checks the seal of a run receipt again.
 
 ### Key Handling
 
@@ -45,4 +45,4 @@ A receipt contains the digest of the change set that was tested. Compare the rec
 
 ### File Contents
 
-`graph.json`, `coverage.json`, `selection.json`, and `receipt.json` contain class, method, test, and file names and the toolchain. They contain no source code, but treat them as internal if your names are. The tool sends nothing to any service.
+`graph.json`, `coverage.json`, `selection.json`, `receipt.json`, and `killswitch.json` contain class, method, test, and file names and the toolchain. They contain no source code, but treat them as internal if your names are. [Files and receipts](docs-site/modules/ROOT/pages/files.adoc) describes them. The tool sends nothing to any service.
