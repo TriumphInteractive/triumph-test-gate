@@ -3,14 +3,19 @@ package com.triumphinteractive.testgate.spring.boot.fixtures.recorded;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.StringJoiner;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ContextCustomizerFactories;
@@ -200,5 +205,96 @@ class FailedBootRecorded {
         assertThrows(IllegalStateException.class,
                 () -> new TestContextManager(Holder.class).getTestContext().getApplicationContext());
         new Connection().open();
+    }
+}
+
+class Words {
+
+    static String early() {
+        return "early";
+    }
+
+    static String late() {
+        return "late";
+    }
+
+    static String made() {
+        return "made";
+    }
+}
+
+/** Its object is created when somebody asks for it first, like that of every factory bean. */
+class JoinerFactory implements FactoryBean<StringJoiner> {
+
+    @Override
+    public StringJoiner getObject() {
+        return new StringJoiner(",").add(Words.made());
+    }
+
+    @Override
+    public Class<?> getObjectType() {
+        return StringJoiner.class;
+    }
+}
+
+/** Two beans that no project method stands for, once they exist. */
+@Configuration(proxyBeanMethods = false)
+class LateConfiguration {
+
+    @Bean
+    StringBuffer early() {
+        return new StringBuffer(Words.early());
+    }
+
+    @Bean
+    @Lazy
+    StringBuilder late() {
+        return new StringBuilder(Words.late());
+    }
+
+    @Bean
+    JoinerFactory joiner() {
+        return new JoinerFactory();
+    }
+}
+
+@SpringJUnitConfig(LateConfiguration.class)
+class LateFirstRecorded {
+
+    @Autowired
+    StringBuilder late;
+
+    @Autowired
+    StringJoiner joiner;
+
+    @Test
+    void test() {
+        assertEquals("late made", late + " " + joiner);
+    }
+}
+
+@SpringJUnitConfig(LateConfiguration.class)
+class LateSecondRecorded {
+
+    @Autowired
+    StringBuilder late;
+
+    @Autowired
+    StringJoiner joiner;
+
+    @Test
+    void test() {
+        assertEquals("late made", late + " " + joiner);
+    }
+}
+
+/** The context lives and dies in the test. */
+class OwnContextRecorded {
+
+    @Test
+    void test() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(LateConfiguration.class)) {
+            assertEquals("late", context.getBean(StringBuilder.class).toString());
+        }
     }
 }

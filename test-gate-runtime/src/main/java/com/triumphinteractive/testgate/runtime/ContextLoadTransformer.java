@@ -15,19 +15,24 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 /**
- * Brackets the methods through which the Spring TestContext framework gets a context, so that {@link ContextLoads} sees
- * every load, hit, and restart when it happens and on the thread that does it. Nothing is visible to Spring.
+ * Brackets the methods through which the Spring TestContext framework gets a context, and those through which a bean
+ * factory creates what it keeps, so that {@link ContextLoads} sees every load, hit, restart, and late creation when it
+ * happens and on the thread that does it. Nothing is visible to Spring.
  *
- * <p>Methods are found by signature, so that delegates of other libraries and of the project count too. Context loaders
- * have the same signature as delegates; {@link ContextLoads} tells them apart by the object.
+ * <p>Methods are found by signature, so that delegates and bean factories of other libraries and of the project count
+ * too. Context loaders have the same signature as delegates; {@link ContextLoads} tells them apart by the object.
  */
 final class ContextLoadTransformer implements ClassFileTransformer {
 
     private static final String CONFIGURATION = "org/springframework/test/context/MergedContextConfiguration";
     private static final String MANAGER = "org/springframework/test/context/TestContextManager";
     private static final String LOAD = "(L" + CONFIGURATION + ";)Lorg/springframework/context/ApplicationContext;";
-    private static final List<byte[]> MARKERS =
-            List.of(bytes("L" + CONFIGURATION + ";"), bytes("org/springframework/context/"));
+    private static final String CREATE_SINGLETON =
+            "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
+    private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
+    private static final String FACTORY_BEAN = "(Lorg/springframework/beans/factory/FactoryBean;";
+    private static final List<byte[]> MARKERS = List.of(bytes("L" + CONFIGURATION + ";"),
+            bytes("org/springframework/context/"), bytes(CREATE_SINGLETON), bytes(CREATE_OBJECT));
 
     private final Consumer<String> uncertain;
 
@@ -62,11 +67,15 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
                 return null;
             }
+            String binaryName = className.replace('/', '.');
             if (brackets.load) {
-                ContextLoads.loadObserved(loader, className.replace('/', '.'));
+                ContextLoads.loadObserved(loader, binaryName);
             }
             if (brackets.restart) {
-                ContextLoads.restartObserved(loader, className.replace('/', '.'));
+                ContextLoads.restartObserved(loader, binaryName);
+            }
+            if (brackets.creation) {
+                ContextLoads.creationObserved(loader, binaryName);
             }
             return writer.toByteArray();
         } catch (Throwable e) {
@@ -97,6 +106,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         private boolean changed;
         private boolean load;
         private boolean restart;
+        private boolean creation;
         private boolean manager;
 
         private Brackets(ClassVisitor next) {
@@ -119,11 +129,20 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             if (name.equals("loadContext") && descriptor.equals(LOAD)) {
                 changed = true;
                 load = true;
-                return new Bracket(next, true);
+                return new Bracket(next, Kind.LOAD);
             } else if ((name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
                 changed = true;
                 restart |= name.equals("restart");
-                return new Bracket(next, false);
+                return new Bracket(next, Kind.SWITCH);
+            } else if (name.equals("getSingleton") && descriptor.equals(CREATE_SINGLETON)) {
+                changed = true;
+                creation = true;
+                return new Bracket(next, Kind.SINGLETON);
+            } else if (name.equals(CREATE_OBJECT) && descriptor.startsWith(FACTORY_BEAN)
+                    && descriptor.endsWith(")Ljava/lang/Object;")) {
+                changed = true;
+                creation = true;
+                return new Bracket(next, Kind.OBJECT);
             } else if (manager && name.equals("<init>")) {
                 changed = true;
                 return new MethodVisitor(Opcodes.ASM9, next) {
@@ -141,37 +160,63 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         }
     }
 
+    private enum Kind {
+        /** Passes the delegate and the configuration, and at the end the context or null. */
+        LOAD("loadStarted", 2, "loadFinished"),
+        SWITCH("switchStarted", 0, "switchFinished"),
+        /** Passes the bean factory. */
+        SINGLETON("creationStarted", 1, "creationFinished"),
+        /** Passes the bean factory and the factory bean. */
+        OBJECT("creationStarted", 2, "creationFinished");
+
+        private final String start;
+        /** How many of the first local variables, beginning with {@code this}, the start gets. */
+        private final int arguments;
+        private final String finish;
+
+        Kind(String start, int arguments, String finish) {
+            this.start = start;
+            this.arguments = arguments;
+            this.finish = finish;
+        }
+
+        private String startDescriptor() {
+            return "(" + "Ljava/lang/Object;".repeat(arguments) + ")V";
+        }
+
+        private String finishDescriptor() {
+            return this == LOAD ? "(Ljava/lang/Object;)V" : "()V";
+        }
+    }
+
     /** Calls at the start, before each return, and in a handler that rethrows whatever leaves the method. */
     private static final class Bracket extends MethodVisitor {
 
-        private final boolean load;
+        private final Kind kind;
         private final Label start = new Label();
 
-        private Bracket(MethodVisitor next, boolean load) {
+        private Bracket(MethodVisitor next, Kind kind) {
             super(Opcodes.ASM9, next);
-            this.load = load;
+            this.kind = kind;
         }
 
         @Override
         public void visitCode() {
             super.visitCode();
-            if (load) {
-                super.visitVarInsn(Opcodes.ALOAD, 0);
-                super.visitVarInsn(Opcodes.ALOAD, 1);
-                call(this, "loadStarted", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-            } else {
-                call(this, "switchStarted", "()V");
+            for (int local = 0; local < kind.arguments; local++) {
+                super.visitVarInsn(Opcodes.ALOAD, local);
             }
+            call(this, kind.start, kind.startDescriptor());
             super.visitLabel(start);
         }
 
         @Override
         public void visitInsn(int opcode) {
-            if (opcode == Opcodes.ARETURN) {
-                super.visitInsn(Opcodes.DUP);
-                call(this, "loadFinished", "(Ljava/lang/Object;)V");
-            } else if (opcode == Opcodes.RETURN) {
-                call(this, "switchFinished", "()V");
+            if (opcode == Opcodes.ARETURN || opcode == Opcodes.RETURN) {
+                if (kind == Kind.LOAD) {
+                    super.visitInsn(Opcodes.DUP);
+                }
+                call(this, kind.finish, kind.finishDescriptor());
             }
             super.visitInsn(opcode);
         }
@@ -183,12 +228,10 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             super.visitLabel(handler);
             // Without locals: nothing is known about them at an arbitrary point of the method.
             super.visitFrame(Opcodes.F_FULL, 0, new Object[0], 1, new Object[] {"java/lang/Throwable"});
-            if (load) {
+            if (kind == Kind.LOAD) {
                 super.visitInsn(Opcodes.ACONST_NULL);
-                call(this, "loadFinished", "(Ljava/lang/Object;)V");
-            } else {
-                call(this, "switchFinished", "()V");
             }
+            call(this, kind.finish, kind.finishDescriptor());
             super.visitInsn(Opcodes.ATHROW);
             super.visitMaxs(maxStack, maxLocals);
         }

@@ -2,9 +2,14 @@ package com.triumphinteractive.testgate.spring.boot.fixtures;
 
 
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Broken;
+import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Each;
+import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Inner;
+import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Late;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.NeedsResource;
+import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Nesting;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.One;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Part;
+import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Plain;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Three;
 import com.triumphinteractive.testgate.spring.boot.fixtures.Events.Two;
 import org.junit.jupiter.api.AfterAll;
@@ -508,6 +513,51 @@ class WebDirtyPerClass {
     @Test
     void b() {
         Named.body(this, "b");
+    }
+}
+
+@SpringJUnitConfig(Late.class)
+class LateUser {
+    @Autowired
+    Plain late;
+
+    @Test
+    void a() {
+        Named.body(this, "a");
+    }
+}
+
+@SpringJUnitConfig(Late.class)
+class LateUserAgain {
+    @Autowired
+    Plain late;
+
+    @Test
+    void a() {
+        Named.body(this, "a");
+    }
+}
+
+@SpringJUnitConfig(Each.class)
+class EachUser {
+    @Autowired
+    Plain each;
+
+    @Test
+    void a() {
+        Named.body(this, "a");
+    }
+}
+
+@SpringJUnitConfig(Nesting.class)
+class NestingUser {
+    @Autowired
+    Inner inner;
+
+    @Test
+    void a() {
+        inner.deep();
+        Named.body(this, "a");
     }
 }
 

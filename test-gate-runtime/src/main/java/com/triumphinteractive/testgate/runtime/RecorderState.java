@@ -30,6 +30,7 @@ final class RecorderState {
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
+    private final List<String> openCreations = new ArrayList<>();
     private String lastTest;
     private int runningPlans;
     private int boots;
@@ -144,6 +145,19 @@ final class RecorderState {
         }
     }
 
+    synchronized void creationStarted(String contextId) {
+        openCreations.add(contextId);
+        begin(store.next());
+    }
+
+    synchronized void creationFinished(String contextId) {
+        if (openCreations.remove(contextId)) {
+            begin(store.next());
+        } else {
+            uncertain("Creation in context " + contextId + " finished but never started");
+        }
+    }
+
     synchronized void contextBooted() {
         boots++;
     }
@@ -215,9 +229,12 @@ final class RecorderState {
 
     private void begin(Segment segment) {
         segments.add(segment);
+        segment.boot = !openBoots.isEmpty() || !openCreations.isEmpty();
         if (!openBoots.isEmpty()) {
-            segment.boot = true;
-        } else if (!openTests.isEmpty()) {
+            // The boot of a context is no part of a test class; what a context creates later may be.
+            return;
+        }
+        if (!openTests.isEmpty()) {
             segment.tests.addAll(openTests.keySet());
         } else {
             segment.gap = true;
