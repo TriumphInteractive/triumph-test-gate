@@ -2,7 +2,7 @@
 
 A full run always has at least one reason. The plan prints all of them and stores them in `build/test-gate/selection.json`, each with a code, a subject, a sentence, and the path from the change to the subject.
 
-`testReasons` says for each selected test why it was chosen: `TEST_CHANGED`, `NEW_TEST`, `DEPENDENCY_CHANGED`, `SOURCE_READING_TEST`, `CANARY`, `NO_COVERAGE` (the recording does not know what the test depends on), `SHARED_RESULTS` (the class inherits a `@Nested` class that a selected test class inherits too, and the reports do not say which of them ran a test of it), or a startup code if `escalateOnBootSetTouch` is off.
+`testReasons` says for each selected test why it was chosen: `TEST_CHANGED`, `NEW_TEST`, `DEPENDENCY_CHANGED`, `SOURCE_READING_TEST`, `CANARY`, `NO_COVERAGE` (the recording does not know what the test depends on), `SHARED_RESULTS` (the class inherits a `@Nested` class that a selected test class inherits too, also one of another test task, and the reports do not say which of them ran a test of it), or a startup code if `escalateOnBootSetTouch` is off.
 
 `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch.
 
@@ -201,6 +201,8 @@ The receipt then has the outcome `FAILED` and lists the problems. A pipeline tha
 
 
 The gate compares invocations by the names in the reports. Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The receipt contains a notice in that case.
+
+A report names an inherited `@Nested` class as the base class declares it, not the test class that ran it. The gate therefore selects the test classes that inherit such a class together, in every test task that can run them, and compares its results once for the group of these classes: `FEWER_TESTS` and `NEW_SKIP` then name the nested class. A test class without a test of its own counts as run only if the nested class has the results of as many runs as the group owes. Otherwise each such class fails with `TEST_NOT_EXECUTED`, for example after a typing error in its tag. If the tests of the nested class differ between the subclasses (a condition, or parameters) and a test class of the group is added, deleted, or renamed, no report says what the missing class ran, and the check can refuse a correct run. The message says so. Declare such a test in the test classes instead of in the nested class.
 
 Object identity hash codes such as `com.example.Row@1fa3c` differ in every run and are ignored in names. About one object in 32768 has a hash code with fewer than five digits, which could also be a label and is therefore not ignored. If an unchanged test fails the check for that reason, repeat the run, or record a new baseline if the short hash code is in the baseline. Give parameterized values a `toString()` or a display name to avoid it.
 

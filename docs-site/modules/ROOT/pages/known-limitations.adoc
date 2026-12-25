@@ -39,7 +39,13 @@ Only edited test files are checked. A new class in the package of a test can hid
 Flaky tests::
 A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.
 
+Inherited nested test classes::
+A report names an inherited `@Nested` class and not the test class that ran it, so its results are compared for all test classes that inherit it together. If the same classes run as in the baseline, a class that skips an inherited test for the first time is not seen while another class of the group runs that test for the first time in the same run. Two classes of which one ran a test twice and the other one never look like two classes that ran it once.
+
 == More Runs Than Necessary
+
+Inherited nested test classes::
+Test classes that inherit the same `@Nested` class are selected together, in every test task that can run them. See xref:escalations.adoc[how their results are compared].
 
 Boundary changes since the baseline::
 A configuration, migration, or startup change escalates until a baseline contains it. xref:how-it-works.adoc#refresh[Refresh the baseline often].

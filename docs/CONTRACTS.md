@@ -2013,6 +2013,10 @@ named as limits in this section.
     that gets the tag of the other task is `FULL` with `TEST_WEAKENED` alone and has no result in its old task. The
     run passes with a notice of the engine about the class, and its receipt is accepted once the edit is committed.
     If the test also gets another name, the run fails with `TEST_NOT_EXECUTED` for the class.
+  - Two test tasks split their classes by tag, and a class of each inherits the same `@Nested` class; the one of
+    the second task has no test of its own. After a typing error in its tag no task runs it, while the other class
+    still runs the nested class. Gradle finds nothing wrong, and the gate fails with `TEST_NOT_EXECUTED` for the
+    class. With the tag of the baseline the same build passes.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
   time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
   argument provider, added directly before the tests start. So it goes before a value in the build script and in

@@ -255,4 +255,73 @@ class RealEngineResultsTest {
         assertTrue(project.run(CHECK).getOutput().contains("Receipt accepted: PASSED, mode authoritative, commit "
                 + project.json(SELECTION).get("headCommit") + ", decision FULL"));
     }
+
+    /**
+     * Two test tasks split their classes by tag, and a class of each inherits the same nested class. After a typing
+     * error in the tag of one of them no task runs it. The other class still runs the nested class, in its task, and
+     * the report does not say for whom: that run must not count for the class that did not run.
+     */
+    @Test
+    void typingErrorInTheTagOfAClassThatInheritsANestedClassFailsTheGate() throws Exception {
+        TestProject project = project("""
+                test { useJUnitPlatform { includeTags 'fast' } }
+                tasks.register('slowTest', Test) {
+                    testClassesDirs = sourceSets.test.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath
+                    useJUnitPlatform { includeTags 'slow' }
+                }
+                testGate.testTasks = ['test', 'slowTest']
+                """);
+        project.write("src/test/java/demo/Base.java", """
+                package demo;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.api.Test;
+                abstract class Base {
+                    @Nested
+                    class Cases {
+                        @Test
+                        void inherited() { org.junit.jupiter.api.Assertions.assertEquals(2, new Count().of("ab")); }
+                    }
+                }
+                """);
+        String tagged = """
+                package demo;
+                @org.junit.jupiter.api.Tag("%s")
+                class %s %s {
+                    %s
+                }
+                """;
+        String own = "@org.junit.jupiter.api.Test\n    void counts() { "
+                + "org.junit.jupiter.api.Assertions.assertEquals(3, new Count().of(\"abc\")); }";
+        project.write("src/test/java/demo/CountTest.java", tagged.formatted("fast", "CountTest", "", own));
+        project.write("src/test/java/demo/FastTest.java", tagged.formatted("fast", "FastTest", "extends Base", own));
+        project.write("src/test/java/demo/OtherSlowTest.java", tagged.formatted("slow", "OtherSlowTest", "", own));
+        // The class has no test of its own, so only the nested class can show that it ran.
+        String slowTest = "src/test/java/demo/SlowTest.java";
+        project.write(slowTest, tagged.formatted("slow", "SlowTest", "extends Base", ""));
+        RealEngineClassPathTest.commit(directory);
+
+        project.run(MERGE, COLLECT);
+        Set<String> fast = project.reports("test");
+        Set<String> slow = project.reports("slowTest");
+        assertTrue(fast.containsAll(Set.of("demo.CountTest", "demo.FastTest")), fast.toString());
+        assertTrue(fast.stream().anyMatch(report -> report.startsWith(NESTED)), fast.toString());
+        assertTrue(slow.contains("demo.OtherSlowTest"), slow.toString());
+        assertTrue(slow.stream().anyMatch(report -> report.startsWith(NESTED)), slow.toString());
+        assertFalse(slow.contains("demo.SlowTest"), slow.toString());
+
+        project.write(slowTest, tagged.formatted("slwo", "SlowTest", "extends Base", ""));
+        BuildResult lost = project.fail(VERIFY);
+        assertEquals("FULL", project.json(SELECTION).get("decision"), project.read(SELECTION));
+        // Gradle ran both tasks and found nothing wrong: the task of the class still has a test to run.
+        assertEquals(fast, project.reports("test"));
+        assertEquals(Set.of("demo.OtherSlowTest"), project.reports("slowTest"));
+        assertTrue(lost.getOutput().contains("TEST_NOT_EXECUTED: demo.SlowTest"), lost.getOutput());
+        assertFalse(project.passed());
+
+        // With the tag of the baseline the same build passes.
+        project.write(slowTest, tagged.formatted("slow", "SlowTest", "extends Base", ""));
+        project.run(VERIFY);
+        assertTrue(project.passed());
+    }
 }
