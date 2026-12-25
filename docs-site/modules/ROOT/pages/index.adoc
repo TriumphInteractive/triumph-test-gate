@@ -19,10 +19,12 @@ Nothing is released yet, and no version combination is verified. These pages des
 SCOPED: 1 of 2 test classes (50.0%)
 
 > Task :testGateVerify
-PASSED: 1 test classes ran as planned (SCOPED)
+PASSED: 1 test class ran as planned (SCOPED)
 ----
 
-Anything uncertain means a full run. Every such decision has a xref:escalations.adoc[reason].
+Anything uncertain means a full run, and the output then begins with `FULL:` and a xref:escalations.adoc[reason code].
+
+A baseline narrows runs only xref:ci-setup.adoc#reuse[on a system like the one that recorded it]. A plain `./gradlew test` is never gated.
 
 == When It Helps
 

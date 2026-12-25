@@ -47,21 +47,22 @@ plugins {
     id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0' // only for Spring Boot
     // id 'com.triumphinteractive.test-gate.grails' version '0.1.0' // Grails, instead of spring-boot
 }
-
-testGate {
-    // 'shadow' runs everything and checks the selection. Choose 'preflight' or 'authoritative' with -PtestGateMode=...
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
 ```
 
-The project needs Gradle 9 that runs on Java 21 or 25, a Git repository with the `git` command on the `PATH`, `mavenCentral()` in its repositories, `useJUnitPlatform()` on its test tasks, and `.gradle/` and `build/` in `.gitignore`. All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
+No `testGate` block is needed. The project needs Gradle 9 that runs on Java 21 or 25, a Git repository with the `git` command on the `PATH`, `mavenCentral()` in its repositories, `useJUnitPlatform()` on its test tasks, and `.gradle/` and `build/` in `.gitignore`. All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
 
 ```bash
 # On the main branch, with a clean checkout: record a baseline
 ./gradlew testGateMergeCoverage -PtestGateCollect=true
 
+# In the first weeks: run everything, and check what a selection would have missed
+./gradlew testGateVerify -PtestGateMode=shadow
+
 # On a change: select, run, verify, and write build/test-gate/receipt.json
 ./gradlew testGateVerify
+
+# Before a release: fail unless the receipt is a passed run of this commit
+./gradlew testGateCheckReceipt
 
 # Why does this file affect this test?
 ./gradlew testGateExplain --file src/main/java/com/example/OrderService.java --test com.example.OrderSpec
@@ -70,10 +71,12 @@ The project needs Gradle 9 that runs on Java 21 or 25, a Git repository with the
 [Getting started](docs-site/modules/ROOT/pages/getting-started.adoc) has every step with the output to expect, and how to try a build from source while nothing is published.
 
 - A plain `./gradlew test` is not changed by the plugin.
-- Start in `shadow` mode, which runs everything and reports what a selection would have missed.
-- Refresh the baseline often. The diff always starts at the baseline commit, so a changed build file, migration, or configuration file requires all tests until there is a newer baseline. See [CI setup](docs-site/modules/ROOT/pages/ci-setup.adoc).
-- A test that reads files of the repository, such as an architecture test, must be declared in `sourceReadingTests`.
-- If the gate is red or runs everything, see [troubleshooting](docs-site/modules/ROOT/pages/troubleshooting.adoc) and [escalations](docs-site/modules/ROOT/pages/escalations.adoc).
+- The mode is the Gradle property `testGateMode`: `shadow`, `preflight`, or `authoritative`, which is the default. Start in `shadow` mode, which runs everything and reports what a selection would have missed.
+- If everything runs, the output begins with `FULL:` and a reason code. [Escalations](docs-site/modules/ROOT/pages/escalations.adoc) has one entry for each code, with what to do.
+- Refresh the baseline often. The diff always starts at the baseline commit, so a changed build file, migration, or configuration file requires all tests until there is a newer baseline. A baseline narrows runs only on the operating system, Gradle version, and exact Java that recorded it. See [CI setup](docs-site/modules/ROOT/pages/ci-setup.adoc).
+- A test that reads files of the repository with its own code must be declared in `sourceReadingTests`. Architecture tests with ArchUnit and similar libraries need no entry.
+- A green build is not enough for a release: let the release run `testGateCheckReceipt`.
+- If the gate is red, see [troubleshooting](docs-site/modules/ROOT/pages/troubleshooting.adoc).
 
 ## Documentation
 
