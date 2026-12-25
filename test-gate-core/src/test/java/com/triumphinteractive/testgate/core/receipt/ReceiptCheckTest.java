@@ -12,7 +12,6 @@ import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
-import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,8 +40,7 @@ class ReceiptCheckTest {
     private String head = "c1";
     private SortedSet<String> modes = set("authoritative");
     private String project = "app";
-    private final SortedMap<String, String> sourceFiles = new TreeMap<>();
-    private final SortedSet<String> localFiles = new TreeSet<>();
+    private final SortedMap<String, String> localFiles = new TreeMap<>();
 
     @BeforeEach
     void locateFiles() {
@@ -59,10 +57,10 @@ class ReceiptCheckTest {
                 (boolean) content.get("dirty"), List.of(), List.of(), new TreeMap<>(), new TreeMap<>(),
                 new TreeMap<>(), new TreeMap<>());
         new SelectionDocument(planned, (String) content.get("planId"), (String) content.get("mode"), null, "g", "c",
-                "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), sourceFiles,
-                localFiles).write(selection);
+                "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), "s",
+                localFiles, "sha256").write(selection);
         content.put("selectionSha256", Digests.sha256(selection));
-        content.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(sourceFiles));
+        content.put("sourceFilesSha256", "s");
         seal(seal);
     }
 
@@ -106,15 +104,12 @@ class ReceiptCheckTest {
 
     @Test
     void acceptedReceiptNamesTheFilesThatNoCommitContains() throws IOException {
-        sourceFiles.put("src/main/resources/a.local", "1");
-        sourceFiles.put("src/main/resources/a.txt", "1");
-        localFiles.add("src/main/resources/a.local");
+        localFiles.put("src/main/resources/a.local", "1");
         write(KEYED);
         assertEquals(List.of("The run had 1 file in the source directories that the commit does not contain: "
                 + "src/main/resources/a.local"), check(KEYED).notes());
         for (int i = 0; i < 11; i++) {
-            sourceFiles.put("src/main/resources/b" + i + ".local", "1");
-            localFiles.add("src/main/resources/b" + i + ".local");
+            localFiles.put("src/main/resources/b" + i + ".local", "1");
         }
         write(KEYED);
         List<String> notes = check(KEYED).notes();

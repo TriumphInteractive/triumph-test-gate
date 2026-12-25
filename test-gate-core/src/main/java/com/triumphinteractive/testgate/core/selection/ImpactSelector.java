@@ -31,7 +31,9 @@ import java.util.TreeSet;
 public final class ImpactSelector {
 
     private static final List<Glob> DEFAULT_IGNORED = List.of("**/*.md", "**/*.adoc", "LICENSE", "NOTICE",
-            ".gitignore", ".gitattributes", ".editorconfig").stream().map(Glob::of).toList();
+            ".gitignore", ".editorconfig").stream().map(Glob::of).toList();
+    /** In any directory. It decides which bytes a checkout writes for other files. */
+    private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
 
     private final SelectionInput input;
     private final DependencyGraph head;
@@ -224,7 +226,12 @@ public final class ImpactSelector {
                 continue;
             }
             String problem = null;
-            if (change.status() == Status.DELETED && headSources.contains(path)) {
+            if (GIT_ATTRIBUTES.matches(path)) {
+                // No option turns this off: the comparison of the sources takes two files with the same text for
+                // the same if each has the line ending of a checkout, and this file decides what that is.
+                problem = path + " changed. It decides which bytes a checkout writes for other files, and Git calls a "
+                        + "file the same after such a change.";
+            } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
             } else if (!modeled.contains(path) && !matches(userIgnored, path)
                     && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {

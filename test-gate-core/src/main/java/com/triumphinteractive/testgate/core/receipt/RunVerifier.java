@@ -80,7 +80,23 @@ public final class RunVerifier {
         // What Git reports covers the whole repository, and the bytes of the source directories cover what Git calls
         // equal or does not look at.
         SortedSet<String> changed = differences(input.plan().fileDigests(), input.tree().digests());
-        changed.addAll(differences(input.plan().sourceFiles(), input.tree().sourceFiles()));
+        boolean sameSeal = input.seal().equals(input.plan().seal());
+        if (!sameSeal) {
+            boolean then = hasKey(input.plan().seal());
+            problem("SEAL_CHANGED", "", "The tests were selected with " + (then ? "a" : "no") + " seal key, and this "
+                    + "run has " + (!hasKey(input.seal()) ? "none" : then ? "another one" : "one")
+                    + ". Both need the same value of " + Seal.KEY_VARIABLE + ".");
+        } else if (!input.sourceFilesSha256().equals(input.plan().sourceFilesSha256())) {
+            // The digests of the files depend on the key, so they are compared only with the same seal.
+            SortedSet<String> local = differences(input.plan().localFiles(), input.localFiles());
+            changed.addAll(local);
+            if (changed.isEmpty()) {
+                problem("WORKING_TREE_CHANGED", "", "The files of the source directories are not the ones that the "
+                        + "tests were selected with. Git reports no difference, and the commit contains them, so a "
+                        + "file changed in a way that Git calls equal, such as its line endings, or the source "
+                        + "directories are other ones.");
+            }
+        }
         changed.forEach(path -> problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
                 + " changed after the tests were selected."));
         if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
@@ -97,6 +113,11 @@ public final class RunVerifier {
             problem("KILLSWITCH_ACTIVE", "", "The kill-switch was tripped after the tests were selected.");
         }
         return sameSources;
+    }
+
+    /** @param policy as {@link Seal#policy} names a seal */
+    private static boolean hasKey(String policy) {
+        return policy.contains(" ");
     }
 
     /** Paths that one of the maps lacks or has with another digest. A deleted file has the digest {@code null}. */

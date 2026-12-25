@@ -24,9 +24,11 @@ import com.triumphinteractive.testgate.core.receipt.RunVerifier;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.FileContent;
 import com.triumphinteractive.testgate.core.graph.GraphBuilder;
 import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphJson;
+import com.triumphinteractive.testgate.core.graph.LineEnding;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
@@ -56,6 +58,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /** The six commands. Each one reads its whole request before it does anything. */
 final class Commands {
@@ -81,11 +84,11 @@ final class Commands {
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
         // Before the classes are read, so that an edit during the scan is noticed later.
-        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         WorkingTree tree = WorkingTree.capture(git, null, sourceFiles, path -> false, paths.files(gateFiles));
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList(),
-                SourcesDigest.of(sourceFiles));
+                sourcesDigest(sourceFiles));
         GraphJson.writeFile(output, graph);
         out.accept("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
                 + Summary.number(graph.edges().size(), "edge") + ", "
@@ -133,14 +136,13 @@ final class Commands {
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
         // The plan names these files, so the verification finds an edit that comes after this line.
-        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
         WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, switchFiles, gateFiles);
         // Once, before any rule looks at a change: what Git reports and what the source directories show.
         WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
-                withoutFiles(baseline.coverage().sourceFiles(), switchFiles),
-                baseline.coverage().filesNotFromCheckout(), seal::fileDigest,
-                files -> git.checkoutDigests(baseline.commit(), files));
+                withoutFiles(baseline.coverage().sourceFiles(), switchFiles), seal::fileDigest,
+                () -> git.checkoutEndings(baseline.commit()));
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
@@ -157,7 +159,8 @@ final class Commands {
         }
         new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
                 baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, toolchain, tree.digests(),
-                paths.project(), tree.sourceFiles(), tree.localFiles()).write(output);
+                paths.project(), tree.sourceFilesDigest(seal::fileDigest), tree.localFileDigests(seal::fileDigest),
+                seal.policy()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
     }
 
@@ -217,11 +220,19 @@ final class Commands {
     }
 
     /** The classes behind the graph must come from the sources on disk. */
-    private static void requireCurrent(DependencyGraph head, SortedMap<String, String> sourceFiles) {
-        if (!SourcesDigest.of(sourceFiles).equals(head.sourcesDigest())) {
+    private static void requireCurrent(DependencyGraph head, SortedMap<String, FileContent> sourceFiles) {
+        if (!sourcesDigest(sourceFiles).equals(head.sourcesDigest())) {
             throw new IllegalStateException("The sources changed after the graph was built. Compile and build the graph "
                     + "again.");
         }
+    }
+
+    /**
+     * The digest of the sources in a graph that the build writes. It is the digest of the bytes, without a key: this
+     * graph is not committed, and the commands of one build must agree on it whatever key each of them has.
+     */
+    private static String sourcesDigest(SortedMap<String, FileContent> sourceFiles) {
+        return SourcesDigest.of(SourcesDigest.digests(sourceFiles, UnaryOperator.identity()));
     }
 
     void merge(StrictObject request) throws IOException {
@@ -241,7 +252,7 @@ final class Commands {
 
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
-        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         WorkingTree tree = WorkingTree.capture(git, null, sourceFiles, path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
@@ -252,17 +263,16 @@ final class Commands {
         requireCurrent(head, sourceFiles);
         SortedMap<String, String> finished = markers(executions);
         finished.values().removeIf(id -> !id.equals(recordingId));
-        // A later checkout on another system writes other bytes for the same content. That is no change only for a
-        // file that is what a checkout writes here.
-        Map<String, String> checkedOut = git.checkoutDigests(tree.headCommit(), sourceFiles.keySet());
-        SortedSet<String> notFromCheckout = new TreeSet<>(sourceFiles.keySet());
-        notFromCheckout.removeIf(path -> sourceFiles.get(path).equals(checkedOut.get(path)));
+        // A later checkout on another system writes the same text with the other line ending. That is no change
+        // only for a file that has the ending with which a checkout writes it here.
+        Map<String, LineEnding> checkedOut = git.checkoutEndings(tree.headCommit());
         SortedMap<String, String> recorded = new TreeMap<>();
-        sourceFiles.forEach((path, digest) -> recorded.put(path, seal.fileDigest(digest)));
+        sourceFiles.forEach((path, content) -> recorded.put(path, content.recorded(
+                content.ending() != null && content.ending() == checkedOut.get(path), seal::fileDigest)));
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
-                    tree.headCommit(), toolchain).withSourceFiles(recorded, notFromCheckout);
+                    tree.headCommit(), toolchain).withSourceFiles(recorded);
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
@@ -276,10 +286,13 @@ final class Commands {
         BaselineReceipt receipt;
         try {
             CoverageJson.writeFile(newCoverage, coverage);
-            GraphJson.writeFile(newGraph, head);
+            // The graph of the build names the sources by a digest of their bytes. The baseline is committed, and
+            // such a digest confirms a guess of a file that Git ignores, so its graph names what the coverage has.
+            DependencyGraph committed = head.withSourcesDigest(SourcesDigest.of(recorded));
+            GraphJson.writeFile(newGraph, committed);
             // Of what was written, and not of what is in the files by now.
             receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)),
-                    Digests.sha256(GraphJson.write(head)));
+                    Digests.sha256(GraphJson.write(committed)));
             receipt.write(newReceipt, seal);
             // The receipt is last: until then, an old receipt does not match the new files.
             SequencedMap<Path, Path> contents = new LinkedHashMap<>();
@@ -358,7 +371,8 @@ final class Commands {
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
-        RunInput input = new RunInput(plan, paths.project(), tree, GraphJson.parse(headGraphFile.text()),
+        RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
+                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.parse(headGraphFile.text()),
                 headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers(executions), reports,
                 infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);

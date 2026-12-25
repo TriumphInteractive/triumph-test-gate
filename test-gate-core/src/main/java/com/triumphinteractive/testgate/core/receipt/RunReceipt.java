@@ -40,7 +40,7 @@ public final class RunReceipt {
         json.put("project", plan.project());
         json.put("changeSetSha256", WorkingTree.changeSetDigest(plan.fileDigests()));
         // Of the bytes on disk. The commit and "dirty" say what Git sees, which is less.
-        json.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(plan.sourceFiles()));
+        json.put("sourceFilesSha256", plan.sourceFilesSha256());
         json.put("headGraphSha256", plan.headGraphSha256());
         json.put("baselineCoverageSha256", plan.baselineCoverageSha256());
         json.put("baselineGraphSha256", plan.baselineGraphSha256());

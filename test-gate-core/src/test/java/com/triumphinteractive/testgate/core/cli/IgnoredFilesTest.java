@@ -73,8 +73,10 @@ class IgnoredFilesTest {
         assertEquals(false, selection.get("dirty"));
         assertFalse(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles").contains(LOCAL));
         Map<String, Object> coverage = project.json(".test-gate/baseline/coverage.json");
-        assertEquals(Digests.sha256("dev"), CanonicalJson.object(coverage.get("sourceFiles"), "sourceFiles").get(LOCAL));
-        assertEquals(List.of(LOCAL), coverage.get("filesNotFromCheckout"));
+        Map<String, Object> recorded = CanonicalJson.object(coverage.get("sourceFiles"), "sourceFiles");
+        assertEquals(Digests.sha256("dev"), recorded.get(LOCAL), "no checkout writes it, so only its bytes count");
+        assertEquals(Digests.sha256(project.root.resolve("src/main/java/p/Adder.java")) + " lf",
+                recorded.get("src/main/java/p/Adder.java"), "a file as a checkout writes it here");
     }
 
     @Test
@@ -124,14 +126,12 @@ class IgnoredFilesTest {
     @Test
     void planAndReceiptNameTheIgnoredFilesAndVerifySeesALaterEdit() throws Exception {
         Map<String, Object> selection = plan();
-        Map<String, Object> sources = CanonicalJson.object(selection.get("sourceFiles"), "sourceFiles");
-        assertEquals(Digests.sha256("dev"), sources.get(LOCAL));
-        assertEquals(List.of(LOCAL), selection.get("localFiles"));
+        assertEquals(Map.of(LOCAL, Digests.sha256("dev")), selection.get("localFiles"));
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
         Map<String, Object> receipt = project.json("build/receipt.json");
         assertEquals(false, receipt.get("dirty"));
-        assertEquals(Digests.sha256(CanonicalJson.write(sources)), receipt.get("sourceFilesSha256"));
+        assertEquals(selection.get("sourceFilesSha256"), receipt.get("sourceFilesSha256"));
         project.expect(0, "check-receipt", project.checkReceiptRequest());
         assertTrue(project.output.lines().toList().contains("Note: The run had 1 file in the source directories that "
                 + "the commit does not contain: " + LOCAL), project.output);

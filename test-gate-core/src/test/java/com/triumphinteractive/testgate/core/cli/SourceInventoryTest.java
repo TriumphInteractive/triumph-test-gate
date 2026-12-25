@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -113,6 +115,77 @@ class SourceInventoryTest {
         project.repo.write(RESOURCE, "OK\r\n");
         // Fails if Git sees a difference.
         project.repo.git("diff", "--quiet", "--", "src");
+        isFullFor("other bytes", RESOURCE);
+    }
+
+    /** Checks a file out again, as Git writes it with the attributes and settings of now. */
+    private void checkOutAgain(String file) throws Exception {
+        project.repo.delete(file);
+        project.repo.git("checkout", "--", file);
+    }
+
+    /**
+     * Git calls a file the same after a change of the attributes, whatever bytes a checkout writes for it then. The
+     * comparison of the sources takes the same text with the line ending of a checkout for the same file, so the
+     * change of the attributes itself has to run everything, in whatever directory they are.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {".gitattributes", "src/test/resources/.gitattributes"})
+    void changeOfGitAttributesRunsEverything(String attributes) throws Exception {
+        project.repo.write(".gitattributes", "*.txt text eol=lf\n");
+        recordReading(RESOURCE, "one\ntwo\n");
+
+        project.repo.write(attributes, "*.txt text eol=crlf\n");
+        checkOutAgain(RESOURCE);
+        project.repo.commit();
+        assertEquals("one\r\ntwo\r\n", Files.readString(project.root.resolve(RESOURCE)), "Git converted the file");
+        for (List<String> ignored : List.of(List.<String>of(), List.of("**/.gitattributes", ".gitattributes"))) {
+            project.policy.put("ignored", ignored);
+            Map<String, Object> selection = project.planAfterUpperTestBroke("other bytes");
+            assertEquals("FULL", selection.get("decision"), project.output);
+            assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection), project.output);
+            assertTrue(project.output.contains("UNMAPPED_FILE: " + attributes + " changed. It decides which bytes a "
+                    + "checkout writes for other files, and Git calls a file the same after such a change."),
+                    project.output);
+        }
+    }
+
+    /**
+     * Git can do more to a file on its way to the working tree than convert its line endings, and calls the file
+     * unchanged afterwards. Here the attributes are those of the clone, so no file of the commit changes.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"ident", "working-tree-encoding=ISO-8859-1", "filter=second"})
+    void conversionOtherThanOfLineEndingsIsAChange(String attribute) throws Exception {
+        project.repo.write(".gitattributes", "*.txt text eol=lf\n");
+        recordReading(RESOURCE, "$Id$ caf\u00e9\nline\n");
+
+        project.repo.git("config", "filter.second.smudge", "sed s/line/second/");
+        project.repo.git("config", "filter.second.clean", "sed s/second/line/");
+        Path ofClone = project.root.resolve(".git/info/attributes");
+        Files.createDirectories(ofClone.getParent());
+        Files.writeString(ofClone, "*.txt " + attribute + "\n");
+        checkOutAgain(RESOURCE);
+        assertEquals("", project.repo.git("status", "--porcelain", "--", "src"), "Git calls the file unchanged");
+        isFullFor("other bytes", RESOURCE);
+    }
+
+    /** Only a file of a checkout can be the same file with the other line ending. */
+    @Test
+    void fileThatWasNotWhatACheckoutWritesIsTheSameOnlyWithTheSameBytes() throws Exception {
+        project.repo.write(".gitattributes", "*.txt text eol=lf\n");
+        project.repo.write(RESOURCE, "one\ntwo\n");
+        project.repo.commit();
+        // Git calls it clean: with these line endings the content is that of the commit.
+        recordReading(RESOURCE, "one\r\ntwo\r\n");
+        Map<String, Object> recorded = CanonicalJson.object(
+                project.json(".test-gate/baseline/coverage.json").get("sourceFiles"), "sourceFiles");
+        assertEquals(Digests.sha256("one\r\ntwo\r\n"), recorded.get(RESOURCE), "the bytes, and no line ending");
+        assertEquals(Digests.sha256(project.root.resolve(EngineProject.UPPER_TEST)) + " lf",
+                recorded.get(EngineProject.UPPER_TEST));
+
+        checkOutAgain(RESOURCE);
+        assertEquals("one\ntwo\n", Files.readString(project.root.resolve(RESOURCE)));
         isFullFor("other bytes", RESOURCE);
     }
 
@@ -244,27 +317,32 @@ class SourceInventoryTest {
         project.repo.write(golden, "OK\n");
         project.repo.write(settings, "env=test\n");
         project.repo.commit();
+        // A baseline of this commit: Git has nothing to report about a file that is the same as there.
+        project.graph();
+        project.shard("Adder", "Upper");
+        project.expect(0, "merge", project.mergeRequest());
 
         for (String file : List.of(golden, settings)) {
             String before = Files.readString(project.root.resolve(file));
             plan();
             project.clearResults();
-            project.report("AdderTest", "one()");
-            project.report("UpperTest", "one()");
             project.expect(0, "verify", project.verifyRequest());
 
             project.repo.write(file, before.replace("\n", "\r\n"));
             project.expect(2, "verify", project.verifyRequest());
-            assertEquals("WORKING_TREE_CHANGED: " + file + " changed after the tests were selected.",
-                    project.errors.strip());
+            // The plan has one digest for all files, and Git reports nothing about a file that it calls equal.
+            assertEquals(file.equals(settings)
+                    ? "WORKING_TREE_CHANGED: " + file + " changed after the tests were selected."
+                    : "WORKING_TREE_CHANGED: The files of the source directories are not the ones that the tests "
+                            + "were selected with. Git reports no difference, and the commit contains them, so a "
+                            + "file changed in a way that Git calls equal, such as its line endings, or the source "
+                            + "directories are other ones.", project.errors.strip());
             assertEquals("FAILED", project.json("build/receipt.json").get("outcome"));
             project.repo.write(file, before);
         }
 
         plan();
         project.clearResults();
-        project.report("AdderTest", "one()");
-        project.report("UpperTest", "one()");
         project.repo.write("src/test/resources/more.properties", "a=b\n");
         project.expect(2, "verify", project.verifyRequest());
         assertTrue(project.errors.contains("src/test/resources/more.properties changed after"), project.errors);
@@ -282,17 +360,22 @@ class SourceInventoryTest {
 
         Map<String, Object> selection = plan();
         assertEquals("SCOPED", selection.get("decision"), project.output);
-        Map<String, Object> files = CanonicalJson.object(selection.get("sourceFiles"), "sourceFiles");
-        assertEquals(List.of("src/main/java/p/Adder.java", "src/main/java/p/Upper.java",
-                "src/test/java/p/AdderTest.java", EngineProject.UPPER_TEST, local), List.copyOf(files.keySet()));
-        assertEquals(Digests.sha256("dev"), files.get(local));
-        assertEquals(List.of(local), selection.get("localFiles"));
+        SortedMap<String, String> files = new TreeMap<>();
+        for (String file : List.of("src/main/java/p/Adder.java", "src/main/java/p/Upper.java",
+                "src/test/java/p/AdderTest.java", EngineProject.UPPER_TEST, local)) {
+            files.put(file, Digests.sha256(project.root.resolve(file)));
+        }
+        assertEquals(Digests.sha256(CanonicalJson.write(files)), selection.get("sourceFilesSha256"),
+                "one digest of the paths and the bytes of all files");
+        assertFalse(selection.containsKey("sourceFiles"), "the plan does not list the files");
+        assertEquals(Map.of(local, Digests.sha256("dev")), selection.get("localFiles"));
+        assertEquals("sha256", selection.get("seal"));
 
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
         Map<String, Object> receipt = project.json("build/receipt.json");
         assertEquals(false, receipt.get("dirty"));
-        assertEquals(Digests.sha256(CanonicalJson.write(files)), receipt.get("sourceFilesSha256"));
+        assertEquals(selection.get("sourceFilesSha256"), receipt.get("sourceFilesSha256"));
         project.expect(0, "check-receipt", project.checkReceiptRequest());
         assertTrue(project.output.lines().toList().contains("Note: The run had 1 file in the source directories that "
                 + "the commit does not contain: " + local), project.output);
@@ -316,6 +399,37 @@ class SourceInventoryTest {
         project.repo.write(local, "prod");
         isFullFor("other bytes", local);
         project.repo.write(local, "dev");
+        Map<String, Object> selection = plan();
+        assertEquals("SCOPED", selection.get("decision"), project.output);
+        Object ofPlan = CanonicalJson.object(selection.get("localFiles"), "localFiles").get(local);
+        assertNotEquals(Digests.sha256("dev"), ofPlan, "the plan keeps the digest in the same form");
+        assertEquals(digest, ofPlan);
+    }
+
+    /**
+     * The graph of a build names its sources by a digest of their bytes. With all other files known, that confirms
+     * a guess of a file that Git ignores, so the graph that is committed names what the coverage has.
+     */
+    @Test
+    void committedGraphDoesNotSayWhatALocalFileContains() throws Exception {
+        String local = "src/test/resources/env.local";
+        String graph = ".test-gate/baseline/graph.json";
+        project.repo.write(".gitignore", "build/\n*.local\n");
+        project.repo.write(local, "dev");
+        project.repo.commit();
+        project.graph();
+        Object ofBuild = project.json("build/graph.json").get("sourcesDigest");
+
+        project.environment.put("TEST_GATE_SEAL_KEY", "synthetic-test-key");
+        project.expect(0, "merge", project.mergeRequest());
+        Object first = project.json(graph).get("sourcesDigest");
+        assertNotEquals(ofBuild, first, "not the digest of the bytes");
+        assertEquals(Digests.sha256(CanonicalJson.write(CanonicalJson.object(
+                project.json(".test-gate/baseline/coverage.json").get("sourceFiles"), "sourceFiles"))), first);
+
+        project.environment.put("TEST_GATE_SEAL_KEY", "another-synthetic-test-key");
+        project.expect(0, "merge", project.mergeRequest());
+        assertNotEquals(first, project.json(graph).get("sourcesDigest"), "another key gives another digest");
         assertEquals("SCOPED", plan().get("decision"), project.output);
     }
 }

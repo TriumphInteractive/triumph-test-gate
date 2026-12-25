@@ -23,12 +23,13 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ForkJoinPool;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SourcesDigestTest {
 
-    private static final Set<String> READING = Set.of(SourcesDigest.class.getName(), Digests.class.getName());
+    private static final Set<String> READING = Set.of(SourcesDigest.class.getName(), FileContent.class.getName());
 
     @TempDir
     Path temp;
@@ -77,14 +78,18 @@ class SourcesDigestTest {
         Map<String, String> expected = Map.of("src/main/java/p/Main.java", Digests.sha256("class Main { }\r\n"),
                 "src/main/resources/Data.TXT", Digests.sha256("1"),
                 "src/main/resources/nested/file.txt", Digests.sha256("2"));
-        assertEquals(expected, SourcesDigest.files(layout()));
+        assertEquals(expected, SourcesDigest.digests(SourcesDigest.files(layout()), UnaryOperator.identity()));
+        assertEquals(LineEnding.CRLF, SourcesDigest.files(layout()).get("src/main/java/p/Main.java").ending());
+        assertEquals(Map.of("src/main/resources/Data.TXT", "stored " + Digests.sha256("1")), SourcesDigest.digests(
+                new TreeMap<>(Map.of("src/main/resources/Data.TXT", FileContent.of(temp.resolve(
+                        "src/main/resources/Data.TXT")))), digest -> "stored " + digest));
 
         // Where names differ only in case, a request can spell a directory in another way than the disk does.
         Path spelledOtherwise = temp.resolve("SRC/MAIN/Resources");
         if (Files.exists(spelledOtherwise)) {
-            assertEquals(expected, SourcesDigest.files(new ProjectLayout(temp, temp, List.of(), new TreeMap<>(),
-                    List.of(temp.resolve("src/main/java")), List.of(), List.of(spelledOtherwise), List.of(),
-                    new TreeSet<>())));
+            assertEquals(expected.keySet(), SourcesDigest.files(new ProjectLayout(temp, temp, List.of(),
+                    new TreeMap<>(), List.of(temp.resolve("src/main/java")), List.of(), List.of(spelledOtherwise),
+                    List.of(), new TreeSet<>())).keySet());
         }
     }
 

@@ -4,7 +4,6 @@ import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
-import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -178,7 +177,7 @@ public final class ReceiptCheck {
         planned.put("commitSha", plan.selection().headCommit());
         planned.put("dirty", plan.selection().dirty());
         planned.put("project", plan.project());
-        planned.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(plan.sourceFiles()));
+        planned.put("sourceFilesSha256", plan.sourceFilesSha256());
         List<String> different = planned.entrySet().stream()
                 .filter(member -> !member.getValue().equals(receipt.get(member.getKey())))
                 .map(member -> "'" + member.getKey() + "' is " + receipt.get(member.getKey()) + " in the receipt and "
@@ -190,7 +189,7 @@ public final class ReceiptCheck {
         }
         int local = plan.localFiles().size();
         if (local > 0) {
-            List<String> paths = plan.localFiles().stream().limit(LISTED_FILES).toList();
+            List<String> paths = plan.localFiles().keySet().stream().limit(LISTED_FILES).toList();
             notes.add("The run had " + local + (local == 1 ? " file" : " files") + " in the source directories that "
                     + "the commit does not contain: " + String.join(", ", paths)
                     + (local > paths.size() ? ", and " + (local - paths.size()) + " more" : ""));
