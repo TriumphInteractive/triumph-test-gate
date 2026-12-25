@@ -206,7 +206,8 @@ public abstract class CurrentBuild
             throw new GradleException(String.join(" ", problems) + " " + step + " cannot go on: the test gate cannot "
                     + "compare or test class files, resources, or archives that may be older than their sources. Let "
                     + "the task run, or delete what it left. A task that has nothing to do is fine if Gradle finds "
-                    + "that out by its inputs and outputs (up to date), and not by a condition.");
+                    + "that out by its inputs and outputs (up to date), and not by a condition. Use builtBy on the "
+                    + "class path entry so that Gradle schedules its producer before the plan and recording.");
         }
     }
 

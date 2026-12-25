@@ -27,6 +27,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.inject.Inject;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
@@ -548,9 +549,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 }
             }
             rejectExclusions(taskGraph, planned);
-            if (isPlanned(taskGraph, graph)) {
-                observeProducers(taskGraph);
-            }
+            Map<Test, Set<String>> lateProducers = isPlanned(taskGraph, graph)
+                    ? observeProducers(taskGraph, planned) : Map.of();
             if (gating) {
                 // After the producers are known: the service takes them with it when something asks for it.
                 listeners.onTaskCompletion(current);
@@ -572,7 +572,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<File> otherArchives = gating ? Set.of() : otherArchives(taskGraph);
             for (Test test : planned) {
                 TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(),
-                        project.getProjectDir(), classPaths, current);
+                        project.getProjectDir(), classPaths, lateProducers.getOrDefault(test, Set.of()), current);
                 if (gating) {
                     GatedTest.configure(test, selection, run, current);
                 } else {
@@ -651,7 +651,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
          * projects of the build, and in included builds, a condition may skip one only if nothing uses what it left:
          * the build service finds that out when the tasks run.
          */
-        private void observeProducers(TaskExecutionGraph taskGraph) {
+        private Map<Test, Set<String>> observeProducers(TaskExecutionGraph taskGraph, List<Test> planned) {
             Set<File> outputs = outputDirs().keySet();
             // Isolated projects may not ask for dependencies. The graph then only finds a writer that is still to
             // come, and what other projects do for the class paths stays unknown, which the tasks say.
@@ -663,7 +663,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 for (Test test : testTasks()) {
                     upstream.addAll(test.getClasspath().getBuildDependencies().getDependencies(test));
                 }
-                upstream.addAll(dependencies(upstream, true));
+                upstream.addAll(dependencies(upstream, task -> true, true));
             }
             // By name: asking for the tasks themselves would configure every task of the project, and isolated
             // projects may not list the task graph.
@@ -676,7 +676,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     writers.add(task);
                 }
             }
-            Set<Task> before = isolated ? writers : dependencies(List.of(graph.get()), false);
+            Set<Task> before = isolated ? writers : dependencies(List.of(graph.get()),
+                    task -> task.getProject().equals(project), false);
             Set<String> producers = new TreeSet<>();
             for (Task task : writers) {
                 if (!taskGraph.hasTask(task)) {
@@ -710,10 +711,42 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
             for (TaskProvider<? extends ProjectEngineTask> start : List.of(plan, prepare)) {
                 if (isPlanned(taskGraph, start)) {
-                    start.get().getClassPathProducers().set(forClassPaths);
+                    Set<String> candidates = new TreeSet<>(forClassPaths);
+                    if (!isolated) {
+                        candidates.addAll(explicitProducers(start.get(), upstream));
+                    }
+                    start.get().getClassPathProducers().set(candidates);
                     start.get().getOtherProjectsUnknown().set(isolated);
                 }
             }
+            // A dependency of the test alone may still be waiting for the plan. Only the test can tell then
+            // whether it ran. Keep only names with the task actions, never the task graph.
+            Map<Test, Set<String>> late = new HashMap<>();
+            if (!isolated) {
+                for (Test test : planned) {
+                    late.put(test, explicitProducers(test, upstream));
+                }
+            }
+            return late;
+        }
+
+        // A plain dependsOn does not say which files it supplies. Check these outputs against the resolved
+        // class path at execution time. An unrelated report, even one read by another report, is harmless.
+        private Set<String> explicitProducers(Task start, Set<Task> upstream) {
+            Set<String> candidates = new TreeSet<>();
+            for (Task task : dependencies(List.of(start), dependency -> !upstream.contains(dependency), false)) {
+                if (!isScheduled(task) || task instanceof EngineTask
+                        || task instanceof Test test && isParticipating(test) || !task.getOutputs().getHasOutput()) {
+                    continue;
+                }
+                String name = taskName(task);
+                candidates.add(name);
+                if (!producerOutputs.containsKey(name)) {
+                    producerOutputs.put(name, outputs(task));
+                    CurrentBuild.observe(task, name, current);
+                }
+            }
+            return candidates;
         }
 
         private boolean isParticipating(Test test) {
@@ -727,14 +760,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
         }
 
-        /**
-         * What the tasks depend on, without the tasks themselves.
-         *
-         * @param otherProjects whether to go on in other projects, of this build and of included ones; those that
-         *                      only this project depends on cannot depend on it, so for its own tasks there is
-         *                      nothing to find there
-         */
-        private Set<Task> dependencies(Collection<Task> starts, boolean otherProjects) {
+        // Track readers only along known class path dependencies. For plain dependsOn we only know
+        // that a file is used when we see it on the class path.
+        private Set<Task> dependencies(Collection<Task> starts, Predicate<Task> follow, boolean trackReaders) {
             Set<Task> result = new HashSet<>();
             Deque<Task> open = new ArrayDeque<>(starts);
             while (!open.isEmpty()) {
@@ -743,12 +771,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 for (Task dependency : task.getTaskDependencies().getDependencies(task)) {
                     names.add(taskName(dependency));
                     // Gradle cannot tell what an excluded task depends on.
-                    if (result.add(dependency) && isScheduled(dependency)
-                            && (otherProjects || dependency.getProject().equals(project))) {
+                    if (follow.test(dependency) && result.add(dependency) && isScheduled(dependency)) {
                         open.add(dependency);
                     }
                 }
-                if (otherProjects) {
+                if (trackReaders) {
                     names.sort(null);
                     producerDependencies.put(taskName(task), names);
                 }

@@ -1,6 +1,9 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.testing.Test;
@@ -17,6 +20,7 @@ public final class TaskRun {
     private final File reports;
     private final File projectDir;
     private final TestClassPaths classPaths;
+    private final Set<String> producers;
     private final Provider<CurrentBuild> build;
 
     /**
@@ -26,12 +30,13 @@ public final class TaskRun {
      * @param projectDir of the project of the task, which a task may not ask for while it runs
      */
     public TaskRun(File state, File marker, File reports, File projectDir, TestClassPaths classPaths,
-            Provider<CurrentBuild> build) {
+            Set<String> producers, Provider<CurrentBuild> build) {
         this.state = state;
         this.marker = marker;
         this.reports = reports;
         this.projectDir = projectDir;
         this.classPaths = classPaths;
+        this.producers = producers;
         this.build = build;
     }
 
@@ -70,6 +75,11 @@ public final class TaskRun {
 
     private void requireSameSetup(Test test, Predicate<String> planned) {
         long start = System.nanoTime();
+        if (!producers.isEmpty()) {
+            CurrentBuild current = build.get();
+            current.requireNoLeftovers(test.getPath(), producers, Map.of(test.getPath(),
+                    new LinkedHashSet<>(classPaths.files(test.getClasspath().getFiles(), current.digests()))));
+        }
         RunState.read(state).requireSameSetup(test, projectDir, classPaths, build.get().digests(), planned);
         build.get().requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "

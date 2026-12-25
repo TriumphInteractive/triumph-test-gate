@@ -37,7 +37,9 @@ class SetupEvidenceTest {
         TestProject project = TestProject.java(directory, """
                 def data = layout.buildDirectory.dir('generated/test-data')
                 def value = providers.gradleProperty('value').getOrElse('works')
+                def skip = providers.gradleProperty('skip').present
                 def generate = tasks.register('generateTestData') {
+                    onlyIf { !skip }
                     inputs.property('value', value)
                     outputs.dir(data)
                     mustRunAfter 'testGatePlan'
@@ -52,6 +54,10 @@ class SetupEvidenceTest {
         BuildResult same = project.runTwice(VERIFY);
         assertEquals(SKIPPED, same.task(":test").getOutcome());
         assertTrue(project.passed());
+
+        // Only the test depends on this task. At plan time it has not had a chance to run yet.
+        BuildResult skipped = project.fail(VERIFY, "-Pskip");
+        assertTrue(TestProject.failure(skipped).contains("A condition skipped :generateTestData"), skipped.getOutput());
 
         // The data is written after the plan, and the plan selects nothing.
         BuildResult result = project.fail(VERIFY, "-Pvalue=broken");

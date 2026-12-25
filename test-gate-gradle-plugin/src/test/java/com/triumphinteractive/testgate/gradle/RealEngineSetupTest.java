@@ -124,6 +124,13 @@ class RealEngineSetupTest {
                 test.dependsOn stage
                 testGatePlan.dependsOn stage
                 testGatePrepareRecording.dependsOn stage
+                def report = tasks.register('optionalReport') {
+                    outputs.file(layout.buildDirectory.file('report.txt'))
+                    onlyIf { false }
+                }
+                test.dependsOn report
+                testGatePlan.dependsOn report
+                testGatePrepareRecording.dependsOn report
                 """);
         project.test("test", "DataTest", """
                 try (var data = getClass().getResourceAsStream("/value.txt")) {
@@ -131,8 +138,11 @@ class RealEngineSetupTest {
                 }
                 """);
         project.write("build/inputs/value.txt", "works");
+        project.write("build/report.txt", "stale, outside the class path");
         RealEngineClassPathTest.commit(directory);
         project.run(MERGE, COLLECT);
+        project.runTwice(VERIFY);
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"));
         project.write("build/inputs/value.txt", "broken");
         for (String[] args : new String[][] {{VERIFY, "-Pskip"}, {MERGE, COLLECT, "-Pskip"}}) {
             for (int run = 0; run < 2; run++) {
