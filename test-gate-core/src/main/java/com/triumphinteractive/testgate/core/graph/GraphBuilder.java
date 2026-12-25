@@ -268,7 +268,7 @@ public final class GraphBuilder {
             if (isOther(type, packageInfo)) {
                 edges.add(new Edge(source, NodeIds.classNode(packageInfo), EdgeKinds.PACKAGE));
             }
-            if (ClassReaders.usedBy(type)) {
+            if (ClassReaders.usedBy(type, classes.get(type.name).testClass())) {
                 edges.add(new Edge(source, NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS));
             }
         }

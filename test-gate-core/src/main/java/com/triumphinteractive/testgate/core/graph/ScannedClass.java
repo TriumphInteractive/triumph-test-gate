@@ -63,6 +63,10 @@ final class ScannedClass {
     final SortedSet<String> strings;
     /** Types that lambdas, method references, and coerced closures of this class implement. */
     final SortedSet<String> implemented;
+    /** A typed call lists the classes of a package, see {@link ClassReaders}. */
+    final boolean listsClasses;
+    /** Names of dynamic Groovy calls that may do so. */
+    final SortedSet<String> dynamicListings;
 
     private ScannedClass(Path file, ClassNode node, References references) {
         this.file = file;
@@ -117,6 +121,8 @@ final class ScannedClass {
         this.nest = references.nest;
         this.strings = references.strings;
         this.implemented = references.implemented;
+        this.listsClasses = references.listsClasses;
+        this.dynamicListings = references.dynamicListings;
     }
 
     /** @throws IOException also if the file is not a valid class file */
@@ -160,6 +166,8 @@ final class ScannedClass {
         private final SortedSet<String> nest = new TreeSet<>();
         private final SortedSet<String> strings = new TreeSet<>();
         private final SortedSet<String> implemented = new TreeSet<>();
+        private final SortedSet<String> dynamicListings = new TreeSet<>();
+        private boolean listsClasses;
 
         References() {
             super(API);
@@ -279,6 +287,7 @@ final class ScannedClass {
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            references.listsClasses |= ClassReaders.isListing(owner, name);
             if (opcode == Opcodes.INVOKESPECIAL) {
                 // A call of a constructor or of a super method. The former has a NEW instruction, which is the use.
                 references.mapMethodDesc(descriptor);
@@ -308,6 +317,9 @@ final class ScannedClass {
                 } else if (lastType != null && descriptor.startsWith("(Lgroovy/lang/Closure;Ljava/lang/Class;)")
                         && arguments.length > 0 && arguments[0].equals("asType")) {
                     addImplemented(lastType.getDescriptor());
+                }
+                if (arguments.length > 0 && arguments[0] instanceof String call && ClassReaders.mayBeListing(call)) {
+                    references.dynamicListings.add(call);
                 }
                 references.mapMethodDesc(descriptor);
                 for (Object argument : arguments) {

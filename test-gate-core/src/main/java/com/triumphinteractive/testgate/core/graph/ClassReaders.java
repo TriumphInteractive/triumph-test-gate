@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.graph;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Library types whose purpose is to read class files or to list the classes of a package. Whoever uses one may see every
@@ -33,24 +34,65 @@ final class ClassReaders {
             "java/lang/classfile/",
             "com/openpojo/");
 
+    /**
+     * Count only in a test source set. Production code mostly looks for other resources with them, often while a context
+     * boots, and every changed class would then be a change at boot.
+     */
+    private static final List<String> TYPES_IN_TESTS = List.of(
+            "org/springframework/core/io/support/PathMatchingResourcePatternResolver");
+
+    /**
+     * Methods that list the classes of a package, in types that mostly do other things.
+     *
+     * @param owner  beginning of the internal name
+     * @param method beginning of the name
+     */
+    private record Call(String owner, String method) {
+    }
+
+    private static final List<Call> CALLS = List.of(
+            new Call("nl/jqno/equalsverifier/", "forPackage"),
+            new Call("org/junit/platform/commons/support/ReflectionSupport", "findAllClassesIn"),
+            new Call("org/junit/platform/commons/support/ReflectionSupport", "streamAllClassesIn"),
+            new Call("org/junit/platform/commons/util/ReflectionUtils", "findAllClassesIn"),
+            new Call("org/junit/platform/commons/util/ReflectionUtils", "streamAllClassesIn"));
+
     private ClassReaders() {
     }
 
-    static boolean usedBy(ScannedClass type) {
-        return isAmong(type.uses) || isAmong(type.annotations) || isAmong(type.interfaces)
-                || (type.superName != null && isOne(type.superName));
+    /** @param inTestSourceSet whether the class comes from a class directory of a test task */
+    static boolean usedBy(ScannedClass type, boolean inTestSourceSet) {
+        return uses(type, TYPES) || inTestSourceSet && uses(type, TYPES_IN_TESTS) || type.listsClasses
+                // A dynamic call of Groovy has no owner. The class must also refer to the type.
+                || CALLS.stream().anyMatch(call -> type.dynamicListings.stream().anyMatch(isCalled(call))
+                        && type.uses.stream().anyMatch(used -> used.startsWith(call.owner)));
     }
 
-    private static boolean isAmong(Iterable<String> names) {
+    /** A call with a static type. */
+    static boolean isListing(String owner, String method) {
+        return CALLS.stream().anyMatch(call -> owner.startsWith(call.owner) && method.startsWith(call.method));
+    }
+
+    /** A call of this name may be one of {@link #CALLS}. It depends on the receiver, which a dynamic call does not name. */
+    static boolean mayBeListing(String method) {
+        return CALLS.stream().anyMatch(call -> method.startsWith(call.method));
+    }
+
+    private static Predicate<String> isCalled(Call call) {
+        return method -> method.startsWith(call.method);
+    }
+
+    private static boolean uses(ScannedClass type, List<String> types) {
+        return isAmong(type.uses, types) || isAmong(type.annotations, types) || isAmong(type.interfaces, types)
+                || (type.superName != null && isAmong(List.of(type.superName), types));
+    }
+
+    private static boolean isAmong(Iterable<String> names, List<String> types) {
         for (String name : names) {
-            if (isOne(name)) {
+            if (types.stream().anyMatch(name::startsWith)) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static boolean isOne(String name) {
-        return TYPES.stream().anyMatch(name::startsWith);
     }
 }

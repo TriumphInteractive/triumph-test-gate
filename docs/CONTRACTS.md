@@ -64,9 +64,16 @@ unless the owner did more at boot than being created (section 6).
   the class file API of the JDK (`java/lang/classfile/`), and OpenPojo (`com/openpojo/`). The use counts in every source
   set, as a typed reference, an annotation, or a supertype. Tested with stand-ins of these names and with the real ASM
   reader, not with the other real libraries, and no fixture application or mutant has such a test.
-  Known limits: `EqualsVerifier.forPackage`, the class path scan of `ReflectionSupport` of JUnit, Spring's
-  `PathMatchingResourcePatternResolver` with a pattern for class files, code of the project that lists class files
-  itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
+  Three more uses count, each narrower than a type, so that ordinary tests are not marked:
+  a call of a method `forPackage*` of EqualsVerifier (`nl/jqno/equalsverifier/`), a call of `findAllClassesIn*` or
+  `streamAllClassesIn*` of `ReflectionSupport` or `ReflectionUtils` of the JUnit Platform, and any use of Spring's
+  `PathMatchingResourcePatternResolver` in a class of a test source set. Production code mostly uses that resolver for
+  other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. A dynamic Groovy
+  call has no owner: it counts if the name fits and the class also refers to the type. These three are tested with
+  stand-ins and with the real `ReflectionSupport`.
+  Known limits: `ApplicationContext.getResources` and other resolvers with a pattern for class files, the resolver in
+  production code, a Groovy class compiled with call site arrays instead of `invokedynamic`, code of the project that lists
+  class files itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
 - Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs,
   but only in a class that is positively identified as a generated page (superclass and generated members, not the name), and
   only the timestamp field and the instruction that initializes it.
