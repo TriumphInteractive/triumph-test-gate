@@ -104,7 +104,8 @@ class GitRepositoryTest {
         repo.git("status");
         Files.writeString(file, "b\n");
         Files.setLastModifiedTime(file, committed);
-        assertEquals("", repo.git("status", "--porcelain"), "Git itself trusts the size and the time");
+        // The index of the user trusts size and time on Windows and does not see this edit. On Linux, Git also compares
+        // the time of the change of the inode, so nothing can be asserted about its own answer here.
         assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
     }
 
