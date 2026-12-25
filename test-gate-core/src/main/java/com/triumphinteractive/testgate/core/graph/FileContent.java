@@ -1,7 +1,9 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -10,7 +12,7 @@ import java.util.HexFormat;
 import java.util.function.UnaryOperator;
 
 /**
- * What the gate keeps of the bytes of a file.
+ * What the gate keeps of the bytes of a file. They are all bytes of the file, except for what {@link #of} names.
  *
  * <p>A checkout on another system can write the same text with the other line ending. That is the only difference
  * between two files that the gate can call none, so the content says whether the file has one kind of line ending
@@ -50,7 +52,26 @@ public record FileContent(String sha256, LineEnding ending, String sha256WithLf)
         return ending == null ? null : stored.apply(sha256WithLf) + " " + ending.other().label();
     }
 
+    /**
+     * The content of a file: all of its bytes, with one exception. Of a file that {@link BuildInfo} knows, the time
+     * of the build is left out, here and so wherever the gate compares files. Such a file is some lines long; a
+     * larger one is not read into memory, and all of its bytes count.
+     */
     public static FileContent of(Path file) throws IOException {
+        try (InputStream in = Files.newInputStream(file)) {
+            if (!BuildInfo.is(file)) {
+                return of(in);
+            }
+            byte[] start = in.readNBytes(BuildInfo.MAX_SIZE + 1);
+            return of(start.length > BuildInfo.MAX_SIZE ? new SequenceInputStream(new ByteArrayInputStream(start), in)
+                    : new ByteArrayInputStream(BuildInfo.withoutTime(start)));
+        } catch (IOException e) {
+            // The message of the operating system can lack the path, for example for a locked file.
+            throw new IOException("Cannot read " + file + " (" + e + ").", e);
+        }
+    }
+
+    private static FileContent of(InputStream in) throws IOException {
         MessageDigest bytes = newDigest();
         // Only for a file with a carriage return or with more bytes than one buffer. For every other file the bytes
         // with line feeds are its bytes, and most files are of that kind.
@@ -61,36 +82,31 @@ public record FileContent(String sha256, LineEnding ending, String sha256WithLf)
         boolean lf = false;
         byte[] buffer = BUFFERS.get();
         byte[] kept = null;
-        try (InputStream in = Files.newInputStream(file)) {
-            // A read that is shorter than the buffer is the last one.
-            for (int length = in.readNBytes(buffer, 0, BUFFER); length > 0; length = in.readNBytes(buffer, 0, BUFFER)) {
-                bytes.update(buffer, 0, length);
-                if (withLf == null) {
-                    if (length < BUFFER && !hasCarriageReturn(buffer, length)) {
-                        break;
-                    }
-                    withLf = newDigest();
-                    kept = new byte[BUFFER];
+        // A read that is shorter than the buffer is the last one.
+        for (int length = in.readNBytes(buffer, 0, BUFFER); length > 0; length = in.readNBytes(buffer, 0, BUFFER)) {
+            bytes.update(buffer, 0, length);
+            if (withLf == null) {
+                if (length < BUFFER && !hasCarriageReturn(buffer, length)) {
+                    break;
                 }
-                int size = 0;
-                for (int i = 0; i < length && uniform; i++) {
-                    byte value = buffer[i];
-                    if (afterCr && value != '\n') {
-                        uniform = false;
-                    } else if (value == '\r') {
-                        afterCr = true;
-                    } else {
-                        crlf |= afterCr;
-                        lf |= value == '\n' && !afterCr;
-                        afterCr = false;
-                        kept[size++] = value;
-                    }
-                }
-                withLf.update(kept, 0, size);
+                withLf = newDigest();
+                kept = new byte[BUFFER];
             }
-        } catch (IOException e) {
-            // The message of the operating system can lack the path, for example for a locked file.
-            throw new IOException("Cannot read " + file + " (" + e + ").", e);
+            int size = 0;
+            for (int i = 0; i < length && uniform; i++) {
+                byte value = buffer[i];
+                if (afterCr && value != '\n') {
+                    uniform = false;
+                } else if (value == '\r') {
+                    afterCr = true;
+                } else {
+                    crlf |= afterCr;
+                    lf |= value == '\n' && !afterCr;
+                    afterCr = false;
+                    kept[size++] = value;
+                }
+            }
+            withLf.update(kept, 0, size);
         }
         String sha256 = HexFormat.of().formatHex(bytes.digest());
         if (!uniform || afterCr || crlf && lf) {

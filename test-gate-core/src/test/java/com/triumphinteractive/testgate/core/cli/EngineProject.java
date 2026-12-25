@@ -51,6 +51,8 @@ final class EngineProject {
     /** Repository-relative source directories. A test can add one, for example for generated sources. */
     final List<String> mainSourceDirs = new ArrayList<>(List.of("src/main/java"));
     final List<String> testSourceDirs = new ArrayList<>(List.of("src/test/java"));
+    /** Repository-relative resource directories. A test can add one, for example for a file that the build writes. */
+    final List<String> mainResourceDirs = new ArrayList<>(List.of("src/main/resources"));
     /**
      * The path of a second test task, or {@code null}. Its sources are in {@link #SECOND_SOURCES}, its classes in
      * {@code build/classes/it}, its results in {@code build/itresults}, and its marker is {@code build/itmarker}.
@@ -404,7 +406,7 @@ final class EngineProject {
         project.put("testClassDirs", testClassDirs);
         project.put("mainSourceDirs", mainSourceDirs.stream().map(this::path).toList());
         project.put("testSourceDirs", testSources.stream().map(this::path).toList());
-        project.put("mainResourceDirs", List.of(path("src/main/resources")));
+        project.put("mainResourceDirs", mainResourceDirs.stream().map(this::path).toList());
         project.put("testResourceDirs", List.of(path("src/test/resources")));
         project.put("adapters", List.of());
         request.put("project", project);
