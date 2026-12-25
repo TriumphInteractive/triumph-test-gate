@@ -154,7 +154,7 @@ public final class RunVerifier {
      * either only has to run in some other task.
      */
     private boolean excludedFrom(String task, String test) {
-        return baselineCounts(task, test) == null && selection.selectedTests().entrySet().stream()
+        return baselineCounts(task, test).isEmpty() && selection.selectedTests().entrySet().stream()
                 .anyMatch(other -> other.getValue().contains(test) && executed(other.getKey(), test));
     }
 
@@ -184,10 +184,18 @@ public final class RunVerifier {
         if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
         }
-        if (input.baseline() == null || !input.baseline().inventory().containsKey(task)) {
+        if (baselineTasks(task).isEmpty()) {
             return;
         }
-        TestCounts before = baselineCounts(task, test);
+        List<TestCounts> known = baselineCounts(task, test);
+        if (known.isEmpty()) {
+            compare(task, test, counts, null);
+        }
+        known.forEach(before -> compare(task, test, counts, before));
+    }
+
+    /** @param before what the baseline counted for the class, or {@code null} */
+    private void compare(String task, String test, TestCounts counts, TestCounts before) {
         counts.skippedMethods().forEach((reportedClass, methods) -> methods.forEach((method, now) -> {
             int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
@@ -332,10 +340,25 @@ public final class RunVerifier {
         return missed;
     }
 
-    private TestCounts baselineCounts(String task, String test) {
-        SortedMap<String, TestCounts> inTask = input.baseline() == null
-                ? null : input.baseline().inventory().get(task);
-        return inTask == null ? null : inTask.get(test);
+    /**
+     * The tasks of the baseline whose results say what a task has to show. That is the task itself. The baseline does
+     * not know a task that was renamed since, and its tests must not get lost with the name: such a task is compared
+     * with every task of the baseline that the plan does not have any more. Empty if there is nothing to compare
+     * with, as for a task that was added.
+     */
+    private List<String> baselineTasks(String task) {
+        if (input.baseline() == null) {
+            return List.of();
+        }
+        Set<String> recorded = input.baseline().inventory().keySet();
+        return recorded.contains(task) ? List.of(task)
+                : recorded.stream().filter(known -> !selection.selectedTests().containsKey(known)).toList();
+    }
+
+    /** What the baseline counted for a class, in each task that {@code task} is compared with. */
+    private List<TestCounts> baselineCounts(String task, String test) {
+        return baselineTasks(task).stream().map(known -> input.baseline().inventory().get(known).get(test))
+                .filter(Objects::nonNull).toList();
     }
 
     private void problem(String code, String subject, String message) {

@@ -834,6 +834,33 @@ class MainTest {
                 + method + "' classname='p." + test + "'><skipped/></testcase></testsuite>");
     }
 
+    /**
+     * The baseline has the results under the old name of the task. A test that it knows must not get lost on the way:
+     * neither by a skip nor by running less.
+     */
+    @Test
+    void resultsOfARenamedTaskAreComparedWithTheBaseline() throws Exception {
+        project.task = ":unitTest";
+        project.graph();
+        assertEquals(List.of("NEW_TEST_TASK", "TEST_TASK_MISSING"), EngineProject.codes(project.plan()), project.output);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+
+        project.plan();
+        project.clearResults();
+        project.report("UpperTest", "one()");
+        reportSkipped("AdderTest", "one()");
+        failsVerification("NEW_SKIP");
+
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "other()");
+        failsVerification("FEWER_TESTS");
+    }
+
     @Test
     void skipOfANewTestPassesWithANoteUnlessAKnownTestIsMissing() throws Exception {
         project.repo.write("src/test/java/p/LaterTest.java", EngineProject.test("Later", "soon", "")

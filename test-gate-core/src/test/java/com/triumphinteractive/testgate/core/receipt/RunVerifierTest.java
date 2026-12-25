@@ -332,6 +332,38 @@ class RunVerifierTest {
         problems("TEST_NOT_EXECUTED", "NEW_SKIP", "NEW_SKIP");
     }
 
+    /** The baseline has no results under the new name, and still says what the tests of the task were. */
+    @Test
+    void renamedTaskIsComparedWithTheTaskOfTheBaselineThatIsGone() {
+        decision = Decision.FULL;
+        selected.clear();
+        selected.put(":unit", set("p.ATest", "p.BTest"));
+        markers.clear();
+        markers.put(":unit", "plan");
+        reports.clear();
+        report(":unit", "p.ATest", counts(0, "one()", "two()"));
+        report(":unit", "p.BTest", counts(0, "x()"));
+        problems();
+
+        report(":unit", "p.ATest", counts(0, "one()", "~two()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+        report(":unit", "p.ATest", counts(0, "one()"));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        reports.get(":unit").remove("p.ATest");
+        problems("TEST_NOT_EXECUTED");
+    }
+
+    /** A task that was added takes nothing away: the tasks of the baseline are all still there and checked. */
+    @Test
+    void addedTaskHasNothingToCompareWith() {
+        selected.put(":unit", set("p.ATest"));
+        markers.put(":unit", "plan");
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        report(":test", "p.ATest", counts(0, "one()", "~two()"));
+        report(":unit", "p.ATest", counts(0, "~two()"));
+        problems();
+    }
+
     @Test
     void runOfAnotherProjectFails() {
         project = "lib";
