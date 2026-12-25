@@ -98,7 +98,7 @@ final class Commands {
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
-        List<Path> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
+        SortedMap<String, List<Path>> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
@@ -171,14 +171,14 @@ final class Commands {
     }
 
     /**
-     * The files that the tests run with, of all test tasks together. A build that does not send them gets a selection
-     * that knows nothing about the libraries.
+     * The files that the tests of each task run with. A build that does not send them gets a selection that knows
+     * nothing about the libraries.
      *
      * @param value test task path to the absolute paths of its runtime class path in order, or {@code null}
      */
-    private static List<Path> testClasspath(Object value, ProjectLayout layout) {
+    private static SortedMap<String, List<Path>> testClasspath(Object value, ProjectLayout layout) {
         if (value == null) {
-            return List.of();
+            return new TreeMap<>();
         }
         SortedMap<String, List<Path>> ofTasks = new TreeMap<>();
         CanonicalJson.object(value, "testClasspath")
@@ -187,7 +187,7 @@ final class Commands {
             throw new JsonException("'testClasspath' has " + ofTasks.keySet() + ", but the project has "
                     + layout.testClassDirs().keySet());
         }
-        return ofTasks.values().stream().flatMap(List::stream).distinct().toList();
+        return ofTasks;
     }
 
     private static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {

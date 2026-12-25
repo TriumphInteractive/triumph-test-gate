@@ -76,7 +76,7 @@ final class FrameworkTypes {
         String describe() {
             String name = type.replace('/', '.');
             if (unread) {
-                return name + ", which is not on the class path of the tests that the gate was given";
+                return name + ", which cannot be read from the class path of the tests that the gate was given";
             }
             return composed == null ? name : name + ", which " + composed.replace('/', '.') + " is composed of";
         }
@@ -138,12 +138,18 @@ final class FrameworkTypes {
         if (hasBoot && !test) {
             return new Found(type, null, false);
         }
-        Optional<SortedSet<String>> composition = libraries.of(type);
-        if (composition.isEmpty()) {
+        Optional<Set<SortedSet<String>>> compositions = libraries.of(type);
+        if (compositions.isEmpty()) {
             return new Found(type, null, true);
         }
-        Found found = search(composition.get(), test, true, seen);
-        return found == null || found.unread() ? found : new Found(found.type(), type, false);
+        // Each test task has its own class path, and the class may run in any of them.
+        for (SortedSet<String> composition : compositions.get()) {
+            Found found = search(composition, test, true, seen);
+            if (found != null) {
+                return found.unread() ? found : new Found(found.type(), type, false);
+            }
+        }
+        return null;
     }
 
     private static boolean startsWith(String type, List<String> prefixes) {

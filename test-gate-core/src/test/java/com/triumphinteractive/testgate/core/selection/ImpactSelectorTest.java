@@ -674,7 +674,8 @@ class ImpactSelectorTest {
 
         Files.delete(libraries.resolve("com/example/lib/Handler.class"));
         assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
-                + "com.example.lib.Handler, which is not on the class path of the tests that the gate was given.",
+                + "com.example.lib.Handler, which cannot be read from the class path of the tests that the gate was "
+                + "given.",
                 full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
 
         library("com/example/lib/Handler", "com/example/lib/Role");
@@ -689,16 +690,16 @@ class ImpactSelectorTest {
     void annotationOfALibraryOnATestClassCountsByWhatItIsComposedOf() throws IOException {
         head().test(":test", "p/NewTest").annotate("p/NewTest", "com/example/lib/Marker");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
-                .endsWith("through com.example.lib.Marker, which is not on the class path of the tests that the gate "
-                        + "was given."));
+                .endsWith("through com.example.lib.Marker, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
         library("com/example/lib/Marker", "org/junit/jupiter/api/Tag", "java/lang/annotation/Documented");
         scoped("p.NewTest");
         library("com/example/lib/Marker", "org/springframework/boot/test/context/SpringBootTest");
         scoped("p.NewTest");
         library("com/example/lib/Marker", "com/example/lib/Unknown");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
-                .endsWith("through com.example.lib.Unknown, which is not on the class path of the tests that the gate "
-                        + "was given."));
+                .endsWith("through com.example.lib.Unknown, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
         library("com/example/lib/Marker", "org/springframework/stereotype/Service");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
                 .endsWith("through org.springframework.stereotype.Service, which com.example.lib.Marker is composed "

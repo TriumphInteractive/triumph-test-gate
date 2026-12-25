@@ -48,6 +48,16 @@ final class EngineProject {
     final List<Path> libraries = new ArrayList<>();
     /** The member {@code testClasspath} of a plan request, or {@code null} to leave it out as an older plugin does. */
     List<String> testClasspath;
+    /** Repository-relative source directories. A test can add one, for example for generated sources. */
+    final List<String> mainSourceDirs = new ArrayList<>(List.of("src/main/java"));
+    final List<String> testSourceDirs = new ArrayList<>(List.of("src/test/java"));
+    /**
+     * The path of a second test task, or {@code null}. Its sources are in {@link #SECOND_SOURCES}, its classes in
+     * {@code build/classes/it}, its results in {@code build/itresults}, and its marker is {@code build/itmarker}.
+     */
+    String secondTask;
+    /** The class path of the second task in a plan request; that of the first task if {@code null}. */
+    List<String> secondTestClasspath;
     String output;
     String errors;
 
@@ -125,6 +135,7 @@ final class EngineProject {
     }
 
     static final String UPPER_TEST = "src/test/java/p/UpperTest.java";
+    static final String SECOND_SOURCES = "src/integrationTest/java";
 
     /** Makes UpperTest a test that passes for real, and records a baseline with it. */
     void recordUpperTest(String source) throws Exception {
@@ -137,8 +148,8 @@ final class EngineProject {
         }
         shard("Adder", "Upper");
         expect(0, "merge", mergeRequest());
-        Object selected = plan().get("selectedTests");
-        if (!Map.of(":test", List.of()).equals(selected)) {
+        Map<String, Object> selected = CanonicalJson.object(plan().get("selectedTests"), "selectedTests");
+        if (!selected.values().stream().allMatch(List.of()::equals)) {
             throw new AssertionError("Nothing changed, but the plan selects " + selected);
         }
     }
@@ -234,7 +245,11 @@ final class EngineProject {
         request.put("otherGateFiles", otherGateFiles);
         request.put("output", path("build/selection.json"));
         if (testClasspath != null) {
-            request.put("testClasspath", Map.of(task, testClasspath));
+            Map<String, Object> ofTasks = new TreeMap<>(Map.of(task, testClasspath));
+            if (secondTask != null) {
+                ofTasks.put(secondTask, secondTestClasspath == null ? testClasspath : secondTestClasspath);
+            }
+            request.put("testClasspath", ofTasks);
         }
         return request;
     }
@@ -243,9 +258,10 @@ final class EngineProject {
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
-        request.put("junitXml", Map.of(task, path("build/results")));
+        request.put("junitXml", ofTasks("build/results", "build/itresults"));
         request.put("recordingId", "recording");
-        request.put("executions", Map.of(task, path("build/recorded")));
+        // The second task ran no tests while the baseline was recorded.
+        request.put("executions", ofTasks("build/recorded", "build/itrecorded"));
         request.put("testTasks", testTasks());
         request.put("toolchain", toolchain);
         request.put("outputCoverage", path(".test-gate/baseline/coverage.json"));
@@ -255,15 +271,29 @@ final class EngineProject {
     }
 
     private Map<String, Object> testTasks() {
-        return Map.of(task, Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath));
+        Map<String, Object> setup = Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath);
+        Map<String, Object> tasks = new TreeMap<>(Map.of(task, setup));
+        if (secondTask != null) {
+            tasks.put(secondTask, setup);
+        }
+        return tasks;
+    }
+
+    /** A path for the test task, and another one for the second task if there is one. */
+    private Map<String, Object> ofTasks(String first, String second) {
+        Map<String, Object> paths = new TreeMap<>(Map.of(task, path(first)));
+        if (secondTask != null) {
+            paths.put(secondTask, path(second));
+        }
+        return paths;
     }
 
     Map<String, Object> verifyRequest() {
         Map<String, Object> request = with("selection", path("build/selection.json"));
         request.put("headGraph", path("build/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
-        request.put("junitXml", Map.of(task, path("build/results")));
-        request.put("executions", Map.of(task, path("build/marker")));
+        request.put("junitXml", ofTasks("build/results", "build/itresults"));
+        request.put("executions", ofTasks("build/marker", "build/itmarker"));
         request.put("toolchain", toolchain);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));
@@ -292,25 +322,41 @@ final class EngineProject {
 
     /** Pretends that the test task ran for the current plan; the results come from {@link #report}. */
     void clearResults() throws Exception {
-        Path results = root.resolve("build/results");
-        if (Files.exists(results)) {
-            try (Stream<Path> files = Files.list(results)) {
-                for (Path file : files.toList()) {
-                    Files.delete(file);
+        for (String directory : List.of("build/results", "build/itresults")) {
+            Path results = root.resolve(directory);
+            if (Files.exists(results)) {
+                try (Stream<Path> files = Files.list(results)) {
+                    for (Path file : files.toList()) {
+                        Files.delete(file);
+                    }
                 }
             }
         }
         repo.write("build/marker", json("build/selection.json").get("planId") + "\n");
+        if (secondTask != null) {
+            repo.write("build/itmarker", json("build/selection.json").get("planId") + "\n");
+        }
     }
 
     void report(String test, String... methods) throws IOException {
+        reportIn("build/results", test, methods);
+    }
+
+    /** A result of the second task. A method that begins with {@code !} failed, one with {@code ?} was skipped. */
+    void reportSecond(String test, String... methods) throws IOException {
+        reportIn("build/itresults", test, methods);
+    }
+
+    private void reportIn(String directory, String test, String... methods) throws IOException {
         StringBuilder xml = new StringBuilder("<testsuite name=\"p." + test + "\">\n");
         for (String method : methods) {
             boolean failed = method.startsWith("!");
-            xml.append("<testcase name=\"").append(failed ? method.substring(1) : method).append("\" classname=\"p.")
-                    .append(test).append("\">").append(failed ? "<failure/>" : "").append("</testcase>\n");
+            boolean skipped = method.startsWith("?");
+            xml.append("<testcase name=\"").append(failed || skipped ? method.substring(1) : method)
+                    .append("\" classname=\"p.").append(test).append("\">")
+                    .append(failed ? "<failure/>" : skipped ? "<skipped/>" : "").append("</testcase>\n");
         }
-        repo.write("build/results/TEST-p." + test + ".xml", xml.append("</testsuite>\n").toString());
+        repo.write(directory + "/TEST-p." + test + ".xml", xml.append("</testsuite>\n").toString());
     }
 
     void expect(int exitCode, String command, Map<String, Object> request) throws Exception {
@@ -349,9 +395,15 @@ final class EngineProject {
         project.put("repoRoot", root.toString());
         project.put("projectDir", root.toString());
         project.put("mainClassDirs", List.of(path("build/classes/main")));
-        project.put("testClassDirs", Map.of(task, List.of(path("build/classes/test"))));
-        project.put("mainSourceDirs", List.of(path("src/main/java")));
-        project.put("testSourceDirs", List.of(path("src/test/java")));
+        Map<String, Object> testClassDirs = new TreeMap<>(Map.of(task, List.of(path("build/classes/test"))));
+        List<String> testSources = new ArrayList<>(testSourceDirs);
+        if (secondTask != null) {
+            testClassDirs.put(secondTask, List.of(path("build/classes/it")));
+            testSources.add(SECOND_SOURCES);
+        }
+        project.put("testClassDirs", testClassDirs);
+        project.put("mainSourceDirs", mainSourceDirs.stream().map(this::path).toList());
+        project.put("testSourceDirs", testSources.stream().map(this::path).toList());
         project.put("mainResourceDirs", List.of(path("src/main/resources")));
         project.put("testResourceDirs", List.of(path("src/test/resources")));
         project.put("adapters", List.of());
@@ -371,14 +423,20 @@ final class EngineProject {
         String separator = System.getProperty("path.separator");
         StringBuilder classPath = new StringBuilder(System.getProperty("java.class.path"));
         libraries.forEach(library -> classPath.append(separator).append(library));
-        compile("main", classPath.toString());
-        compile("test", classes.resolve("main") + separator + classPath);
+        compile(mainSourceDirs, "main", classPath.toString());
+        String withMain = classes.resolve("main") + separator + classPath;
+        compile(testSourceDirs, "test", withMain);
+        if (secondTask != null && Files.exists(root.resolve(SECOND_SOURCES))) {
+            compile(List.of(SECOND_SOURCES), "it", withMain);
+        }
     }
 
-    private void compile(String set, String classPath) throws IOException {
-        List<Path> sources;
-        try (Stream<Path> files = Files.walk(root.resolve("src/" + set + "/java"))) {
-            sources = files.filter(file -> file.toString().endsWith(".java")).toList();
+    private void compile(List<String> sourceDirs, String set, String classPath) throws IOException {
+        List<Path> sources = new ArrayList<>();
+        for (String dir : sourceDirs) {
+            try (Stream<Path> files = Files.walk(root.resolve(dir))) {
+                sources.addAll(files.filter(file -> file.toString().endsWith(".java")).toList());
+            }
         }
         compile(sources, Files.createDirectories(root.resolve("build/classes/" + set)), classPath);
     }

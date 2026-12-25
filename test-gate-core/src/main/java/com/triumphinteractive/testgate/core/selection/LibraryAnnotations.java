@@ -6,13 +6,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+import java.util.jar.Manifest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -24,69 +32,124 @@ import org.objectweb.asm.Type;
  * this for the types of the project only. A library can hide a stereotype of a framework behind a name of its own,
  * and then the name alone says nothing.
  *
- * <p>The class files are read from the class path that the tests run with, and only for the types that are asked
- * for. A file that cannot be opened or read counts as not there.
+ * <p>Each test task runs with a class path of its own, and a class loader takes a type from the first entry that
+ * has it. So the type is looked up in each class path in its order, and only the types that are asked for are read.
+ * An entry that cannot be opened counts as not there, as for a class loader.
  */
 public final class LibraryAnnotations implements AutoCloseable {
 
-    private final List<Path> classPath;
-    /** {@code null} for a file that is no archive. */
-    private final Map<Path, ZipFile> archives = new HashMap<>();
-    private final Map<String, Optional<SortedSet<String>>> known = new HashMap<>();
+    private static final Pattern VERSIONED = Pattern.compile("META-INF/versions/[0-9]+/(.+)");
 
-    /** @param classPath class directories and archives, in the order in which classes are looked up */
+    private final SortedMap<String, List<Path>> classPaths;
+    private final Map<Path, Archive> archives = new HashMap<>();
+    private final Map<String, Optional<Set<SortedSet<String>>>> known = new HashMap<>();
+
+    /**
+     * @param versioned names that the archive also has for single Java versions; empty unless it is a multi-release
+     *                  archive
+     */
+    private record Archive(JarFile file, Set<String> versioned) {
+    }
+
+    /** @param classPaths test task to its class directories and archives, in the order in which classes are looked up */
+    public LibraryAnnotations(SortedMap<String, List<Path>> classPaths) {
+        this.classPaths = new TreeMap<>(classPaths);
+    }
+
+    /** One class path for all tests. */
     public LibraryAnnotations(List<Path> classPath) {
-        this.classPath = List.copyOf(classPath);
+        this(new TreeMap<>(Map.of("", List.copyOf(classPath))));
     }
 
     /** Knows no type, as for a build that does not say what the tests run with. */
     public static LibraryAnnotations none() {
-        return new LibraryAnnotations(List.of());
+        return new LibraryAnnotations(new TreeMap<>());
     }
 
     /**
      * @param type internal name
-     * @return internal names of the annotations on the type; empty if the class path does not have the type
+     * @return what the type is composed of in each class path that has it: the internal names of the annotations on
+     *         it. Empty if no class path has the type, or if one has it in a way that does not say which class the
+     *         tests load: a class file that cannot be read, or another version of it in a multi-release archive
      */
-    public Optional<SortedSet<String>> of(String type) {
+    public Optional<Set<SortedSet<String>>> of(String type) {
         return known.computeIfAbsent(type, this::read);
     }
 
-    private Optional<SortedSet<String>> read(String type) {
-        for (Path entry : classPath) {
+    private Optional<Set<SortedSet<String>>> read(String type) {
+        Set<SortedSet<String>> compositions = new LinkedHashSet<>();
+        for (List<Path> classPath : classPaths.values()) {
             try {
-                byte[] content = content(entry, type + ".class");
-                if (content != null) {
-                    return Optional.of(annotations(content));
-                }
+                first(classPath, type + ".class").ifPresent(content -> compositions.add(annotations(content)));
             } catch (IOException | RuntimeException e) {
-                // Not there for us. The next entry may have it, as for a class loader that skips a broken archive.
+                return Optional.empty();
+            }
+        }
+        return compositions.isEmpty() ? Optional.empty() : Optional.of(compositions);
+    }
+
+    /**
+     * @return the content of the first file with this name, or empty if no entry has one
+     * @throws IOException if the file cannot be read, or if it is not certain which one the tests load
+     */
+    private Optional<byte[]> first(List<Path> classPath, String name) throws IOException {
+        for (Path entry : classPath) {
+            if (Files.isDirectory(entry)) {
+                Path file = entry.resolve(name);
+                if (Files.isRegularFile(file)) {
+                    return Optional.of(Files.readAllBytes(file));
+                }
+                continue;
+            }
+            Archive archive = archive(entry);
+            if (archive == null) {
+                continue;
+            }
+            if (archive.versioned().contains(name)) {
+                throw new IOException(entry + " has " + name + " for single Java versions");
+            }
+            ZipEntry found = archive.file().getEntry(name);
+            if (found != null) {
+                try (InputStream in = archive.file().getInputStream(found)) {
+                    return Optional.of(in.readAllBytes());
+                }
             }
         }
         return Optional.empty();
     }
 
-    private byte[] content(Path entry, String name) throws IOException {
-        if (Files.isDirectory(entry)) {
-            Path file = entry.resolve(name);
-            return Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-        }
+    /** @return {@code null} for a file that is not there or is no archive */
+    private Archive archive(Path entry) {
         if (!archives.containsKey(entry)) {
-            ZipFile opened = null;
+            Archive opened = null;
+            JarFile file = null;
             try {
-                opened = Files.isRegularFile(entry) ? new ZipFile(entry.toFile()) : null;
-            } finally {
-                archives.put(entry, opened);
+                if (Files.isRegularFile(entry)) {
+                    // Without the handling of versions of the runtime: all entries are looked at as they are.
+                    file = new JarFile(entry.toFile());
+                    opened = new Archive(file, versioned(file));
+                }
+            } catch (IOException | RuntimeException e) {
+                close(file);
             }
+            archives.put(entry, opened);
         }
-        ZipFile archive = archives.get(entry);
-        ZipEntry found = archive == null ? null : archive.getEntry(name);
-        if (found == null) {
-            return null;
+        return archives.get(entry);
+    }
+
+    private static Set<String> versioned(JarFile file) throws IOException {
+        Manifest manifest = file.getManifest();
+        Set<String> names = new TreeSet<>();
+        if (manifest != null
+                && "true".equalsIgnoreCase(manifest.getMainAttributes().getValue(Attributes.Name.MULTI_RELEASE))) {
+            file.stream().forEach(entry -> {
+                Matcher versioned = VERSIONED.matcher(entry.getName());
+                if (versioned.matches()) {
+                    names.add(versioned.group(1));
+                }
+            });
         }
-        try (InputStream in = archive.getInputStream(found)) {
-            return in.readAllBytes();
-        }
+        return names;
     }
 
     private static SortedSet<String> annotations(byte[] classFile) {
@@ -103,16 +166,22 @@ public final class LibraryAnnotations implements AutoCloseable {
 
     @Override
     public void close() {
-        List<ZipFile> open = new ArrayList<>(archives.values());
+        List<Archive> open = new ArrayList<>(archives.values());
         archives.clear();
-        for (ZipFile archive : open) {
-            try {
-                if (archive != null) {
-                    archive.close();
-                }
-            } catch (IOException e) {
-                // Nothing was written.
+        for (Archive archive : open) {
+            if (archive != null) {
+                close(archive.file());
             }
+        }
+    }
+
+    private static void close(JarFile file) {
+        try {
+            if (file != null) {
+                file.close();
+            }
+        } catch (IOException e) {
+            // Nothing was written.
         }
     }
 }

@@ -123,13 +123,60 @@ class LibraryAnnotationsTest {
         assertEquals(Map.of(":test", List.of("p.ExtraTest")), selection.get("selectedTests"));
     }
 
+    /** Each test task has a class path of its own, and a class can run in each of them. */
+    @Test
+    void annotationCountsIfTheClassPathOfAnyTaskHasAStereotypeBehindIt() throws Exception {
+        Path plain = project.library("plain", "library/SharedComponent.java", annotation("SharedComponent", ""));
+        project.libraries.remove(plain);
+        project.secondTask = ":integrationTest";
+        project.recordUpperTest(COMPONENT_SCAN);
+        addTest("@library.SharedComponent");
+
+        project.testClasspath = List.of(library.toString());
+        project.secondTestClasspath = List.of(plain.toString());
+        escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+        project.testClasspath = List.of(plain.toString());
+        project.secondTestClasspath = List.of(library.toString());
+        escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+
+        // A task that does not have the library says nothing against the one that has it.
+        project.secondTestClasspath = List.of();
+        project.testClasspath = List.of(library.toString());
+        escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+    }
+
+    /** The class that the tests load from such a jar depends on the Java version that runs them. */
+    @Test
+    void annotationWithAnotherVersionInAMultiReleaseJarEscalates() throws Exception {
+        Path plain = project.library("plain", "library/SharedComponent.java", annotation("SharedComponent", ""));
+        Path jar = project.root.resolve("build/libraries/versions.jar");
+        java.util.jar.Manifest manifest = new java.util.jar.Manifest();
+        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+        manifest.getMainAttributes().putValue("Multi-Release", "true");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            out.putNextEntry(new JarEntry("library/SharedComponent.class"));
+            out.write(Files.readAllBytes(plain.resolve("library/SharedComponent.class")));
+            out.closeEntry();
+            out.putNextEntry(new JarEntry("META-INF/versions/17/library/SharedComponent.class"));
+            out.write(Files.readAllBytes(library.resolve("library/SharedComponent.class")));
+            out.closeEntry();
+        }
+        project.libraries.clear();
+        project.libraries.add(jar);
+        project.testClasspath = List.of(jar.toString());
+        addTest("@library.SharedComponent");
+        escalates("library.SharedComponent, which cannot be read from the class path of the tests that the gate was "
+                + "given");
+    }
+
     /** Fail closed: without the class path, or without the library on it, nothing says what the annotation does. */
     @Test
     void libraryAnnotationThatCannotBeReadEscalates() throws Exception {
         addTest("@library.SharedComponent");
         for (List<String> classpath : new ArrayList<>(java.util.Arrays.asList(null, List.<String>of()))) {
             project.testClasspath = classpath;
-            escalates("library.SharedComponent, which is not on the class path of the tests that the gate was given");
+            escalates("library.SharedComponent, which cannot be read from the class path of the tests that the gate "
+                    + "was given");
         }
 
         // The harmless one is unknown as well. It costs a full run, never a missed test.
@@ -137,6 +184,6 @@ class LibraryAnnotationsTest {
         project.graph();
         Map<String, Object> selection = project.plan();
         assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), EngineProject.codes(selection), project.output);
-        assertTrue(project.output.contains("through library.Label, which is not on the class path"), project.output);
+        assertTrue(project.output.contains("through library.Label, which cannot be read from the"), project.output);
     }
 }
