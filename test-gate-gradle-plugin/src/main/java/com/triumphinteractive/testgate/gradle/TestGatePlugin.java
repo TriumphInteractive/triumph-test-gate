@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
@@ -392,23 +393,45 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return new TestClassPaths(outputDirs(), ownJars(), recording ? runtime : project.files());
         }
 
-        /** The class and resource directories that the graph and the recorder know about, each with its name. */
+        /**
+         * The class and resource directories that the graph and the recorder know about, each with its name. The
+         * name stands for the directory on a class path, so two directories must not have one name: the order of
+         * the two could change without a trace.
+         */
         private Map<File, String> outputDirs() {
             Map<File, String> result = new HashMap<>();
-            for (File directory : project.files(classesDirs()).getFiles()) {
-                result.put(directory, name(directory));
-            }
             for (SourceSet sourceSet : sources.sourceSetsWithTests()) {
+                for (File classes : sourceSet.getOutput().getClassesDirs().getFiles()) {
+                    result.putIfAbsent(classes, name(classes, sourceSet.getName() + ":classes:"));
+                }
                 File resources = sourceSet.getOutput().getResourcesDir();
                 if (resources != null) {
-                    result.put(resources, name(resources));
+                    result.putIfAbsent(resources, name(resources, sourceSet.getName() + ":resources:"));
                 }
             }
+            // Class directories of a test task that are of no source set, and compiled views.
+            for (File directory : project.files(classesDirs()).getFiles()) {
+                result.putIfAbsent(directory, name(directory, ""));
+            }
+            Map<String, File> byName = new HashMap<>();
+            new TreeMap<>(result).forEach((directory, name) -> {
+                File other = byName.put(name, directory);
+                if (other != null) {
+                    throw new GradleException("The test gate cannot tell " + other + " and " + directory + " apart on "
+                            + "a class path: both are outside of " + project + " and would be called '" + name
+                            + "'. Put the classes and resources of the project below its directory, or give the two "
+                            + "directories different names.");
+                }
+            });
             return result;
         }
 
-        /** The same on every machine, wherever the project and its build directory are. */
-        private String name(File directory) {
+        /**
+         * The same on every machine, wherever the project and its build directory are.
+         *
+         * @param role source set and kind of a directory, which tell directories outside of the project apart
+         */
+        private String name(File directory, String role) {
             Path path = directory.toPath();
             Path build = project.getLayout().getBuildDirectory().get().getAsFile().toPath();
             Path root = project.getProjectDir().toPath();
@@ -418,7 +441,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             if (path.startsWith(root)) {
                 return "project:" + root.relativize(path).toString().replace(File.separatorChar, '/');
             }
-            return "outside:" + directory.getName();
+            return "outside:" + role + directory.getName();
         }
 
         /**

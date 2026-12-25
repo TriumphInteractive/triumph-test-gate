@@ -496,7 +496,11 @@ named as limits in this section.
   `TEST_CLASSPATH_CHANGED` ("the order").
   - A class or resource directory of the project that the graph knows: `<name> (project)`. Its content is the business
     of the graph. The name does not depend on the machine: `build:<path below the build directory>`,
-    `project:<path below the project directory>`, or `outside:<directory name>`. The entry keeps its place, also if
+    `project:<path below the project directory>`, and for a directory outside of the project
+    `outside:<source set>:classes:<directory name>`, `outside:<source set>:resources:<directory name>`, or
+    `outside:<directory name>` if it belongs to no source set (**Changed**). Two different directories that would get
+    one name fail the build: the engine could not tell them apart, and a swap of the two would be no change. The entry
+    keeps its place, also if
     the directory does not exist yet, because the first of two files with one name wins: main resources before test
     resources is another class path.
   - The jar of a source set of the project: `<jar name> (project)`, followed by one entry for each thing in the jar

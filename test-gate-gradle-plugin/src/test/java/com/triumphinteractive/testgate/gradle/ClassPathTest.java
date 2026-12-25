@@ -179,6 +179,57 @@ class ClassPathTest {
         }
     }
 
+    /**
+     * A directory outside of the project has no path that is the same on every machine, so its name comes from its
+     * source set and from what it holds. With the last part of its path alone, two resource directories would be one
+     * entry, and nobody would see them change places.
+     */
+    @Test
+    void directoriesOutsideOfTheProjectAreToldApart() {
+        TestProject project = TestProject.java(directory.resolve("app"), """
+                def mainResources = file('../out/main/resources')
+                def testResources = file('../out/test/resources')
+                sourceSets.main.output.resourcesDir = mainResources
+                sourceSets.test.output.resourcesDir = testResources
+                def ordered = providers.gradleProperty('mainFirst').isPresent()
+                        ? [mainResources, testResources] : [testResources, mainResources]
+                test.classpath = files(sourceSets.test.output.classesDirs, sourceSets.main.output.classesDirs,
+                        configurations.testRuntimeClasspath, ordered)
+                """);
+        project.write("src/main/resources/target.txt", "main");
+        project.write("src/test/resources/target.txt", "test");
+        project.test("test", "AlphaTest", """
+                try (java.io.InputStream in = getClass().getResourceAsStream("/target.txt")) {
+                    java.nio.file.Files.write(java.nio.file.Path.of("build/target.txt"), in.readAllBytes());
+                }
+                """);
+        project.runTwice(VERIFY);
+        assertEquals(List.of("build:classes/java/test (project)", "build:classes/java/main (project)",
+                "outside:test:resources:resources (project)", "outside:main:resources:resources (project)"),
+                ownEntries(project, "plan", ":test"));
+        assertEquals("test", project.read("build/target.txt"));
+
+        project.run(VERIFY, "-PmainFirst");
+        assertEquals(List.of("build:classes/java/test (project)", "build:classes/java/main (project)",
+                "outside:main:resources:resources (project)", "outside:test:resources:resources (project)"),
+                ownEntries(project, "plan", ":test"));
+        assertEquals("main", project.read("build/target.txt"));
+    }
+
+    @Test
+    void twoDirectoriesOutsideOfTheProjectWithOneNameAreRejected() {
+        TestProject project = TestProject.java(directory.resolve("app"), """
+                test.testClassesDirs = files(sourceSets.test.output.classesDirs, '../out/a/classes', '../out/b/classes')
+                """);
+        for (String[] arguments : List.of(new String[] {VERIFY}, new String[] {"testGatePlan"},
+                new String[] {MERGE, COLLECT})) {
+            BuildResult result = project.fail(arguments);
+            assertTrue(result.getOutput().contains("apart on a class path: both are outside of root project 'sample' "
+                    + "and would be called 'outside:classes'."), result.getOutput());
+            assertFalse(project.passed());
+        }
+    }
+
     /** The first of two files with one name wins, so the directories of the project keep their place in the list. */
     @Test
     void orderOfTheDirectoriesOfTheProjectIsCompared() {
