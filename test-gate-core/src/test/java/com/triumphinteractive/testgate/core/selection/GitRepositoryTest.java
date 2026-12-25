@@ -48,13 +48,14 @@ class GitRepositoryTest {
         base = repo.commit();
     }
 
-    private Map<String, Status> changes(String... sourceDirs) {
-        return statuses(state(repo.root, base, sourceDirs));
+    private Map<String, Status> changes() {
+        return statuses(state(repo.root, base));
     }
 
-    static GitRepository.State state(Path root, String base, String... sourceDirs) {
+    /** @param files what the caller found on disk */
+    static GitRepository.State state(Path root, String base, String... files) {
         try {
-            return GitRepository.open(root).capture(base, List.of(sourceDirs));
+            return GitRepository.open(root).capture(base, List.of(files));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -190,21 +191,61 @@ class GitRepositoryTest {
     }
 
     @Test
-    void ignoredFilesInSourceDirectoriesAreListedWithTheirContent() throws Exception {
+    void filesThatTheCommitDoesNotContainAreLocal() throws Exception {
         repo.write("src/app.local", "x\n");
-        repo.write("src/deep/down/app.local", "y\n");
-        repo.write("elsewhere/app.local", "x\n");
         repo.write("build/generated/A.java", "x\n");
-        GitRepository.State state = state(repo.root, base, "src", "build/generated");
-        assertEquals(Map.of(), state.sinceBase(), "no commit knows them, so they are no difference from one");
-        assertEquals(Map.of(), state.uncommitted());
-        assertEquals(Map.of("src/app.local", Digests.sha256("x\n"), "src/deep/down/app.local", Digests.sha256("y\n")),
-                state.ignored(), "a source directory that is ignored as a whole holds generated sources");
-        assertEquals(Map.of(), state(repo.root, base).ignored());
+        repo.write("src/new.txt", "x\n");
+        GitRepository.State state = state(repo.root, base, "src/a.txt", "src/app.local", "build/generated/A.java",
+                "src/new.txt", "src/A.txt");
+        assertEquals(Map.of("src/new.txt", Status.ADDED), statuses(state),
+                "Git says nothing about a file that it ignores");
+        assertEquals(Set.of("build/generated/A.java", "src/A.txt", "src/app.local", "src/new.txt"), state.local(),
+                "ignored, new, or spelled in another way than in the commit");
+        assertEquals(Set.of(), state(repo.root, base).local(), "only the files that the caller names");
+    }
 
-        // The whole repository as a source directory.
-        assertEquals(Set.of("build/generated/A.java", "elsewhere/app.local", "src/app.local",
-                "src/deep/down/app.local"), state(repo.root, base, "").ignored().keySet());
+    @Test
+    void checkoutDigestIsThatOfTheBytesThatGitWrites() throws Exception {
+        repo.write("src/two lines.txt", "one\ntwo\n");
+        repo.write("src/empty.txt", "");
+        repo.write("src/no end.txt", "x");
+        repo.write("src/binary.bin", "a\0b\n");
+        String commit = repo.commit();
+        List<String> paths = List.of("src/a.txt", "src/two lines.txt", "src/empty.txt", "src/no end.txt",
+                "src/binary.bin", "src/absent.txt");
+        GitRepository git = GitRepository.open(repo.root);
+        assertEquals(Map.of("src/a.txt", Digests.sha256("a\n"), "src/two lines.txt", Digests.sha256("one\ntwo\n"),
+                "src/empty.txt", Digests.sha256(""), "src/no end.txt", Digests.sha256("x"),
+                "src/binary.bin", Digests.sha256("a\0b\n")), git.checkoutDigests(commit, paths));
+        assertEquals(Map.of("src/a.txt", Digests.sha256("a\n")), git.checkoutDigests(base, paths),
+                "the commit decides, and not the files on disk");
+
+        repo.git("config", "core.autocrlf", "true");
+        assertEquals(Map.of("src/a.txt", Digests.sha256("a\r\n"), "src/two lines.txt",
+                Digests.sha256("one\r\ntwo\r\n"), "src/empty.txt", Digests.sha256(""), "src/no end.txt",
+                Digests.sha256("x"), "src/binary.bin", Digests.sha256("a\0b\n")),
+                git.checkoutDigests(commit, paths), "text gets the line endings of this checkout, binary does not");
+        repo.git("config", "core.autocrlf", "false");
+        repo.write(".gitattributes", "*.txt text eol=crlf\n");
+        assertEquals(Digests.sha256("a\r\n"), git.checkoutDigests(commit, paths).get("src/a.txt"),
+                "the attributes of the working tree count");
+        assertEquals(Map.of(), git.checkoutDigests(commit, List.of()));
+    }
+
+    /** Many files are split among several processes of Git; each one gets the digest of its own content. */
+    @Test
+    void checkoutDigestOfManyFilesIsThatOfEachFile() throws Exception {
+        Map<String, String> expected = new TreeMap<>();
+        for (int i = 0; i < 1001; i++) {
+            String path = "src/many/f" + i + ".txt";
+            // Without an end of line, empty, and with several lines.
+            String content = "line\n".repeat(i % 4) + (i % 3 == 0 ? "" : "end " + i);
+            repo.write(path, content);
+            expected.put(path, Digests.sha256(content.replace("\n", "\r\n")));
+        }
+        String commit = repo.commit();
+        repo.git("config", "core.autocrlf", "true");
+        assertEquals(expected, new TreeMap<>(GitRepository.open(repo.root).checkoutDigests(commit, expected.keySet())));
     }
 
     @Test
@@ -378,7 +419,7 @@ class GitRepositoryTest {
     }
 
     private WorkingTree capture() throws Exception {
-        return WorkingTree.capture(GitRepository.open(repo.root), base, List.of("src"), path -> false,
+        return WorkingTree.capture(GitRepository.open(repo.root), base, new TreeMap<>(), path -> false,
                 "gate.json"::equals);
     }
 }

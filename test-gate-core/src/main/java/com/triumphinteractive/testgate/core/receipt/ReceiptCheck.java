@@ -178,7 +178,7 @@ public final class ReceiptCheck {
         planned.put("commitSha", plan.selection().headCommit());
         planned.put("dirty", plan.selection().dirty());
         planned.put("project", plan.project());
-        planned.put("ignoredFilesSha256", WorkingTree.ignoredFilesDigest(plan.ignoredFiles()));
+        planned.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(plan.sourceFiles()));
         List<String> different = planned.entrySet().stream()
                 .filter(member -> !member.getValue().equals(receipt.get(member.getKey())))
                 .map(member -> "'" + member.getKey() + "' is " + receipt.get(member.getKey()) + " in the receipt and "
@@ -188,12 +188,12 @@ public final class ReceiptCheck {
                     + String.join("; ", different) + ".");
             return;
         }
-        int ignored = plan.ignoredFiles().size();
-        if (ignored > 0) {
-            List<String> paths = plan.ignoredFiles().keySet().stream().limit(LISTED_FILES).toList();
-            notes.add("The run had " + ignored + (ignored == 1 ? " file" : " files") + " that Git ignores in the "
-                    + "source directories, which the commit does not contain: " + String.join(", ", paths)
-                    + (ignored > paths.size() ? ", and " + (ignored - paths.size()) + " more" : ""));
+        int local = plan.localFiles().size();
+        if (local > 0) {
+            List<String> paths = plan.localFiles().stream().limit(LISTED_FILES).toList();
+            notes.add("The run had " + local + (local == 1 ? " file" : " files") + " in the source directories that "
+                    + "the commit does not contain: " + String.join(", ", paths)
+                    + (local > paths.size() ? ", and " + (local - paths.size()) + " more" : ""));
         }
     }
 

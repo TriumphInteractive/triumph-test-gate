@@ -39,8 +39,8 @@ public final class RunReceipt {
         json.put("naturalDecision", selection.naturalDecision().name());
         json.put("project", plan.project());
         json.put("changeSetSha256", WorkingTree.changeSetDigest(plan.fileDigests()));
-        // The commit does not contain them, and "dirty" does not count them.
-        json.put("ignoredFilesSha256", WorkingTree.ignoredFilesDigest(plan.ignoredFiles()));
+        // Of the bytes on disk. The commit and "dirty" say what Git sees, which is less.
+        json.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(plan.sourceFiles()));
         json.put("headGraphSha256", plan.headGraphSha256());
         json.put("baselineCoverageSha256", plan.baselineCoverageSha256());
         json.put("baselineGraphSha256", plan.baselineGraphSha256());

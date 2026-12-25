@@ -67,8 +67,8 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         String graphSha256;
         try {
             // Each file is read once, so that what the receipt names is what is used.
-            Snapshot coverageFile = Snapshot.read(coverage);
-            Snapshot graphFile = Snapshot.read(graph);
+            Snapshot coverageFile = Snapshot.read(coverage).withUnixLineEndings();
+            Snapshot graphFile = Snapshot.read(graph).withUnixLineEndings();
             coverageSha256 = coverageFile.sha256();
             graphSha256 = graphFile.sha256();
             Optional<Reason> receiptProblem = checkReceipt(seal, coverageSha256, graphSha256);

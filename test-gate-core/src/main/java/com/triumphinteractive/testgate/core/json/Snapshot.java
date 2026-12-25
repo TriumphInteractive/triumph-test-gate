@@ -6,6 +6,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 
 /**
@@ -29,6 +30,21 @@ public final class Snapshot {
             // The message of the operating system can lack the path, for example for a locked file.
             throw new IOException("Cannot read " + file + " (" + e + ").", e);
         }
+    }
+
+    /**
+     * The same content with the line endings that the gate writes. Git may convert them when it checks a file out,
+     * and such a file is still the document that was written: a string of JSON never has a line break in it.
+     */
+    public Snapshot withUnixLineEndings() {
+        int length = 0;
+        byte[] converted = new byte[content.length];
+        for (int i = 0; i < content.length; i++) {
+            if (content[i] != '\r' || i + 1 == content.length || content[i + 1] != '\n') {
+                converted[length++] = content[i];
+            }
+        }
+        return length == content.length ? this : new Snapshot(file, Arrays.copyOf(converted, length));
     }
 
     public Path file() {

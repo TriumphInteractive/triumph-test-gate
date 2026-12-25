@@ -77,11 +77,12 @@ public final class RunVerifier {
             problem("HEAD_CHANGED", input.tree().headCommit(), "HEAD was " + selection.headCommit()
                     + " when the tests were selected.");
         }
-        differences(input.plan().fileDigests(), input.tree().digests()).forEach(path -> problem(
-                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path + " changed after the tests were selected."));
-        differences(input.plan().ignoredFiles(), input.tree().ignoredFiles()).forEach(path -> problem(
-                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
-                        + ", which Git ignores, changed after the tests were selected."));
+        // What Git reports covers the whole repository, and the bytes of the source directories cover what Git calls
+        // equal or does not look at.
+        SortedSet<String> changed = differences(input.plan().fileDigests(), input.tree().digests());
+        changed.addAll(differences(input.plan().sourceFiles(), input.tree().sourceFiles()));
+        changed.forEach(path -> problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
+                + " changed after the tests were selected."));
         if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
             problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
         }

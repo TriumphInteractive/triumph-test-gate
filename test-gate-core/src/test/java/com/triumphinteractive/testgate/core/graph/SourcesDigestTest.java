@@ -18,6 +18,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -65,6 +66,41 @@ class SourcesDigestTest {
         assertEquals(edited, SourcesDigest.of(layout()));
     }
 
+    @Test
+    void filesAreNamedAsOnDiskWithTheDigestOfTheirBytes() throws IOException {
+        write("src/main/java/p/Main.java", "class Main { }\r\n");
+        write("src/main/resources/Data.TXT", "1");
+        write("src/main/resources/nested/.git/config", "a repository inside");
+        write("src/main/resources/nested/file.txt", "2");
+        write("src/main/resources/.git", "gitdir: elsewhere");
+        write("other/unrelated.txt", "x");
+        Map<String, String> expected = Map.of("src/main/java/p/Main.java", Digests.sha256("class Main { }\r\n"),
+                "src/main/resources/Data.TXT", Digests.sha256("1"),
+                "src/main/resources/nested/file.txt", Digests.sha256("2"));
+        assertEquals(expected, SourcesDigest.files(layout()));
+
+        // Where names differ only in case, a request can spell a directory in another way than the disk does.
+        Path spelledOtherwise = temp.resolve("SRC/MAIN/Resources");
+        if (Files.exists(spelledOtherwise)) {
+            assertEquals(expected, SourcesDigest.files(new ProjectLayout(temp, temp, List.of(), new TreeMap<>(),
+                    List.of(temp.resolve("src/main/java")), List.of(), List.of(spelledOtherwise), List.of(),
+                    new TreeSet<>())));
+        }
+    }
+
+    /** The path must not depend on where the repository lies on a machine: a baseline keeps it. */
+    @Test
+    void fileOutsideOfTheRepositoryIsNamedRelativeToIt() throws IOException {
+        write("shared/src/Shared.java", "class Shared { }");
+        write("repo/src/main/java/Main.java", "class Main { }");
+        Path repo = temp.resolve("repo");
+        ProjectLayout layout = new ProjectLayout(repo, repo, List.of(), new TreeMap<>(),
+                List.of(repo.resolve("src/main/java"), temp.resolve("shared/src")), List.of(), List.of(), List.of(),
+                new TreeSet<>());
+        assertEquals(Set.of("../shared/src/Shared.java", "src/main/java/Main.java"),
+                SourcesDigest.files(layout).keySet());
+    }
+
     /**
      * Two files cannot be read, and large files stand before, between, and after them. Whichever thread fails first,
      * the message names the first file by path, and nothing still reads when the caller has its answer.
@@ -86,7 +122,9 @@ class SourcesDigestTest {
             for (int i = 0; i < 10; i++) {
                 boolean stillReading = pool.submit(() -> {
                     IOException failure = assertThrows(IOException.class, () -> SourcesDigest.of(layout()));
-                    assertTrue(failure.getMessage().startsWith("Cannot read " + first + " ("), failure.getMessage());
+                    // The path is the one on disk, which can be spelled in another way than the one that was given.
+                    assertTrue(failure.getMessage().startsWith("Cannot read " + first.toRealPath() + " ("),
+                            failure.getMessage());
                     return Thread.getAllStackTraces().values().stream().flatMap(Arrays::stream)
                             .anyMatch(frame -> READING.contains(frame.getClassName()));
                 }).get();

@@ -82,15 +82,27 @@ public final class Seal {
         return Optional.empty();
     }
 
+    /**
+     * The form in which a baseline names the content of a file. The baseline is committed, and the SHA-256 of a file
+     * with few possible contents confirms a guess of them: a file that Git ignores can be a local setting. With a
+     * key, nobody without it can confirm a guess. Without a key it is the SHA-256 itself.
+     *
+     * @param sha256 of the content of the file
+     */
+    public String fileDigest(String sha256) {
+        return key == null ? sha256 : keyed("file " + sha256);
+    }
+
     private String compute(Map<String, Object> content) {
         String canonical = CanonicalJson.write(content);
-        if (key == null) {
-            return Digests.sha256(canonical);
-        }
+        return key == null ? Digests.sha256(canonical) : keyed(canonical);
+    }
+
+    private String keyed(String text) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(mac.doFinal(text.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HmacSHA256 is required by the Java platform", e);
         }

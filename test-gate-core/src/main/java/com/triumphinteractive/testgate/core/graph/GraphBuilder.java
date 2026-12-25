@@ -60,12 +60,18 @@ public final class GraphBuilder {
      */
     public static DependencyGraph build(ProjectLayout layout, String commitSha, List<GraphContributor> contributors)
             throws IOException {
-        return new GraphBuilder(layout).build(commitSha, contributors);
+        // First, so that an edit during the scan is noticed later.
+        return build(layout, commitSha, contributors, SourcesDigest.of(layout));
     }
 
-    private DependencyGraph build(String commitSha, List<GraphContributor> contributors) throws IOException {
-        // First, so that an edit during the scan is noticed later.
-        String sourcesDigest = SourcesDigest.of(layout);
+    /** @param sourcesDigest of the files of the source directories, read before the classes are */
+    public static DependencyGraph build(ProjectLayout layout, String commitSha, List<GraphContributor> contributors,
+            String sourcesDigest) throws IOException {
+        return new GraphBuilder(layout).build(commitSha, contributors, sourcesDigest);
+    }
+
+    private DependencyGraph build(String commitSha, List<GraphContributor> contributors, String sourcesDigest)
+            throws IOException {
         SourceIndex mainSources = new SourceIndex(layout.mainSourceDirs());
         for (Path dir : layout.mainClassDirs()) {
             scan(dir, mainSources, false);

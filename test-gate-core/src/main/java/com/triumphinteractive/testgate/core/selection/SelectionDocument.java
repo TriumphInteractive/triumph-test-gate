@@ -9,20 +9,24 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 
 /**
  * Content of {@code selection.json}: the selection and what it was computed from.
  *
  * @param planId                 unique for each plan, so that results of another run cannot be mixed in
- * @param baselineCoverageSha256 {@code null} if the baseline was not usable
- * @param baselineGraphSha256    {@code null} if the baseline was not usable
+ * @param baselineCoverageSha256 of the baseline whose tests the run has to show, also if it may not narrow the
+ *                               run; {@code null} if there is no baseline that can be read
+ * @param baselineGraphSha256    {@code null} together with {@code baselineCoverageSha256}
  * @param appendOnlyEnforced     edits of existing tests are listed as escalations
- * @param fileDigests            changed file to the SHA-256 of its content, {@code null} if deleted
+ * @param fileDigests            each file that Git reports as changed to the SHA-256 of its content, {@code null} if
+ *                               deleted
  * @param project                repository-relative directory of the project that the tests were selected for; empty
  *                               for the root directory. Projects of one build share commit and working tree, so
  *                               only this tells their plans apart
- * @param ignoredFiles           every file in the source directories that Git ignores, to the SHA-256 of its content
+ * @param sourceFiles            every file of the source and resource directories to the SHA-256 of its bytes
+ * @param localFiles             those of {@code sourceFiles} that the checked-out commit does not contain
  */
 public record SelectionDocument(
         Selection selection,
@@ -36,7 +40,8 @@ public record SelectionDocument(
         SortedMap<String, String> toolchain,
         SortedMap<String, String> fileDigests,
         String project,
-        SortedMap<String, String> ignoredFiles) {
+        SortedMap<String, String> sourceFiles,
+        SortedSet<String> localFiles) {
 
     private static final String SELF_DIGEST = "selectionSha256";
 
@@ -77,7 +82,7 @@ public record SelectionDocument(
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
                 in.bool("appendOnlyEnforced"), in.stringMap("toolchain"),
                 in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
-                in.string("project"), in.stringMap("ignoredFiles"));
+                in.string("project"), in.stringMap("sourceFiles"), in.set("localFiles"));
         in.end();
         return document;
     }
@@ -108,7 +113,8 @@ public record SelectionDocument(
         json.put("toolchain", toolchain);
         json.put("changedFileDigests", fileDigests);
         json.put("project", project);
-        json.put("ignoredFiles", ignoredFiles);
+        json.put("sourceFiles", sourceFiles);
+        json.put("localFiles", localFiles);
         return json;
     }
 
