@@ -311,7 +311,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   - Such a change is a changed file like any other: it is in `changedFiles`, the policy rules, `policy.ignored`, and
     `sourceReadingTests` apply to it, and if nothing models it, it is an `UNMAPPED_FILE`. For a file that the
     checked-out commit does not contain, except a deletion reported by Git, the messages of `UNMAPPED_FILE` and
-    `POLICY_PATH` explain the comparison with the baseline inventory and when `policy.ignored` can name it.
+    `POLICY_PATH` explain the comparison with the baseline inventory and when `policy.ignored` can name it. Such a
+    file has one reason (**Changed**: it had both): if a rule matches it, `POLICY_PATH` says what the file is and
+    what to do, and `UNMAPPED_FILE` is left out. A file of the commit that matches a rule and that nothing models
+    still has both.
   - *Test sources that Git does not track.* The append-only check needs the earlier text, and `B` does not have it.
     An existing test source of that kind that was deleted is `TEST_WEAKENED`, and so is one that changed, with one
     exception for generated sources, which is decided with the compiled classes: every class that differs between
@@ -392,8 +395,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the rules for
     renamed tasks and moved tests (section 9), and `BASELINE_CHANGED` if the file is another one by then. The plan
     takes from it which tests there are (**Changed**: it took them from the head graph alone): a class of the
-    baseline that still exists is selected also if the graph finds no test in it any more, and a class in which the
-    recording found no test needs no report (section 4).
+    baseline that still exists is selected also if the graph finds no test in it any more, unless the graph found
+    its tests at the baseline and the plan names the edit that removed them (section 9, classes without a result),
+    and a class in which the recording found no test needs no report (section 4).
   - *May it narrow the run?* Only if also its receipt is acceptable (`BASELINE_UNSEALED`, or `BASELINE_INVALID` for a
     receipt that is damaged or describes other files), `B` is in the clone (`BASELINE_COMMIT_UNAVAILABLE`), and the
     toolchain is the recorded one (`TOOLCHAIN_MISMATCH`). Otherwise the run is `FULL` with that reason. With a
@@ -407,7 +411,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     fails with `TEST_NOT_EXECUTED`. Each of these messages ends with the reason of the plan and what to do: for
     `BASELINE_COMMIT_UNAVAILABLE` to fetch the history, for `BASELINE_UNSEALED` that a run which can check the seal
     decides, normally that of CI with the seal key. With a base commit the plan saw the edit, and a deleted test
-    class is no problem of the verification.
+    class is no problem of the verification; neither is a class that stays without a test (section 9, classes
+    without a result).
   - *Not readable* (`BASELINE_MISSING`; `BASELINE_INVALID` for a file that cannot be parsed, files of two commits, or
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
@@ -422,6 +427,11 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     clone, also: a test class that was deleted or lost its only test fails, and a class that the task leaves out by
     a tag passes without a report until it gets another test.
 - A dirty recording is refused by `merge`.
+- `merge` refuses a recording with a test class that a shard names and no report has. The message names the two
+  possible causes (**Changed**: it named none): a report is missing, or the class started and ran no test. The second
+  one depends on the Gradle version. For a class whose only test is a `@TestFactory` without tests, Gradle 9.4.1,
+  9.8.0, and 9.9.4 report the method as one test, and a baseline can be recorded and checked; Gradle 9.0.0 writes
+  no report, and nothing tells that class from one whose report is lost, so the recording stays refused.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
 
@@ -900,11 +910,40 @@ of them, the other one has lost it, and its part must run in the task that still
 task was compared with its own results only, so the part of the other task ran nowhere). A class of the baseline
 that the graph does not take for a test in any task stays where it was, because another test engine may run it.
 
+**Classes without a result (Changed).** A class of the baseline that still exists was selected and had to show a
+result in its task. Three everyday edits take the result away for a good reason, and a green complete run failed
+with `TEST_NOT_EXECUTED`: the class is made abstract and a new subclass runs its tests, its last test is removed and
+the class stays as a helper, or its tests get a tag with which another test task runs them. Now:
+
+- *No test any more.* The plan does not select a class of the baseline in a task if the graph found a test in it
+  for that task at the baseline, finds none in it in any task now, and the plan names an edit of its sources: the
+  class, a nested class, a supertype, or an annotation of the project, in either graph. Named means `TEST_WEAKENED`
+  for that file, or, without the append-only check, a changed file. The graph decides with the same rules both
+  times, so this is not the case of a class that another test engine runs: such a class was no test for the graph
+  at the baseline either, and it stays selected. Without a base commit no edit is known, the class stays selected,
+  and the message says why (section 5).
+- *Tests in another task.* The graph does not evaluate tags, so a class of two tasks that share their classes stays
+  a test of both. If a selected class of the baseline has no result in its task, the plan names an edit of its
+  sources as above, and the class has results in other tasks of this plan, `verify` adds up what all tasks of the
+  baseline ran of the class, by reported class and name, and compares it with what the other tasks ran now. If
+  nothing is missing, the task needs no result and a notice says so. This holds for a class that gets the tag of
+  another task and for a class whose last test of this task gets it. The sum is over all tasks, so a class that two
+  tasks ran with the same names must still run twice.
+- *Otherwise* `TEST_NOT_EXECUTED` says why the edit does not explain the missing result: the first name that the
+  other tasks ran less often than the baseline, that no other task has a result of the class, or, for a class in
+  which the graph finds no test while the plan names no edit, that its tests have to come back or the class has to
+  go. A class that loses its tag and then belongs to no task still fails, because no task runs it.
+
+Tested with real runs of the JUnit Platform for the sources: a class made abstract with a new subclass and a class
+that lost its last test (both with and without the append-only check), a class that gets the tag of the other task
+(also with another test name and with no result), a class that loses its tag and runs nowhere, and a class with a
+test for each task whose test moves by tag.
+
 **Inherited nested classes (Changed).** A test class that inherits a `@Nested` class from a base class runs it, and a
 report names the nested class as it is declared: `p.Base$Cases`, in the suite and in every test case. Nothing in it
-names the test class that ran it. Seen with JUnit 6.0.3: Gradle 9.9.4 writes one file for each run
+names the test class that ran it. Seen with JUnit 6.0.3: Gradle 9.4.1, 9.8.0, and 9.9.4 write one file for each run
 (`TEST-p.Base$Cases-1.xml`, `-2`, and one without a number if there is only one run), Gradle 9.0.0 writes one file
-with a test case for each run, and neither writes a file for a test class that has no test of its own. The engine
+with a test case for each run, and none of them writes a file for a test class that has no test of its own. The engine
 counted these results for `p.Base`, which is no test class, so `merge` refused every recording of such a project
 ("ran but is in no shard", and "is in a shard but has no report" for the class without a test of its own). The
 recorder is right and unchanged: its shards name the test class that ran. Now:
