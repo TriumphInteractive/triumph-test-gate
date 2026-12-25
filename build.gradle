@@ -31,6 +31,17 @@ tasks.register('publishToTestMavenRepo') {
     dependsOn codeProjects.collect { "${it.path}:publishAllPublicationsToTestLocalRepository" }
 }
 
+// One rule for every module with tests, the proof harness included.
+subprojects {
+    plugins.withType(JavaBasePlugin) {
+        tasks.withType(Test).configureEach {
+            javaLauncher = javaToolchains.launcherFor {
+                languageVersion = JavaLanguageVersion.of(testJavaVersion)
+            }
+        }
+    }
+}
+
 configure(codeProjects) {
     apply plugin: 'java-library'
     apply plugin: 'maven-publish'
@@ -70,9 +81,6 @@ configure(codeProjects) {
     }
 
     tasks.withType(Test).configureEach {
-        javaLauncher = javaToolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(testJavaVersion)
-        }
         useJUnitPlatform()
         testLogging {
             events 'failed', 'skipped'
