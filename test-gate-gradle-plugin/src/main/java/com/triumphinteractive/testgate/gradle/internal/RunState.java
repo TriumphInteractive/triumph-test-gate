@@ -8,14 +8,16 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.gradle.api.GradleException;
-import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.testing.Test;
 
 /**
@@ -25,11 +27,17 @@ import org.gradle.api.tasks.testing.Test;
  * @param id         id of a recording; no meaning in a gate run, which has the id of the plan
  * @param testTasks  test task path to its setup, as in a request for the engine
  * @param candidates test task path to the class files that the task looks at
+ * @param classFiles test task path to all class files in its class directories
  */
-public record RunState(String id, Map<String, Object> testTasks, Map<String, Object> candidates) {
+public record RunState(String id, Map<String, Object> testTasks, Map<String, Object> candidates,
+        Map<String, Object> classFiles) {
+
+    private static final String ADVICE = " The test gate reads this before the tests start. Set it while the build is "
+            + "configured, not in doFirst or in another task action.";
 
     public void write(File file) {
-        Json.write(file.toPath(), new TreeMap<>(Map.of("id", id, "testTasks", testTasks, "candidates", candidates)));
+        Json.write(file.toPath(), new TreeMap<>(Map.of("id", id, "testTasks", testTasks, "candidates", candidates,
+                "classFiles", classFiles)));
     }
 
     public static RunState read(File file) {
@@ -37,7 +45,8 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
             throw new GradleException("The test gate has no " + file + ". Did a task of it fail or not run?");
         }
         Map<?, ?> json = Json.read(file);
-        return new RunState((String) json.get("id"), byTask(json.get("testTasks")), byTask(json.get("candidates")));
+        return new RunState((String) json.get("id"), byTask(json.get("testTasks")), byTask(json.get("candidates")),
+                byTask(json.get("classFiles")));
     }
 
     private static Map<String, Object> byTask(Object value) {
@@ -51,39 +60,70 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     /**
      * Called after the tests, because an action of the user can run before or after a first action of ours.
      *
-     * @param own     what the class path has from the project itself and from the test gate
      * @param planned tells which of the class files the test gate left in the task
      */
-    void requireSameSetup(Test test, FileCollection own, Predicate<String> planned) {
-        Map<?, ?> before = testTasks.get(test.getPath()) instanceof Map<?, ?> setup ? setup : Map.of();
+    void requireSameSetup(Test test, OwnFiles own, Predicate<String> planned) {
+        String path = test.getPath();
+        TestChecks.check(test);
+        Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
+
+        Map<?, ?> planDiscovery = before.get("discovery") instanceof Map<?, ?> settings ? settings : Map.of();
         Map<String, String> discovery = TestSetup.discovery(test);
-        if (!discovery.equals(before.get("discovery"))) {
-            throw new GradleException("The filters or the options of " + test.getPath() + " changed while the build ran, "
-                    + "for example in doFirst. The test gate needs them before. They were " + before.get("discovery")
-                    + " and are " + discovery + ".");
+        if (!discovery.equals(planDiscovery)) {
+            SortedSet<String> names = new TreeSet<>(discovery.keySet());
+            planDiscovery.keySet().forEach(name -> names.add((String) name));
+            List<String> changes = new ArrayList<>();
+            for (String name : names) {
+                if (!Objects.equals(planDiscovery.get(name), discovery.get(name))) {
+                    changes.add(name + " was " + shown(planDiscovery.get(name)) + " and is "
+                            + shown(discovery.get(name)));
+                }
+            }
+            throw new GradleException("The filters or the options of " + path + " changed while the build ran: "
+                    + String.join("; ", changes) + "." + ADVICE);
         }
 
-        // A pattern can be a closure, which the options above do not show.
-        SortedSet<String> expected = new TreeSet<>(strings(candidates.get(test.getPath())));
+        SortedSet<String> expected = new TreeSet<>(strings(candidates.get(path)));
         expected.removeIf(planned.negate());
         SortedSet<String> actual =
                 TestSetup.candidates(test.getTestClassesDirs().getFiles(), test.getCandidateClassFiles().getFiles());
+        // A test may write class files. No pattern can have hidden a file that was not there, so they do not count.
+        actual.retainAll(new HashSet<>(strings(classFiles.get(path))));
         if (!actual.equals(expected)) {
-            SortedSet<String> changed = new TreeSet<>(expected);
-            changed.addAll(actual);
-            changed.removeIf(name -> expected.contains(name) && actual.contains(name));
-            throw new GradleException("The classes that " + test.getPath() + " looks at changed while the build ran, "
-                    + "for example with an exclude in doFirst. The test gate needs them before. Different are: "
-                    + String.join(", ", changed) + ".");
+            List<String> changes = new ArrayList<>();
+            expected.stream().filter(name -> !actual.contains(name)).forEach(name -> changes.add(name + " is gone"));
+            actual.stream().filter(name -> !expected.contains(name)).forEach(name -> changes.add(name + " is new"));
+            throw new GradleException("The classes that " + path + " looks at changed while the build ran: "
+                    + String.join(", ", changes) + "." + ADVICE + " That goes for an include or exclude, too. And no "
+                    + "task may delete class files of the tests while they run.");
         }
 
-        List<String> classpath = TestSetup.classpath(test.getClasspath().minus(own).getFiles(), new HashMap<>());
         List<String> planClasspath = strings(before.get("classpath"));
-        if (!classpath.equals(planClasspath)) {
-            throw new GradleException("The class path of " + test.getPath() + " changed while the build ran, for example "
-                    + "in doFirst or by the tests themselves. The test gate needs it before. It was " + planClasspath
-                    + " and is " + classpath + ".");
+        Map<File, String> classpath = TestSetup.classpath(own.libraries(test.getClasspath()), new HashMap<>());
+        if (!planClasspath.equals(List.copyOf(classpath.values()))) {
+            List<String> changes = new ArrayList<>();
+            Set<String> names = new TreeSet<>();
+            classpath.forEach((file, entry) -> {
+                if (!planClasspath.contains(entry)) {
+                    changes.add(file + " is new or has other content");
+                    names.add(file.getName());
+                }
+            });
+            for (String entry : planClasspath) {
+                String name = entry.substring(0, entry.lastIndexOf(' '));
+                if (!classpath.containsValue(entry) && names.add(name)) {
+                    changes.add(name + " is gone");
+                }
+            }
+            throw new GradleException("The class path of " + path + " changed while the build ran: "
+                    + (changes.isEmpty() ? "its order is different" : String.join(", ", changes)) + "." + ADVICE
+                    + " Tests may write into the class and resource directories of the project, but not into "
+                    + "another directory on their class path: let them write below the build directory instead.");
         }
+    }
+
+    private static String shown(Object value) {
+        return value == null ? "not set" : String.valueOf(value);
     }
 
     private static List<String> strings(Object value) {

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
+import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -114,6 +115,8 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         policy.put("canaries", sorted(getCanaries()));
         policy.put("sourceReadingTests", sourceReadingTests);
 
+        RunState run = describeRun();
+        run.write(getRunState().get().getAsFile());
         Map<String, Object> request = new TreeMap<>();
         request.put("mode", getMode().get());
         request.put("forceFull", getForceFull().get());
@@ -122,7 +125,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("baseline", baseline(getBaselineCoverage(), getBaselineGraph(), getBaselineReceipt(),
                 getRequireSealed()));
         request.put("toolchain", toolchain());
-        request.put("testTasks", startRun().testTasks());
+        request.put("testTasks", run.testTasks());
         request.put("policy", policy);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));

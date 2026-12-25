@@ -107,7 +107,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   framework, `scanForTestClasses`, `enableAssertions`, and system properties that begin with `junit.`. `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
-  has the name and the SHA-256 of each file on the runtime class path, in order, without the outputs of the project itself.
+  has the name and the SHA-256 of each file on the runtime class path, in order, without the class and resource
+  directories of the project and without the recorder. A jar of a source set of the project counts as the directories
+  that it was built from, in a recording and in a gate run alike, so an additional output directory of a source set
+  (`output.dir`) is listed in both.
 - Every participating task must have finished in this recording. The only exception is a task that has no class to look at,
   which Gradle does not run.
 - `merge` prepares the three files in the build directory and replaces the old ones only after every check. If one cannot be
@@ -410,10 +413,15 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
   cache. A compiler with `failOnError = false` and a writer that `classes` does not depend on fail the build.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
+  Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
 - A test task fails if its filters, options, candidate classes, or the content of its libraries differ after its tests from
   what the engine was told, for example because of a `doFirst`. It then writes no marker, so there is no receipt and no
-  baseline. An action of a task that the plan skips does not run, so it is not seen.
-- A `--tests` option on a participating task fails the build while the gate or the recording is active.
+  baseline. An action of a task that the plan skips does not run, so it is not seen. A class file that was not there
+  when the run started does not count: tests may write into the class and resource directories of the project, and no
+  pattern can have hidden a file that did not exist. A directory on the class path that the project does not build must
+  stay as it is.
+- A `--tests` option on a participating task fails the build while the gate or the recording is active, also for a task
+  of an included build, and so do the same patterns from a build script (`testNameIncludePatterns`), also in an action.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
@@ -422,8 +430,12 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
   because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in
-  all configurations cannot change them.
-- Only the JUnit Platform is supported. `testDefinitionDirs`, `dryRun`, and a shared report directory fail the build.
+  all configurations cannot change them. A gate run does not resolve `testGateRuntime`.
+- Only the JUnit Platform is supported. Another framework, `testDefinitionDirs`, and `dryRun` fail the build when the task
+  graph is ready, a shared report directory when the run starts.
+- The JVM that runs Gradle must be Java 21 or later. The published plugin declares that (`org.gradle.jvm.version`), so
+  Gradle refuses an older JVM by name when it resolves the plugin. The engine runs on a toolchain of the same Java
+  version as Gradle.
 - Production configurations and archives are identical with and without the plugin.
 - One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate. A changed jar of an
   included build outside of the repository is `TEST_CLASSPATH_CHANGED`. Gate files of an included build count as changes.

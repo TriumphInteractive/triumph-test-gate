@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.GatedTest;
+import com.triumphinteractive.testgate.gradle.internal.OwnFiles;
 import com.triumphinteractive.testgate.gradle.internal.PluginInfo;
 import com.triumphinteractive.testgate.gradle.internal.ReachedTasks;
 import com.triumphinteractive.testgate.gradle.internal.RecordedTest;
@@ -51,7 +52,6 @@ import org.gradle.jvm.toolchain.JavaToolchainService;
 public abstract class TestGatePlugin implements Plugin<Project> {
 
     private static final String GROUP = "test gate";
-    private static final int ENGINE_JAVA = 21;
 
     private final PluginInfo info = PluginInfo.load();
 
@@ -277,9 +277,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     task.setDescription(description);
                 }
                 task.getToolsClasspath().from(tools);
-                int current = Integer.parseInt(JavaVersion.current().getMajorVersion());
-                Provider<JavaLauncher> launcher = toolchains.launcherFor(spec ->
-                        spec.getLanguageVersion().set(JavaLanguageVersion.of(Math.max(ENGINE_JAVA, current))));
+                // The Java version of Gradle itself: the plugin and the engine need the same one.
+                Provider<JavaLauncher> launcher = toolchains.launcherFor(spec -> spec.getLanguageVersion().set(
+                        JavaLanguageVersion.of(JavaVersion.current().getMajorVersion())));
                 task.getEngineLauncher().convention(launcher);
                 action.execute(task);
             });
@@ -315,7 +315,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             spec.getClassesDirs().from(test.getTestClassesDirs());
             spec.getDiscovery().set(TestSetup.discovery(test));
             spec.getCandidates().from(test.getCandidateClassFiles());
-            spec.getExternalClasspath().from(test.getClasspath().minus(ownFiles()));
+            spec.getExternalClasspath().from(ownFiles().librariesOf(test.getClasspath()));
             // The value, because the property itself would bring a dependency on the test task.
             spec.getJunitXml().set(test.getReports().getJunitXml().getOutputLocation().get());
             spec.getExecutionMarker().set(file("executions/" + test.getName() + ".txt"));
@@ -342,18 +342,12 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return testTasks().stream().<Object>map(Test::getClasspath).toList();
         }
 
-        /** What the graph and the recorder know about, as plain files. */
-        private FileCollection ownOutputs() {
-            Set<File> result = new HashSet<>(outputDirs());
-            result.addAll(ownJars().keySet());
-            return project.files(result);
+        /** What is on a test class path, but does not count as a library of it. A gate run has no recorder. */
+        private OwnFiles ownFiles() {
+            return new OwnFiles(outputDirs(), ownJars(), recording ? runtime : project.files());
         }
 
-        /** What is on a test class path, but does not count as a library of it. */
-        private FileCollection ownFiles() {
-            return ownOutputs().plus(runtime);
-        }
-
+        /** The class and resource directories that the graph and the recorder know about. */
         private Set<File> outputDirs() {
             Set<File> result = new HashSet<>(project.files(classesDirs()).getFiles());
             for (SourceSet sourceSet : sources.sourceSetsWithTests()) {
@@ -431,15 +425,24 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 observeProducers(taskGraph);
             }
 
+            if (planned.isEmpty()) {
+                return;
+            }
+            OwnFiles own = ownFiles();
+            File state = file("run.json").get().getAsFile();
             if (gating) {
                 File selection = file("selection.json").get().getAsFile();
                 for (Test test : planned) {
-                    GatedTest.configure(test, selection, file("run.json").get().getAsFile(),
-                            file("executions/" + test.getName() + ".txt").get().getAsFile(), ownFiles());
+                    GatedTest.configure(test, selection, state, marker(test), own);
                 }
-            } else if (recording) {
+            } else {
+                Set<File> otherArchives = otherArchives();
                 for (Test test : planned) {
-                    RecordedTest.configure(test, recorder(test), project.getObjects());
+                    RecordedTest.configure(test, new RecordedTest.Recorder(runtime,
+                            project.files((Callable<Object>) this::classesDirs), own, otherArchives,
+                            file("shards").get().getAsFile(),
+                            file("recording/" + test.getName() + "-classes.txt").get().getAsFile(), state,
+                            marker(test)), project.getObjects());
                 }
             }
         }
@@ -499,8 +502,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             if (!isolated) {
                 writers.addAll(project.files(classesDirs()).getBuildDependencies().getDependencies(null));
             }
-            for (Task task : project.getTasks()) {
-                if (!(task instanceof EngineTask) && taskGraph.hasTask(task) && writes(task, outputs)) {
+            // By name: asking for the tasks themselves would configure every task of the project, and isolated
+            // projects may not list the task graph.
+            for (String name : project.getTasks().getNames()) {
+                if (!taskGraph.hasTask(project.absoluteProjectPath(name))) {
+                    continue;
+                }
+                Task task = project.getTasks().getByName(name);
+                if (!(task instanceof EngineTask) && writes(task, outputs)) {
                     writers.add(task);
                 }
             }
@@ -557,21 +566,20 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             && groovy.getGroovyOptions().isFailOnError());
         }
 
-        private RecordedTest.Recorder recorder(Test test) {
-            Map<File, List<File>> ownJars = ownJars();
-            Set<File> others = new HashSet<>();
+        /** Archives of this project that the recorder cannot look into, unlike the jars of the source sets. */
+        private Set<File> otherArchives() {
+            Set<File> result = new HashSet<>();
             for (AbstractArchiveTask archive : project.getTasks().withType(AbstractArchiveTask.class)) {
                 if (archive.getArchiveFile().isPresent()) {
-                    others.add(archive.getArchiveFile().get().getAsFile());
+                    result.add(archive.getArchiveFile().get().getAsFile());
                 }
             }
-            others.removeAll(ownJars.keySet());
-            return new RecordedTest.Recorder(runtime,
-                    project.files((Callable<Object>) this::classesDirs), ownJars, others,
-                    file("shards").get().getAsFile(),
-                    file("recording/" + test.getName() + "-classes.txt").get().getAsFile(),
-                    file("run.json").get().getAsFile(),
-                    file("executions/" + test.getName() + ".txt").get().getAsFile(), ownFiles());
+            result.removeAll(ownJars().keySet());
+            return result;
+        }
+
+        private File marker(Test test) {
+            return file("executions/" + test.getName() + ".txt").get().getAsFile();
         }
     }
 }

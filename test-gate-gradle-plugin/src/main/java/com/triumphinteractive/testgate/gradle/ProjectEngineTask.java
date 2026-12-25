@@ -6,9 +6,11 @@ import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -94,23 +96,27 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
-    /** Has to run before any test task: the setups are the ones that the user configured. */
-    RunState startRun() {
+    /** The setups as the user configured them. A run starts with them, so this has to happen before any test task. */
+    RunState describeRun() {
         Map<String, Object> testTasks = new TreeMap<>();
         Map<String, Object> candidates = new TreeMap<>();
+        Map<String, Object> classFiles = new TreeMap<>();
+        // Tasks share most of their libraries, and a digest reads the whole file.
         Map<File, String> digests = new HashMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            SortedSet<String> classFiles =
-                    TestSetup.candidates(test.getClassesDirs().getFiles(), test.getCandidates().getFiles());
-            candidates.put(test.getPath().get(), classFiles);
-            testTasks.put(test.getPath().get(), new TreeMap<>(Map.of(
+            String path = test.getPath().get();
+            Set<File> directories = test.getClassesDirs().getFiles();
+            SortedSet<String> all = TestSetup.classFiles(directories);
+            SortedSet<String> looked = TestSetup.candidates(directories, test.getCandidates().getFiles());
+            classFiles.put(path, all);
+            candidates.put(path, looked);
+            testTasks.put(path, new TreeMap<>(Map.of(
                     "discovery", new TreeMap<>(test.getDiscovery().get()),
-                    "excluded", TestSetup.excluded(test.getClassesDirs().getFiles(), classFiles),
-                    "classpath", TestSetup.classpath(test.getExternalClasspath().getFiles(), digests))));
+                    "excluded", TestSetup.excluded(all, looked),
+                    "classpath", new ArrayList<>(
+                            TestSetup.classpath(test.getExternalClasspath().getFiles(), digests).values()))));
         }
-        RunState state = new RunState(UUID.randomUUID().toString(), testTasks, candidates);
-        state.write(getRunState().get().getAsFile());
-        return state;
+        return new RunState(UUID.randomUUID().toString(), testTasks, candidates, classFiles);
     }
 
     void deleteEarlierRun() {

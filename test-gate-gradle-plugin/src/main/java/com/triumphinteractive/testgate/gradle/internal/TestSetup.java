@@ -11,12 +11,12 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -26,6 +26,8 @@ import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
 
 /** What decides, apart from the code of the project, which tests a task finds and what they run against. */
 public final class TestSetup {
+
+    private static final String CLASS = ".class";
 
     private TestSetup() {
     }
@@ -62,47 +64,56 @@ public final class TestSetup {
         return new TreeSet<>(values).toString();
     }
 
-    /** The class files that the task looks at, relative to their class directory and with forward slashes. */
+    /** The class files in the class directories, relative to their directory and with forward slashes. */
+    public static SortedSet<String> classFiles(Collection<File> classesDirs) {
+        return classFiles(classesDirs, null);
+    }
+
+    /** Those of the class files that the task looks at. A pattern can be a closure, so only the files tell. */
     public static SortedSet<String> candidates(Collection<File> classesDirs, Set<File> candidates) {
+        return classFiles(classesDirs, candidates);
+    }
+
+    private static SortedSet<String> classFiles(Collection<File> classesDirs, Set<File> only) {
         SortedSet<String> result = new TreeSet<>();
         for (File directory : classesDirs) {
-            for (Path file : files(directory.toPath())) {
-                if (candidates.contains(file.toFile())) {
-                    result.add(relative(directory.toPath(), file));
+            files(directory.toPath()).forEach((name, file) -> {
+                if (name.endsWith(CLASS) && (only == null || only.contains(file.toFile()))) {
+                    result.add(name);
                 }
-            }
+            });
         }
-        result.removeIf(name -> !name.endsWith(".class"));
         return result;
     }
 
     /**
-     * Classes in the class directories that the task does not look at. Patterns can also be closures, which have no name
-     * to compare. Nested classes have entries of their own: a helper can be a candidate although its test is not.
+     * The classes that the task does not look at. Nested classes have entries of their own: a helper can be a candidate
+     * although its test is not.
      */
-    public static SortedSet<String> excluded(Collection<File> classesDirs, Set<String> candidates) {
+    public static SortedSet<String> excluded(Set<String> classFiles, Set<String> candidates) {
         SortedSet<String> result = new TreeSet<>();
-        for (File directory : classesDirs) {
-            for (Path file : files(directory.toPath())) {
-                String name = relative(directory.toPath(), file);
-                if (name.endsWith(".class") && !candidates.contains(name)) {
-                    result.add(className(name));
-                }
+        for (String name : classFiles) {
+            if (!candidates.contains(name)) {
+                result.add(className(name));
             }
         }
         return result;
     }
 
     static String className(String classFile) {
-        return classFile.substring(0, classFile.length() - ".class".length()).replace('/', '.');
+        return classFile.substring(0, classFile.length() - CLASS.length()).replace('/', '.');
     }
 
-    /** Name and content of each entry, in order. */
-    public static List<String> classpath(Collection<File> files, Map<File, String> digests) {
-        List<String> result = new ArrayList<>();
+    /**
+     * Each entry that exists, in order, to its name and content.
+     *
+     * @param digests entries that are known already; a digest reads the whole file
+     */
+    public static Map<File, String> classpath(Iterable<File> files, Map<File, String> digests) {
+        Map<File, String> result = new LinkedHashMap<>();
         for (File file : files) {
             if (file.exists()) {
-                result.add(file.getName() + " " + digests.computeIfAbsent(file, TestSetup::digest));
+                result.put(file, digests.computeIfAbsent(file, entry -> entry.getName() + " " + digest(entry)));
             }
         }
         return result;
@@ -112,8 +123,8 @@ public final class TestSetup {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             if (file.isDirectory()) {
-                for (Path child : files(file.toPath())) {
-                    digest.update((relative(file.toPath(), child) + "\n" + digest(child.toFile()) + "\n").getBytes(
+                for (Map.Entry<String, Path> child : files(file.toPath()).entrySet()) {
+                    digest.update((child.getKey() + "\n" + digest(child.getValue().toFile()) + "\n").getBytes(
                             StandardCharsets.UTF_8));
                 }
             } else {
@@ -129,19 +140,18 @@ public final class TestSetup {
         }
     }
 
-    private static List<Path> files(Path directory) {
+    /** The files below a directory by their relative path with forward slashes. */
+    private static SortedMap<String, Path> files(Path directory) {
+        SortedMap<String, Path> result = new TreeMap<>();
         if (!Files.isDirectory(directory)) {
-            return List.of();
+            return result;
         }
         try (Stream<Path> files = Files.walk(directory)) {
-            return files.filter(Files::isRegularFile).sorted((a, b) ->
-                    relative(directory, a).compareTo(relative(directory, b))).toList();
+            files.filter(Files::isRegularFile).forEach(file ->
+                    result.put(directory.relativize(file).toString().replace(File.separatorChar, '/'), file));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read " + directory, e);
         }
-    }
-
-    private static String relative(Path directory, Path file) {
-        return directory.relativize(file).toString().replace(File.separatorChar, '/');
+        return result;
     }
 }

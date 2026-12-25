@@ -3,19 +3,16 @@ package com.triumphinteractive.testgate.gradle.internal;
 import java.io.File;
 import org.gradle.api.Action;
 import org.gradle.api.Task;
-import org.gradle.api.file.FileCollection;
 import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.testing.Test;
 
 /** Makes one {@code Test} task follow the plan. */
 public final class GatedTest {
 
-    // Plain classes, because the configuration cache of older Gradle versions cannot restore these records.
     private GatedTest() {
     }
 
-    /** @param own what the class path has from the project itself and from the test gate */
-    public static void configure(Test test, File selection, File state, File marker, FileCollection own) {
+    public static void configure(Test test, File selection, File state, File marker, OwnFiles own) {
         String path = test.getPath();
         // A later plain run has the same inputs otherwise, and would count as up to date after a partial run.
         test.getInputs().property("testGate", "gate");
@@ -23,11 +20,13 @@ public final class GatedTest {
         test.getOutputs().doNotCacheIf("the test gate is active", task -> true);
         test.getReports().getJunitXml().getRequired().set(true);
         test.getFailOnNoDiscoveredTests().set(false);
+        TestChecks.check(test);
         test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
         test.doFirst("applyTestGateSelection", new ApplySelection(selection, path));
         test.doLast("writeTestGateMarker", new WriteMarker(selection, state, path, marker, own));
     }
 
+    // Plain classes, because the configuration cache of older Gradle versions cannot restore records.
     private static final class HasTests implements Spec<Task> {
 
         private final File selection;
@@ -77,9 +76,9 @@ public final class GatedTest {
         private final File state;
         private final String path;
         private final File marker;
-        private final FileCollection own;
+        private final OwnFiles own;
 
-        WriteMarker(File selection, File state, String path, File marker, FileCollection own) {
+        WriteMarker(File selection, File state, String path, File marker, OwnFiles own) {
             this.selection = selection;
             this.state = state;
             this.path = path;

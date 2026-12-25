@@ -10,6 +10,6 @@ public abstract class TestGatePrepareRecording extends ProjectEngineTask {
     @TaskAction
     void prepare() {
         deleteEarlierRun();
-        startRun();
+        describeRun().write(getRunState().get().getAsFile());
     }
 }

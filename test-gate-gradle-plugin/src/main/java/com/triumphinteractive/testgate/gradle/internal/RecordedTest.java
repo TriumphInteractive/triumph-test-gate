@@ -5,9 +5,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
@@ -31,35 +29,30 @@ public final class RecordedTest {
 
         private final FileCollection runtime;
         private final FileCollection classesDirs;
-        private final Map<File, List<File>> ownJars;
+        private final OwnFiles own;
         private final Set<File> otherArchives;
         private final File shards;
         private final File classesList;
         private final File state;
         private final File marker;
-        private final FileCollection own;
 
         /**
-         * @param runtime      jars of the recorder
-         * @param classesDirs  every class directory of the project
-         * @param ownJars      jar of a source set to the directories that it was built from
-         * @param otherArchives other archives that this project builds
-         * @param state        what the recording started with
-         * @param marker       says that the task finished
-         * @param own          what the class path has from the project itself and from the test gate
+         * @param runtime       jars of the recorder
+         * @param classesDirs   every class directory of the project
+         * @param otherArchives archives that this project builds, apart from the jars of its source sets
+         * @param state         what the recording started with
+         * @param marker        says that the task finished
          */
-        public Recorder(FileCollection runtime, FileCollection classesDirs,
-                Map<File, List<File>> ownJars, Set<File> otherArchives, File shards, File classesList, File state,
-                File marker, FileCollection own) {
+        public Recorder(FileCollection runtime, FileCollection classesDirs, OwnFiles own, Set<File> otherArchives,
+                File shards, File classesList, File state, File marker) {
             this.runtime = runtime;
             this.classesDirs = classesDirs;
-            this.ownJars = ownJars;
+            this.own = own;
             this.otherArchives = otherArchives;
             this.shards = shards;
             this.classesList = classesList;
             this.state = state;
             this.marker = marker;
-            this.own = own;
         }
     }
 
@@ -68,32 +61,28 @@ public final class RecordedTest {
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is recording", task -> true);
         test.getReports().getJunitXml().getRequired().set(true);
+        TestChecks.check(test);
         // Here and not in the action: the configuration cache stores the class path that the test JVM gets.
         // Suites that depend on the project itself get its jar. The recorder knows project classes by their class
-        // directory, so classes from the jar would silently stay unrecorded. The order decides which of two equal
-        // names wins, so the directories take the place of the jar.
+        // directory, so classes from the jar would silently stay unrecorded.
         FileCollection original = test.getClasspath();
         test.setClasspath(objects.fileCollection().from(
-                original.getElements().map(new ReplaceJars(recorder.ownJars)), recorder.runtime));
+                original.getElements().map(new ReplaceJars(recorder.own)), recorder.runtime));
         test.doFirst("attachTestGateRecorder", new Attach(test.getPath(), recorder));
         test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker, recorder.own));
     }
 
     private static final class ReplaceJars implements Transformer<List<File>, Set<FileSystemLocation>> {
 
-        private final Map<File, List<File>> ownJars;
+        private final OwnFiles own;
 
-        ReplaceJars(Map<File, List<File>> ownJars) {
-            this.ownJars = ownJars;
+        ReplaceJars(OwnFiles own) {
+            this.own = own;
         }
 
         @Override
         public List<File> transform(Set<FileSystemLocation> files) {
-            List<File> result = new ArrayList<>();
-            for (FileSystemLocation file : files) {
-                result.addAll(ownJars.getOrDefault(file.getAsFile(), List.of(file.getAsFile())));
-            }
-            return result;
+            return own.withDirectoriesForJars(OwnFiles.files(files));
         }
     }
 
@@ -101,9 +90,9 @@ public final class RecordedTest {
 
         private final File state;
         private final File marker;
-        private final FileCollection own;
+        private final OwnFiles own;
 
-        Finish(File state, File marker, FileCollection own) {
+        Finish(File state, File marker, OwnFiles own) {
             this.state = state;
             this.marker = marker;
             this.own = own;
