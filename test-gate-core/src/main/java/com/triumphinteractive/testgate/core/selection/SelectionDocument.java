@@ -81,7 +81,8 @@ public record SelectionDocument(
                 in.setMap("selectedTests"),
                 in.setMap("wouldSelect"),
                 in.map("testReasons", SelectionDocument::reason),
-                in.setMap("mayNotRun"));
+                in.setMap("mayNotRun"),
+                in.strings("ignoredChanges"));
         SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
@@ -108,6 +109,7 @@ public record SelectionDocument(
         selection.testReasons().forEach((test, reason) -> reasons.put(test, toJson(reason)));
         json.put("testReasons", reasons);
         json.put("mayNotRun", selection.mayNotRun());
+        json.put("ignoredChanges", selection.ignoredChanges());
         json.put("planId", planId);
         json.put("mode", mode);
         json.put("baseRef", baseRef);

@@ -55,7 +55,7 @@ class ReceiptCheckTest {
         Decision decision = Decision.valueOf((String) content.get("decision"));
         Selection planned = new Selection(decision, decision, "c0", (String) content.get("commitSha"),
                 (boolean) content.get("dirty"), List.of(), List.of(), new TreeMap<>(), new TreeMap<>(),
-                new TreeMap<>(), new TreeMap<>());
+                new TreeMap<>(), new TreeMap<>(), List.of());
         new SelectionDocument(planned, (String) content.get("planId"), (String) content.get("mode"), null, "g", "c",
                 "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), "s",
                 localFiles, "sha256").write(selection);

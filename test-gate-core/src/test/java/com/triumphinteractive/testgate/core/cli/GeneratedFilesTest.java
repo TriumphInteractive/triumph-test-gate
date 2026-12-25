@@ -29,6 +29,9 @@ class GeneratedFilesTest {
 
     /** Where {@code springBoot { buildInfo() }} writes, a directory that it adds to the resources. */
     private static final String BUILD_INFO = "build/bootBuildInfo/META-INF/build-info.properties";
+    /** A file of another generator, about which the gate knows nothing. */
+    private static final String STAMP = "build/generated/resources/META-INF/stamp.properties";
+    private static final String SERVICES = "src/main/resources/META-INF/services/p.Service";
 
     private static Path template;
 
@@ -47,6 +50,7 @@ class GeneratedFilesTest {
     void copyTemplate() throws Exception {
         project = EngineProject.copyOf(template, temp.toRealPath().resolve("repo"));
         project.mainResourceDirs.add("build/bootBuildInfo");
+        project.mainResourceDirs.add("build/generated/resources");
     }
 
     /** With the writer that the task {@code bootBuildInfo} of Spring Boot uses. */
@@ -178,5 +182,59 @@ class GeneratedFilesTest {
         lines[0] = "#Settings";
         project.repo.write(BUILD_INFO, String.join("\n", lines) + "\n");
         isFull(BUILD_INFO, "core:meta-inf");
+    }
+
+    @Test
+    void timeInAnotherFileIsAChangeUntilIgnoredNamesTheFile() throws Exception {
+        project.repo.write(STAMP, "build.time=1\n");
+        record();
+
+        project.repo.write(STAMP, "build.time=2\n");
+        isFull(STAMP, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it. Git does not "
+                + "track the file, so it is compared with what the baseline recorded. If each build writes it with "
+                + "other bytes, policy.ignored can name it.");
+
+        project.policy.put("ignored", List.of(STAMP));
+        Map<String, Object> selection = plan();
+        assertEquals(List.of("SCOPED: 0 of 2 test classes (0.0%)", "  policy.ignored leaves out 1 changed file: "
+                + STAMP), project.output.lines().toList());
+        assertEquals(List.of(STAMP), selection.get("ignoredChanges"));
+        assertEquals(List.of(STAMP), changed(selection));
+
+        // The summary names five of them.
+        for (int i = 1; i <= 6; i++) {
+            project.repo.write("build/generated/resources/META-INF/more" + i + ".properties", "x");
+        }
+        project.policy.put("ignored", List.of("build/generated/resources/**"));
+        plan();
+        String more = "build/generated/resources/META-INF/more";
+        assertEquals(List.of("SCOPED: 0 of 2 test classes (0.0%)", "  policy.ignored leaves out 7 changed files: "
+                + more + "1.properties, " + more + "2.properties, " + more + "3.properties, " + more
+                + "4.properties, " + more + "5.properties and 2 more"), project.output.lines().toList());
+        project.policy.put("ignored", List.of(STAMP));
+        for (int i = 1; i <= 6; i++) {
+            project.repo.delete("build/generated/resources/META-INF/more" + i + ".properties");
+        }
+
+        // What the build configuration says itself about the file still counts.
+        project.policy.put("alwaysFullRun", List.of("build/generated/**"));
+        isFull(STAMP, "user:always-full-run");
+        assertEquals(List.of("POLICY_PATH"), EngineProject.codes(project.json("build/selection.json")));
+    }
+
+    @Test
+    void ignoredDoesNotLeaveOutARuleForAFileOfTheCommit() throws Exception {
+        project.repo.write(SERVICES, "p.First\n");
+        project.repo.commit();
+        record();
+
+        project.repo.write(SERVICES, "p.Second\n");
+        project.policy.put("ignored", List.of("**/META-INF/**"));
+        Map<String, Object> selection = plan();
+        assertEquals(List.of("POLICY_PATH"), EngineProject.codes(selection), project.output);
+        assertEquals("FULL: POLICY_PATH: " + SERVICES + " matches the rule core:meta-inf (**/META-INF/**): Services "
+                + "and frameworks are discovered from it. policy.ignored names the file, which leaves out a rule only "
+                + "for a file that Git does not track.", project.output.strip());
+        assertEquals(List.of(), selection.get("ignoredChanges"));
     }
 }

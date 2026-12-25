@@ -19,6 +19,7 @@ import java.util.SortedSet;
  * @param testReasons     test class to the reason for its selection
  * @param mayNotRun       test task path to classes that had no tests in the baseline and may still have none: they are
  *                        selected if affected, but {@code verify} does not expect them
+ * @param ignoredChanges  the changed files for which {@code policy.ignored} left out an escalation
  */
 public record Selection(
         Decision decision,
@@ -31,7 +32,8 @@ public record Selection(
         SortedMap<String, SortedSet<String>> selectedTests,
         SortedMap<String, SortedSet<String>> wouldSelect,
         SortedMap<String, Reason> testReasons,
-        SortedMap<String, SortedSet<String>> mayNotRun) {
+        SortedMap<String, SortedSet<String>> mayNotRun,
+        List<String> ignoredChanges) {
 
     public static final int SCHEMA_VERSION = 1;
 }

@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 final class Summary {
 
     private static final int TOP_REASONS = 5;
+    private static final int TOP_IGNORED = 5;
 
     private Summary() {
     }
@@ -20,16 +21,22 @@ final class Summary {
         String scoped = share(Commands.count(selection.wouldSelect()), knownTests);
         if (selection.decision() == Decision.SCOPED) {
             out.accept("SCOPED: " + scoped);
-            return;
+        } else {
+            List<Reason> reasons = selection.escalations();
+            out.accept("FULL: " + line(reasons.getFirst()));
+            reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.accept("  also: " + line(reason)));
+            if (reasons.size() > TOP_REASONS) {
+                out.accept("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
+            }
+            if (selection.naturalDecision() == Decision.SCOPED) {
+                out.accept("  The selector alone would have chosen " + scoped);
+            }
         }
-        List<Reason> reasons = selection.escalations();
-        out.accept("FULL: " + line(reasons.getFirst()));
-        reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.accept("  also: " + line(reason)));
-        if (reasons.size() > TOP_REASONS) {
-            out.accept("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
-        }
-        if (selection.naturalDecision() == Decision.SCOPED) {
-            out.accept("  The selector alone would have chosen " + scoped);
+        List<String> ignored = selection.ignoredChanges();
+        if (!ignored.isEmpty()) {
+            out.accept("  policy.ignored leaves out " + number(ignored.size(), "changed file") + ": "
+                    + String.join(", ", ignored.subList(0, Math.min(TOP_IGNORED, ignored.size())))
+                    + (ignored.size() > TOP_IGNORED ? " and " + (ignored.size() - TOP_IGNORED) + " more" : ""));
         }
     }
 

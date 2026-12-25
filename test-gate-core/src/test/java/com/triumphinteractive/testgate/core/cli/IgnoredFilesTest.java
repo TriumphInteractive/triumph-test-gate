@@ -85,8 +85,9 @@ class IgnoredFilesTest {
         isFull("the setting is missing", "Nothing is known about what depends on " + LOCAL + ".");
 
         project.repo.write(LOCAL, "prod");
-        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track it, "
-                + "so it is compared with what the baseline recorded.");
+        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track the "
+                + "file, so it is compared with what the baseline recorded. If each build writes it with other "
+                + "bytes, policy.ignored can name it.");
 
         project.repo.write(LOCAL, "dev");
         assertEquals(null, project.runTest("UpperTest"));
@@ -95,7 +96,8 @@ class IgnoredFilesTest {
         project.repo.write("src/main/resources/more.local", "x");
         Map<String, Object> selection = plan();
         assertEquals("FULL: UNMAPPED_FILE: Nothing is known about what depends on src/main/resources/more.local. Git "
-                + "does not track it, so it is compared with what the baseline recorded.", project.output.strip());
+                + "does not track the file, so it is compared with what the baseline recorded. If each build writes "
+                + "it with other bytes, policy.ignored can name it.", project.output.strip());
         assertTrue(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles")
                 .contains("src/main/resources/more.local"));
 
@@ -112,6 +114,7 @@ class IgnoredFilesTest {
         Map<String, Object> selection = plan();
         assertEquals("SCOPED", selection.get("decision"), project.output);
         assertEquals(Map.of(":test", List.of()), selection.get("selectedTests"));
+        assertEquals(List.of(LOCAL), selection.get("ignoredChanges"), "the plan says what was left out");
 
         project.policy.put("ignored", List.of());
         project.policy.put("sourceReadingTests", Map.of("p.UpperTest", List.of("src/test/resources/*.local")));

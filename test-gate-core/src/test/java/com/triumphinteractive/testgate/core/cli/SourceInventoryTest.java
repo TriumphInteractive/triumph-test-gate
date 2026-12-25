@@ -98,7 +98,7 @@ class SourceInventoryTest {
 
         project.repo.write(RESOURCE, "BAD\n");
         isFullFor("other bytes", RESOURCE);
-        assertTrue(project.output.contains(RESOURCE + ". Git does not track it"), project.output);
+        assertTrue(project.output.contains(RESOURCE + ". Git does not track the file"), project.output);
 
         project.repo.delete(RESOURCE);
         isFullFor("the file is missing", RESOURCE);
@@ -306,7 +306,9 @@ class SourceInventoryTest {
     void generatedSourcesInAnIgnoredDirectoryCountByTheirClasses() throws Exception {
         String table = "build/generated/main/p/Table.java";
         String tableTest = "build/generated/test/p/TableTest.java";
-        String source = "package p;\npublic class Table { public static int size() { return 1; } }\n";
+        // The date of such an annotation is not in the class.
+        String source = "package p;\n@javax.annotation.processing.Generated(value = \"g\", date = \"1 o'clock\")\n"
+                + "public class Table { public static int size() { return 1; } }\n";
         String test = EngineProject.test("Table", "one", "if (Table.size() < 1) throw new AssertionError();");
         project.mainSourceDirs.add("build/generated/main");
         project.testSourceDirs.add("build/generated/test");
@@ -317,7 +319,7 @@ class SourceInventoryTest {
         project.shard("Adder", "Upper", "Table");
         project.expect(0, "merge", project.mergeRequest());
 
-        project.repo.write(table, "// Generated at 2 o'clock.\n" + source);
+        project.repo.write(table, "// Generated at 2 o'clock.\n" + source.replace("1 o'clock", "2 o'clock"));
         project.repo.write(tableTest, "// Generated at 2 o'clock.\n" + test);
         Map<String, Object> selection = plan();
         assertEquals("SCOPED", selection.get("decision"), project.output);

@@ -104,7 +104,7 @@ class RunVerifierTest {
 
     private RunVerifier.Result verify() {
         Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
-                escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
+                escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun, List.of());
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
                 appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app",
                 digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
