@@ -2,6 +2,7 @@
 
 A scoped run is not a proof that no other test would fail. These are the cases that the gate can't see or handles only by a full run. Keep regular full runs.
 
+[#missed]
 == Tests Can Be Missed
 
 Background work of an earlier test::
@@ -17,7 +18,10 @@ Things outside the test JVM::
 External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. Keep a value that matters in a file of the repository. A process that a test starts is not recorded.
 
 Files that tests read::
-A test that reads a repository file needs an entry in xref:configuration.adoc[`sourceReadingTests`]. Only a few file names, such as `README.md`, are recognized automatically.
+A test that reads a file of the repository, for example an architecture test that scans the sources, has no connection to that file. Declare it in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. Without the entry, a changed comment in a source file does not select the test. Only the names of documentation files, such as `README.md`, are recognized in the strings of a test class.
+
+Wrong entries in the configuration::
+`ignored`, `disabledRules`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test.
 
 GSP text read during startup::
 A changed GSP file escalates if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed.
@@ -37,10 +41,20 @@ Only edited test files are checked. A new class in the package of a test can hid
 Flaky tests::
 A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.
 
-== More Runs Than Necessary
+[#full-runs]
+== More Full Runs Than You May Expect
 
 Boundary changes since the baseline::
-A configuration, migration, or startup change escalates until a baseline contains it. xref:how-it-works.adoc#refresh[Refresh the baseline often].
+A configuration, migration, build file, or startup change escalates until a baseline contains it. xref:ci-setup.adoc#refresh[Refresh the baseline often].
+
+Build files, including the configuration of the gate::
+Every edit of a Gradle file escalates, also an edit of the `testGate` block. Choose the mode xref:configuration.adoc#mode-property[on the command line] to avoid that for the mode.
+
+New members of Spring beans::
+A changed method body is a local change. A method, field, or annotation that is added to a bean or removed from it xref:escalations.adoc#BOOT_SHAPE_CHANGED[escalates], because Spring can react to it without running it. So does a new or deleted class that a framework can find on its own.
+
+Resources and other unknown files::
+Any file that is neither compiled, known to an adapter, nor ignored escalates. That includes resource files such as message bundles and static web resources, test data, front-end sources, and CI workflows. xref:configuration.adoc#ignored[`ignored`] ends that for files that affect no test.
 
 One project per gate::
 Changes in other Gradle projects of the repository are unmapped and escalate. The plugin does not follow dependencies between projects.
@@ -54,15 +68,13 @@ Only additions to a test file stay scoped. Even a renamed test escalates.
 Granularity::
 Selection works by test class, not by test method.
 
-Unknown files::
-Any file that is neither compiled, known to an adapter, nor ignored escalates. Front-end sources are a typical case.
-
 Volatile test names::
-Test names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. The same happens rarely with xref:escalations.adoc[short identity hash codes]. Use stable display names.
+Test names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. See xref:troubleshooting.adoc#names[test names that change]. Use stable display names.
 
 Toolchain::
 Each combination of operating system, Java runtime, and Gradle version needs a baseline of its own.
 
+[#not-supported]
 == Not Supported
 
 * Tests that run in parallel within one JVM, while recording. Parallel forks are fine.
@@ -73,8 +85,11 @@ Each combination of operating system, Java runtime, and Gradle version needs a b
 * Recording that is distributed over several machines.
 * A gate or recording with `--tests` or without some of its compile tasks.
 * Recording of Spring tests in AOT mode.
+* A project outside a Git repository, a repository without a commit, and a machine without the `git` command.
 * Maven, Android, Kotlin Multiplatform, TestNG, and JUnit 4 without a JUnit Platform engine.
 * Spring Boot 3, Grails 7, and older.
+
+Most of these stop the build with a message. xref:troubleshooting.adoc[Troubleshooting] lists them.
 
 == The Seal Is Not a Signature
 

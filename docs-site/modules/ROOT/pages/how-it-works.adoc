@@ -1,5 +1,20 @@
 = How It Works
 
+== One Run
+
+`./gradlew testGateVerify` does four things in one build:
+
+[cols="1,3",options="header"]
+|===
+|Task |What it does
+|`testGateGraph` |Builds the static graph from the compiled classes of the current code
+|`testGatePlan` |Compares the working tree with the commit of the baseline, decides `SCOPED` or `FULL`, and writes the xref:files.adoc#selection[plan]
+|The `Test` tasks |Run the planned test classes. A task with no planned class is skipped
+|`testGateVerify` |Checks that exactly the plan ran and passed, and writes the xref:files.adoc#run-receipt[receipt]
+|===
+
+The baseline that the plan compares with comes from an earlier build, `testGateMergeCoverage`.
+
 == Baseline
 
 A baseline consists of a recording, a static graph, and a receipt that seals both. All three come from one complete, green run on a clean commit.
@@ -20,11 +35,15 @@ The first test of a JVM starts the application context, and later tests reuse it
 
 The agent observes the method through which Spring loads contexts for tests. The gate adds no test listener and no context customizer, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
 
-The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed request method therefore stays a local change, while a changed `@PostConstruct` method escalates.
+The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method escalates.
+
+Spring also looks at beans by reflection. A method, field, or annotation that is added to a bean or removed from it can change the startup without running, so it xref:escalations.adoc#BOOT_SHAPE_CHANGED[escalates].
 
 == Views
 
 A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup escalates.
+
+The Spring Boot adapter reads Thymeleaf, FreeMarker, and Mustache templates. The Grails adapter adds GSPs, layouts, tag libraries, and URL mappings.
 
 == Selection
 
@@ -32,14 +51,9 @@ The diff starts at the commit of the baseline and includes uncommitted and untra
 
 * tests that reach something changed, in the recording or in either graph
 * changed and new tests, and tests that the baseline does not know
-* configured canaries, and tests that read a changed file
+* configured canaries, and xref:configuration.adoc#source-reading-tests[tests that are declared to read a changed file]
 
-If anything xref:escalations.adoc[escalates], everything runs instead.
-
-[#refresh]
-== Why to Refresh the Baseline Often
-
-A migration that was merged after the baseline is still part of the diff, so it escalates on every branch until a newer baseline contains it. An old baseline costs time, not safety. Record one at least every night, or after each merge that escalates.
+If anything xref:escalations.adoc[escalates], everything runs instead. That is the reason to xref:ci-setup.adoc#refresh[refresh the baseline often]: a change that escalates keeps doing so until a baseline contains it.
 
 == Verification
 
@@ -49,7 +63,7 @@ After the tests, `testGateVerify` checks that
 * the reports belong to this plan and not to an earlier run
 * the sources and the graph are still those that were planned
 
-The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If the check fails, the build fails, and the receipt has the outcome `FAILED`.
+The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If a check fails, the build fails with a xref:troubleshooting.adoc#verify[code], and the receipt has the outcome `FAILED`.
 
 [#modes]
 == Modes
@@ -57,12 +71,14 @@ The receipt records the commit, the digest of the change set, the toolchain, the
 [cols="1,2,2",options="header"]
 |===
 |Mode |Runs |Use
-|`preflight` |The selected tests, or everything after an escalation |Quick feedback for a developer. Not evidence for a release
-|`shadow` |Everything, and compares failures with the selection |Evaluation, and regular full runs
+|`shadow` |Everything, and compares failures with the selection |Evaluation, and regular full runs later
 |`authoritative` (default) |The selected tests, or everything after an escalation |The gate that decides about a merge or release
+|`preflight` |The same as `authoritative` |Quick feedback for a developer
 |===
+
+`preflight` and `authoritative` select and check in the same way. They differ only in the `mode` that the plan and the receipt record, so that a step which reads a receipt can tell a developer's run from the gate that decides.
 
 [#kill-switch]
 == Shadow Check and Kill-Switch
 
-Every full run checks the selector. If a test fails that would not have been selected, although nothing escalated, the selector missed it. The gate then writes the kill-switch file, and every later run is a full run until somebody xref:escalations.adoc#kill-switch[finds the cause and clears it].
+A run that is full only because of shadow mode, a forced full run, or the kill-switch checks the selector. If a test fails there that a scoped run would not have selected, the selector missed it. The gate then writes the kill-switch file, and every later run is a full run until somebody xref:troubleshooting.adoc#kill-switch[finds the cause and clears it].
