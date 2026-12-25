@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import org.gradle.api.GradleException;
 import org.gradle.api.tasks.testing.Test;
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
+import org.gradle.jvm.toolchain.JavaInstallationMetadata;
 import org.gradle.process.CommandLineArgumentProvider;
 
 /** What decides, apart from the code of the project, which tests a task finds and what they run against. */
@@ -69,17 +70,25 @@ public final class TestSetup {
     }
 
     /**
-     * The settings with what the test JVM gets for the JUnit Platform from outside of them: conditions, extensions,
-     * and parallel execution are turned on and off there. A task without any has no entry for them.
+     * The settings with what is known only when the tasks run: the Java that runs the tests, and what the test JVM
+     * gets for the JUnit Platform from outside of the settings, where conditions, extensions, and parallel execution
+     * are turned on and off. A task without such options has no entry for them.
      *
      * @param options as {@link JunitOptions#read} lists them
      */
-    public static Map<String, String> withJunitOptions(Map<String, String> settings, List<String> options) {
+    public static Map<String, String> whenRun(Map<String, String> settings, JavaInstallationMetadata java,
+            List<String> options) {
         Map<String, String> result = new TreeMap<>(settings);
+        result.put("java", java(java));
         if (!options.isEmpty()) {
             result.put(JunitOptions.NAME, JsonOutput.toJson(options));
         }
         return result;
+    }
+
+    /** A Java installation as the settings of a task and the toolchain of a build name it. */
+    public static String java(JavaInstallationMetadata java) {
+        return java.getJavaRuntimeVersion() + " " + java.getVendor();
     }
 
     /**
@@ -125,8 +134,8 @@ public final class TestSetup {
                         + "plans the tests. Set the property with systemProperty, or name the file with jvmArgs.");
             }
         }
-        return withJunitOptions(settings(test), JunitOptions.read(path, junitSystemProperties(test),
-                junitArguments(test), test.getWorkingDir(), projectDir, System::getenv));
+        return whenRun(settings(test), test.getJavaLauncher().get().getMetadata(), JunitOptions.read(path,
+                junitSystemProperties(test), junitArguments(test), test.getWorkingDir(), projectDir, System::getenv));
     }
 
     /**

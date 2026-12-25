@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
@@ -90,10 +91,14 @@ public abstract class ProjectEngineTask extends EngineTask {
         result.put("os", System.getProperty("os.name"));
         result.put("arch", System.getProperty("os.arch"));
         result.put("plugin", getPluginVersion().get());
+        // Every Java that runs tests, and not which task it runs: a task with a new name would be another toolchain,
+        // and the engine compares nothing with a baseline of another toolchain. The Java of a task is among its
+        // settings.
+        SortedSet<String> javas = new TreeSet<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            JavaInstallationMetadata java = test.getJavaLauncher().get().getMetadata();
-            result.put("java:" + test.getPath().get(), java.getJavaRuntimeVersion() + " " + java.getVendor());
+            javas.add(TestSetup.java(test.getJavaLauncher().get().getMetadata()));
         }
+        result.put("java", String.join(", ", javas));
         return result;
     }
 
@@ -157,7 +162,8 @@ public abstract class ProjectEngineTask extends EngineTask {
                     test.getJunitArguments().get(), test.getWorkingDirectory().get().getAsFile(),
                     getProjectLayout().getProjectDirectory().get().getAsFile(), System::getenv);
             testTasks.put(path, new TreeMap<>(Map.of(
-                    "discovery", TestSetup.withJunitOptions(test.getDiscovery().get(), junitOptions),
+                    "discovery", TestSetup.whenRun(test.getDiscovery().get(),
+                            test.getJavaLauncher().get().getMetadata(), junitOptions),
                     "excluded", TestSetup.excluded(all, looked),
                     "classpath", classPaths.entries(test.getClasspath().getFiles(), path, build.digests()))));
         }

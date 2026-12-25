@@ -173,13 +173,52 @@ class ProjectShapesTest {
         assumeTrue(!probe.getOutput().contains("Cannot find a Java installation"), "needs Java " + other);
         assertEquals(TaskOutcome.SUCCESS, probe.task(":" + MERGE).getOutcome(), probe.getOutput());
         Map<?, ?> toolchain = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("toolchain");
-        assertTrue(((String) toolchain.get("java::test")).startsWith(other + "."), toolchain.toString());
+        assertTrue(((String) toolchain.get("java")).startsWith(other + "."), toolchain.toString());
         breakCircle(project);
         assertTrue(project.fail(VERIFY).getOutput().contains("TEST_FAILED"));
         assertEquals("SCOPED", decision(project, ""));
 
         project.fail(VERIFY, "-Ptests=" + Runtime.version().feature());
         assertEquals("FULL", decision(project, ""));
+    }
+
+    /**
+     * The toolchain names every Java that runs tests, and not which task it runs, so that a task with a new name is not
+     * another toolchain. Which Java a task has is one of its settings: two tasks that exchange theirs run everything.
+     */
+    @Test
+    void twoTestTasksThatExchangeTheirJavaRunEverything() throws Exception {
+        int other = Runtime.version().feature() == 21 ? 25 : 21;
+        TestProject project = fixture("""
+                def versions = [%d, %d]
+                if (providers.gradleProperty('exchanged').isPresent()) {
+                    versions = versions.reverse()
+                }
+                tasks.register('otherTest', Test) {
+                    testClassesDirs = sourceSets.test.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath
+                    useJUnitPlatform()
+                }
+                test { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(versions[0]) } }
+                otherTest { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(versions[1]) } }
+                testGate.testTasks = ['test', 'otherTest']
+                """.formatted(Runtime.version().feature(), other));
+        project.append("gradle.properties", "\norg.gradle.java.installations.auto-download=false\n");
+        commit(directory);
+        BuildResult probe = project.runner(MERGE, COLLECT).run();
+        assumeTrue(!probe.getOutput().contains("Cannot find a Java installation"), "needs Java " + other);
+        assertEquals(TaskOutcome.SUCCESS, probe.task(":" + MERGE).getOutcome(), probe.getOutput());
+        Map<?, ?> toolchain = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("toolchain");
+        assertEquals(2, ((String) toolchain.get("java")).split(", ").length, toolchain.toString());
+        project.run(VERIFY);
+        assertEquals("SCOPED", decision(project, ""));
+
+        project.run(VERIFY, "-Pexchanged");
+
+        assertEquals("FULL", decision(project, ""));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"),
+                RealEngineSelectionTest.codes(project, "build/test-gate/selection.json"));
+        assertEquals(toolchain, project.json("build/test-gate/receipt.json").get("toolchain"));
     }
 
     @Test

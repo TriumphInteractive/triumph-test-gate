@@ -158,6 +158,46 @@ class RealEngineSelectionTest {
     }
 
     /**
+     * The baseline has no results under the new name of a test task. The run is a full one, and the engine compares
+     * the new task with the one that is gone, so a test that got lost with the new name fails the gate.
+     */
+    @Test
+    void renamedTestTaskRunsEverythingAndStillMissesALostTest() throws Exception {
+        TestProject project = fixture("""
+                if (providers.gradleProperty('renamed').isPresent()) {
+                    tasks.register('unitTest', Test) {
+                        testClassesDirs = sourceSets.test.output.classesDirs
+                        classpath = sourceSets.test.runtimeClasspath
+                        useJUnitPlatform()
+                        if (providers.gradleProperty('lost').isPresent()) {
+                            filter { excludeTestsMatching 'com.example.shapes.CircleTest.describesItself' }
+                        }
+                    }
+                    testGate.testTasks = ['unitTest']
+                }
+                """);
+        project.run(MERGE, COLLECT);
+        Set<String> all = project.reports("test");
+        project.run(VERIFY);
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
+
+        project.runTwice(VERIFY, "-Prenamed");
+        assertEquals("FULL", project.json(SELECTION).get("decision"));
+        // Nothing else: the toolchain names every Java that runs tests and not the task that it runs, so the baseline
+        // stays usable and the engine can compare the task with the one that it replaces.
+        assertEquals(Set.of("NEW_TEST_TASK", "TEST_TASK_MISSING"), Set.copyOf(codes(project, SELECTION)));
+        assertEquals(all, project.reports("unitTest"));
+        assertTrue(project.passed());
+
+        BuildResult lost = project.fail(VERIFY, "-Prenamed", "-Plost");
+        // The class still runs, with one test less than under the old name of the task.
+        assertTrue(lost.getOutput().contains("FEWER_TESTS: "), lost.getOutput());
+        assertTrue(lost.getOutput().contains("com.example.shapes.CircleTest"), lost.getOutput());
+        assertEquals(all, project.reports("unitTest"));
+        assertFalse(project.passed());
+    }
+
+    /**
      * A setting that the engine cannot work with ends it with exit code 4 and one line that names the option. That
      * line is the failure of the task, without anything of the plugin around it.
      */

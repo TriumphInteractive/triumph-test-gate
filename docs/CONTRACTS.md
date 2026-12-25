@@ -206,7 +206,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
-  framework, `scanForTestClasses`, `enableAssertions`, and `junitOptions`: every place that gives the test JVM a
+  framework, `scanForTestClasses`, `enableAssertions`, `java` (the Java that runs the tests of the task, section 10),
+  and `junitOptions`: every place that gives the test JVM a
   `junit.*` system property, as it stands (section 10). `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
@@ -930,6 +931,14 @@ named as limits in this section.
   and nothing of a receipt, so `project` and `ignoredFiles` in a plan and `project` and `ignoredFilesSha256` in a
   receipt need nothing from it. `output` of a request is an absolute, normalized path that no other member of the
   request has; the stub engine of the tests of the plugin refuses every request that breaks this.
+- The toolchain that the engine gets has `gradle`, `os`, `arch`, `plugin`, and `java`: the runtime version and
+  vendor of every Java that runs the tests of a participating task, sorted, without the names of the tasks
+  (**Changed**). It was one entry for each task, `java:<task path>`. A task with a new name was then another
+  toolchain, the baseline was unusable (`TOOLCHAIN_MISMATCH`), and `verify` compared the task with nothing: a test
+  that got lost on the way to the new name passed. Which Java a task has is the entry `java` of its discovery
+  settings, read when the tasks run, so two tasks that exchange theirs run everything (`TEST_DISCOVERY_CHANGED`).
+  A baseline of an earlier version of the plugin has the old entries, which gives one full run and then needs a new
+  baseline.
 - A configuration error of the engine (exit code 4, any command) fails the task with the one line that the engine
   wrote, `Configuration error (<option>): <message>`, and nothing else (**Changed**). For the other codes apart from 2,
   what the engine said comes first and a line with the exit code follows.
