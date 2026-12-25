@@ -1,6 +1,6 @@
 = Getting Started
 
-This page takes one Gradle project from nothing to a first scoped run. The steps need two complete runs of your test suite: one to record a baseline and one in shadow mode.
+This page takes one Gradle project from nothing to a first scoped run. The steps need two complete runs of your test suite: one to record a baseline and one in shadow mode. Nothing else is needed: no server, no account, and no option in the build file.
 
 No project at hand? <<example,A tiny example project>> has everything that this page needs, and the outputs on this page come from it.
 
@@ -10,10 +10,10 @@ No project at hand? <<example,A tiny example project>> has everything that this 
 |===
 |You need |Details
 |Gradle 9 |With or without the configuration cache
-|Java 21 or 25 |For Gradle itself and for the tests. With an older Java, Gradle can't load the plugin and says `Dependency requires at least JVM runtime version 21`. Java 25 needs Gradle 9.1 or later
+|Java 21 or 25 |For Gradle itself and for the tests. With an older Java, Gradle can't load the plugin and says so by name. Java 25 needs Gradle 9.1 or later
 |Git |The `git` command on the `PATH`, and a repository with at least one commit
 |JUnit Platform |JUnit Jupiter or Spock, with `useJUnitPlatform()` on every `Test` task of the project
-|`.gitignore` |With `.gradle/` and `build/`. Untracked files count as changes
+|`.gitignore` |With `.gradle/` and `build/`. Untracked files count as changes, and so do ignored files in a source or resource directory
 |`mavenCentral()` |In the `repositories` of the project. The plugin resolves its engine and its recorder from there
 |===
 
@@ -81,10 +81,6 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
-
-testGate {
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
 ----
 
 === Spring Boot
@@ -99,10 +95,6 @@ plugins {
 }
 
 // keep the existing repositories, dependencies, and useJUnitPlatform()
-
-testGate {
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
 ----
 
 The adapter records the start of Spring contexts separately, adds Thymeleaf, FreeMarker, and Mustache templates and routes to the graph, and adds xref:configuration.adoc#rules[rules] for configuration, migrations, security code, and layouts. Don't change `forkEvery`: shared contexts are supported.
@@ -116,21 +108,15 @@ plugins {
     id 'com.triumphinteractive.test-gate' version '0.1.0'
     id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
 }
-
-testGate {
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
 ----
 
 The Grails adapter includes the Spring Boot adapter. It adds GSPs, layouts, tag libraries, and URL mappings. The gate controls both `test` and `integrationTest`.
 
-=== What the Mode Line Does
+=== No Configuration Yet
 
-In xref:how-it-works.adoc#modes[shadow mode] all tests run, and the gate reports what a selection would have chosen, so nothing depends on the selection yet. Without the line, the mode is `authoritative`, and the gate selects from the first run on.
+Every option has a default, so there is no `testGate` block to write. The one thing that you choose is the xref:how-it-works.adoc#modes[mode], and you choose it on the command line with `-PtestGateMode=...`. Without the property the mode is `authoritative`: the gate selects tests from the first run on. This page starts with `shadow`, in which all tests run and the gate only reports what it would have selected.
 
-The line makes `shadow` the default and lets you choose another mode on the command line with `-PtestGateMode=...`. That matters because every edit of a build file means a full run until the next baseline.
-
-All other options have defaults. See xref:configuration.adoc[configuration].
+xref:configuration.adoc[Configuration] has the options for later.
 
 [#record]
 == 2. Record a Baseline
@@ -173,19 +159,19 @@ Change the body of a method in a main class that a test covers. In the <<example
 +        return unitPrice * quantity;
 ----
 
-Then run:
+Then run the gate in shadow mode:
 
 [source,bash]
 ----
-./gradlew testGateVerify
+./gradlew testGateVerify -PtestGateMode=shadow
 ----
 
-In shadow mode everything runs, and the output shows what a selection would have chosen:
+Everything runs, and the output shows what a selection would have chosen:
 
 [source,text]
 ----
 > Task :testGatePlan
-FULL: Shadow mode runs everything and checks the selection.
+FULL: SHADOW_MODE: Shadow mode runs everything and checks the selection.
   The selector alone would have chosen 1 of 2 test classes (50.0%)
 
 > Task :testGateVerify
@@ -210,12 +196,14 @@ Run the same change in `preflight` mode:
 SCOPED: 1 of 2 test classes (50.0%)
 
 > Task :testGateVerify
-PASSED: 1 test classes ran as planned (SCOPED)
+PASSED: 1 test class ran as planned (SCOPED)
 ----
 
 Only `PriceCalculatorTest` ran. `testGateVerify` then xref:how-it-works.adoc#verification[compared the run with the plan and the baseline].
 
-If the first line says `FULL` instead, the message after it is the reason. A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] explains every message. A change that requires all tests keeps doing so until a newer baseline contains it, so commit the change and record again (step 2) to continue.
+If the first line says `FULL` instead, a code and the reason follow it, for example `FULL: UNMAPPED_FILE: Nothing is known about what depends on notes.txt.` A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] has the remedy for every code. A change that requires all tests keeps doing so until a newer baseline contains it, so commit the change and record again (step 2) to continue.
+
+`./gradlew testGatePlan` alone is a preview: it prints the same decision and writes the plan, and it runs no test and deletes nothing.
 
 [#why]
 == 5. Ask Why
@@ -242,7 +230,8 @@ With only `--file`, it lists every test class that the file can affect. With onl
 
 * A plain `./gradlew test` works as before and is not gated.
 * `--tests`, `--test-dry-run`, and an excluded task (`-x`) can't be combined with the gate or a recording. The build fails if you try.
-* A test that reads files of the repository, for example an architecture test, needs an entry in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`].
+* A baseline narrows a run only on the system that recorded it: the same operating system, architecture, Gradle version, and Java. On another system everything runs until you xref:ci-setup.adoc#developers[record a baseline there].
+* A test that reads the text of files of the repository needs an entry in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. Tests with ArchUnit and similar libraries, which read compiled classes, need none.
 * While recording, the test JVM may print `Sharing is only supported for boot loader classes because bootstrap classpath has been appended`. That comes from the recorder agent and is harmless.
 
 == Next Steps
@@ -342,7 +331,7 @@ gradle wrapper
 git init
 ----
 
-The outputs on this page are from a local run of exactly these files with a plugin built from source and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. The commit in the output of step 2 is different for you.
+The outputs on this page are from a local run of exactly these files with a plugin built from source (commit `10254cb`) and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. Two details are newer than that run and are taken from the source: the code in the `FULL:` line, and the mode property without a line in the build file. The commit in the output of step 2 is different for you.
 
 [#agent-prompt]
 == With a Coding Agent
@@ -353,8 +342,8 @@ The setup is packaged as an Agent Skill at {repo-url}/skills/triumph-test-gate-s
 ----
 Set up Triumph Test Gate in this Gradle project:
 1. Apply com.triumphinteractive.test-gate to the project that has the tests. Add com.triumphinteractive.test-gate.spring-boot for Spring Boot 4.1/4.2, or com.triumphinteractive.test-gate.grails for Grails 8/9.
-2. Set testGate.mode = providers.gradleProperty('testGateMode').orElse('shadow'). Leave all other options at their defaults unless a test reads project files: then declare it in policy.sourceReadingTests.
+2. Add no testGate block and do not set testGate.mode. Choose the mode on the command line: -PtestGateMode=shadow. Only if a test reads the text of project files, declare it in policy.sourceReadingTests.
 3. Do not disable rules and do not ignore files to get fewer full runs.
-4. Commit, record a baseline with ./gradlew testGateMergeCoverage -PtestGateCollect=true on the clean checkout, and run ./gradlew testGateVerify.
-5. Report the decision, the escalation codes, and anything that made the recording uncertain.
+4. Commit, record a baseline with ./gradlew testGateMergeCoverage -PtestGateCollect=true on the clean checkout, and run ./gradlew testGateVerify -PtestGateMode=shadow.
+5. Report the decision, the codes after FULL:, and anything that made the recording uncertain.
 ----
