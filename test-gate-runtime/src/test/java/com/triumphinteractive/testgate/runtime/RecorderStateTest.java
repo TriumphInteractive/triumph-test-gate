@@ -491,6 +491,46 @@ class RecorderStateTest {
         assertTrue(allocated < 2_000_000, "bytes: " + allocated);
     }
 
+    /** A library may call a callback for every row of a result, and one callback may call another. */
+    @Test
+    void aCallbackWindowAllocatesNothing() {
+        assertEquals(0, id("a/Called"));
+        ContextLoads before = ContextLoads.current;
+        ContextLoads.current = new ContextLoads(recorder);
+        try {
+            recorder.testStarted("a.One");
+            recorder.contextUsed();
+            long bytes = 0;
+            for (int round = 0; round < 3; round++) {
+                bytes = allocatedBy(() -> {
+                    for (int i = 0; i < 100_000; i++) {
+                        ContextLoads.callbackStarted();
+                        MethodEntry.hit(0);
+                        ContextLoads.callbackStarted();
+                        ContextLoads.keepFinished();
+                        ContextLoads.keptStarted();
+                        ContextLoads.keepFinished();
+                        ContextLoads.keepFinished();
+                    }
+                });
+            }
+            recorder.testFinished("a.One");
+
+            assertTrue(bytes < 100_000, "bytes for 100,000 windows: " + bytes);
+            assertEquals(Set.of("a/Called"), boot().keySet());
+            assertEquals(Set.of(), uncertain());
+        } finally {
+            ContextLoads.current = before;
+        }
+    }
+
+    private long allocatedBy(Runnable work) {
+        var thread = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = thread.getCurrentThreadAllocatedBytes();
+        work.run();
+        return thread.getCurrentThreadAllocatedBytes() - before;
+    }
+
     @Test
     void initializersAreListedWhereverTheyRan() {
         int id = state.store().register("a/X", "1", List.of("<clinit>()V"), false).get("<clinit>()V");

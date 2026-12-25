@@ -14,7 +14,8 @@ import java.util.TreeMap;
  * Method ids and the hit arrays of all segments.
  *
  * <p>Each segment has an array of its own, which is published while the segment is the current one. A segment that pauses
- * keeps its array for the next time, so that windows that open and close all the time cost no memory. Another thread may
+ * keeps its array for the next time, so that windows that open and close all the time cost no memory, and a switch
+ * between two segments that have paused before creates no object. Another thread may
  * have read an array just before the switch and write to it later; that hit then belongs to the segment of the array. An
  * array that is not needed any more is therefore kept until its {@link Hits} is unreachable: then no thread can write to
  * it.
@@ -34,8 +35,8 @@ final class HitStore {
     private final Map<String, String> digests = new TreeMap<>();
     private final Map<Method, Integer> ids = new HashMap<>();
     private final List<Method> methods = new ArrayList<>();
-    /** The arrays of the segments that pause. */
-    private final Map<Segment, Hits> paused = new HashMap<>();
+    /** The segments that have paused and have not ended. */
+    private final List<Segment> pausing = new ArrayList<>();
     private final Map<Reference<Hits>, Retired> retired = new HashMap<>();
     private final ReferenceQueue<Hits> unreachable = new ReferenceQueue<>();
     private Segment segment = new Segment();
@@ -83,9 +84,14 @@ final class HitStore {
         if (next == segment) {
             return;
         }
-        paused.put(segment, MethodEntry.current);
+        segment.paused = MethodEntry.current;
+        if (!segment.listed) {
+            segment.listed = true;
+            pausing.add(segment);
+        }
         segment = next;
-        Hits hits = paused.remove(next);
+        Hits hits = next.paused;
+        next.paused = null;
         if (hits != null && hits.entered.length < methods.size()) {
             retire(hits, next);
             hits = null;
@@ -98,7 +104,12 @@ final class HitStore {
         if (closed == segment) {
             throw new IllegalStateException("The current segment cannot end");
         }
-        Hits hits = paused.remove(closed);
+        Hits hits = closed.paused;
+        closed.paused = null;
+        if (closed.listed) {
+            closed.listed = false;
+            pausing.remove(closed);
+        }
         if (hits != null) {
             retire(hits, closed);
         }
@@ -115,7 +126,11 @@ final class HitStore {
     synchronized void collect() {
         releaseUnreachable();
         retired.values().forEach(HitStore::copy);
-        paused.forEach((owner, hits) -> copy(new Retired(hits.entered, owner)));
+        for (Segment owner : pausing) {
+            if (owner.paused != null) {
+                copy(new Retired(owner.paused.entered, owner));
+            }
+        }
         copy(new Retired(MethodEntry.current.entered, segment));
     }
 

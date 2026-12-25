@@ -15,6 +15,10 @@ final class Segment {
     /** The segment that has the hits of this one, after they became one. */
     Segment joined;
 
+    /** The array of the segment while it pauses, and whether the store lists the segment. Guarded by {@link HitStore}. */
+    Hits paused;
+    boolean listed;
+
     /** Test classes that get the hits. */
     final Set<String> tests = new TreeSet<>();
     /** The hits also belong to the boot set. */

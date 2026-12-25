@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.runtime;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,8 +37,16 @@ final class RecorderState {
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
-    /** The container of each open keep window. */
+    /** The container of each open keep window that has one. */
     private final List<String> openKeeps = new ArrayList<>();
+    /** The open windows of callbacks, and those of objects that nothing sees end. */
+    private int openCallbacks;
+    private int openObjects;
+    /**
+     * The segment of each combination of these two kinds of windows, as long as nothing else changes. Such windows open
+     * and close for every call of a callback, so their switch must cost nothing.
+     */
+    private final Segment[] known = new Segment[4];
     /**
      * The containers that no test class has outlived yet, with the segments that wait for their fate. Destroyed before
      * a test class ends, a container was made by that class for itself. Every other one is kept: by a context cache, by
@@ -207,6 +216,7 @@ final class RecorderState {
             settle(container, true);
             return;
         }
+        Arrays.fill(known, null);
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
             if (segment.fresh.add(other)) {
@@ -219,12 +229,30 @@ final class RecorderState {
     }
 
     synchronized void keepStarted(String container) {
-        openKeeps.add(container);
-        begin();
+        if (BootRecorder.CALLBACKS.equals(container)) {
+            if (openCallbacks++ == 0) {
+                toggle();
+            }
+        } else if (BootRecorder.KEPT.equals(container)) {
+            if (openObjects++ == 0) {
+                toggle();
+            }
+        } else {
+            openKeeps.add(container);
+            begin();
+        }
     }
 
     synchronized void keepFinished(String container) {
-        if (openKeeps.remove(container)) {
+        if (BootRecorder.CALLBACKS.equals(container) && openCallbacks > 0) {
+            if (--openCallbacks == 0) {
+                toggle();
+            }
+        } else if (BootRecorder.KEPT.equals(container) && openObjects > 0) {
+            if (--openObjects == 0) {
+                toggle();
+            }
+        } else if (openKeeps.remove(container)) {
             begin();
         } else {
             uncertain("A window of container " + container + " finished but never started");
@@ -312,11 +340,30 @@ final class RecorderState {
 
     /** Ends the running segment and continues with the one for what is open now. */
     private void begin() {
+        Arrays.fill(known, null);
+        resume();
+    }
+
+    /** The same after nothing but the begin or the end of a window of a callback or of an object. */
+    private void toggle() {
+        Segment segment = known[combination()];
+        if (segment == null) {
+            resume();
+        } else {
+            store.switchTo(segment);
+        }
+    }
+
+    private int combination() {
+        return (openCallbacks > 0 ? 1 : 0) | (openObjects > 0 ? 2 : 0);
+    }
+
+    private void resume() {
         // The boot of a context is no part of a test class; what a container makes later may be.
         boolean credited = openBoots.isEmpty();
         Set<String> containers = new HashSet<>(openKeeps);
-        boolean callbacks = containers.remove(BootRecorder.CALLBACKS);
-        boolean object = containers.remove(BootRecorder.KEPT);
+        boolean callbacks = openCallbacks > 0;
+        boolean object = openObjects > 0;
         boolean kept = !fresh.keySet().containsAll(containers);
         boolean boot = !credited || kept || object;
         Set<String> waiting = boot ? Set.of() : Set.copyOf(containers);
@@ -329,7 +376,7 @@ final class RecorderState {
             // Also a test class that starts while the window is open.
             contextUsed();
         }
-        store.switchTo(reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting, !boot && callbacks,
+        Segment current = reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting, !boot && callbacks,
                 usedIfEntered), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
@@ -345,18 +392,22 @@ final class RecorderState {
                 openGaps.add(segment);
             }
             return segment;
-        }));
+        });
+        store.switchTo(current);
+        known[combination()] = current;
         closing.forEach(store::close);
         closing.clear();
     }
 
     /** The segments of these credits get no more hits. {@link #begin} must follow. */
     private void forget(Predicate<Credit> credits) {
+        Arrays.fill(known, null);
         reusable.entrySet().removeIf(entry -> credits.test(entry.getKey()) && closing.add(entry.getValue()));
     }
 
     /** The fate of a container is known, and with it what its segments are. {@link #begin} must follow. */
     private void settle(String container, boolean kept) {
+        Arrays.fill(known, null);
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
             if (kept) {

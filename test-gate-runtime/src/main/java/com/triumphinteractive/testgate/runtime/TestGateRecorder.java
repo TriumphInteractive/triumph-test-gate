@@ -81,12 +81,25 @@ public final class TestGateRecorder implements BootRecorder {
      */
     @Override
     public void keepStarted(String container) {
-        run(recorder -> recorder.keepStarted(container));
+        // Without an object for the call: a library may call a callback for every row of a result.
+        if (state != null) {
+            try {
+                state.keepStarted(container);
+            } catch (Throwable e) {
+                state.uncertain("Internal error in the recorder: " + e);
+            }
+        }
     }
 
     @Override
     public void keepFinished(String container) {
-        run(recorder -> recorder.keepFinished(container));
+        if (state != null) {
+            try {
+                state.keepFinished(container);
+            } catch (Throwable e) {
+                state.uncertain("Internal error in the recorder: " + e);
+            }
+        }
     }
 
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */

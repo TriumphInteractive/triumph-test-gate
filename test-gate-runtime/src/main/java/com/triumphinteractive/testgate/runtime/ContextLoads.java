@@ -69,6 +69,8 @@ public final class ContextLoads {
         CACHED,
         /** The cache aspect runs for a method, and Spring has said that it keeps no result of it. */
         UNCACHED,
+        /** Inside of a window of the same thread that puts everything into the boot set already. */
+        NESTED,
         IGNORED
     }
 
@@ -78,10 +80,10 @@ public final class ContextLoads {
         private static final Call IGNORED = new Call(Kind.IGNORED, null, null, null);
         private static final Call UNCACHED = new Call(Kind.UNCACHED, null, null, null);
         private static final Call CACHED = new Call(Kind.CACHED, null, null, null);
-
-        private static Call kept(String window) {
-            return new Call(Kind.KEEP, null, window, null);
-        }
+        private static final Call NESTED = new Call(Kind.NESTED, null, null, null);
+        /** The window of an object that nothing sees end, and that of a callback. They are the same for every call. */
+        private static final Call KEPT = new Call(Kind.KEEP, null, BootRecorder.KEPT, null);
+        private static final Call CALLBACK = new Call(Kind.KEEP, null, BootRecorder.CALLBACKS, null);
 
         private boolean keeps() {
             return kind == Kind.KEEP || kind == Kind.OBJECT;
@@ -89,8 +91,21 @@ public final class ContextLoads {
     }
 
     private final BootRecorder recorder;
-    /** The open calls of a thread, innermost first. */
-    private final ThreadLocal<Deque<Call>> calls = ThreadLocal.withInitial(ArrayDeque::new);
+    /** The open calls of a thread, innermost first, and how many of them are windows without a container. */
+    private static final class Open {
+
+        private final Deque<Call> calls = new ArrayDeque<>();
+        private int kept;
+        private int callbacks;
+
+        /** The window of an object, unless the thread is in one already. */
+        private Call kept() {
+            return kept > 0 ? Call.NESTED : Call.KEPT;
+        }
+    }
+
+    /** Stays with its thread, so that a window in a loop creates no object. */
+    private final ThreadLocal<Open> open = ThreadLocal.withInitial(Open::new);
     private final Map<Object, String> ids = new HashMap<>();
     private final Set<Object> booted = new HashSet<>();
     /** Keys of the loads that have missed the cache and have not finished, in all threads. */
@@ -182,12 +197,19 @@ public final class ContextLoads {
 
     /** An object of a framework, which nothing sees end, begins to make something that it keeps. */
     public static void keptStarted() {
-        current.push(() -> Call.kept(BootRecorder.KEPT));
+        ContextLoads loads = current;
+        if (loads.recorder.enabled()) {
+            Open thread = loads.open.get();
+            loads.enter(thread, thread.kept());
+        }
     }
 
     /** A method begins that keeps something only if it gets as far as {@link #scopeAsked} or {@link #choiceMade}. */
     public static void pendingStarted(Object owner) {
-        current.push(() -> new Call(Kind.PENDING, owner, null, null));
+        ContextLoads loads = current;
+        if (loads.recorder.enabled()) {
+            loads.enter(loads.open.get(), new Call(Kind.PENDING, owner, null, null));
+        }
     }
 
     /**
@@ -203,7 +225,8 @@ public final class ContextLoads {
 
     /** The method asks project code which of several objects to use, and remembers the answer. */
     public static void choiceMade() {
-        current.replace(Kind.PENDING, pending -> Call.kept(BootRecorder.KEPT));
+        ContextLoads loads = current;
+        loads.replace(Kind.PENDING, pending -> loads.open.get().kept());
     }
 
     /** The cache aspect of Spring begins to handle the call of a method. Until Spring says more, it keeps the result. */
@@ -225,8 +248,9 @@ public final class ContextLoads {
     public static void operationStarted() {
         ContextLoads loads = current;
         loads.push(() -> {
-            Call outer = loads.calls.get().peek();
-            return outer != null && outer.kind == Kind.UNCACHED ? Call.IGNORED : Call.kept(BootRecorder.KEPT);
+            Open thread = loads.open.get();
+            Call outer = thread.calls.peek();
+            return outer != null && outer.kind == Kind.UNCACHED ? Call.IGNORED : thread.kept();
         });
     }
 
@@ -236,18 +260,15 @@ public final class ContextLoads {
      */
     public static void callbackStarted() {
         ContextLoads loads = current;
-        loads.push(() -> {
-            for (Call open : loads.calls.get()) {
-                if (BootRecorder.CALLBACKS.equals(open.window)) {
-                    return Call.IGNORED;
-                }
-            }
-            return Call.kept(BootRecorder.CALLBACKS);
-        });
+        if (loads.recorder.enabled()) {
+            Open thread = loads.open.get();
+            // What an object keeps is in the boot set in any case.
+            loads.enter(thread, thread.callbacks > 0 || thread.kept > 0 ? Call.NESTED : Call.CALLBACK);
+        }
     }
 
     public static void keepFinished() {
-        current.pop(call -> { });
+        current.pop(null);
     }
 
     /** A bean factory has destroyed its singletons, or a context its beans. */
@@ -333,36 +354,59 @@ public final class ContextLoads {
         } catch (Throwable e) {
             recorder.uncertain("Internal error at the start of an observed call: " + e);
         }
-        calls.get().push(call);
+        enter(open.get(), call);
+    }
+
+    private void enter(Open thread, Call call) {
+        thread.calls.push(call);
+        started(thread, call);
+    }
+
+    private void started(Open thread, Call call) {
         if (call.keeps()) {
+            if (call == Call.KEPT) {
+                thread.kept++;
+            } else if (call == Call.CALLBACK) {
+                thread.callbacks++;
+            }
             recorder.keepStarted(call.window);
         } else if (call.window != null) {
             recorder.bootStarted(call.window);
         }
     }
 
-    private void pop(Finish finish) {
-        if (!recorder.enabled()) {
-            return;
-        }
-        Call call = calls.get().poll();
-        if (call == null) {
-            recorder.uncertain("An observed call finished but never started");
-            return;
-        }
-        if (calls.get().isEmpty()) {
-            calls.remove();
-        }
-        try {
-            finish.run(call);
-        } catch (Throwable e) {
-            recorder.uncertain("Internal error at the end of an observed call: " + e);
-        }
+    private void finished(Open thread, Call call) {
         if (call.keeps()) {
+            if (call == Call.KEPT) {
+                thread.kept--;
+            } else if (call == Call.CALLBACK) {
+                thread.callbacks--;
+            }
             recorder.keepFinished(call.window);
         } else if (call.window != null) {
             recorder.bootFinished(call.window);
         }
+    }
+
+    /** @param finish what to do before the window of the call ends, or null */
+    private void pop(Finish finish) {
+        if (!recorder.enabled()) {
+            return;
+        }
+        Open thread = open.get();
+        Call call = thread.calls.poll();
+        if (call == null) {
+            recorder.uncertain("An observed call finished but never started");
+            return;
+        }
+        if (finish != null) {
+            try {
+                finish.run(call);
+            } catch (Throwable e) {
+                recorder.uncertain("Internal error at the end of an observed call: " + e);
+            }
+        }
+        finished(thread, call);
     }
 
     /**
@@ -373,8 +417,8 @@ public final class ContextLoads {
         if (!recorder.enabled()) {
             return;
         }
-        Deque<Call> open = calls.get();
-        Call call = open.peek();
+        Open thread = open.get();
+        Call call = thread.calls.peek();
         if (call == null || call.kind != expected) {
             return;
         }
@@ -385,14 +429,9 @@ public final class ContextLoads {
             recorder.uncertain("Internal error inside of an observed call: " + e);
             return;
         }
-        open.pop();
-        open.push(next);
-        if (call.keeps()) {
-            recorder.keepFinished(call.window);
-        }
-        if (next.keeps()) {
-            recorder.keepStarted(next.window);
-        }
+        thread.calls.pop();
+        finished(thread, call);
+        enter(thread, next);
     }
 
     private Call startLoad(Object delegate, Object key) throws Exception {
@@ -410,7 +449,7 @@ public final class ContextLoads {
     }
 
     private Call startSwitch() {
-        Call outer = calls.get().peek();
+        Call outer = open.get().calls.peek();
         return outer == null || outer.kind != Kind.HIT ? Call.IGNORED : new Call(Kind.SWITCH, null, id(outer.key), null);
     }
 
@@ -504,7 +543,7 @@ public final class ContextLoads {
     }
 
     private boolean outermost() {
-        return calls.get().stream().noneMatch(call -> call.kind == Kind.MISS);
+        return open.get().calls.stream().noneMatch(call -> call.kind == Kind.MISS);
     }
 
     /**
