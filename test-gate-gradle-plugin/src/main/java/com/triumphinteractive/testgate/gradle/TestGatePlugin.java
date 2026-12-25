@@ -189,7 +189,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             this.features = features;
             this.listeners = listeners;
             this.info = info;
-            this.sources = new SourceLayout(project, this::testTasks);
+            this.sources = new SourceLayout(project, this::testTasks,
+                    () -> extension.getAdapters().get().contains("grails"));
             this.output = project.getLayout().getBuildDirectory().dir("test-gate");
             this.recording = flag("testGateCollect");
             this.allGateFiles = GateFiles.of(project.getGradle());

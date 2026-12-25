@@ -12,6 +12,8 @@ import java.util.function.Function;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** What the engine is told. The stub engine rejects requests that do not follow the contract. */
 class RequestTest {
@@ -218,6 +220,27 @@ class RequestTest {
         Map<?, ?> layout = (Map<?, ?>) project.request("graph").get("project");
         assertTrue(layout.get("mainClassDirs").toString().contains("/build/gsp-classes/main"), layout.toString());
         assertEquals(List.of("grails", "spring-boot"), layout.get("adapters"));
+    }
+
+    /** Looking for compiled views must not create the other compile tasks of a project. */
+    @ParameterizedTest
+    @ValueSource(strings = {"com.triumphinteractive.test-gate", "com.triumphinteractive.test-gate.grails"})
+    void createsNoCompileTaskThatItDoesNotNeed(String plugin) {
+        TestProject project = TestProject.java(directory, "");
+        project.build("id 'java-library'\nid '" + plugin + "'", TestProject.JUNIT + """
+                tasks.register('compileOther', JavaCompile) { throw new GradleException('compileOther was created') }
+                tasks.register('compileOtherViews', JavaCompile) {
+                    throw new GradleException('compileOtherViews was created')
+                }
+                """);
+        // The second one has the name of a compiler of views, so a Grails project looks at it.
+        if (plugin.endsWith(".grails")) {
+            assertTrue(project.fail("testGateVerify").getOutput().contains("compileOtherViews was created"));
+            project.write("build.gradle", project.read("build.gradle").replace("compileOtherViews", "compileMore"));
+        }
+        project.runTwice("testGateVerify");
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(project.exists(".test-gate/baseline/receipt.json"));
     }
 
     @Test
