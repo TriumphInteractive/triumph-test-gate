@@ -107,6 +107,7 @@ final class Commands {
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, List<Path>> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
+        RecordingPolicy.bind(policy, toolchain);
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
         List<String> ignored = policy.strings("ignored");
@@ -138,11 +139,13 @@ final class Commands {
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
-        WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, switchFiles, gateFiles);
+        SortedMap<String, String> recorded = baseline.coverage() == null ? new TreeMap<>()
+                : withoutFiles(baseline.coverage().sourceFiles(), switchFiles);
+        WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, recorded.keySet(), switchFiles,
+                gateFiles);
         // Once, before any rule looks at a change: what Git reports and what the source directories show.
         WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
-                withoutFiles(baseline.coverage().sourceFiles(), switchFiles), seal::fileDigest,
-                () -> git.checkoutEndings(baseline.commit()));
+                recorded, seal::fileDigest, () -> git.checkoutEndings(baseline.commit()));
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
@@ -151,7 +154,7 @@ final class Commands {
         Selection selection;
         try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
             selection = ImpactSelector.select(new SelectionInput(baseline.recorded(), baseline.recordedGraph(), head,
-                    baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
+                    baseline.problems(), testTasks, baseline.commit(), tree, weakened,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, canaries, sourceReadingTests, gateFiles),
@@ -244,7 +247,7 @@ final class Commands {
         String recordingId = request.string("recordingId");
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
-        SortedMap<String, String> toolchain = request.stringMap("toolchain");
+        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         Path outputCoverage = Request.path(request, "outputCoverage");
         Path outputGraph = Request.path(request, "outputGraph");
         Path outputReceipt = Request.path(request, "outputReceipt");
@@ -334,7 +337,7 @@ final class Commands {
         Path baselineCoverage = Request.nullablePath(request, "baselineCoverage");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
-        SortedMap<String, String> toolchain = request.stringMap("toolchain");
+        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         Path killSwitchFile = Request.path(request, "killSwitch");
         Path auditLog = Request.path(request, "auditLog");
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");

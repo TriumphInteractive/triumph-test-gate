@@ -162,19 +162,6 @@ class BoundBaselineTest {
                 + "of :test, which does not have the class any more.", project.errors.strip());
     }
 
-    /** Lets both tasks run the classes of the first one, as two tasks do that split their tests by tag. */
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> shared(EngineProject project, Map<String, Object> request) {
-        ((Map<String, Object>) request.get("project")).put("testClassDirs", Map.of(project.task,
-                List.of(project.path("build/classes/test")), project.secondTask,
-                List.of(project.path("build/classes/test"), project.path("build/classes/it"))));
-        if (request.containsKey("testTasks")) {
-            ((Map<String, Object>) request.get("testTasks")).put(project.secondTask, Map.of("discovery",
-                    Map.of("includeTags", "[slow]"), "excluded", List.of(), "classpath", project.classpath));
-        }
-        return request;
-    }
-
     /**
      * Two tasks share a class and split its tests by tag. When the class moves to the source set of one of them, the
      * other one loses its part, which the task that still has the class does not run.
@@ -182,6 +169,7 @@ class BoundBaselineTest {
     @Test
     void testOfASharedClassThatOneTaskLosesIsLookedForInTheOtherTasks() throws Exception {
         EngineProject project = project("shared");
+        project.splitByTag = true;
         project.secondTask = ":integrationTest";
         project.discovery.put("excludeTags", "[slow]");
         project.repo.write(EngineProject.UPPER_TEST, """
@@ -195,7 +183,6 @@ class BoundBaselineTest {
                 """);
         project.repo.commit();
         project.graph();
-        project.expect(0, "graph", shared(project, project.graphRequest()));
         project.shard("Adder", "Upper");
         Map<String, Object> second = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
         second.put("task", project.secondTask);
@@ -203,28 +190,27 @@ class BoundBaselineTest {
         CanonicalJson.writeFile(project.root.resolve("build/shards/worker-2-1.json"), second);
         project.reportSecond("UpperTest", "two()");
         project.repo.write("build/itrecorded", "recording\n");
-        project.expect(0, "merge", shared(project, project.mergeRequest()));
+        project.expect(0, "merge", project.mergeRequest());
         project.repo.commit();
 
         Files.createDirectories(project.root.resolve(EngineProject.SECOND_SOURCES + "/p"));
         project.repo.git("mv", EngineProject.UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
         project.repo.commit();
         project.graph();
-        project.expect(0, "graph", shared(project, project.graphRequest()));
-        project.expect(0, "plan", shared(project, project.planRequest()));
+        project.expect(0, "plan", project.planRequest());
         assertEquals(Map.of(":integrationTest", List.of("p.UpperTest"), ":test", List.of("p.AdderTest")),
                 project.json("build/selection.json").get("selectedTests"), project.output);
 
         project.clearResults();
         project.report("AdderTest", "one()");
         project.reportSecond("UpperTest", "two()");
-        project.expect(2, "verify", shared(project, project.verifyRequest()));
+        project.expect(2, "verify", project.verifyRequest());
         assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline "
                 + "of :test, which does not have the class any more.", project.errors.strip());
 
         // The task that has the class now runs both.
         project.reportSecond("UpperTest", "one()", "two()");
-        project.expect(0, "verify", shared(project, project.verifyRequest()));
+        project.expect(0, "verify", project.verifyRequest());
     }
 
     private static final String KEY = "TEST_GATE_SEAL_KEY";

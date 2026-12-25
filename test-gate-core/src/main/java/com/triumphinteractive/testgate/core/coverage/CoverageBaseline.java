@@ -10,7 +10,7 @@ import java.util.TreeMap;
  * @param commitSha    commit that was recorded; selection always diffs against this commit
  * @param toolchain    fingerprint of the recording toolchain
  * @param bootMethods  class internal name to the methods ({@code name + descriptor}) that ran while a shared context
- *                     booted; {@link #ALL_METHODS} if they could not be determined
+ *                     booted or helped compute a result that a framework keeps; {@link #ALL_METHODS} if unknown
  * @param initialized  internal names of the classes whose static initializer ran at any time of the recording
  * @param testCoverage top-level test class name to the internal names of the project classes that ran
  * @param contextTests tests that used a shared application context

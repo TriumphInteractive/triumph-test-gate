@@ -30,6 +30,12 @@ public record DependencyGraph(
 
     public static final int SCHEMA_VERSION = 1;
 
+    /** A previously recorded test moved out of this task if discovery still finds it, but only elsewhere. */
+    public boolean movedFrom(String task, String test) {
+        return !tests.getOrDefault(task, Collections.emptySortedSet()).contains(test)
+                && tests.values().stream().anyMatch(names -> names.contains(test));
+    }
+
     /** A graph without undecided tests and contributor files. */
     public DependencyGraph(
             String commitSha,

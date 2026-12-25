@@ -1,8 +1,9 @@
 package com.triumphinteractive.testgate.core.graph;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +22,10 @@ final class BuildInfo {
     private static final Pattern DATE = Pattern.compile(
             "#[A-Z][a-z]{2} [A-Z][a-z]{2} \\d{2} \\d{2}:\\d{2}:\\d{2} \\S+ \\d{4,}");
 
+    // A physical line of Properties.store has only complete escapes and never continues on the next line.
+    private static final Pattern WRITER_LINE = Pattern.compile(
+            "(?:[^\\\\\\r\\n]++|\\\\(?:[\\\\tnrf :=#!]|u[0-9a-fA-F]{4}))*+");
+
     private BuildInfo() {
     }
 
@@ -31,29 +36,38 @@ final class BuildInfo {
                 && file.getFileName().toString().equals(NAME) && directory.getFileName().toString().equals(DIRECTORY);
     }
 
-    /**
-     * @return the bytes without each line that begins with {@code build.time=} or is the date comment. A line after
-     *         one that ends with a backslash stays: it can be the rest of another entry
-     */
+    /** Keep the key, its position and its line ending. Reject the whole file on an ambiguous logical line. */
     static byte[] withoutTime(byte[] content) {
-        ByteArrayOutputStream kept = new ByteArrayOutputStream(content.length);
-        boolean continued = false;
-        for (int start = 0; start < content.length;) {
-            int end = start;
-            while (end < content.length && content[end] != '\n') {
-                end++;
-            }
-            int next = Math.min(end + 1, content.length);
-            String line = new String(content, start, end - start, StandardCharsets.ISO_8859_1);
-            if (line.endsWith("\r")) {
-                line = line.substring(0, line.length() - 1);
-            }
-            if (continued || !line.startsWith(TIME) && !DATE.matcher(line).matches()) {
-                kept.write(content, start, next - start);
-            }
-            continued = line.endsWith("\\");
-            start = next;
+        String text = new String(content, StandardCharsets.ISO_8859_1);
+        String ending = text.contains("\r\n") ? "\r\n" : "\n";
+        if (!text.endsWith(ending)) {
+            return content;
         }
-        return kept.toByteArray();
+        StringBuilder kept = new StringBuilder();
+        boolean found = false;
+        for (String line : text.substring(0, text.length() - ending.length()).split(ending, -1)) {
+            if (!WRITER_LINE.matcher(line).matches()) {
+                return content;
+            }
+            if (line.startsWith(TIME)) {
+                if (found || !writerTime(line.substring(TIME.length()))) {
+                    return content;
+                }
+                found = true;
+                kept.append(TIME).append("1970-01-01T00\\:00\\:00Z").append(ending);
+            } else if (!DATE.matcher(line).matches()) {
+                kept.append(line).append(ending);
+            }
+        }
+        return kept.toString().getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    private static boolean writerTime(String value) {
+        try {
+            Instant time = Instant.parse(value.replace("\\:", ":"));
+            return time.toString().replace(":", "\\:").equals(value);
+        } catch (DateTimeParseException e) {
+            return false;
+        }
     }
 }

@@ -78,7 +78,7 @@ final class TestDiscovery {
     /**
      * All by internal name.
      *
-     * @param containers top-level class to the classes in it that run on their own
+     * @param containers top-level class to every container visited during discovery, including inherited ones
      * @param undecided  top-level classes in which no container certainly has a test
      */
     record Found(SortedMap<String, SortedSet<String>> containers, SortedSet<String> undecided) {
@@ -88,10 +88,11 @@ final class TestDiscovery {
         SortedMap<String, SortedSet<String>> result = new TreeMap<>();
         Set<String> certain = new HashSet<>();
         for (ScannedClass candidate : candidates) {
-            Answer answer = runsOnItsOwn(candidate) ? containsTests(candidate, new HashSet<>()) : Answer.NO;
+            Set<String> visited = new HashSet<>();
+            Answer answer = runsOnItsOwn(candidate) ? containsTests(candidate, visited) : Answer.NO;
             if (answer != Answer.NO) {
                 String topLevel = topLevel(candidate);
-                result.computeIfAbsent(topLevel, key -> new TreeSet<>()).add(candidate.name);
+                result.computeIfAbsent(topLevel, key -> new TreeSet<>()).addAll(visited);
                 if (answer == Answer.YES) {
                     certain.add(topLevel);
                 }
@@ -132,8 +133,9 @@ final class TestDiscovery {
                 answer = answer.or(harmlessSupertype(name) ? Answer.NO : Answer.UNDECIDED);
                 continue;
             }
+            // Even after a definite test, finish the family. Another container may change independently.
             if (type.classAnnotations.contains(SPEC_METADATA)) {
-                return Answer.YES;
+                answer = Answer.YES;
             }
             answer = answer.or(carries(type.classAnnotations, TEST_ANNOTATIONS))
                     .or(carries(type.fieldAnnotations, TEST_ANNOTATIONS))
@@ -146,9 +148,6 @@ final class TestDiscovery {
                         answer = answer.or(runs.and(containsTests(nested, visitedContainers)));
                     }
                 }
-            }
-            if (answer == Answer.YES) {
-                return answer;
             }
         }
         return answer;

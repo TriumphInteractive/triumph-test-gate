@@ -46,6 +46,7 @@ final class EngineProject {
     String task = ":test";
     /** Class directories of libraries that the tests compile and run against. */
     final List<Path> libraries = new ArrayList<>();
+    final List<String> mainClassDirs = new ArrayList<>(List.of("build/classes/main"));
     /** The member {@code testClasspath} of a plan request, or {@code null} to leave it out as an older plugin does. */
     List<String> testClasspath;
     /** Repository-relative source directories. A test can add one, for example for generated sources. */
@@ -58,6 +59,7 @@ final class EngineProject {
      * {@code build/classes/it}, its results in {@code build/itresults}, and its marker is {@code build/itmarker}.
      */
     String secondTask;
+    boolean splitByTag;
     /** The class path of the second task in a plan request; that of the first task if {@code null}. */
     List<String> secondTestClasspath;
     String output;
@@ -258,6 +260,7 @@ final class EngineProject {
 
     Map<String, Object> mergeRequest() {
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
+        recordingPolicy(request);
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
@@ -276,7 +279,8 @@ final class EngineProject {
         Map<String, Object> setup = Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath);
         Map<String, Object> tasks = new TreeMap<>(Map.of(task, setup));
         if (secondTask != null) {
-            tasks.put(secondTask, setup);
+            tasks.put(secondTask, splitByTag ? Map.of("discovery", Map.of("includeTags", "[slow]"),
+                    "excluded", excluded, "classpath", classpath) : setup);
         }
         return tasks;
     }
@@ -292,6 +296,7 @@ final class EngineProject {
 
     Map<String, Object> verifyRequest() {
         Map<String, Object> request = with("selection", path("build/selection.json"));
+        recordingPolicy(request);
         request.put("headGraph", path("build/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
@@ -304,6 +309,12 @@ final class EngineProject {
         request.put("infrastructureFailures", List.of());
         request.put("output", path("build/receipt.json"));
         return request;
+    }
+
+    private void recordingPolicy(Map<String, Object> request) {
+        if (policy.containsKey("perCallCallbacks")) {
+            request.put("policy", Map.of("perCallCallbacks", policy.get("perCallCallbacks")));
+        }
     }
 
     Map<String, Object> checkReceiptRequest() {
@@ -370,6 +381,19 @@ final class EngineProject {
         }
     }
 
+    void expectRefusedReceipt(String problem) throws Exception {
+        expect(2, "verify", verifyRequest());
+        if (!errors.contains(problem)) {
+            throw new AssertionError(errors);
+        }
+        Map<String, Object> check = checkReceiptRequest();
+        check.put("allowDirty", true);
+        expect(2, "check-receipt", check);
+        if (!errors.contains("RECEIPT_NOT_PASSED")) {
+            throw new AssertionError(errors);
+        }
+    }
+
     int run(String... arguments) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -396,11 +420,12 @@ final class EngineProject {
         Map<String, Object> project = new TreeMap<>();
         project.put("repoRoot", root.toString());
         project.put("projectDir", root.toString());
-        project.put("mainClassDirs", List.of(path("build/classes/main")));
+        project.put("mainClassDirs", mainClassDirs.stream().map(this::path).toList());
         Map<String, Object> testClassDirs = new TreeMap<>(Map.of(task, List.of(path("build/classes/test"))));
         List<String> testSources = new ArrayList<>(testSourceDirs);
         if (secondTask != null) {
-            testClassDirs.put(secondTask, List.of(path("build/classes/it")));
+            testClassDirs.put(secondTask, splitByTag ? List.of(path("build/classes/test"), path("build/classes/it"))
+                    : List.of(path("build/classes/it")));
             testSources.add(SECOND_SOURCES);
         }
         project.put("testClassDirs", testClassDirs);

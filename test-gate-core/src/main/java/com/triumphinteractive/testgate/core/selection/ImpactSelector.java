@@ -36,8 +36,8 @@ public final class ImpactSelector {
     /** In any directory. It decides which bytes a checkout writes for other files. */
     private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
     /** Such a file is in no listing of changes that Git prints, so the message says where it comes from. */
-    private static final String LOCAL = " Git does not track the file, so it is compared with what the baseline "
-            + "recorded. If each build writes it with other bytes, policy.ignored can name it.";
+    private static final String LOCAL = " The checked-out commit does not contain this path. The gate compares it "
+            + "with the baseline inventory. If the build generates it, policy.ignored can name it.";
 
     private final SelectionInput input;
     private final DependencyGraph head;
@@ -125,7 +125,7 @@ public final class ImpactSelector {
                 if (head.classes().containsKey(name)) {
                     // A test that the graph finds in another task and not in this one has moved there. A class that
                     // the graph does not take for a test stays: another test engine may run it.
-                    if (inTask.contains(test) || head.tests().values().stream().noneMatch(of -> of.contains(test))) {
+                    if (!head.movedFrom(task, test)) {
                         inTask.add(test);
                     }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
@@ -152,14 +152,11 @@ public final class ImpactSelector {
         SortedSet<String> tests = new TreeSet<>(input.base().tests().getOrDefault(task, new TreeSet<>()));
         tests.addAll(input.baseline().inventory().getOrDefault(task, new TreeMap<>()).keySet());
         tests.removeIf(test -> !head.classes().containsKey(test.replace('.', '/')));
-        // Gradle looks at the class file of a nested class on its own, so a pattern can leave out only that.
+        // Gradle can leave out an individual class file, including a container inherited from a base class.
         SortedSet<String> classes = new TreeSet<>(tests);
-        for (String name : head.classes().keySet()) {
-            for (int end = name.indexOf('$'); end > 0; end = name.indexOf('$', end + 1)) {
-                if (tests.contains(name.substring(0, end).replace('/', '.')) && input.base().classes().containsKey(name)) {
-                    classes.add(name.replace('/', '.'));
-                }
-            }
+        for (String test : tests) {
+            TestFamily.members(test, head).keySet().stream().filter(input.base().classes()::containsKey)
+                    .forEach(name -> classes.add(name.replace('/', '.')));
         }
         return before.discoveryDifferences(now, classes);
     }
@@ -181,11 +178,14 @@ public final class ImpactSelector {
                 return false;
             }
             TestFamily family = new TestFamily(test, input.base(), head);
-            boolean proven = comparable && family.sameBodies();
-            if (family.sameShapes() && !proven) {
-                undecided.add(test);
+            if (!family.sameShapes()) {
+                return false;
             }
-            return family.sameShapes() && proven;
+            if (comparable && family.sameBodies()) {
+                return true;
+            }
+            undecided.add(test);
+            return false;
         });
         if (!undecided.isEmpty()) {
             mayNotRun.put(task, undecided);
@@ -218,8 +218,8 @@ public final class ImpactSelector {
                 String node = NodeIds.fileNode(path);
                 escalations.add(new Reason("POLICY_PATH", node, path + " matches the rule " + rule.id() + " ("
                         + rule.glob() + "): " + rule.reason() + (isLocal(path) ? LOCAL : ignored
-                                ? " policy.ignored names the file, which leaves out a rule only for a file that Git "
-                                        + "does not track."
+                                ? " policy.ignored leaves this rule in place for files in the checked-out commit "
+                                        + "and deletions reported by Git."
                                 : ""), List.of(node)));
                 break;
             }
@@ -228,7 +228,8 @@ public final class ImpactSelector {
 
     /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
     private boolean isLocal(String path) {
-        return input.tree().localFiles().contains(path);
+        return input.tree().localFiles().contains(path)
+                && !(input.tree().digests().containsKey(path) && input.tree().digests().get(path) == null);
     }
 
     private void checkFiles(List<ChangedFile> changes) {
@@ -264,7 +265,7 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
+            } else if (!modeled.contains(path) && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
                 if (!matches(userIgnored, path)) {
                     problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
@@ -277,8 +278,9 @@ public final class ImpactSelector {
         }
     }
 
-    private boolean belowSourceDir(String path) {
-        return input.sourceDirs().stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"));
+    private boolean inInventory(String path) {
+        return input.tree().sourceFiles().containsKey(path)
+                || input.baseline() != null && input.baseline().sourceFiles().containsKey(path);
     }
 
     private void checkTasks() {
@@ -293,6 +295,14 @@ public final class ImpactSelector {
             if (!tests.isEmpty() && !known.containsKey(task)) {
                 escalations.add(new Reason("TEST_TASK_MISSING", task, "The baseline has results of the test task "
                         + task + ", which does not take part any more.", List.of()));
+            }
+            if (known.containsKey(task)) {
+                List<String> moved = tests.keySet().stream().filter(test -> head.movedFrom(task, test)).toList();
+                if (!moved.isEmpty()) {
+                    escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, task
+                            + " no longer includes these tests of the baseline: " + String.join(", ", moved) + ".",
+                            List.of()));
+                }
             }
             if (!input.testTasks().containsKey(task)) {
                 return;

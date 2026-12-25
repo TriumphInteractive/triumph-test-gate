@@ -2,7 +2,6 @@ package com.triumphinteractive.testgate.core.cli;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -28,14 +27,6 @@ final class RepositoryPaths {
 
     List<String> relative(Collection<Path> paths) {
         return paths.stream().map(this::relative).flatMap(Optional::stream).distinct().sorted().toList();
-    }
-
-    List<String> sourceDirs() {
-        List<Path> dirs = new ArrayList<>(layout.mainSourceDirs());
-        dirs.addAll(layout.testSourceDirs());
-        dirs.addAll(layout.mainResourceDirs());
-        dirs.addAll(layout.testResourceDirs());
-        return relative(dirs);
     }
 
     String project() {

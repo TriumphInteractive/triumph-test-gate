@@ -114,6 +114,10 @@ unless the owner did more at boot than being created (section 6).
   and head, so inlined constants are found exactly.
 - `DependencyGraph.tests` lists classes that contain tests (JUnit Platform annotations, also inherited and composed, or
   `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
+  Discovery records `test` edges to every container it visits, including inherited `@Nested` classes, even after a
+  definite test was found. The test family includes these containers, project supertypes, interfaces, nested classes
+  and annotations, transitively. An exclusion can change for any of their class files. Class output directories
+  are followed through links in the graph and when checking which tasks needed to record, even without source files.
 - `graph.json` also stores the files that contributors declared, and with reasons the unanalyzable files and those with
   unknown users (`unknownUsers`). A change to a file of the last two groups escalates. An unanalyzable file may have any
   dependency, so whatever changes is treated as a change to it. The dependencies of a file with unknown users are complete,
@@ -135,8 +139,10 @@ unless the owner did more at boot than being created (section 6).
   library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit
   vintage engine takes: `@RunWith`, `@Ignore` on the class, or a public method `suite()` without parameters. If the
   baseline graph lists a class as a test but the baseline inventory has no report for it, the complete recording settled
-  that it has nothing to run: it is neither selected nor expected by `verify`, as long as its shape digest is unchanged
-  **and its task still finds its tests in the same way** (`TEST_DISCOVERY_CHANGED` in section 8). A filter that was active
+  that it has nothing to run: it is neither selected nor expected by `verify`, as long as the family has the same
+  members, shapes and method bodies. With only a body change it is selected but may still have no report. Both
+  exceptions require that the task finds tests in the same way
+  (`TEST_DISCOVERY_CHANGED` in section 8). A filter that was active
   in the recording proves nothing about a run without it. With the same filter, the class stays unexpected, because a
   complete run with that filter would not run it either. A baseline that can be read but may not narrow the run
   (section 5) takes no class out of it (**Changed**): the class is selected, and `verify` does not expect a report
@@ -254,13 +260,14 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     directory that it adds to the resources, with the time of each build. Git ignores the file, the inventory has
     it, and it matches the rule `core:meta-inf`, so every plan of such a project was `FULL`. The inventory
     therefore leaves out one part of one file: in a file with the name `build-info.properties` in a directory with
-    the name `META-INF`, every line that begins with `build.time=`, and every line that is the comment with the
+    the name `META-INF`, the value of one standalone `build.time=` entry, and every line that is the comment with the
     date that `java.util.Properties` writes (`#` and the text of `Date.toString()`). The digest of such a file is
     that of its other bytes, in the baseline, in the plan, and in the verification alike, so `localFiles` and
-    `sourceFilesSha256` have it in this form too. The names count as they are spelled, on every system. A line
-    after one that ends with a backslash stays, because it can be the rest of another entry, and so does a line
-    with the key in another form (`build.time:`, a blank before the key): the writers do not produce such lines,
-    and a file that has one is compared with it. A file of more than 64 KiB is compared with all of its bytes.
+    `sourceFilesSha256` have it in this form too. The names count as they are spelled, on every system.
+    **Changed.** The key, its position and its line ending stay. Only the canonical UTC instant with escaped
+    colons that the writer produces is replaced by the epoch. A continuation, malformed escape, lone carriage
+    return, mixed or missing line ending, duplicate timestamp or another value keeps the complete bytes.
+    A file of more than 64 KiB is compared with all of its bytes.
     Everything else in the file counts. If Git tracks the file and
     reports an edit, the edit is a change whatever it is. Tested with the writer that the Gradle task of Spring
     Boot 4.1.3 uses (`BuildPropertiesWriter`), which writes no comment, and with `Properties.store`: with only
@@ -295,9 +302,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a file system that ignores case).
   - Such a change is a changed file like any other: it is in `changedFiles`, the policy rules, `policy.ignored`, and
     `sourceReadingTests` apply to it, and if nothing models it, it is an `UNMAPPED_FILE`. For a file that the
-    checked-out commit does not contain, the message of `UNMAPPED_FILE` and of `POLICY_PATH` adds that Git does not
-    track the file, that it was compared with what the baseline recorded, and that `policy.ignored` can name it if
-    each build writes it with other bytes (**Changed**: the last part is new, and `POLICY_PATH` said nothing).
+    checked-out commit does not contain, except a deletion reported by Git, the messages of `UNMAPPED_FILE` and
+    `POLICY_PATH` explain the comparison with the baseline inventory and when `policy.ignored` can name it.
   - *Test sources that Git does not track.* The append-only check needs the earlier text, and `B` does not have it.
     An existing test source of that kind that was deleted is `TEST_WEAKENED`, and so is one that changed, with one
     exception for generated sources, which is decided with the compiled classes: every class that differs between
@@ -398,8 +404,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
     and the files are committed, so the commit shows it.
-  - The engine compares the toolchain as a map of strings and knows none of its keys: another key and another
-    value are both a `TOOLCHAIN_MISMATCH`. Which keys there are is decided by the build that sends them
+  - The engine compares the toolchain as a map of strings. Another key and another
+    value are both a `TOOLCHAIN_MISMATCH`. The build decides the keys except for the recording policy digest in section 9
     (**Changed**: this said that the Gradle plugin sends `java:<task path>`). Tested with such a key for each test
     task, a renamed key, and another value: after either, a test of
     the baseline that is disabled fails with `NEW_SKIP`, and one that is missing fails with `FEWER_TESTS`; the same
@@ -444,7 +450,9 @@ Never call the plain seal a signature.
 ## 6. Boot isolation (**Changed**: method level)
 
 Spring creates every bean at boot, so a class-level boot set would turn each service or controller edit into a full run.
-The boot set therefore stores the **methods** that were entered in a boot window.
+The boot set therefore stores the **methods** that were entered in a boot window. It can also contain code that
+computes a result a framework keeps for later callers, for example through `@Cacheable`. The engine cannot tell
+which of the two put a method in the set.
 
 Escalate a changed class `C` when one of these holds:
 
@@ -498,7 +506,8 @@ Escalate a changed class `C` when one of these holds:
    the tests load depends on the Java version that runs them (**Changed**: the base entry was read). A class
    loader also follows the attribute `Class-Path` in the manifest of an archive, before it goes on to the next
    entry. The build is expected to name what it leads to in `testClasspath`, in that order. If the lookup comes to an
-   archive whose manifest refers to a file that exists and that the class path of the task does not have, or to
+   archive whose manifest refers to a file that exists and that the class path of the task does not have at
+   the expected position (depth first, before the next sibling), or to
    something that is no file, the type cannot be read (**Changed**: the references were not looked at). A
    reference to a file that does not exist is skipped, as a class loader does, and an entry before the archive
    that has the type decides. Without
@@ -520,8 +529,9 @@ Escalate a changed class `C` when one of these holds:
    context cache, or a context that a new test adds to the cache and that evicts or blocks the port of another. Such
    tests depend on their order already in a full run, and a scoped run shows only what its tests do together.
 4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
-5. `C` is production code, was added or deleted, and either some class names it in a string constant (edge kind `name`,
-   for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
+5. `C` was added or deleted and some class names it in a string constant (edge kind `name`, for example
+   `@ConditionalOnClass(name = "p.Feature")`). This includes classes from test sources. For production code only,
+   also escalate when no other class refers to it (it can only be discovered).
 6. The body of a `<clinit>` that ran during the recording changed. A static initializer runs once per JVM, so later tests
    depend on it without a trace (code `INITIALIZER_CHANGED`). Compile-time constants are not affected: they have no body.
    A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
@@ -1078,7 +1088,8 @@ no `UNMAPPED_FILE`. For a file of a source or resource directory that the checke
 local setting, or a file that the build writes), it also leaves out every rule of the core and of the adapters
 (**Changed**: such a file stayed `POLICY_PATH`, so a generated file below `META-INF` made every plan `FULL` and no
 option helped). Nothing tells such a file apart from one that tests depend on, so the build configuration decides,
-and only by naming it. For a file of the commit a rule still applies, and the message says that `policy.ignored`
+and only by naming it. The check includes deleted paths from the baseline inventory. For a file of the checked-out
+commit or a deletion reported by Git a rule still applies, and the message says that `policy.ignored`
 does not reach it; `policy.disabledRules` turns a whole rule off. `alwaysFullRun`, `sourceReadingTests`, the model
 of the graph, `UNANALYZABLE_FILE`, and the rule for `.gitattributes` are untouched. The plan shows what was left out:
 `selection.json` has `ignoredChanges`, the sorted changed files that `policy.ignored` names and that are no reason
@@ -1088,7 +1099,8 @@ the advice, `SCOPED` once it is named, and `FULL` again if `alwaysFullRun` names
 `META-INF` stays `POLICY_PATH` with `**/META-INF/**` in `policy.ignored`.
 
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.editorconfig`, unless
-they are below a source or resource directory of the project. A `.gitattributes` file is not ignored and cannot be
+they occur in the baseline or current source inventory, including external resource directories.
+A `.gitattributes` file is not ignored and cannot be
 (**Changed**, section 5, "Attributes"). `sourceReadingTests` are evaluated before that, and so
 are edges of kind `reads`: the scanner adds `class:T -> file:<path>` if a test class has a string constant that ends with the
 name of an ignored kind of file (`README.md`, `LICENSE`) for each such file in the repository. Default core rules: Gradle files, `gradle/**`, `buildSrc/**`,
@@ -1120,9 +1132,9 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
-| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
@@ -1130,6 +1142,23 @@ optional inputs are `null`. All members are required.
 `gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log, of all projects of the
 build that have a gate. Exactly these files do not make the working tree dirty; the engine knows no default paths.
 `otherGateFiles` are those of the other projects. They are no change of this one.
+
+**Recording policy (Changed).** `policy.perCallCallbacks` is an optional array of strings, empty by default.
+Each entry is the binary name of a type followed by a dot and a method name or a single `*`, for example
+`a.b.Type.method` or `a.b.Type.*`. Each name segment must be a Java identifier. A nested type uses `$`.
+No other wildcard, whitespace, descriptor, or comma is allowed. A method name covers all overloads.
+The build sends the same array in the policy of `plan` and in the optional `policy` object of `merge` and
+`verify`, where this is its only member. It also passes the entries to the recorder during collection.
+The declaration means that callers invoke the callback each time and keep no result for another test.
+Only the recorder acts on it. The engine checks the syntax and cannot tell whether the declaration is true.
+
+The engine adds the digest of the recording policy to the toolchain map that the baseline, plan and receipt
+already bind. The reserved key `policy.perCallCallbacks` has the SHA-256 of the canonical JSON array of the
+distinct entries in Java string order, including its final line feed. The engine omits the key for an empty
+set, so older requests and recordings mean the empty set. A different set from the baseline gives
+`TOOLCHAIN_MISMATCH` and a complete run. A different set at verification gives `TOOLCHAIN_CHANGED`.
+The plugin sends the entries, never the reserved key. A malformed entry is a configuration error (exit 4)
+that names `policy.perCallCallbacks` and the entry.
 
 `merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. The
 setups in `testTasks` are those from before the first test task ran. The directories in `junitXml`, for `merge` and for
@@ -1169,7 +1198,10 @@ for what that task ran: each reported class and name must have run at least as o
 in all tasks together, and so must the number of its tests, else `FEWER_TESTS` names the task that lost the class.
 A skip in a task that has no results of the class in the baseline is compared with the skips of the tasks that lost
 it (`NEW_SKIP`). The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
-the old path and so a complete run. Two tasks can share their classes and split them by tag: a class that both
+the old path and so a complete run. Losing a recorded class to another task is also `TEST_DISCOVERY_CHANGED`
+even if only the class directories changed. A complete run needs a nonempty report for it somewhere, bound
+to that plan, even when the remaining tasks previously filtered it out. This does not require a report for a
+deleted class or for a class outside a scoped selection. Two tasks can share their classes and split them by tag: a class that both
 still have is not moved, and each is compared with its own results. If such a class moves to the source set of one
 of them, the other one has lost it, and its part must run in the task that still has the class (**Changed**: that
 task was compared with its own results only, so the part of the other task ran nowhere). A class of the baseline
@@ -1222,7 +1254,8 @@ says what `verify` found for the working tree of that run; `check-receipt` does 
 cannot work with, and that the user can correct it. Stderr then has exactly one line:
 `Configuration error (<option>): <message>`. `<option>` is the setting as the build script names it: `policy.canaries`
 and `policy.sourceReadingTests` (a class that is not a test of the project), `policy.ignored`, `policy.alwaysFullRun`, and
-`policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id), `adapters` (an
+`policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id),
+`policy.perCallCallbacks` (a malformed callback), `adapters` (an
 adapter that is not on the class path), or `repository` (no Git working tree, which includes a bare repository and a
 `.git` directory, no checked-out commit, or no `git` executable).
 

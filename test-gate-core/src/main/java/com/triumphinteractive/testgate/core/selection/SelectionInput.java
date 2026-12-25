@@ -17,7 +17,6 @@ import java.util.SortedMap;
  * @param baseCommit       commit that {@code tree} was compared with. With {@code null} the baseline may not narrow
  *                         the run, and says only which tests there are
  * @param weakenedTests    changed test source to the reason why the edit is not append-only
- * @param sourceDirs       repository-relative source and resource directories
  * @param killSwitch       why the kill-switch is active, or {@code null}
  * @param libraries        what the annotation types of the libraries are composed of
  */
@@ -30,14 +29,13 @@ public record SelectionInput(
         String baseCommit,
         WorkingTree tree,
         SortedMap<String, String> weakenedTests,
-        List<String> sourceDirs,
         SelectionPolicy policy,
         String killSwitch,
         boolean forceFull,
         boolean shadow,
         LibraryAnnotations libraries) {
 
-    /** A selection that knows nothing about the libraries of the tests. */
+    /** Compatibility constructor. Source membership comes from the two inventories. */
     public SelectionInput(
             CoverageBaseline baseline,
             DependencyGraph base,
@@ -52,7 +50,7 @@ public record SelectionInput(
             String killSwitch,
             boolean forceFull,
             boolean shadow) {
-        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, sourceDirs, policy,
+        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, policy,
                 killSwitch, forceFull, shadow, LibraryAnnotations.none());
     }
 }

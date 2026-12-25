@@ -18,6 +18,7 @@ import java.util.stream.Stream;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.FileTrees;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
@@ -187,15 +188,12 @@ public final class CoverageMerger {
     private boolean hasClasses(String task) throws IOException {
         SortedSet<String> excluded = testTasks.get(task).excluded();
         for (Path directory : layout.testClassDirs().getOrDefault(task, List.of())) {
-            if (Files.isDirectory(directory)) {
-                try (Stream<Path> files = Files.walk(directory)) {
-                    if (files.map(file -> directory.relativize(file).toString().replace('\\', '/'))
-                            .filter(name -> name.endsWith(".class"))
-                            .map(name -> name.replaceFirst("\\.class$", "").replace('/', '.'))
-                            .anyMatch(name -> !excluded.contains(name))) {
-                        return true;
-                    }
-                }
+            if (Files.isDirectory(directory) && FileTrees.regularFiles(directory,
+                    file -> file.toString().endsWith(".class")).stream()
+                    .map(file -> directory.relativize(file).toString().replace('\\', '/'))
+                    .map(name -> name.substring(0, name.length() - ".class".length()).replace('/', '.'))
+                    .anyMatch(name -> !excluded.contains(name))) {
+                return true;
             }
         }
         return false;

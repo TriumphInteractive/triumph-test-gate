@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.FileContent;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
@@ -53,6 +54,7 @@ class ImpactSelectorTest {
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
     private final SortedSet<String> localFiles = new TreeSet<>();
+    private final SortedMap<String, FileContent> sources = new TreeMap<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
     @TempDir
@@ -94,9 +96,7 @@ class ImpactSelectorTest {
                 contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), new TreeMap<>(), localFiles),
-                weakened,
-                List.of("src/main/java", "src/test/java", "src/main/resources"),
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), sources, localFiles), weakened,
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
@@ -248,6 +248,26 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void familyComparesBothDirectionsThroughNestedSupertypesInterfacesAndAnnotations() {
+        base.production("p/Base").supertypes("p/ATest", "p/Base")
+                .production("p/Base$Cases").supertypes("p/Base$Cases", "p/Contract")
+                .production("p/Contract", "one()V=1").interfaceType("p/Contract").annotate("p/Contract", "p/Label")
+                .production("p/Label").annotate("p/Label", "p/Meta").production("p/Meta");
+        var before = base.data("b");
+        head().body("p/Contract", "one()V", "2");
+        TestFamily body = new TestFamily("p.ATest", before, head().data(null));
+        assertTrue(body.sameShapes());
+        assertEquals(false, body.sameBodies());
+        head().remove("p/Meta");
+        var after = head().data(null);
+        for (TestFamily family : List.of(new TestFamily("p.ATest", before, after),
+                new TestFamily("p.ATest", after, before))) {
+            assertEquals(false, family.sameShapes());
+            assertEquals(false, family.sameBodies());
+        }
+    }
+
+    @Test
     void documentationIsIgnoredOutsideOfSourceDirectories() {
         changed("README.md");
         changed("docs/guide.adoc");
@@ -255,6 +275,7 @@ class ImpactSelectorTest {
         changed(".gitignore");
         scoped();
         changed("src/main/resources/help.md");
+        sources.put("src/main/resources/help.md", new FileContent("digest", null, null));
         full("UNMAPPED_FILE");
     }
 
@@ -267,8 +288,8 @@ class ImpactSelectorTest {
 
         changed(local);
         Selection changed = full("UNMAPPED_FILE");
-        assertEquals("Nothing is known about what depends on " + local + ". Git does not track the file, so it is "
-                + "compared with what the baseline recorded. If each build writes it with other bytes, "
+        assertEquals("Nothing is known about what depends on " + local + ". The checked-out commit does not contain "
+                + "this path. The gate compares it with the baseline inventory. If the build generates it, "
                 + "policy.ignored can name it.", changed.escalations().getFirst().message());
         assertEquals(List.of(local), changed.changedFiles());
         localFiles.clear();
@@ -389,7 +410,8 @@ class ImpactSelectorTest {
         changed("src/main/java/p/B.java");
         Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
         assertEquals("class:p/A", reason.subject());
-        assertEquals("p.A reads the classes of the project and ran while a shared context booted. p.B changed.",
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. p.B changed.",
                 reason.message());
         assertEquals(List.of("class:p/B", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
 
@@ -406,7 +428,8 @@ class ImpactSelectorTest {
         boot.put("p/A", set("<init>()V"));
         changed("src/main/java/p/B.java");
         Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
-        assertEquals("p.A reads the classes of the project and ran while a shared context booted. "
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. "
                 + "src/main/java/p/B.java changed.", reason.message());
         assertEquals(List.of("file:src/main/java/p/B.java", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
     }
@@ -607,6 +630,7 @@ class ImpactSelectorTest {
         scoped("p.ATest");
         head().body("p/A", "boot()V", "2");
         Reason reason = full("BOOT_METHOD_CHANGED").escalations().getFirst();
+        assertTrue(reason.message().contains("framework keeps"), reason.message());
         assertEquals(List.of("file:" + A, "class:p/A"), reason.path());
     }
 
@@ -614,7 +638,7 @@ class ImpactSelectorTest {
     void unknownBootMethodsEscalateOnAnyChange() {
         boot.put("p/A", set("*"));
         head().body("p/A", "run()V", "2");
-        full("BOOT_METHOD_CHANGED");
+        assertTrue(full("BOOT_METHOD_CHANGED").escalations().getFirst().message().contains("framework keeps"));
     }
 
     @Test
