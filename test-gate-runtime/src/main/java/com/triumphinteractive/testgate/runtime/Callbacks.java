@@ -27,7 +27,7 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>Not a callback: a method that only a type of the JDK declares, because the JDK keeps a result in an object that the
  * caller holds; a method without a result; a lambda, a method reference, and a closure, which have no type of their own
- * here; and the contracts of {@link #EACH_TIME}.
+ * here; what the Groovy compiler writes into a class for a trait; and the contracts of {@link #EACH_TIME}.
  */
 final class Callbacks {
 
@@ -58,6 +58,8 @@ final class Callbacks {
 
     private static final String OBJECT = "java/lang/Object";
     private static final String TRAIT_BRIDGE = "Lorg/codehaus/groovy/transform/trait/Traits$TraitBridge;";
+    /** The accessors of the fields of a Groovy trait. The compiler writes them into each class that has the trait. */
+    private static final String TRAIT_FIELDS = "$Trait$FieldHelper";
 
     /** @param methods name and descriptor of the methods that a subtype can override, or of those that may be callbacks */
     private record Shape(String superName, List<String> interfaces, Set<String> methods) {
@@ -121,7 +123,7 @@ final class Callbacks {
                 return;
             }
             boolean library = !ofProject;
-            if (library) {
+            if (library && !name.endsWith(TRAIT_FIELDS)) {
                 inherited.addAll(shape.methods);
             }
             visit(shape.superName, library);

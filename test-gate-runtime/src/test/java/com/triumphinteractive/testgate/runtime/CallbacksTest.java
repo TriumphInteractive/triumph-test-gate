@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -179,6 +181,38 @@ class CallbacksTest {
         assertTrue(Callbacks.isEachTime("groovy/lang/GroovyObject", "getMetaClass"));
         assertTrue(Callbacks.isEachTime("a/Any", "$getStaticMetaClass"));
         assertFalse(Callbacks.isEachTime("org/springframework/beans/factory/FactoryBean", "getObjectType"));
+    }
+
+    /** Groovy writes the accessors of the fields of a trait into each class that has the trait. */
+    @Test
+    void anAccessorOfAFieldOfATraitIsNoCallback() throws Exception {
+        String accessor = "lib_Named__name$get";
+        Map<String, byte[]> library = Map.of(
+                "lib/Named$Trait$FieldHelper.class", type("lib/Named$Trait$FieldHelper", accessor),
+                "lib/Named.class", type("lib/Named", "name"));
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                byte[] bytes = library.get(name);
+                return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+            }
+        };
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Sub", null, "java/lang/Object",
+                new String[] {"lib/Named", "lib/Named$Trait$FieldHelper"});
+        declare(writer, Opcodes.ACC_PUBLIC, accessor, "()Ljava/lang/Object;");
+        declare(writer, Opcodes.ACC_PUBLIC, "name", "()Ljava/lang/Object;");
+
+        assertEquals(Set.of("name()Ljava/lang/Object;"), new Callbacks(project()).of(writer.toByteArray(), loader));
+    }
+
+    private static byte[] type(String name, String method) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE, name, null,
+                "java/lang/Object", null);
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, method, "()Ljava/lang/Object;", null, null)
+                .visitEnd();
+        return writer.toByteArray();
     }
 
     private Set<String> callbacks(Class<?> type) throws IOException, URISyntaxException {
