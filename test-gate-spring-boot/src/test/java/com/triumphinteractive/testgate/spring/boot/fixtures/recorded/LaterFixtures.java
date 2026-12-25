@@ -115,6 +115,18 @@ final class Later {
     static String cached() {
         return "cached";
     }
+
+    static String bootWarmed() {
+        return "boot-warmed";
+    }
+
+    static String lazyWarmed() {
+        return "lazy-warmed";
+    }
+
+    static String plainLoaded() {
+        return "plain-loaded";
+    }
 }
 
 /** A loader of a cache of Caffeine. The cache keeps the future, and with it the value that the future gets later. */
@@ -547,5 +559,195 @@ class AfterFactoryRecorded {
     @Test
     void test() {
         assertEquals("key", new PlainKeys().generate(this, null));
+    }
+}
+
+/**
+ * Boot-time non-blocking warmup of an asynchronous cache: the loader starts during context boot and completes later
+ * while a plain unit test without a context is running.
+ */
+class BootWarmLoader implements AsyncCacheLoader<String, String> {
+
+    static final CountDownLatch RELEASE = new CountDownLatch(1);
+    static final CountDownLatch COMPLETED = new CountDownLatch(1);
+
+    @Override
+    public CompletableFuture<String> asyncLoad(String key, Executor executor) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                RELEASE.await(1, TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            String value = Later.bootWarmed();
+            COMPLETED.countDown();
+            return value;
+        }, executor);
+    }
+}
+
+class BootWarmCache {
+
+    final AsyncLoadingCache<String, String> cache;
+
+    BootWarmCache(AsyncCacheLoader<String, String> loader) {
+        this.cache = Caffeine.newBuilder().buildAsync(loader);
+    }
+}
+
+@Configuration
+class BootWarmConfiguration {
+
+    @Bean
+    BootWarmLoader bootWarmLoader() {
+        return new BootWarmLoader();
+    }
+
+    @Bean
+    BootWarmCache bootWarmCache(AsyncCacheLoader<String, String> loader) {
+        BootWarmCache cache = new BootWarmCache(loader);
+        cache.cache.get("tea");
+        return cache;
+    }
+}
+
+@SpringJUnitConfig(BootWarmConfiguration.class)
+class BootWarmFirstRecorded {
+
+    @Autowired
+    BootWarmCache cache;
+
+    @Test
+    void test() {
+        assertEquals(true, cache != null);
+    }
+}
+
+class BootWarmPlainRecorded {
+
+    @Test
+    void test() throws Exception {
+        BootWarmLoader.RELEASE.countDown();
+        assertEquals(true, BootWarmLoader.COMPLETED.await(1, TimeUnit.MINUTES));
+    }
+}
+
+@SpringJUnitConfig(BootWarmConfiguration.class)
+class BootWarmSecondRecorded {
+
+    @Autowired
+    BootWarmCache cache;
+
+    @Test
+    void test() throws Exception {
+        assertEquals("boot-warmed", cache.cache.get("tea").get(1, TimeUnit.MINUTES));
+    }
+}
+
+/**
+ * Non-blocking load started by a context user and completed while a plain unit test without a context is running.
+ */
+class LazyWarmLoader implements AsyncCacheLoader<String, String> {
+
+    static final CountDownLatch RELEASE = new CountDownLatch(1);
+    static final CountDownLatch COMPLETED = new CountDownLatch(1);
+
+    @Override
+    public CompletableFuture<String> asyncLoad(String key, Executor executor) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                RELEASE.await(1, TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            String value = Later.lazyWarmed();
+            COMPLETED.countDown();
+            return value;
+        }, executor);
+    }
+}
+
+class LazyWarmCache {
+
+    final AsyncLoadingCache<String, String> cache;
+
+    LazyWarmCache(AsyncCacheLoader<String, String> loader) {
+        this.cache = Caffeine.newBuilder().buildAsync(loader);
+    }
+}
+
+@Configuration
+class LazyWarmConfiguration {
+
+    @Bean
+    LazyWarmLoader lazyWarmLoader() {
+        return new LazyWarmLoader();
+    }
+
+    @Bean
+    LazyWarmCache lazyWarmCache(AsyncCacheLoader<String, String> loader) {
+        return new LazyWarmCache(loader);
+    }
+}
+
+@SpringJUnitConfig(LazyWarmConfiguration.class)
+class LazyWarmFirstRecorded {
+
+    @Autowired
+    LazyWarmCache cache;
+
+    @Test
+    void test() {
+        cache.cache.get("tea");
+    }
+}
+
+class LazyWarmPlainRecorded {
+
+    @Test
+    void test() throws Exception {
+        LazyWarmLoader.RELEASE.countDown();
+        assertEquals(true, LazyWarmLoader.COMPLETED.await(1, TimeUnit.MINUTES));
+    }
+}
+
+@SpringJUnitConfig(LazyWarmConfiguration.class)
+class LazyWarmSecondRecorded {
+
+    @Autowired
+    LazyWarmCache cache;
+
+    @Test
+    void test() throws Exception {
+        assertEquals("lazy-warmed", cache.cache.get("tea").get(1, TimeUnit.MINUTES));
+    }
+}
+
+/** Precision control: a future that completes inside its own plain test class without any shared context stays scoped. */
+class PlainFutureLoader implements AsyncCacheLoader<String, String> {
+
+    static final CountDownLatch RETURNED = new CountDownLatch(1);
+
+    @Override
+    public CompletableFuture<String> asyncLoad(String key, Executor executor) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                RETURNED.await(1, TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Later.plainLoaded();
+        }, executor);
+    }
+}
+
+class PlainFutureRecorded {
+
+    @Test
+    void test() throws Exception {
+        AsyncLoadingCache<String, String> cache = Caffeine.newBuilder().buildAsync(new PlainFutureLoader());
+        CompletableFuture<String> future = cache.get("tea");
+        PlainFutureLoader.RETURNED.countDown();
+        assertEquals("plain-loaded", future.get(1, TimeUnit.MINUTES));
     }
 }

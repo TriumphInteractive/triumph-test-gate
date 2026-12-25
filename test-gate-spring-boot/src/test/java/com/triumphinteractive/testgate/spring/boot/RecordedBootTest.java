@@ -670,6 +670,36 @@ class RecordedBootTest {
         assertUses(shard, "LoaderSecondRecorded", List.of(), List.of("Later", "OwnLoader", "PendingLoader"));
     }
 
+    /** Non-blocking warmup during boot completes while a plain unit test without a context is running. */
+    @Test
+    void whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "BootWarmFirstRecorded", "BootWarmPlainRecorded",
+                "BootWarmSecondRecorded");
+
+        assertEquals(List.of("bootWarmed"), names(members(shard, "boot").get("Later")), shard::toString);
+        assertUses(shard, "BootWarmSecondRecorded", List.of(), List.of("Later", "BootWarmLoader"));
+    }
+
+    /** A future returned by a callback of a context user completes while a plain unit test without a context is running. */
+    @Test
+    void whatCompletesAFutureStartedByAContextUserDuringAPlainTestBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LazyWarmFirstRecorded", "LazyWarmPlainRecorded",
+                "LazyWarmSecondRecorded");
+
+        assertEquals(List.of("lazyWarmed"), names(members(shard, "boot").get("Later")), shard::toString);
+        assertUses(shard, "LazyWarmSecondRecorded", List.of(), List.of("Later", "LazyWarmLoader"));
+    }
+
+    /** Precision control: a future that completes inside its own plain test without any context user stays scoped. */
+    @Test
+    void whatCompletesAFutureInAPlainTestStaysWithThatTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "PlainFutureRecorded");
+
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+        assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
+        assertUses(shard, "PlainFutureRecorded", List.of("Later", "PlainFutureLoader"), List.of());
+    }
+
     /** A result of a callback that the recorder cannot follow: the message names the callback and the class. */
     @Test
     void aCallbackWhoseResultCannotBeFollowedIsUncertainWhereSomethingIsKept() throws Exception {

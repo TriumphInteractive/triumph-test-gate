@@ -611,6 +611,213 @@ class RecorderStateTest {
         });
     }
 
+    /** A future returned by a callback of a context user still belongs to the boot set if it completes in a plain test. */
+    @Test
+    void aFutureReturnedByACallbackBelongsToTheBootSetEvenDuringAPlainTest() {
+        withWindows(() -> {
+            CompletableFuture<String> future = new CompletableFuture<>();
+            recorder.testStarted("a.First");
+            recorder.contextUsed();
+            ContextLoads.callbackStarted();
+            run("a/Callback");
+            ContextLoads.callbackReturned(future, "a.Callback.load");
+            recorder.testFinished("a.First");
+
+            recorder.testStarted("a.Plain");
+            run("a/CompletesDuringPlain");
+            future.complete("value");
+            run("a/AfterComplete");
+            recorder.testFinished("a.Plain");
+
+            recorder.testStarted("a.Second");
+            recorder.contextUsed();
+            recorder.testFinished("a.Second");
+
+            assertEquals(Set.of("a/Callback", "a/CompletesDuringPlain"), boot().keySet());
+            assertEquals(Set.of(), uncertain());
+        });
+    }
+
+    /**
+     * A returned future and an unfollowable asynchronous result follow every enclosing window: a boot dominates all,
+     * and nested containers with different fates each count on their own.
+     */
+    @Test
+    void aFutureFollowsEveryEnclosingWindow() {
+        FutureTask<String> pending = new FutureTask<>(() -> "value");
+        withWindows(() -> {
+            // Callback inside a boot window: completing later during a plain test still belongs to the boot set.
+            CompletableFuture<String> inBoot = new CompletableFuture<>();
+            recorder.testStarted("a.BootUser");
+            recorder.contextUsed();
+            Object delegate = fakeDelegate();
+            ContextLoads.loadStarted(delegate, new Object(), false, "LOAD a.Delegate.loadContext");
+            ContextLoads.callbackStarted();
+            ContextLoads.callbackReturned(inBoot, "a.Loader.asyncLoad");
+            ContextLoads.loadFinished(null, "LOAD a.Delegate.loadContext");
+            recorder.testFinished("a.BootUser");
+
+            recorder.testStarted("a.PlainBetween");
+            run("a/CompletesBootFuture");
+            inBoot.complete("boot");
+            run("a/PlainAfterBootFuture");
+            recorder.testFinished("a.PlainBetween");
+
+            // Nested containers: outer kept and inner destroyed -> kept (both future and unfollowable result).
+            Object outerKept = new Object();
+            Object innerGone = new Object();
+            CompletableFuture<String> outerWins = new CompletableFuture<>();
+            recorder.testStarted("a.NestedOuterKept");
+            ContextLoads.singletonStarted(outerKept, "outer", "SINGLETON a.BF.getSingleton");
+            ContextLoads.singletonStarted(innerGone, "inner", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(outerWins, "SINGLETON a.BF.getSingleton");
+            ContextLoads.singletonStarted(innerGone, "innerPending", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(pending, "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished("outerVal", "SINGLETON a.BF.getSingleton");
+            run("a/OuterKeptFuture");
+            outerWins.complete("ok");
+            ContextLoads.destroyed(innerGone, "DESTROY a.BF.destroySingletons");
+            recorder.testFinished("a.NestedOuterKept");
+            ContextLoads.destroyed(outerKept, "DESTROY a.BF.destroySingletons");
+
+            // Nested containers: outer destroyed and inner kept -> kept.
+            Object outerGone = new Object();
+            Object innerKept = new Object();
+            CompletableFuture<String> innerWins = new CompletableFuture<>();
+            recorder.testStarted("a.NestedInnerKept");
+            ContextLoads.singletonStarted(outerGone, "outer", "SINGLETON a.BF.getSingleton");
+            ContextLoads.singletonStarted(innerKept, "inner", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(innerWins, "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished("outerVal", "SINGLETON a.BF.getSingleton");
+            run("a/InnerKeptFuture");
+            innerWins.complete("ok");
+            ContextLoads.destroyed(outerGone, "DESTROY a.BF.destroySingletons");
+            recorder.testFinished("a.NestedInnerKept");
+            ContextLoads.destroyed(innerKept, "DESTROY a.BF.destroySingletons");
+
+            // Nested containers: both destroyed in the same plain test -> stays scoped, doubt ignored.
+            Object bothGoneOuter = new Object();
+            Object bothGoneInner = new Object();
+            CompletableFuture<String> bothGoneFuture = new CompletableFuture<>();
+            recorder.testStarted("a.BothDestroyed");
+            ContextLoads.singletonStarted(bothGoneOuter, "outer", "SINGLETON a.BF.getSingleton");
+            ContextLoads.singletonStarted(bothGoneInner, "inner", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(bothGoneFuture, "SINGLETON a.BF.getSingleton");
+            ContextLoads.singletonStarted(bothGoneInner, "innerAsync", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(pending, "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished("outerVal", "SINGLETON a.BF.getSingleton");
+            run("a/BothGoneFuture");
+            bothGoneFuture.complete("ok");
+            ContextLoads.destroyed(bothGoneInner, "DESTROY a.BF.destroySingletons");
+            ContextLoads.destroyed(bothGoneOuter, "DESTROY a.BF.destroySingletons");
+            recorder.testFinished("a.BothDestroyed");
+
+            assertEquals(Set.of("a/CompletesBootFuture", "a/OuterKeptFuture", "a/InnerKeptFuture"), boot().keySet());
+            assertEquals(1, uncertain().size(), uncertain().toString());
+            assertTrue(uncertain().iterator().next().contains("for the bean innerPending,"), uncertain().toString());
+        });
+    }
+
+    /** A callback still running when its test ends, or started in a boot or gap, keeps its attribution until it ends. */
+    @Test
+    void aCallbackThatOutlivesItsTestClassKeepsItsOpeners() {
+        // Started before the first test class: belongs to the boot set even after a plain test starts.
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.testStarted("a.FirstPlain");
+        run("a/BeforeFirstCompletesInPlain");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        run("a/PlainOwn");
+        recorder.testFinished("a.FirstPlain");
+
+        // Opened by a context user, still open during a later plain test and when a second callback overlaps.
+        recorder.testStarted("a.ContextUser");
+        recorder.contextUsed();
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.ContextUser");
+
+        recorder.testStarted("a.PlainMiddle");
+        run("a/CarriedInPlain");
+        recorder.uncertainIfKept("doubt in carried callback");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.PlainMiddle");
+
+        recorder.testStarted("a.PlainAfter");
+        run("a/StillCarried");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        run("a/AfterCarriedClosed");
+        recorder.testFinished("a.PlainAfter");
+
+        // Opened in a gap after a context user, continues into a plain test.
+        recorder.testStarted("a.GapOwner");
+        recorder.contextUsed();
+        recorder.testFinished("a.GapOwner");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        recorder.testStarted("a.PlainAfterGap");
+        run("a/GapCallbackInPlain");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.PlainAfterGap");
+
+        assertEquals(Set.of("a/BeforeFirstCompletesInPlain", "a/CarriedInPlain", "a/StillCarried",
+                "a/GapCallbackInPlain"), boot().keySet());
+        assertEquals(Set.of("doubt in carried callback"), uncertain());
+    }
+
+    /** Precision control: a future that completes inside its own plain test class without a context user stays scoped. */
+    @Test
+    void aFutureThatCompletesInItsOwnPlainTestStaysScoped() {
+        withWindows(() -> {
+            CompletableFuture<String> future = new CompletableFuture<>();
+            recorder.testStarted("a.PlainOnly");
+            ContextLoads.callbackStarted();
+            run("a/PlainCallback");
+            ContextLoads.callbackReturned(future, "a.Plain.load");
+            run("a/PlainCompletion");
+            future.complete("ok");
+            recorder.testFinished("a.PlainOnly");
+
+            assertEquals(Set.of(), boot().keySet());
+            assertEquals(Map.of("a.PlainOnly", Set.of("a/PlainCallback", "a/PlainCompletion")), shard().get("tests"));
+            assertEquals(Set.of(), uncertain());
+        });
+    }
+
+    /** An object whose type implements Spring's delegate interface by name, without Spring on this class path. */
+    private static Object fakeDelegate() throws Exception {
+        String itf = "org/springframework/test/context/CacheAwareContextLoaderDelegate";
+        org.objectweb.asm.ClassWriter iface = new org.objectweb.asm.ClassWriter(0);
+        iface.visit(org.objectweb.asm.Opcodes.V17,
+                org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_ABSTRACT
+                        | org.objectweb.asm.Opcodes.ACC_INTERFACE,
+                itf, null, "java/lang/Object", null);
+        iface.visitEnd();
+        org.objectweb.asm.ClassWriter impl = new org.objectweb.asm.ClassWriter(0);
+        impl.visit(org.objectweb.asm.Opcodes.V17, org.objectweb.asm.Opcodes.ACC_PUBLIC, "a/FakeDelegate", null,
+                "java/lang/Object", new String[] {itf});
+        org.objectweb.asm.MethodVisitor ctor = impl.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "<init>", "()V",
+                null, null);
+        ctor.visitCode();
+        ctor.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+        ctor.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        ctor.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        ctor.visitMaxs(1, 1);
+        ctor.visitEnd();
+        impl.visitEnd();
+        Map<String, byte[]> defined = Map.of(itf.replace('/', '.'), iface.toByteArray(),
+                "a.FakeDelegate", impl.toByteArray());
+        ClassLoader loader = new ClassLoader(RecorderStateTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] bytes = defined.get(name);
+                if (bytes == null) {
+                    throw new ClassNotFoundException(name);
+                }
+                return defineClass(name, bytes, 0, bytes.length);
+            }
+        };
+        return loader.loadClass("a.FakeDelegate").getConstructor().newInstance();
+    }
+
     /** A publisher or a future of another kind tells nobody when its value is made. */
     @Test
     void aResultThatCannotBeFollowedIsUncertainOnlyWhereItsWindowIsKept() throws Exception {

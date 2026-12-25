@@ -49,6 +49,11 @@ import java.util.function.Function;
  * <p><b>Results.</b> A window ends when its method returns. The value of a future that is not complete then is made
  * later, by code that the window does not see. So what a window returns goes through one place, {@link #returned}: for
  * callbacks, for objects, and for containers alike.
+ *
+ * <p><b>Concurrency.</b> The stack of open calls ({@link #open}) is thread-local. Shared tables ({@link #booted},
+ * {@link #contexts}, {@link #unexplained}, {@link #containers}) are guarded by this instance's lock, which may be held
+ * when calling {@link BootRecorder#containerStarted} and is never held during calls to Spring or to a future's
+ * {@code whenComplete} action.
  */
 public final class ContextLoads {
 
@@ -594,23 +599,35 @@ public final class ContextLoads {
      * What a window returned, before the window ends. A call that is no window, and that is inside of none, keeps
      * nothing: its result is the business of whoever called.
      *
-     * <p>A future of the JDK that is not complete keeps a window of the same kind open until it is, on whatever thread:
-     * what completes it made the value. Only such a future is asked and told anything. Every other object whose value
+     * <p>A future of the JDK that is not complete keeps every enclosing window that can decide its fate open until it
+     * completes, on whatever thread: a boot or object window dominates everything, while nested containers and
+     * callbacks each count on their own. Only such a future is asked and told anything. Every other object whose value
      * may come later, see {@link Asynchronous}, cannot be followed, and what makes its value would be missing. That
-     * makes the recording uncertain if the window belongs to the boot set, and only then: the same object in a window
-     * that keeps nothing is ordinary.
+     * makes the recording uncertain if the running segment (which still has every enclosing window open) belongs to
+     * the boot set, and only then: the same object in a window that keeps nothing is ordinary.
      */
     private void returned(Open thread, Call call, Object result, String where, boolean callback) {
-        String window = call.keeps() ? call.window
-                : call.kind != Kind.NESTED ? null : thread.kept > 0 ? BootRecorder.KEPT : BootRecorder.CALLBACKS;
-        if (window == null) {
+        if (!call.keeps() && call.kind != Kind.NESTED) {
             return;
         }
         if (result.getClass() == CompletableFuture.class) {
             CompletableFuture<?> future = (CompletableFuture<?>) result;
             if (!future.isDone()) {
-                recorder.keepStarted(window);
-                future.whenComplete((value, error) -> recorder.keepFinished(window));
+                List<String> windows = enclosingWindows(thread, call);
+                if (windows.size() == 1) {
+                    String window = windows.getFirst();
+                    recorder.keepStarted(window);
+                    future.whenComplete((value, error) -> recorder.keepFinished(window));
+                } else {
+                    for (String window : windows) {
+                        recorder.keepStarted(window);
+                    }
+                    future.whenComplete((value, error) -> {
+                        for (String window : windows) {
+                            recorder.keepFinished(window);
+                        }
+                    });
+                }
             }
             return;
         }
@@ -623,6 +640,52 @@ public final class ContextLoads {
                 + ", whose value may be made after the method has returned: the recorder cannot follow that"
                 + (callback ? ". If its library asks the method each time and keeps nothing, name the contract in "
                         + Callbacks.SETTING : ""));
+    }
+
+    /**
+     * The windows that govern a future returned by {@code ended}, considering {@code ended} and every enclosing call
+     * still open on this thread. A boot or object window dominates everything; otherwise every distinct enclosing
+     * container and callback window counts because each may have a different fate.
+     */
+    private static List<String> enclosingWindows(Open thread, Call ended) {
+        if (thread.kept > 0 || ended.kind == Kind.KEPT) {
+            return List.of(BootRecorder.KEPT);
+        }
+        List<String> windows = null;
+        String single = null;
+        boolean hasCallback = ended.kind == Kind.CALLBACK || thread.callbacks > 0;
+        if (ended.keeps() && !BootRecorder.CALLBACKS.equals(ended.window)) {
+            single = ended.window;
+        }
+        for (Call outer : thread.calls) {
+            if (outer.kind == Kind.MISS || outer.kind == Kind.SWITCH || outer.kind == Kind.KEPT) {
+                return List.of(BootRecorder.KEPT);
+            }
+            if (outer.keeps() && !BootRecorder.CALLBACKS.equals(outer.window)) {
+                if (single == null) {
+                    single = outer.window;
+                } else if (!single.equals(outer.window)) {
+                    if (windows == null) {
+                        windows = new ArrayList<>(3);
+                        windows.add(single);
+                    }
+                    if (!windows.contains(outer.window)) {
+                        windows.add(outer.window);
+                    }
+                }
+            }
+        }
+        if (hasCallback) {
+            if (single == null) {
+                return List.of(BootRecorder.CALLBACKS);
+            }
+            if (windows == null) {
+                return List.of(single, BootRecorder.CALLBACKS);
+            }
+            windows.add(BootRecorder.CALLBACKS);
+            return List.copyOf(windows);
+        }
+        return windows != null ? List.copyOf(windows) : List.of(single);
     }
 
     private static String source(String where, boolean callback) {
