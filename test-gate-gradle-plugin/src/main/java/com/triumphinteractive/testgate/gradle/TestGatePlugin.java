@@ -769,7 +769,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 Task task = open.remove();
                 List<String> names = new ArrayList<>();
                 for (Task dependency : task.getTaskDependencies().getDependencies(task)) {
-                    names.add(taskName(dependency));
+                    if (trackReaders) {
+                        names.add(taskName(dependency));
+                    }
                     // Gradle cannot tell what an excluded task depends on.
                     if (follow.test(dependency) && result.add(dependency) && isScheduled(dependency)) {
                         open.add(dependency);

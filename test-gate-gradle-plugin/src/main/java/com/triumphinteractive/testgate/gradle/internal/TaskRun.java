@@ -75,15 +75,15 @@ public final class TaskRun {
 
     private void requireSameSetup(Test test, Predicate<String> planned) {
         long start = System.nanoTime();
-        if (!producers.isEmpty()) {
-            CurrentBuild current = build.get();
+        CurrentBuild current = build.get();
+        if (current.anySkipped(producers)) {
             current.requireNoLeftovers(test.getPath(), producers, Map.of(test.getPath(),
                     new LinkedHashSet<>(classPaths.files(test.getClasspath().getFiles(), current.digests()))));
         }
-        RunState.read(state).requireSameSetup(test, projectDir, classPaths, build.get().digests(), planned);
-        build.get().requireGraphBytes(test.getPath());
+        RunState.read(state).requireSameSetup(test, projectDir, classPaths, current.digests(), planned);
+        current.requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
-                + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, build.get().digests().counts());
+                + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, current.digests().counts());
     }
 
     private static File publicReports(Test test) {

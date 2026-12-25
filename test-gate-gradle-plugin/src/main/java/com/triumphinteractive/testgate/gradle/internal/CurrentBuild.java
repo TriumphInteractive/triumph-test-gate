@@ -167,6 +167,11 @@ public abstract class CurrentBuild
         }
     }
 
+    /** After all dependencies have finished, only a skipped one needs another look at the resolved class path. */
+    boolean anySkipped(Set<String> tasks) {
+        return !reached.containsAll(tasks);
+    }
+
     /**
      * A condition may skip a task that builds something for the class paths of the test tasks, in this project or in
      * one that it depends on, as long as nothing uses what the task left from an earlier build: such a file may be
