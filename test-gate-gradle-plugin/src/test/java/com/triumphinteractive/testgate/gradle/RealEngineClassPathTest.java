@@ -368,7 +368,7 @@ class RealEngineClassPathTest {
         // A different property still changes the resource.
         project.run(VERIFY, "-PextraInfo");
         assertEquals("FULL", decision(project), project.read(SELECTION));
-        assertEquals(List.of("POLICY_PATH"), RealEngineSelectionTest.codes(project, SELECTION));
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), RealEngineSelectionTest.codes(project, SELECTION));
         assertTrue(project.read(SELECTION).contains("build/bootBuildInfo/META-INF/build-info.properties matches the "
                 + "rule core:meta-inf"), project.read(SELECTION));
         assertTrue(project.passed());

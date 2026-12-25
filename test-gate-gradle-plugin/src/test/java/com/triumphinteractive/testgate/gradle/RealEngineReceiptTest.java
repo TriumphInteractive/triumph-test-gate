@@ -155,15 +155,20 @@ class RealEngineReceiptTest {
     @Test
     void aDifferentSealAtVerificationRefusesTheRun() throws Exception {
         TestProject project = fixture("""
-                testGateVerify.doFirst {
-                    def plan = selectionFile.get().asFile
-                    plan.text = plan.text.replace('"sha256"', '"hmac-sha256 ' + ('0' * 64) + '"')
+                // Replay the plugin's actual request. Only this engine process has a key.
+                tasks.register('verifyWithKey', JavaExec) {
+                    classpath = configurations.testGateTools
+                    mainClass = 'com.triumphinteractive.testgate.core.cli.Main'
+                    args 'verify', '--request', file('build/tmp/testGateVerify/request.json').absolutePath
+                    environment 'TEST_GATE_SEAL_KEY', 'synthetic key of replay'
                 }
                 """);
         project.run(MERGE, COLLECT);
+        project.run(VERIFY);
+        assertTrue(project.passed());
         for (int i = 0; i < 2; i++) {
-            String failure = project.fail(VERIFY).getOutput();
-            assertTrue(failure.contains("SEAL_CHANGED: The tests were selected with a seal key"), failure);
+            String failure = project.fail("verifyWithKey").getOutput();
+            assertTrue(failure.contains("SEAL_CHANGED: The tests were selected with no seal key"), failure);
             assertFalse(project.passed());
             assertEquals(i > 0, failure.contains("Reusing configuration cache."), failure);
         }

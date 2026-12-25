@@ -97,8 +97,8 @@ class RealEngineSourcesTest {
         BuildResult changed = project.run(VERIFY);
         assertEquals("FULL", decision(project), project.read(SELECTION));
         assertEquals(List.of("UNMAPPED_FILE"), RealEngineSelectionTest.codes(project, SELECTION));
-        assertTrue(changed.getOutput().contains("Nothing is known about what depends on " + local + ". Git does not "
-                + "track it, so it is compared with what the baseline recorded."), changed.getOutput());
+        assertTrue(changed.getOutput().contains("Nothing is known about what depends on " + local), changed.getOutput());
+        assertTrue(changed.getOutput().contains("policy.ignored can name it"), changed.getOutput());
         assertEquals(all, project.reports("test"));
         assertTrue(project.passed());
 

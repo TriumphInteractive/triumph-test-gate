@@ -1652,7 +1652,7 @@ named as limits in this section.
   below them with the baseline (section 5), so these directories decide what is compared. Tested with the engine,
   end to end (**Changed**):
   a file in `src/test/resources`, a directory that Git ignores as a whole, that changes or is deleted is a full
-  run (`UNMAPPED_FILE`, with `Git does not track it`), it is in `localFiles` of the plan, and
+  run (`UNMAPPED_FILE`, with advice about `policy.ignored`), it is in `localFiles` of the plan, and
   `testGateCheckReceipt` names it;
   a baseline that was recorded with `\n` stays `SCOPED` with nothing selected in a clone with
   `core.autocrlf=true`, where every source file and the committed baseline have `\r\n`, and an edit there selects
