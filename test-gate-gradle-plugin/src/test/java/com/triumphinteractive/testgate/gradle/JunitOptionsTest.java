@@ -116,6 +116,18 @@ class JunitOptionsTest {
     }
 
     @Test
+    void aBrokenArgumentProviderCannotPutTheOtherOptionsInTheGateFailure() {
+        TestProject project = TestProject.java(directory, """
+                test.jvmArgumentProviders.add({
+                    throw new IllegalArgumentException('-Dsecret=synthetic-private')
+                } as CommandLineArgumentProvider)
+                """);
+        String output = project.fail(VERIFY).getOutput();
+        assertTrue(output.contains("cannot ask an argument provider of :test"), output);
+        assertFalse(output.contains("synthetic-private"), output);
+    }
+
+    @Test
     void aTaskWithoutJunitOptionsHasNoEntry() {
         TestProject project = TestProject.java(directory, """
                 test {

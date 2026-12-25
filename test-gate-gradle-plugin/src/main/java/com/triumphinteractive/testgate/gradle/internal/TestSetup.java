@@ -103,22 +103,26 @@ public final class TestSetup {
             if (provider instanceof SequentialJupiterClasses) {
                 continue;
             }
-            Iterable<String> arguments;
+            String option = null;
             try {
-                arguments = provider.asArguments();
-            } catch (RuntimeException e) {
-                throw new GradleException("The test gate cannot ask an argument provider of " + path + " ("
-                        + provider.getClass().getName() + ") for its arguments: " + e.getMessage() + ". It must know "
-                        + "that the provider sets no junit.* system property before it lets the task go on.", e);
-            }
-            for (String argument : arguments) {
-                if (JunitOptions.argumentMatters(argument)) {
-                    throw new GradleException("An argument provider of " + path + " (" + provider.getClass().getName()
-                            + ") gives the test JVM '" + argument + "'. The test gate must know the junit.* system "
-                            + "properties and the argument files of a task when it plans the tests, and Gradle asks a "
-                            + "provider only when the tests start. Set the property with systemProperty, or name "
-                            + "the file with jvmArgs.");
+                for (String argument : provider.asArguments()) {
+                    if (JunitOptions.argumentMatters(argument)) {
+                        option = argument;
+                        break;
+                    }
                 }
+            } catch (RuntimeException e) {
+                // A provider can include all its arguments in the exception message.
+                throw new GradleException("The test gate cannot ask an argument provider of " + path + " ("
+                        + provider.getClass().getName() + ") for its arguments (" + e.getClass().getName()
+                        + "). Set junit.* properties with systemProperty.");
+            }
+            if (option != null) {
+                throw new GradleException("An argument provider of " + path + " (" + provider.getClass().getName()
+                        + ") gives the test JVM '" + option + "'. The test gate must know the junit.* system "
+                        + "properties and the argument files of a task when it plans the tests, and Gradle asks a "
+                        + "provider only when the tests start. Set the property with systemProperty, or name "
+                        + "the file with jvmArgs.");
             }
         }
         Map<String, Object> environment = test.getEnvironment();
