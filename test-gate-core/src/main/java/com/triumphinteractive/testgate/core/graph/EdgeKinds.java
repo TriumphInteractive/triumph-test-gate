@@ -17,6 +17,8 @@ public final class EdgeKinds {
     public static final String NAME = "name";
     /** Class that can read the text of a file: a string constant names a documentation file, or a page with its suffix. */
     public static final String READS = "reads";
+    /** Class to {@link NodeIds#PROJECT_CLASSES}: it uses a library that reads class files or lists the classes of a package. */
+    public static final String SCANS = "scans";
     /** Class to {@code dispatch:} node of a type that it uses. */
     public static final String DISPATCH = "dispatch";
     /** {@code dispatch:} node to a direct subtype, and to the {@code dispatch:} node of that subtype. */

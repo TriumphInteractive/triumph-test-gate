@@ -6,11 +6,13 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
+import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -41,6 +43,8 @@ public final class RunVerifier {
     private final Selection selection;
     private final List<Reason> problems = new ArrayList<>();
     private final SortedSet<String> notices = new TreeSet<>();
+    /** Empty if no test of the baseline is missing; {@code null} until it is needed. */
+    private Optional<String> lostTest;
 
     private RunVerifier(RunInput input) {
         this.input = input;
@@ -64,21 +68,20 @@ public final class RunVerifier {
     }
 
     private boolean checkInputs() {
+        if (!input.project().equals(input.plan().project())) {
+            problem("WRONG_PROJECT", "", "The tests were selected for "
+                    + SelectionDocument.describeProject(input.plan().project()) + ", and this run is for "
+                    + SelectionDocument.describeProject(input.project()) + ".");
+        }
         if (!input.tree().headCommit().equals(selection.headCommit())) {
             problem("HEAD_CHANGED", input.tree().headCommit(), "HEAD was " + selection.headCommit()
                     + " when the tests were selected.");
         }
-        SortedMap<String, String> before = input.plan().fileDigests();
-        SortedMap<String, String> now = input.tree().digests();
-        SortedSet<String> paths = new TreeSet<>(before.keySet());
-        paths.addAll(now.keySet());
-        for (String path : paths) {
-            if (before.containsKey(path) != now.containsKey(path)
-                    || !Objects.equals(before.get(path), now.get(path))) {
-                problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
-                        + " changed after the tests were selected.");
-            }
-        }
+        differences(input.plan().fileDigests(), input.tree().digests()).forEach(path -> problem(
+                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path + " changed after the tests were selected."));
+        differences(input.plan().ignoredFiles(), input.tree().ignoredFiles()).forEach(path -> problem(
+                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
+                        + ", which Git ignores, changed after the tests were selected."));
         if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
             problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
         }
@@ -93,6 +96,15 @@ public final class RunVerifier {
             problem("KILLSWITCH_ACTIVE", "", "The kill-switch was tripped after the tests were selected.");
         }
         return sameSources;
+    }
+
+    /** Paths that one of the maps lacks or has with another digest. A deleted file has the digest {@code null}. */
+    private static SortedSet<String> differences(SortedMap<String, String> before, SortedMap<String, String> now) {
+        SortedSet<String> paths = new TreeSet<>(before.keySet());
+        paths.addAll(now.keySet());
+        paths.removeIf(path -> before.containsKey(path) == now.containsKey(path)
+                && Objects.equals(before.get(path), now.get(path)));
+        return paths;
     }
 
     private void checkMarkers() {
@@ -142,7 +154,7 @@ public final class RunVerifier {
      * either only has to run in some other task.
      */
     private boolean excludedFrom(String task, String test) {
-        return baselineCounts(task, test) == null && selection.selectedTests().entrySet().stream()
+        return baselineCounts(task, test).isEmpty() && selection.selectedTests().entrySet().stream()
                 .anyMatch(other -> other.getValue().contains(test) && executed(other.getKey(), test));
     }
 
@@ -172,15 +184,23 @@ public final class RunVerifier {
         if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
         }
-        if (input.baseline() == null || !input.baseline().inventory().containsKey(task)) {
+        if (baselineTasks(task).isEmpty()) {
             return;
         }
-        TestCounts before = baselineCounts(task, test);
+        List<TestCounts> known = baselineCounts(task, test);
+        if (known.isEmpty()) {
+            compare(task, test, counts, null);
+        }
+        known.forEach(before -> compare(task, test, counts, before));
+    }
+
+    /** @param before what the baseline counted for the class, or {@code null} */
+    private void compare(String task, String test, TestCounts counts, TestCounts before) {
         counts.skippedMethods().forEach((reportedClass, methods) -> methods.forEach((method, now) -> {
             int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
-                problem("NEW_SKIP", test, reportedClass + " skipped '" + method + "' " + now + " times in " + task
-                        + ", and " + then + " times in the baseline.");
+                checkNewSkip(task, test, reportedClass + " skipped '" + method + "' " + now + " times in " + task,
+                        then, knownToBaseline(reportedClass, method));
             }
         }));
         if (before == null || mayLoseTests(test)) {
@@ -202,6 +222,73 @@ public final class RunVerifier {
             notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
                     + "changed: an invocation of a new method could stand in for a missing one of an old method.");
         }
+    }
+
+    /**
+     * A skip takes a test away, unless the test never ran before. That is certain only if the baseline does not know the
+     * name in any task, and if every test that it does know is still there: else the skipped test may be a renamed,
+     * moved, or replaced one.
+     */
+    private void checkNewSkip(String task, String test, String skip, int then, boolean known) {
+        if (lostTest == null) {
+            lostTest = Optional.ofNullable(lostTest());
+        }
+        if (!known && lostTest.isEmpty()) {
+            notices.add(skip + ". The baseline does not know this test, and every test that it knows is still there, "
+                    + "so the skip takes nothing away.");
+        } else {
+            problem("NEW_SKIP", test, skip + ", and " + then + " times in the baseline." + (known ? ""
+                    : " The baseline does not know this test, but " + lostTest.get()
+                            + ", so the skipped test may stand in for it."));
+        }
+    }
+
+    private boolean knownToBaseline(String reportedClass, String method) {
+        return input.baseline().inventory().values().stream().flatMap(tests -> tests.values().stream())
+                .anyMatch(counts -> count(counts.methods(), reportedClass, method) > 0
+                        || count(counts.skippedMethods(), reportedClass, method) > 0);
+    }
+
+    /**
+     * A test of the baseline that this run should show and does not: its class is no test class any more, it did not
+     * run in its task although it was selected or ran in another task, or one of its tests ran less often. This does
+     * not depend on whether an edit explains it, unlike {@code FEWER_TESTS}.
+     *
+     * @return a clause for a message, or {@code null}
+     */
+    private String lostTest() {
+        Set<String> headTests = new HashSet<>();
+        input.head().tests().values().forEach(headTests::addAll);
+        Set<String> reported = new HashSet<>();
+        input.reports().values().forEach(reports -> reported.addAll(reports.keySet()));
+        for (var inTask : input.baseline().inventory().entrySet()) {
+            String task = inTask.getKey();
+            SortedMap<String, TestCounts> reports = input.reports().getOrDefault(task, new TreeMap<>());
+            for (var known : inTask.getValue().entrySet()) {
+                String test = known.getKey();
+                TestCounts now = reports.get(test);
+                if (!headTests.contains(test)) {
+                    return test + " of the baseline is not a test class any more";
+                }
+                if (now == null) {
+                    if (reported.contains(test)
+                            || selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)) {
+                        return test + " of the baseline did not run in " + task;
+                    }
+                    continue;
+                }
+                for (var ofClass : known.getValue().methods().entrySet()) {
+                    for (var method : ofClass.getValue().entrySet()) {
+                        int ran = count(now.methods(), ofClass.getKey(), method.getKey());
+                        if (ran < method.getValue()) {
+                            return ofClass.getKey() + " ran '" + method.getKey() + "' " + ran + " times in " + task
+                                    + " and " + method.getValue() + " times in the baseline";
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static int count(SortedMap<String, SortedMap<String, Integer>> methods, String reportedClass,
@@ -253,10 +340,25 @@ public final class RunVerifier {
         return missed;
     }
 
-    private TestCounts baselineCounts(String task, String test) {
-        SortedMap<String, TestCounts> inTask = input.baseline() == null
-                ? null : input.baseline().inventory().get(task);
-        return inTask == null ? null : inTask.get(test);
+    /**
+     * The tasks of the baseline whose results say what a task has to show. That is the task itself. The baseline does
+     * not know a task that was renamed since, and its tests must not get lost with the name: such a task is compared
+     * with every task of the baseline that the plan does not have any more. Empty if there is nothing to compare
+     * with, as for a task that was added.
+     */
+    private List<String> baselineTasks(String task) {
+        if (input.baseline() == null) {
+            return List.of();
+        }
+        Set<String> recorded = input.baseline().inventory().keySet();
+        return recorded.contains(task) ? List.of(task)
+                : recorded.stream().filter(known -> !selection.selectedTests().containsKey(known)).toList();
+    }
+
+    /** What the baseline counted for a class, in each task that {@code task} is compared with. */
+    private List<TestCounts> baselineCounts(String task, String test) {
+        return baselineTasks(task).stream().map(known -> input.baseline().inventory().get(known).get(test))
+                .filter(Objects::nonNull).toList();
     }
 
     private void problem(String code, String subject, String message) {

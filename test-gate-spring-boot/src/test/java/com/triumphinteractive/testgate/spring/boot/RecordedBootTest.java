@@ -124,6 +124,37 @@ class RecordedBootTest {
         assertEquals(List.of("FailedBootRecorded"), strings(shard.get("contextTests")));
     }
 
+    /**
+     * A lazy bean and the object of a factory bean are created in the first test that asks for them. The later tests get
+     * them from the shared context and enter no method of the project for that.
+     */
+    @Test
+    void whatASharedContextCreatesLateBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LateFirstRecorded", "LateSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "early()Ljava/lang/StringBuffer;", "joiner()LJoinerFactory;",
+                "late()Ljava/lang/StringBuilder;"), boot.get("LateConfiguration"));
+        assertTrue(boot.get("JoinerFactory").contains("getObject()Ljava/util/StringJoiner;"), shard::toString);
+        assertEquals(List.of("early()Ljava/lang/String;", "late()Ljava/lang/String;", "made()Ljava/lang/String;"),
+                boot.get("Words"));
+        List<String> second = members(shard, "tests").get("LateSecondRecorded");
+        assertTrue(second.contains("LateSecondRecorded") && !second.contains("LateConfiguration")
+                && !second.contains("Words"), shard::toString);
+        assertEquals(List.of("LateFirstRecorded", "LateSecondRecorded"), strings(shard.get("contextTests")));
+        assertStatistics(shard, 1, 0, 0);
+    }
+
+    @Test
+    void aContextThatATestMakesItselfBelongsToTheTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OwnContextRecorded");
+
+        assertEquals(Map.of(), members(shard, "boot"));
+        assertEquals(List.of("JoinerFactory", "LateConfiguration", "OwnContextRecorded", "Words"),
+                members(shard, "tests").get("OwnContextRecorded"));
+        assertEquals(List.of(), strings(shard.get("contextTests")));
+    }
+
     private Map<String, Object> record(List<String> options, String... classes) throws Exception {
         Map<String, Object> shard = recordAny(options, classes);
         assertEquals(List.of(), shard.get("uncertain"));

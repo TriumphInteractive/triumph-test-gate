@@ -12,6 +12,12 @@ public final class NodeIds {
     /** Has a {@code name} edge to every class that Grails finds by convention. */
     public static final String GRAILS_ARTEFACTS = ROUTE + "grails-artefacts";
 
+    /**
+     * Stands for the class files of the project. Counts as changed whenever a class differs, was added, or was deleted,
+     * and whenever a source file of a class changed, even if its classes are the same for the gate.
+     */
+    public static final String PROJECT_CLASSES = ROUTE + "project-classes";
+
     private NodeIds() {
     }
 
@@ -38,6 +44,14 @@ public final class NodeIds {
     /** @param method upper-case HTTP method, or {@code *} */
     public static String httpRoute(String method, String path) {
         return ROUTE + "http:" + method + ":" + path;
+    }
+
+    /** For a message: the name of a class with dots, the path of a file, else the node as it is. */
+    public static String describe(String node) {
+        if (node.startsWith(CLASS)) {
+            return node.substring(CLASS.length()).replace('/', '.');
+        }
+        return node.startsWith(FILE) ? node.substring(FILE.length()) : node;
     }
 
     /** Virtual calls through a supertype: users of the type depend on it, and it depends on each project subtype. */

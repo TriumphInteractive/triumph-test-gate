@@ -21,10 +21,19 @@ public final class Glob {
 
     /** @throws IllegalArgumentException if the pattern can never match, or uses unsupported syntax */
     public static Glob of(String pattern) {
-        if (pattern.isBlank() || pattern.startsWith("/") || pattern.startsWith("./") || pattern.startsWith("../")
-                || pattern.endsWith("/") || pattern.contains("//")) {
+        if (pattern.isBlank() || pattern.startsWith("/") || pattern.endsWith("/") || pattern.contains("//")) {
             throw new IllegalArgumentException("Glob '" + pattern
                     + "' must be a path relative to the repository root, without a trailing slash");
+        }
+        if (!pattern.equals(pattern.strip())) {
+            throw new IllegalArgumentException("Glob '" + pattern + "' begins or ends with white space");
+        }
+        for (String segment : pattern.split("/")) {
+            // Paths of the repository are in their normal form, so such a pattern would silently match nothing.
+            if (segment.equals(".") || segment.equals("..")) {
+                throw new IllegalArgumentException("Glob '" + pattern + "' has the segment '" + segment
+                        + "': write the path without it");
+            }
         }
         for (int i = 0; i < pattern.length(); i++) {
             if ("?{}[]\\!".indexOf(pattern.charAt(i)) >= 0) {

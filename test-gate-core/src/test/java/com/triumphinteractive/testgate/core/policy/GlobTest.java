@@ -3,6 +3,15 @@ package com.triumphinteractive.testgate.core.policy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -33,6 +42,26 @@ class GlobTest {
     })
     void matches(String glob, String path, boolean expected) {
         assertEquals(expected, Glob.of(glob).matches(path));
+    }
+
+    /**
+     * The plugin checks the globs of the build script before the engine runs, and both must decide alike. The table is
+     * the one that both are tested against.
+     */
+    @Test
+    void acceptsAndRejectsWhatTheSharedTableSays() throws IOException {
+        Map<String, Object> cases = CanonicalJson.readFile(Path.of("../docs/glob-cases.json"));
+        List<String> accepted = CanonicalJson.strings(cases.get("accepted"), "accepted");
+        List<String> rejected = CanonicalJson.strings(cases.get("rejected"), "rejected");
+        assertFalse(accepted.isEmpty() || rejected.isEmpty());
+        for (String glob : accepted) {
+            assertEquals(glob, Glob.of(glob).toString());
+        }
+        for (String glob : rejected) {
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> Glob.of(glob),
+                    () -> "'" + glob + "' is accepted");
+            assertTrue(failure.getMessage().startsWith("Glob '" + glob + "' "), failure.getMessage());
+        }
     }
 
     @ParameterizedTest

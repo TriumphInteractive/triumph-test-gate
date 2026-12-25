@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.receipt;
 
 import static com.triumphinteractive.testgate.core.selection.GraphFixture.set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
@@ -40,6 +41,9 @@ class RunVerifierTest {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, String> plannedFiles = new TreeMap<>();
     private final SortedMap<String, String> files = new TreeMap<>();
+    private final SortedMap<String, String> plannedIgnored = new TreeMap<>();
+    private final SortedMap<String, String> ignored = new TreeMap<>();
+    private String project = "app";
     private final SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
     private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
     private final SortedMap<String, String> toolchain = new TreeMap<>(Map.of("java", "21"));
@@ -95,11 +99,12 @@ class RunVerifierTest {
         Selection selection = new Selection(decision, natural, "b", "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles);
+                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app", plannedIgnored);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
-        return RunVerifier.verify(new RunInput(plan, new WorkingTree(head, false, List.of(), files), graph.data(null),
-                graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure, killSwitch));
+        return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files, ignored),
+                graph.data(null), graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure,
+                killSwitch));
     }
 
     private void problems(String... codes) {
@@ -231,6 +236,156 @@ class RunVerifierTest {
         problems("NEW_SKIP", "FEWER_TESTS");
         inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
         problems();
+    }
+
+    private static TestCounts countsOf(String reportedClass, String... methods) {
+        TestCounts counts = counts(0, methods);
+        return new TestCounts(counts.tests(), counts.skipped(), 0,
+                new TreeMap<>(Map.of(reportedClass, counts.methods().get("p.ATest"))),
+                new TreeMap<>(Map.of(reportedClass, counts.skippedMethods().get("p.ATest"))));
+    }
+
+    private void addNewTest(String... methods) {
+        graph.test(":test", "p/NewTest");
+        selected.get(":test").add("p.NewTest");
+        report("p.NewTest", countsOf("p.NewTest", methods));
+    }
+
+    /** The edit of the test source may remove tests, so nothing else reports a missing one. */
+    private void weakened() {
+        escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
+    }
+
+    @Test
+    void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
+        report("p.ATest", counts(0, "one()", "two()", "~three()"));
+        problems();
+        assertEquals(List.of("p.ATest skipped 'three()' 1 times in :test. The baseline does not know this test, and "
+                + "every test that it knows is still there, so the skip takes nothing away."), verify().notices());
+
+        addNewTest("~x()", "~y()");
+        problems();
+        assertEquals(3, verify().notices().size());
+        fullRun();
+        problems();
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownTestOfTheClassIsMissing() {
+        weakened();
+        report("p.ATest", counts(0, "one()"));
+        problems();
+        report("p.ATest", counts(0, "one()", "~renamed()"));
+        problems("NEW_SKIP");
+        assertEquals("p.ATest skipped 'renamed()' 1 times in :test, and 0 times in the baseline. The baseline does "
+                + "not know this test, but p.ATest ran 'two()' 0 times in :test and 1 times in the baseline, so the "
+                + "skipped test may stand in for it.", verify().problems().getFirst().message());
+        assertEquals(List.of(), verify().notices());
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAParameterizedNameIsMissing() {
+        weakened();
+        inventory.get(":test").put("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2"));
+        report("p.ATest", counts(0, "[1] 1", "[2] 2", "~check(int)"));
+        problems("NEW_SKIP");
+        report("p.ATest", counts(0, "[1] 1", "[2] two", "[2] two", "~[3] three"));
+        problems("NEW_SKIP");
+        report("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2", "~[3] three"));
+        problems();
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownTestOfAnotherClassIsMissing() {
+        weakened();
+        fullRun();
+        graph.put("p/BTest", A_SOURCE, true);
+        inventory.get(":test").put("p.BTest", counts(0, "x()", "y()"));
+        problems();
+        addNewTest("~y()");
+        problems("NEW_SKIP");
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownClassIsGone() {
+        fullRun();
+        graph.remove("p/BTest");
+        selected.get(":test").remove("p.BTest");
+        reports.get(":test").remove("p.BTest");
+        problems();
+        addNewTest("~x()");
+        problems("NEW_SKIP");
+        assertTrue(verify().problems().getFirst().message().contains("p.BTest of the baseline is not a test class any more"),
+                verify().problems()::toString);
+    }
+
+    @Test
+    void skipInAnotherTaskOfATestThatTheBaselineKnowsFails() {
+        inventory.put(":it", new TreeMap<>(Map.of("p.CTest", countsOf("p.CTest", "c()"))));
+        graph.test(":it", "p/CTest");
+        selected.put(":it", set("p.ATest"));
+        markers.put(":it", "plan");
+        report(":it", "p.ATest", counts(0, "~one()", "~two()"));
+        problems("NEW_SKIP", "NEW_SKIP");
+        reports.get(":test").remove("p.ATest");
+        report(":it", "p.ATest", counts(0, "~first()", "~second()"));
+        problems("TEST_NOT_EXECUTED", "NEW_SKIP", "NEW_SKIP");
+    }
+
+    /** The baseline has no results under the new name, and still says what the tests of the task were. */
+    @Test
+    void renamedTaskIsComparedWithTheTaskOfTheBaselineThatIsGone() {
+        decision = Decision.FULL;
+        selected.clear();
+        selected.put(":unit", set("p.ATest", "p.BTest"));
+        markers.clear();
+        markers.put(":unit", "plan");
+        reports.clear();
+        report(":unit", "p.ATest", counts(0, "one()", "two()"));
+        report(":unit", "p.BTest", counts(0, "x()"));
+        problems();
+
+        report(":unit", "p.ATest", counts(0, "one()", "~two()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+        report(":unit", "p.ATest", counts(0, "one()"));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        reports.get(":unit").remove("p.ATest");
+        problems("TEST_NOT_EXECUTED");
+    }
+
+    /** A task that was added takes nothing away: the tasks of the baseline are all still there and checked. */
+    @Test
+    void addedTaskHasNothingToCompareWith() {
+        selected.put(":unit", set("p.ATest"));
+        markers.put(":unit", "plan");
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        report(":test", "p.ATest", counts(0, "one()", "~two()"));
+        report(":unit", "p.ATest", counts(0, "~two()"));
+        problems();
+    }
+
+    @Test
+    void runOfAnotherProjectFails() {
+        project = "lib";
+        problems("WRONG_PROJECT");
+        assertEquals("The tests were selected for the project in app, and this run is for the project in lib.",
+                verify().problems().getFirst().message());
+    }
+
+    @Test
+    void ignoredFileThatChangedAfterThePlanFails() {
+        plannedIgnored.put("src/x.local", "1");
+        ignored.put("src/x.local", "1");
+        problems();
+        ignored.put("src/x.local", "2");
+        problems("WORKING_TREE_CHANGED");
+        assertEquals("src/x.local, which Git ignores, changed after the tests were selected.",
+                verify().problems().getFirst().message());
+        ignored.clear();
+        problems("WORKING_TREE_CHANGED");
+        plannedIgnored.clear();
+        ignored.put("src/y.local", "1");
+        problems("WORKING_TREE_CHANGED");
     }
 
     @Test

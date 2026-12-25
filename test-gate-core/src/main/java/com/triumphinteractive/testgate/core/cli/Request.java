@@ -44,7 +44,7 @@ final class Request {
         return in.map(member, (value, key) -> path(CanonicalJson.string(value, key), member));
     }
 
-    private static List<Path> paths(Object value, String name) {
+    static List<Path> paths(Object value, String name) {
         return CanonicalJson.strings(value, name).stream().map(item -> path(item, name)).toList();
     }
 

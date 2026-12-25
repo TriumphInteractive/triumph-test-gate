@@ -23,6 +23,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.objectweb.asm.Opcodes;
 
@@ -121,19 +122,25 @@ public final class GraphBuilder {
             throw new IOException("Not a class directory: " + dir);
         }
         Path root = absolute(dir);
-        List<Path> files;
-        try (Stream<Path> walk = Files.walk(root)) {
-            files = walk.filter(file -> file.toString().endsWith(".class")).filter(Files::isRegularFile).sorted().toList();
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
-        }
-        for (Path file : files) {
-            String path = forwardSlashes(root.relativize(file));
-            if (path.startsWith("META-INF/")) {
-                // Multi-release variants. Nothing maps to their sources, so a change to those escalates.
-                continue;
+        // Without the multi-release variants in META-INF. Nothing maps to their sources, so a change to those escalates.
+        List<Path> files = FileTrees.regularFiles(root, file -> file.toString().endsWith(".class")
+                && !forwardSlashes(root.relativize(file)).startsWith("META-INF/")).stream().sorted().toList();
+        // Reading is most of the work and independent for each file. Everything after it happens in the sorted order.
+        Object[] read = new Object[files.size()];
+        IntStream.range(0, read.length).parallel().forEach(i -> {
+            try {
+                read[i] = ScannedClass.read(files.get(i));
+            } catch (IOException e) {
+                read[i] = e;
             }
-            ScannedClass type = ScannedClass.read(file);
+        });
+        for (int i = 0; i < read.length; i++) {
+            if (read[i] instanceof IOException failure) {
+                throw failure;
+            }
+            Path file = files.get(i);
+            String path = forwardSlashes(root.relativize(file));
+            ScannedClass type = (ScannedClass) read[i];
             if (!path.equals(type.name + ".class")) {
                 throw new IOException("Class " + type.name + " is in the wrong file: " + file);
             }
@@ -260,6 +267,9 @@ public final class GraphBuilder {
             String packageInfo = type.name.substring(0, type.name.lastIndexOf('/') + 1) + "package-info";
             if (isOther(type, packageInfo)) {
                 edges.add(new Edge(source, NodeIds.classNode(packageInfo), EdgeKinds.PACKAGE));
+            }
+            if (ClassReaders.usedBy(type, classes.get(type.name).testClass())) {
+                edges.add(new Edge(source, NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS));
             }
         }
     }

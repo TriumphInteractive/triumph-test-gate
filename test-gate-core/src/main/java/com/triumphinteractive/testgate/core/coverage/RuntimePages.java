@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 
 /**
@@ -17,9 +18,6 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
  * of the file. This class translates it to the precompiled class of the same file.
  */
 public final class RuntimePages {
-
-    /** Kind of the edges between a precompiled page class and its file. */
-    static final String EDGE_KIND = "gsp-class";
 
     private static final Pattern NOT_A_WORD_CHARACTER = Pattern.compile("[^\\w\\d]");
     /** Given by the Grails testing support to a template that a test passes as text. */
@@ -35,7 +33,7 @@ public final class RuntimePages {
     RuntimePages(DependencyGraph graph, String repoRoot) {
         this.graph = graph;
         for (Edge edge : graph.edges()) {
-            if (edge.kind().equals(EDGE_KIND) && edge.source().startsWith(NodeIds.CLASS)
+            if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)
                     && edge.target().startsWith(NodeIds.FILE)) {
                 String page = edge.source().substring(NodeIds.CLASS.length());
                 String file = edge.target().substring(NodeIds.FILE.length());

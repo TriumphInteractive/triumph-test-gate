@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -42,9 +43,21 @@ public final class CanonicalJson {
         Path temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
         try {
             Files.writeString(temporary, write(value));
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            replace(temporary, file);
         } finally {
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
+     * Moves {@code source} over {@code target} in one step where the file system can. A plain move with replacement may
+     * delete the target first, and a reader or a crash in that moment would find no file.
+     */
+    public static void replace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

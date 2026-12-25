@@ -25,6 +25,7 @@ final class BootRules {
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
+    private static final String JUNIT_NESTED = "org/junit/jupiter/api/Nested";
 
     /**
      * Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods, among them the
@@ -50,12 +51,12 @@ final class BootRules {
     private final List<Map<String, TreeSet<String>>> pagesOfFiles = new ArrayList<>();
     private final Set<String> readAsText = new HashSet<>();
 
-    BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head) {
+    BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head, LibraryAnnotations libraries) {
         this.baseline = baseline;
         this.graphs = List.of(base, head);
         this.pages = ImpactGraph.pageClasses(graphs);
         boolean hasBoot = !baseline.bootMethods().isEmpty() || !baseline.contextTests().isEmpty();
-        frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot);
+        frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot, libraries);
         baseline.testCoverage().values().forEach(ranDuringRecording::addAll);
         ranDuringRecording.addAll(baseline.bootMethods().keySet());
         List<Edge> supertypeEdges = new ArrayList<>();
@@ -109,6 +110,33 @@ final class BootRules {
         discoverableClass(changed, reasons);
         initializerChanged(changed, reasons);
         return reasons;
+    }
+
+    /**
+     * A class that reads class files and ran at boot may have seen any class, so every change counts. The edge has no
+     * method, so any method of the class at boot is enough, also a constructor.
+     *
+     * @param seen node of a changed class or file that such a class can see, or {@code null}
+     */
+    List<Reason> checkClassReaders(String seen) {
+        if (seen == null) {
+            return List.of();
+        }
+        SortedMap<String, Reason> reasons = new TreeMap<>();
+        for (DependencyGraph graph : graphs) {
+            for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    String name = edge.source().substring(NodeIds.CLASS.length());
+                    if (isBoot(name)) {
+                        reasons.put(name, new Reason("BOOT_READS_CLASSES", edge.source(), dotted(name)
+                                + " reads the classes of the project and ran while a shared context booted. "
+                                + NodeIds.describe(seen) + " changed.",
+                                List.of(seen, NodeIds.PROJECT_CLASSES, edge.source())));
+                    }
+                }
+            }
+        }
+        return List.copyOf(reasons.values());
     }
 
     /**
@@ -215,13 +243,44 @@ final class BootRules {
     }
 
     private void frameworkClassChanged(ChangedClass changed, List<Reason> reasons) {
-        String type = frameworkTypes.visibleThrough(changed,
-                testClasses.contains(ImpactGraph.topLevel(changed.name())));
-        if (type != null) {
+        String through = frameworkTypes.visibleThrough(changed, isTestContainer(changed.name()));
+        if (through != null) {
             reasons.add(reason("FRAMEWORK_CLASS_CHANGED", changed, dotted(changed.name())
                     + " was added, was deleted, or changed its shape, and frameworks can see it through "
-                    + dotted(type) + ".", null));
+                    + through + ".", null));
         }
+    }
+
+    /**
+     * Whether the class holds tests: a test class, a class in it that JUnit runs as a part of it ({@code @Nested}), or
+     * an anonymous or local class of these, which no scanner takes because it needs its outer instance. Any other class
+     * inside a test, such as a static helper or a nested configuration, is a class like any other: a scanner can
+     * take it.
+     */
+    boolean isTestContainer(String name) {
+        String top = ImpactGraph.topLevel(name);
+        if (!testClasses.contains(top)) {
+            return false;
+        }
+        for (int at = name.indexOf('$', top.length()); at >= 0; at = name.indexOf('$', at + 1)) {
+            int end = name.indexOf('$', at + 1);
+            String nested = end < 0 ? name : name.substring(0, end);
+            boolean anonymousOrLocal = at + 1 < name.length() && Character.isDigit(name.charAt(at + 1));
+            if (!anonymousOrLocal && !isJUnitNested(nested)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isJUnitNested(String name) {
+        for (DependencyGraph graph : graphs) {
+            ClassInfo info = graph.classes().get(name);
+            if (info != null && info.annotations().contains(JUNIT_NESTED)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void discoverableClass(ChangedClass changed, List<Reason> reasons) {

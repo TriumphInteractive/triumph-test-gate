@@ -42,14 +42,14 @@ public final class PolicyRules {
             }
         }
         if (!withoutRules.isEmpty()) {
-            throw new IllegalArgumentException("No policy rules found for the enabled adapters " + withoutRules
-                    + ": the adapter is not on the class path");
+            throw new ConfigurationException("adapters", "No policy rules found for the enabled adapters "
+                    + withoutRules + ": the adapter is not on the class path");
         }
         active.forEach(rule -> known.add(rule.id()));
         for (String id : disabled) {
             if (!known.contains(id)) {
-                throw new IllegalArgumentException("Cannot disable the unknown policy rule '" + id + "'. Known rules: "
-                        + String.join(", ", known));
+                throw new ConfigurationException("policy.disabledRules", "Cannot disable the unknown policy rule '"
+                        + id + "'. Known rules: " + String.join(", ", known));
             }
         }
         active.removeIf(rule -> disabled.contains(rule.id()));

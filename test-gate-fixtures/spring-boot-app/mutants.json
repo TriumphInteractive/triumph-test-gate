@@ -378,6 +378,21 @@
             ]
         },
         {
+            "id": "label-format-is-made-late",
+            "category": "lazy-bean",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/shop/LabelConfiguration.java",
+                    "find": "0.00 'a pack'",
+                    "replace": "0.0 'a pack'"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
             "id": "catalog-moves",
             "category": "framework-annotation",
             "expected": "FULL",
@@ -508,6 +523,36 @@
             ],
             "killedBy": [
                 
+            ]
+        },
+        {
+            "id": "pricing-reaches-into-orders",
+            "category": "architecture-rule",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/PriceTag.java",
+                    "find": "Currencies.symbol(\"EUR\")",
+                    "replace": "(com.example.teashop.order.OrderNumbers.format(0, 0).isEmpty() ? \"\" : Currencies.symbol(\"EUR\"))"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.architecture.LayerRulesTest"
+            ]
+        },
+        {
+            "id": "price-tag-can-be-extended",
+            "category": "class-scanner",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/PriceTag.java",
+                    "find": "public final class PriceTag",
+                    "replace": "public class PriceTag"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.architecture.FinalClassesTest"
             ]
         }
     ]

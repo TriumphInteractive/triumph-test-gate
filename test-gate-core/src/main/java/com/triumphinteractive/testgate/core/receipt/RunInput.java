@@ -11,6 +11,7 @@ import java.util.SortedMap;
 /**
  * What {@link RunVerifier} compares.
  *
+ * @param project                repository-relative directory of the project that ran, empty for the root directory
  * @param tree                   working tree after the run, compared with the same commit as in the plan
  * @param headGraphSha256        digest of the head graph file now
  * @param baseline               {@code null} if the plan had no usable baseline
@@ -21,6 +22,7 @@ import java.util.SortedMap;
  */
 public record RunInput(
         SelectionDocument plan,
+        String project,
         WorkingTree tree,
         DependencyGraph head,
         String headGraphSha256,

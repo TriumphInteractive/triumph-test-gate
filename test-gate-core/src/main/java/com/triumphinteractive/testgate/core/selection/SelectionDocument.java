@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.core.selection;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -18,6 +19,10 @@ import java.util.TreeMap;
  * @param baselineGraphSha256    {@code null} if the baseline was not usable
  * @param appendOnlyEnforced     edits of existing tests are listed as escalations
  * @param fileDigests            changed file to the SHA-256 of its content, {@code null} if deleted
+ * @param project                repository-relative directory of the project that the tests were selected for; empty
+ *                               for the root directory. Projects of one build share commit and working tree, so
+ *                               only this tells their plans apart
+ * @param ignoredFiles           every file in the source directories that Git ignores, to the SHA-256 of its content
  */
 public record SelectionDocument(
         Selection selection,
@@ -29,7 +34,9 @@ public record SelectionDocument(
         String baselineGraphSha256,
         boolean appendOnlyEnforced,
         SortedMap<String, String> toolchain,
-        SortedMap<String, String> fileDigests) {
+        SortedMap<String, String> fileDigests,
+        String project,
+        SortedMap<String, String> ignoredFiles) {
 
     private static final String SELF_DIGEST = "selectionSha256";
 
@@ -41,10 +48,15 @@ public record SelectionDocument(
 
     /** @throws JsonException if the file is not a selection, or was changed after it was written */
     public static SelectionDocument read(Path file) throws IOException {
-        Map<String, Object> json = new TreeMap<>(CanonicalJson.readFile(file));
+        return parse(Snapshot.read(file));
+    }
+
+    /** @throws JsonException if the content is not a selection, or was changed after it was written */
+    public static SelectionDocument parse(Snapshot file) {
+        Map<String, Object> json = new TreeMap<>(file.json());
         Object digest = json.remove(SELF_DIGEST);
         if (!Digests.sha256(CanonicalJson.write(json)).equals(digest)) {
-            throw new JsonException("The digest of " + file + " does not match its content");
+            throw new JsonException("The digest of " + file.file() + " does not match its content");
         }
         StrictObject in = new StrictObject(json, "selection");
         in.schemaVersion(Selection.SCHEMA_VERSION);
@@ -64,7 +76,8 @@ public record SelectionDocument(
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
                 in.bool("appendOnlyEnforced"), in.stringMap("toolchain"),
-                in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)));
+                in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
+                in.string("project"), in.stringMap("ignoredFiles"));
         in.end();
         return document;
     }
@@ -94,7 +107,14 @@ public record SelectionDocument(
         json.put("appendOnlyEnforced", appendOnlyEnforced);
         json.put("toolchain", toolchain);
         json.put("changedFileDigests", fileDigests);
+        json.put("project", project);
+        json.put("ignoredFiles", ignoredFiles);
         return json;
+    }
+
+    /** How a message names a project. */
+    public static String describeProject(String project) {
+        return "the project in " + (project.isEmpty() ? "the root directory of the repository" : project);
     }
 
     public static Map<String, Object> toJson(Reason reason) {

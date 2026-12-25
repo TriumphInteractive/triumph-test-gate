@@ -233,6 +233,170 @@ class GraphBuilderTest {
     }
 
     @Test
+    void classThatUsesAClassReadingLibraryDependsOnAllClasses() throws IOException {
+        project.library("com/tngtech/archunit/lang/ArchRule.java",
+                        "package com.tngtech.archunit.lang; public interface ArchRule { void check(); }")
+                .library("com/tngtech/archunit/junit/AnalyzeClasses.java",
+                        "package com.tngtech.archunit.junit; public @interface AnalyzeClasses { }")
+                .library("org/springframework/modulith/core/ApplicationModules.java", """
+                        package org.springframework.modulith.core;
+                        public class ApplicationModules {
+                            public static ApplicationModules of(Class<?> type) { return null; }
+                            public void verify() { }
+                        }""")
+                .library("io/github/classgraph/ClassGraph.java",
+                        "package io.github.classgraph; public class ClassGraph { public Object scan() { return null; } }")
+                .library("org/reflections/Reflections.java",
+                        "package org.reflections; public class Reflections { public Reflections(String p) { } }")
+                .write("src/main/java/p/Main.java",
+                        "package p; class Main { Object scan() { return new io.github.classgraph.ClassGraph().scan(); } }")
+                .write("src/test/java/p/RuleTest.java",
+                        "package p; class RuleTest { com.tngtech.archunit.lang.ArchRule rule; }")
+                .write("src/test/java/p/AnnotatedTest.java",
+                        "package p; @com.tngtech.archunit.junit.AnalyzeClasses class AnnotatedTest { }")
+                .write("src/test/java/p/ModulesTest.java", """
+                        package p;
+                        class ModulesTest {
+                            void verify() { org.springframework.modulith.core.ApplicationModules.of(Main.class).verify(); }
+                        }""")
+                .write("src/test/java/p/ScanTest.java", """
+                        package p;
+                        class ScanTest {
+                            Runnable inLambda = () -> new io.github.classgraph.ClassGraph().scan();
+                            class Nested { Object found = new org.reflections.Reflections("p"); }
+                        }""")
+                .write("src/test/java/p/PlainTest.java", "package p; class PlainTest { Main main; }").compile();
+        assertEquals(Set.of(
+                new Edge("class:p/Main", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/RuleTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/AnnotatedTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ModulesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ScanTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ScanTest$Nested", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
+    @Test
+    void callThatListsTheClassesOfAPackageCountsButNotItsNeighbors() throws IOException {
+        project.library("nl/jqno/equalsverifier/ConfiguredEqualsVerifier.java", """
+                        package nl.jqno.equalsverifier;
+                        public class ConfiguredEqualsVerifier { public Object forPackage(String name) { return null; } }""")
+                .library("nl/jqno/equalsverifier/EqualsVerifier.java", """
+                        package nl.jqno.equalsverifier;
+                        public class EqualsVerifier {
+                            public static Object forClass(Class<?> type) { return null; }
+                            public static Object forPackage(String name) { return null; }
+                            public static ConfiguredEqualsVerifier simple() { return null; }
+                        }""")
+                .write("src/main/java/p/Main.java", "package p; public class Main { }")
+                .write("src/test/java/p/OneClassTest.java", """
+                        package p;
+                        class OneClassTest {
+                            Object one = nl.jqno.equalsverifier.EqualsVerifier.forClass(Main.class);
+                            Object method = org.junit.platform.commons.support.ReflectionSupport.findMethod(Main.class, "x");
+                        }""")
+                .write("src/test/java/p/PackageTest.java",
+                        "package p; class PackageTest { Object all = nl.jqno.equalsverifier.EqualsVerifier.forPackage(\"p\"); }")
+                .write("src/test/java/p/ConfiguredTest.java", """
+                        package p;
+                        class ConfiguredTest { Object all = nl.jqno.equalsverifier.EqualsVerifier.simple().forPackage("p"); }""")
+                .write("src/test/java/p/FindTest.java", """
+                        package p;
+                        class FindTest {
+                            Object all = org.junit.platform.commons.support.ReflectionSupport
+                                    .findAllClassesInPackage("p", type -> true, name -> true);
+                        }""")
+                .write("src/test/groovy/p/GroovyOneSpec.groovy", """
+                        package p
+                        class GroovyOneSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.forClass(Main) } }""")
+                .write("src/test/groovy/p/GroovyPackageSpec.groovy", """
+                        package p
+                        class GroovyPackageSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.forPackage('p') } }""")
+                .write("src/test/groovy/p/OtherForPackageSpec.groovy", """
+                        package p
+                        class OtherForPackageSpec { def check(Map helper) { helper.forPackage('p') } }""")
+                .compile();
+        assertEquals(Set.of(
+                new Edge("class:p/PackageTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ConfiguredTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/FindTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/GroovyPackageSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
+    /** The method does not have to be called where it is named: a reference, a pointer, or its name is enough. */
+    @Test
+    void listingOfClassesThroughAReferenceOrByNameCounts() throws IOException {
+        project.library("nl/jqno/equalsverifier/EqualsVerifier.java", """
+                        package nl.jqno.equalsverifier;
+                        public class EqualsVerifier {
+                            public static Object forClass(Class<?> type) { return null; }
+                            public static Object forPackage(String name) { return null; }
+                        }""")
+                .write("src/main/java/p/Main.java", "package p; public class Main { }")
+                .write("src/test/java/p/ReferenceTest.java", """
+                        package p;
+                        class ReferenceTest {
+                            java.util.function.Function<String, Object> all = nl.jqno.equalsverifier.EqualsVerifier::forPackage;
+                        }""")
+                .write("src/test/java/p/OtherReferenceTest.java", """
+                        package p;
+                        class OtherReferenceTest {
+                            java.util.function.Function<Class<?>, Object> one = nl.jqno.equalsverifier.EqualsVerifier::forClass;
+                        }""")
+                .write("src/test/java/p/ReflectiveTest.java", """
+                        package p;
+                        class ReflectiveTest {
+                            Object find() throws Exception {
+                                return nl.jqno.equalsverifier.EqualsVerifier.class.getMethod("forPackage", String.class);
+                            }
+                        }""")
+                .write("src/test/java/p/NameOnlyTest.java", "package p; class NameOnlyTest { String name = \"forPackage\"; }")
+                .write("src/test/groovy/p/GroovyPointerSpec.groovy", """
+                        package p
+                        class GroovyPointerSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.&forPackage } }""")
+                .write("src/test/groovy/p/GroovyReferenceSpec.groovy", """
+                        package p
+                        class GroovyReferenceSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier::forPackage } }""")
+                .write("src/test/groovy/p/GroovyOtherPointerSpec.groovy", """
+                        package p
+                        class GroovyOtherPointerSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.&forClass } }""")
+                .compile();
+        assertEquals(Set.of(
+                new Edge("class:p/ReferenceTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ReflectiveTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/GroovyPointerSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/GroovyReferenceSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
+    @Test
+    void resourcePatternsCountInTestSourcesOnly() throws IOException {
+        project.library("org/springframework/core/io/support/PathMatchingResourcePatternResolver.java", """
+                        package org.springframework.core.io.support;
+                        public class PathMatchingResourcePatternResolver { public Object[] getResources(String p) { return null; } }""")
+                .write("src/main/java/p/Mappers.java", """
+                        package p;
+                        class Mappers {
+                            Object[] xml() throws Exception {
+                                return new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                                        .getResources("classpath:mapper/*.xml");
+                            }
+                        }""")
+                .write("src/test/java/p/NamesTest.java", """
+                        package p;
+                        class NamesTest {
+                            Object[] all() throws Exception {
+                                return new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                                        .getResources("classpath*:p/**/*.class");
+                            }
+                        }""")
+                .compile();
+        assertEquals(Set.of(new Edge("class:p/NamesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
+    @Test
     void annotatedPackageReachesItsClasses() throws IOException {
         project.write("src/main/java/p/package-info.java", "@Deprecated package p;")
                 .write("src/main/java/p/A.java", "package p; class A { }").compile();

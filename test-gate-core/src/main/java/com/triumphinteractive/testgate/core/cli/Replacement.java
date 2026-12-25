@@ -1,9 +1,9 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.SequencedMap;
@@ -22,7 +22,7 @@ final class Replacement {
                 Path file = content.getKey();
                 byte[] before = Files.exists(file) ? Files.readAllBytes(file) : null;
                 Files.createDirectories(file.getParent());
-                Files.move(content.getValue(), file, StandardCopyOption.REPLACE_EXISTING);
+                CanonicalJson.replace(content.getValue(), file);
                 replaced.put(file, before);
             }
         } catch (IOException e) {

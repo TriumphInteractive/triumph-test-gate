@@ -10,9 +10,7 @@ public record ChangedFile(String path, Status status) implements Comparable<Chan
     public enum Status {
         ADDED,
         MODIFIED,
-        DELETED,
-        /** Exists below a source or resource directory, but Git ignores it: whether it changed is unknown. */
-        GIT_IGNORED
+        DELETED
     }
 
     @Override

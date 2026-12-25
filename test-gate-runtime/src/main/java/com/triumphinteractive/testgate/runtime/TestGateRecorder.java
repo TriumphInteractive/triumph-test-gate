@@ -54,6 +54,20 @@ public final class TestGateRecorder implements BootRecorder {
         run(recorder -> recorder.bootFinished(contextId));
     }
 
+    /**
+     * A shared context begins to create something that it keeps, after its boot. Everything until
+     * {@link #creationFinished} belongs to the boot set and, unlike in a boot, also to the test classes that run.
+     */
+    @Override
+    public void creationStarted(String contextId) {
+        run(recorder -> recorder.creationStarted(contextId));
+    }
+
+    @Override
+    public void creationFinished(String contextId) {
+        run(recorder -> recorder.creationFinished(contextId));
+    }
+
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */
     @Override
     public void contextBooted() {

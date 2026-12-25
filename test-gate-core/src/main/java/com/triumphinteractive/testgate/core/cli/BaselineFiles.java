@@ -3,7 +3,7 @@ package com.triumphinteractive.testgate.core.cli;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
@@ -66,14 +66,17 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         String coverageSha256;
         String graphSha256;
         try {
-            coverageSha256 = Digests.sha256(coverage);
-            graphSha256 = Digests.sha256(graph);
+            // Each file is read once, so that what the receipt names is what is used.
+            Snapshot coverageFile = Snapshot.read(coverage);
+            Snapshot graphFile = Snapshot.read(graph);
+            coverageSha256 = coverageFile.sha256();
+            graphSha256 = graphFile.sha256();
             Optional<Reason> receiptProblem = checkReceipt(seal, coverageSha256, graphSha256);
             if (receiptProblem.isPresent()) {
                 return failed(receiptProblem.get().code(), receiptProblem.get().message());
             }
-            recorded = CoverageJson.readFile(coverage);
-            base = GraphJson.readFile(graph);
+            recorded = CoverageJson.parse(coverageFile.text(), coverage.toString());
+            base = GraphJson.parse(graphFile.text());
         } catch (IOException | RuntimeException e) {
             return failed("BASELINE_INVALID", "The baseline cannot be read: " + e.getMessage());
         }

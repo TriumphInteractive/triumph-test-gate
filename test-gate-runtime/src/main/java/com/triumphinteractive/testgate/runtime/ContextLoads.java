@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.runtime;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -16,14 +17,21 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Receives the calls that {@link ContextLoadTransformer} puts into the Spring TestContext framework, and opens a boot
- * window while a context boots or restarts. Public only because the callers are the observed classes.
+ * Receives the calls that {@link ContextLoadTransformer} puts into the Spring TestContext framework and into bean
+ * factories, and opens a boot window while a context boots, restarts, or creates something that it keeps. Public only
+ * because the callers are the observed classes.
  *
  * <p>The cache itself says at the start of a load whether it is a hit. A load that misses is a window from its start to
  * its end: that includes evictions, parent contexts, and what Spring Boot runs after the refresh. A hit runs application
  * code only if it pauses unused contexts or restarts paused ones, so only that is a window, and a thread that works in
  * the background of a test is not disturbed by ordinary hits. Pausing or closing outside of a load, for example because
  * of {@code @DirtiesContext}, belongs to the running test.
+ *
+ * <p>A cached context also creates beans after its boot: lazy singletons and the objects of factory beans, in the test
+ * that asks for them first. Later tests get them from the context and enter none of the methods that made them, so
+ * each such creation is a window too, of a kind that leaves the hits with the running test class as well: a thread in
+ * the background may cause it at any time. A bean factory belongs to a cached context if the context returned by a load
+ * has it, or if it created something inside a window, like the child contexts that an application starts.
  */
 public final class ContextLoads {
 
@@ -31,13 +39,17 @@ public final class ContextLoads {
     private static final String TEST_CONTEXT = "org.springframework.test.context.TestContext";
     private static final String CONFIGURATION = "org.springframework.test.context.MergedContextConfiguration";
     private static final String CONTEXT = "org.springframework.context.ConfigurableApplicationContext";
+    private static final String OBJECT_FACTORY = "org.springframework.beans.factory.ObjectFactory";
+    private static final String FACTORY_BEAN = "org.springframework.beans.factory.FactoryBean";
+    private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
 
     private static final ObservedClasses LOADS = new ObservedClasses();
     private static final ObservedClasses RESTARTS = new ObservedClasses();
+    private static final ObservedClasses CREATIONS = new ObservedClasses();
 
     static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
 
-    private enum Kind { MISS, HIT, SWITCH, IGNORED }
+    private enum Kind { MISS, HIT, SWITCH, CREATION, IGNORED }
 
     /** @param window id of the window that this call opened, or null */
     private record Call(Kind kind, Object key, String window, List<Object> activeBefore) {
@@ -53,6 +65,11 @@ public final class ContextLoads {
     /** Keys of the loads that have missed the cache and have not finished, in all threads. */
     private final List<Object> openMisses = new ArrayList<>();
     private final List<WeakReference<Object>> contexts = new ArrayList<>();
+    /** The bean factories of cached contexts, with the id of the context. */
+    private final List<BeanFactory> beanFactories = new ArrayList<>();
+
+    private record BeanFactory(WeakReference<Object> factory, String context) {
+    }
 
     ContextLoads(BootRecorder recorder) {
         this.recorder = recorder;
@@ -66,6 +83,11 @@ public final class ContextLoads {
     /** The next class of this name and loader has calls in its {@code restart}. */
     static void restartObserved(ClassLoader loader, String className) {
         RESTARTS.add(loader, className);
+    }
+
+    /** The next class of this name and loader has calls in the methods that create singletons and objects of factory beans. */
+    static void creationObserved(ClassLoader loader, String className) {
+        CREATIONS.add(loader, className);
     }
 
     /** {@code loadContext} of a delegate, or of a context loader, begins. */
@@ -87,6 +109,24 @@ public final class ContextLoads {
     }
 
     public static void switchFinished() {
+        current.pop(call -> { });
+    }
+
+    /**
+     * A bean factory begins to create a singleton, or waits for another thread that does. A call that finds the singleton
+     * in the meantime is rare and short, so it is not told apart.
+     */
+    public static void creationStarted(Object beanFactory) {
+        creationStarted(beanFactory, null);
+    }
+
+    /** A bean factory asks a factory bean for its object, which it keeps if the factory bean is a singleton. */
+    public static void creationStarted(Object beanFactory, Object factoryBean) {
+        ContextLoads loads = current;
+        loads.push(() -> loads.startCreation(beanFactory, factoryBean));
+    }
+
+    public static void creationFinished() {
         current.pop(call -> { });
     }
 
@@ -166,10 +206,12 @@ public final class ContextLoads {
         try {
             call = start.run();
         } catch (Throwable e) {
-            recorder.uncertain("Internal error at the start of a context load: " + e);
+            recorder.uncertain("Internal error at the start of an observed call: " + e);
         }
         calls.get().push(call);
-        if (call.window != null) {
+        if (call.kind == Kind.CREATION) {
+            recorder.creationStarted(call.window);
+        } else if (call.window != null) {
             recorder.bootStarted(call.window);
         }
     }
@@ -180,7 +222,7 @@ public final class ContextLoads {
         }
         Call call = calls.get().poll();
         if (call == null) {
-            recorder.uncertain("A context load finished but never started");
+            recorder.uncertain("An observed call finished but never started");
             return;
         }
         if (calls.get().isEmpty()) {
@@ -189,9 +231,11 @@ public final class ContextLoads {
         try {
             finish.run(call);
         } catch (Throwable e) {
-            recorder.uncertain("Internal error at the end of a context load: " + e);
+            recorder.uncertain("Internal error at the end of an observed call: " + e);
         }
-        if (call.window != null) {
+        if (call.kind == Kind.CREATION) {
+            recorder.creationFinished(call.window);
+        } else if (call.window != null) {
             recorder.bootFinished(call.window);
         }
     }
@@ -215,6 +259,43 @@ public final class ContextLoads {
         return outer == null || outer.kind != Kind.HIT ? Call.IGNORED : new Call(Kind.SWITCH, null, id(outer.key), null);
     }
 
+    private Call startCreation(Object beanFactory, Object factoryBean) throws ReflectiveOperationException {
+        String booting = bootingContext();
+        if (booting != null) {
+            // Inside the window of that boot. What this bean factory creates later is new for the tests after it.
+            adopt(beanFactory, booting);
+            return Call.IGNORED;
+        }
+        String context = cachedContextOf(beanFactory);
+        if (context == null || (factoryBean != null && !isSingleton(factoryBean, beanFactory))) {
+            return Call.IGNORED;
+        }
+        recorder.contextUsed();
+        return new Call(Kind.CREATION, null, context, null);
+    }
+
+    /** The context whose window this thread is in, or that another thread boots: its boot may use any thread. */
+    private String bootingContext() {
+        for (Call call : calls.get()) {
+            if (call.window != null) {
+                return call.window;
+            }
+        }
+        synchronized (this) {
+            return openMisses.isEmpty() ? null : id(openMisses.getLast());
+        }
+    }
+
+    /** Asks like the bean factory will. An object that is made for every caller is new for every test. */
+    private static boolean isSingleton(Object factoryBean, Object beanFactory) throws ReflectiveOperationException {
+        try {
+            return (boolean) Class.forName(FACTORY_BEAN, false, beanFactory.getClass().getClassLoader())
+                    .getMethod("isSingleton").invoke(factoryBean);
+        } catch (InvocationTargetException e) {
+            return true;
+        }
+    }
+
     private void finishLoad(Call call, Object context) throws Exception {
         // First, because another thread can already get the context from the cache.
         boolean isNew = register(call, context);
@@ -228,6 +309,7 @@ public final class ContextLoads {
         // A delegate that calls another one finishes twice with the same context.
         if (isNew) {
             requireObservedRestart(context);
+            requireObservedCreations(context, id(call.key));
             if (call.kind == Kind.HIT) {
                 // For example dirtied by another thread just after the cache was asked.
                 recorder.uncertain("A context booted although it was cached when its load began");
@@ -278,6 +360,61 @@ public final class ContextLoads {
             }
         } catch (NoSuchMethodException e) {
             // This version of Spring does not pause contexts.
+        }
+    }
+
+    /**
+     * Makes the bean factory of a new context known. Without brackets in its methods, a bean that it creates in a test
+     * would look like code of that test.
+     */
+    private void requireObservedCreations(Object context, String id) throws ReflectiveOperationException {
+        if (!isInstance(context, CONTEXT)) {
+            return;
+        }
+        ClassLoader loader = context.getClass().getClassLoader();
+        Object beanFactory;
+        try {
+            beanFactory = Class.forName(CONTEXT, false, loader).getMethod("getBeanFactory").invoke(context);
+        } catch (InvocationTargetException e) {
+            // Closed already, so it creates nothing any more.
+            return;
+        }
+        adopt(beanFactory, id);
+        Class<?> singletons = null;
+        try {
+            singletons = beanFactory.getClass().getMethod("getSingleton", String.class,
+                    Class.forName(OBJECT_FACTORY, false, loader)).getDeclaringClass();
+        } catch (NoSuchMethodException e) {
+            // Not a bean factory of Spring.
+        }
+        Class<?> objects = null;
+        for (Class<?> type = beanFactory.getClass(); type != null && objects == null; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.getName().equals(CREATE_OBJECT) && !method.isSynthetic()) {
+                    objects = type;
+                }
+            }
+        }
+        if (singletons == null || objects == null || !CREATIONS.contains(singletons) || !CREATIONS.contains(objects)) {
+            recorder.uncertain("Beans that the bean factory class " + beanFactory.getClass().getName()
+                    + " creates after the start of its context cannot be observed");
+        }
+    }
+
+    /** @return the id of the cached context that the bean factory belongs to, or null */
+    private synchronized String cachedContextOf(Object beanFactory) {
+        for (BeanFactory known : beanFactories) {
+            if (known.factory.get() == beanFactory) {
+                return known.context;
+            }
+        }
+        return null;
+    }
+
+    private synchronized void adopt(Object beanFactory, String context) {
+        beanFactories.removeIf(known -> known.factory.get() == null);
+        if (beanFactories.stream().noneMatch(known -> known.factory.get() == beanFactory)) {
+            beanFactories.add(new BeanFactory(new WeakReference<>(beanFactory), context));
         }
     }
 

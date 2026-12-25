@@ -40,6 +40,32 @@ class BootIsolationTest {
     }
 
     @Test
+    void beanThatASharedContextCreatesLateHasAWindow() {
+        expect("""
+                [ LateUser | context test LateUser | -> context-1 | create 4 | <- context-1
+                +> context-1 | create late | <+ context-1 | LateUser.a | ] LateUser
+                [ LateUserAgain | context test LateUserAgain | LateUserAgain.a | ] LateUserAgain
+                """, "LateUser", "LateUserAgain");
+        assertEquals(List.of(1, 0, 0), spring.statistics());
+    }
+
+    @Test
+    void objectThatAFactoryBeanMakesForEachUserHasNoWindow() {
+        expect("""
+                [ EachUser | context test EachUser | -> context-1 | <- context-1 | create each | EachUser.a | ] EachUser
+                """, "EachUser");
+    }
+
+    @Test
+    void contextThatALateBeanStartsCreatesInWindowsToo() {
+        expect("""
+                [ NestingUser | context test NestingUser | -> context-1 | <- context-1
+                +> context-1 | create inner | <+ context-1 | +> context-1 | create deep | <+ context-1 | NestingUser.a
+                ] NestingUser
+                """, "NestingUser");
+    }
+
+    @Test
     void evictedContextIsAMissAgain() {
         spring.maxSize(2);
         expect("""

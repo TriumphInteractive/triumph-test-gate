@@ -8,12 +8,16 @@ import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.json.Snapshot;
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.KillSwitch;
+import com.triumphinteractive.testgate.core.receipt.ReceiptCheck;
 import com.triumphinteractive.testgate.core.receipt.RunInput;
 import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
@@ -25,6 +29,7 @@ import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphJson;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
+import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
@@ -34,10 +39,10 @@ import com.triumphinteractive.testgate.core.selection.StrictObject;
 import com.triumphinteractive.testgate.core.selection.TestEdits;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.SequencedMap;
@@ -46,7 +51,9 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** The six commands. Each one reads its whole request before it does anything. */
@@ -56,9 +63,9 @@ final class Commands {
 
     private final Seal seal;
     private final Clock clock;
-    private final PrintStream out;
+    private final Consumer<String> out;
 
-    Commands(Seal seal, Clock clock, PrintStream out) {
+    Commands(Seal seal, Clock clock, Consumer<String> out) {
         this.seal = seal;
         this.clock = clock;
         this.out = out;
@@ -70,15 +77,15 @@ final class Commands {
         Path output = Request.path(request, "output");
         request.end();
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false, paths.files(gateFiles));
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
+                path -> false, paths.files(gateFiles));
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
         GraphJson.writeFile(output, graph);
-        out.println("Graph: " + graph.classes().size() + " classes, " + graph.edges().size()
-                + " edges, " + count(graph.tests()) + " test classes");
+        out.accept("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
+                + Summary.number(graph.edges().size(), "edge") + ", "
+                + Summary.number(count(graph.tests()), "test class"));
     }
 
     void plan(StrictObject request) throws IOException {
@@ -91,6 +98,7 @@ final class Commands {
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
+        List<Path> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
@@ -109,19 +117,18 @@ final class Commands {
         if (!MODES.contains(mode)) {
             throw new JsonException("Unknown mode '" + mode + "'");
         }
-        ignored.forEach(Glob::of);
-        sourceReadingTests.values().forEach(globs -> globs.forEach(Glob::of));
+        requireGlobs("policy.ignored", ignored);
+        requireGlobs("policy.alwaysFullRun", alwaysFullRun);
+        sourceReadingTests.values().forEach(globs -> requireGlobs("policy.sourceReadingTests", globs));
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
-        String headGraphSha256 = Digests.sha256(headGraph);
-        DependencyGraph head = GraphJson.readFile(headGraph);
+        Snapshot headGraphFile = Snapshot.read(headGraph);
+        DependencyGraph head = GraphJson.parse(headGraphFile.text());
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), git, baseline.commit(), paths.sourceDirs(),
-                switchFiles, gateFiles);
+        WorkingTree tree = WorkingTree.capture(git, baseline.commit(), paths.sourceDirs(), switchFiles, gateFiles);
         // After the working tree was read: an edit since then changes this digest, and a later one is found by verify.
         requireCurrent(head, layout);
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
@@ -129,16 +136,29 @@ final class Commands {
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
                 : new TreeMap<>();
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
-        Selection selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,
-                baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
-                new SelectionPolicy(
-                        PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
-                        escalateOnBoot, canaries, sourceReadingTests, gateFiles),
-                killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow")));
-        new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphSha256,
+        Selection selection;
+        try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
+            selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,
+                    baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
+                    new SelectionPolicy(
+                            PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
+                            escalateOnBoot, canaries, sourceReadingTests, gateFiles),
+                    killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow"), libraries));
+        }
+        new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
                 baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
-                enforceAppendOnly, toolchain, tree.digests()).write(output);
+                enforceAppendOnly, toolchain, tree.digests(), paths.project(), tree.ignoredFiles()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+    }
+
+    private static void requireGlobs(String option, Collection<String> globs) {
+        for (String glob : globs) {
+            try {
+                Glob.of(glob);
+            } catch (IllegalArgumentException e) {
+                throw new ConfigurationException(option, e.getMessage());
+            }
+        }
     }
 
     private static SortedMap<String, TestTaskSetup> testTasks(StrictObject request, ProjectLayout layout) {
@@ -148,6 +168,26 @@ final class Commands {
                     + layout.testClassDirs().keySet());
         }
         return testTasks;
+    }
+
+    /**
+     * The files that the tests run with, of all test tasks together. A build that does not send them gets a selection
+     * that knows nothing about the libraries.
+     *
+     * @param value test task path to the absolute paths of its runtime class path in order, or {@code null}
+     */
+    private static List<Path> testClasspath(Object value, ProjectLayout layout) {
+        if (value == null) {
+            return List.of();
+        }
+        SortedMap<String, List<Path>> ofTasks = new TreeMap<>();
+        CanonicalJson.object(value, "testClasspath")
+                .forEach((task, files) -> ofTasks.put(task, Request.paths(files, "testClasspath")));
+        if (!ofTasks.keySet().equals(layout.testClassDirs().keySet())) {
+            throw new JsonException("'testClasspath' has " + ofTasks.keySet() + ", but the project has "
+                    + layout.testClassDirs().keySet());
+        }
+        return ofTasks.values().stream().flatMap(List::stream).distinct().toList();
     }
 
     private static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {
@@ -184,8 +224,8 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false, paths.files(gateFiles));
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
+                path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
             throw new GateFailedException(List.of("A baseline needs a clean working tree at one commit. HEAD is "
@@ -198,7 +238,7 @@ final class Commands {
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
-                    tree.headCommit(), toolchain);
+                    tree.headCommit(), toolchain).withIgnoredFiles(tree.ignoredFiles());
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
@@ -213,7 +253,9 @@ final class Commands {
         try {
             CoverageJson.writeFile(newCoverage, coverage);
             GraphJson.writeFile(newGraph, head);
-            receipt = BaselineReceipt.of(coverage, Digests.sha256(newCoverage), Digests.sha256(newGraph));
+            // Of what was written, and not of what is in the files by now.
+            receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)),
+                    Digests.sha256(GraphJson.write(head)));
             receipt.write(newReceipt, seal);
             // The receipt is last: until then, an old receipt does not match the new files.
             SequencedMap<Path, Path> contents = new LinkedHashMap<>();
@@ -226,19 +268,24 @@ final class Commands {
                 Files.deleteIfExists(file);
             }
         }
-        out.println("Baseline: " + receipt.testClasses() + " test classes at " + coverage.commitSha());
+        out.accept("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
                         .anyMatch(tests -> tests.containsKey(test))).toList();
         printWithoutTests(withoutTests.stream().filter(head.undecidedTests()::contains).toList(),
+                "class that depends on a library and may be a test",
                 "classes that depend on a library and may be tests");
         printWithoutTests(withoutTests.stream().filter(test -> !head.undecidedTests().contains(test)).toList(),
+                "test class, for example because its tags are excluded",
                 "test classes, for example because their tags are excluded");
     }
 
-    private void printWithoutTests(List<String> classes, String kind) {
-        if (!classes.isEmpty()) {
-            out.println("No tests ran in " + classes.size() + " " + kind + ". The gate does not expect them until they "
+    private void printWithoutTests(List<String> classes, String one, String many) {
+        if (classes.size() == 1) {
+            out.accept("No tests ran in 1 " + one + ". The gate does not expect it until it changes: "
+                    + classes.getFirst());
+        } else if (!classes.isEmpty()) {
+            out.accept("No tests ran in " + classes.size() + " " + many + ". The gate does not expect them until they "
                     + "change: " + String.join(", ", classes));
         }
     }
@@ -259,16 +306,19 @@ final class Commands {
         Path output = Request.path(request, "output");
         request.end();
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
-        SelectionDocument plan = SelectionDocument.read(selectionFile);
+        // Each file is read once: the receipt is about the plan that was verified, also if another one replaces the
+        // file meanwhile.
+        Snapshot planFile = Snapshot.read(selectionFile);
+        SelectionDocument plan = SelectionDocument.parse(planFile);
+        Snapshot headGraphFile = Snapshot.read(headGraph);
         CoverageBaseline coverage = null;
         String coverageSha256 = null;
-        if (plan.baselineCoverageSha256() != null) {
-            boolean exists = baselineCoverage != null && Files.exists(baselineCoverage);
-            coverageSha256 = exists ? Digests.sha256(baselineCoverage) : null;
+        if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
+            Snapshot coverageFile = Snapshot.read(baselineCoverage);
+            coverageSha256 = coverageFile.sha256();
             if (plan.baselineCoverageSha256().equals(coverageSha256)) {
-                coverage = CoverageJson.readFile(baselineCoverage);
+                coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
             }
         }
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
@@ -282,22 +332,50 @@ final class Commands {
         }
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()),
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), paths.sourceDirs(), switchFiles, path -> false);
-        RunInput input = new RunInput(plan, tree, GraphJson.readFile(headGraph), Digests.sha256(headGraph),
-                coverage, coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
+        RunInput input = new RunInput(plan, paths.project(), tree, GraphJson.parse(headGraphFile.text()),
+                headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers(executions), reports,
+                infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }
-        RunReceipt.write(output, seal, input, result, Digests.sha256(selectionFile));
-        result.notices().forEach(notice -> out.println("Note: " + notice));
+        RunReceipt.write(output, seal, input, result, planFile.sha256());
+        result.notices().forEach(notice -> out.accept("Note: " + notice));
         if (!result.passed()) {
             throw new GateFailedException(result.problems().stream()
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
         int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
-        out.println("PASSED: " + executed + " test classes ran as planned (" + plan.selection().decision() + ")");
+        out.accept("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
+                + plan.selection().decision() + ")");
+    }
+
+    void checkReceipt(StrictObject request) throws IOException {
+        ProjectLayout layout = Request.project(request);
+        Path receipt = Request.path(request, "receipt");
+        Path selection = Request.path(request, "selection");
+        boolean requireSealed = request.bool("requireSealed");
+        Object head = request.takeOptional("head");
+        Object allowDirty = request.takeOptional("allowDirty");
+        SortedSet<String> modes = request.set("modes");
+        request.end();
+        if (modes.isEmpty() || !MODES.containsAll(modes)) {
+            throw new ConfigurationException("modes", "The accepted modes are " + modes + ". Give at least one of "
+                    + new TreeSet<>(MODES) + ".");
+        }
+        String expectedHead = head == null ? GitRepository.open(layout.repoRoot()).head()
+                : CanonicalJson.string(head, "head");
+        ReceiptCheck.Result result = ReceiptCheck.check(new ReceiptCheck.Expectation(receipt, selection, requireSealed,
+                expectedHead, allowDirty != null && CanonicalJson.bool(allowDirty, "allowDirty"), modes,
+                new RepositoryPaths(layout).project()), seal);
+        if (!result.accepted()) {
+            throw new GateFailedException(result.problems().stream()
+                    .map(problem -> problem.code() + ": " + problem.message()).toList());
+        }
+        out.accept("Receipt accepted: " + result.summary());
+        result.notes().forEach(note -> out.accept("Note: " + note));
     }
 
     void explain(StrictObject request) throws IOException {
@@ -314,7 +392,7 @@ final class Commands {
         GitRepository git = GitRepository.open(layout.repoRoot());
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, new TreeMap<>());
         baseline.problems().stream().filter(problem -> !problem.code().equals("TOOLCHAIN_MISMATCH"))
-                .map(Reason::message).forEach(message -> out.println("Without recorded coverage: " + message));
+                .map(Reason::message).forEach(message -> out.accept("Without recorded coverage: " + message));
         new Explanation(head, baseline).print(file, test, out);
     }
 
@@ -323,7 +401,7 @@ final class Commands {
         String reason = request.string("reason");
         Path auditLog = Request.path(request, "auditLog");
         request.end();
-        out.println(new KillSwitch(killSwitch, clock).clear(reason, auditLog)
+        out.accept(new KillSwitch(killSwitch, clock).clear(reason, auditLog)
                 ? "The kill-switch is cleared." : "The kill-switch was not active.");
     }
 

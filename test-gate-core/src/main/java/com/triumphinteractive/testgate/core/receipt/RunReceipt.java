@@ -37,7 +37,10 @@ public final class RunReceipt {
         json.put("planId", plan.planId());
         json.put("decision", selection.decision().name());
         json.put("naturalDecision", selection.naturalDecision().name());
+        json.put("project", plan.project());
         json.put("changeSetSha256", WorkingTree.changeSetDigest(plan.fileDigests()));
+        // The commit does not contain them, and "dirty" does not count them.
+        json.put("ignoredFilesSha256", WorkingTree.ignoredFilesDigest(plan.ignoredFiles()));
         json.put("headGraphSha256", plan.headGraphSha256());
         json.put("baselineCoverageSha256", plan.baselineCoverageSha256());
         json.put("baselineGraphSha256", plan.baselineGraphSha256());

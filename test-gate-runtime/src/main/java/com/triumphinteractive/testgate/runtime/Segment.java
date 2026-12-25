@@ -14,7 +14,7 @@ final class Segment {
 
     /** Test classes that get the hits. */
     final Set<String> tests = new TreeSet<>();
-    /** A context booted in this segment. */
+    /** The hits also belong to the boot set. */
     boolean boot;
     /** No test class was running. */
     boolean gap;

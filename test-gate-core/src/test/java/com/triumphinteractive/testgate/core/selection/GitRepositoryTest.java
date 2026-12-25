@@ -6,15 +6,25 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +36,7 @@ class GitRepositoryTest {
 
     private TemporaryRepository repo;
     private String base;
+    private final String marker = "marker-" + UUID.randomUUID() + ".txt";
 
     @BeforeEach
     void createRepository() throws Exception {
@@ -38,9 +49,21 @@ class GitRepositoryTest {
     }
 
     private Map<String, Status> changes(String... sourceDirs) {
+        return statuses(state(repo.root, base, sourceDirs));
+    }
+
+    static GitRepository.State state(Path root, String base, String... sourceDirs) {
+        try {
+            return GitRepository.open(root).capture(base, List.of(sourceDirs));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** What differs from the base commit. */
+    static Map<String, Status> statuses(GitRepository.State state) {
         Map<String, Status> result = new TreeMap<>();
-        GitRepository.open(repo.root).changes(base, List.of(sourceDirs))
-                .forEach(change -> result.put(change.path(), change.status()));
+        state.sinceBase().forEach((path, change) -> result.put(path, change.status()));
         return result;
     }
 
@@ -93,6 +116,72 @@ class GitRepositoryTest {
     }
 
     @Test
+    void editThatKeepsSizeAndTimeIsFound() throws Exception {
+        Path file = repo.root.resolve("src/a.txt");
+        FileTime committed = Files.getLastModifiedTime(file);
+        repo.git("status");
+        Files.writeString(file, "b\n");
+        Files.setLastModifiedTime(file, committed);
+        // The index of the user trusts size and time on Windows and does not see this edit. On Linux, Git also compares
+        // the time of the change of the inode, so nothing can be asserted about its own answer here.
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void submoduleCommitAndEditsInsideItAreChanges() throws Exception {
+        TemporaryRepository library = new TemporaryRepository(temp.resolve("library"));
+        library.write("lib.txt", "1\n");
+        library.commit();
+        repo.git("submodule", "add", "-q", library.root.toUri().toString(), "lib");
+        base = repo.commit();
+        assertEquals(Map.of(), changes());
+
+        repo.write("lib/untracked.txt", "x\n");
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+        repo.delete("lib/untracked.txt");
+        repo.write("lib/lib.txt", "2\n");
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+        TemporaryRepository checkout = new TemporaryRepository(repo.root.resolve("lib"));
+        checkout.commit();
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void changedLinkTargetIsFound() throws Exception {
+        Path link = repo.root.resolve("src/link.txt");
+        try {
+            Files.createSymbolicLink(link, Path.of("a.txt"));
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "This user cannot create symbolic links");
+        }
+        repo.git("config", "core.symlinks", "true");
+        base = repo.commit();
+        assertEquals(Map.of(), changes());
+        Files.delete(link);
+        Files.createSymbolicLink(link, Path.of("c.txt"));
+        assertEquals(Map.of("src/link.txt", Status.MODIFIED), changes());
+        Files.delete(link);
+        Files.writeString(link, "a.txt");
+        assertEquals(Map.of("src/link.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void executableFlagIsAChangeWhereTheFileSystemHasIt() throws Exception {
+        Path file = repo.root.resolve("src/a.txt");
+        assumeTrue(Files.getFileStore(file).supportsFileAttributeView("posix"));
+        repo.git("config", "core.fileMode", "true");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void fileThatBecameADirectoryIsDeletionAndAddition() throws Exception {
+        repo.delete("src/a.txt");
+        repo.write("src/a.txt/inner.txt", "x\n");
+        assertEquals(Map.of("src/a.txt", Status.DELETED, "src/a.txt/inner.txt", Status.ADDED), changes());
+    }
+
+    @Test
     void trackedFileThatMatchesGitignoreIsReported() throws Exception {
         repo.write("x.local", "x\n");
         repo.git("add", "-f", "x.local");
@@ -101,11 +190,21 @@ class GitRepositoryTest {
     }
 
     @Test
-    void ignoredFilesCountBelowSourceDirectories() throws Exception {
+    void ignoredFilesInSourceDirectoriesAreListedWithTheirContent() throws Exception {
         repo.write("src/app.local", "x\n");
+        repo.write("src/deep/down/app.local", "y\n");
         repo.write("elsewhere/app.local", "x\n");
         repo.write("build/generated/A.java", "x\n");
-        assertEquals(Map.of("src/app.local", Status.GIT_IGNORED), changes("src", "build/generated"));
+        GitRepository.State state = state(repo.root, base, "src", "build/generated");
+        assertEquals(Map.of(), state.sinceBase(), "no commit knows them, so they are no difference from one");
+        assertEquals(Map.of(), state.uncommitted());
+        assertEquals(Map.of("src/app.local", Digests.sha256("x\n"), "src/deep/down/app.local", Digests.sha256("y\n")),
+                state.ignored(), "a source directory that is ignored as a whole holds generated sources");
+        assertEquals(Map.of(), state(repo.root, base).ignored());
+
+        // The whole repository as a source directory.
+        assertEquals(Set.of("build/generated/A.java", "elsewhere/app.local", "src/app.local",
+                "src/deep/down/app.local"), state(repo.root, base, "").ignored().keySet());
     }
 
     @Test
@@ -158,10 +257,102 @@ class GitRepositoryTest {
         Path linked = temp.resolve("linked");
         repo.git("worktree", "add", "-q", linked.toString(), "-b", "other");
         Files.writeString(linked.resolve("src/a.txt"), "linked\n");
-        assertEquals(List.of(new ChangedFile("src/a.txt", Status.MODIFIED)),
-                GitRepository.open(linked).changes(base, List.of()));
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), statuses(state(linked, base)));
         assertThrows(GitException.class, () -> GitRepository.open(repo.root.resolve("src")));
-        assertThrows(GitException.class, () -> GitRepository.open(Files.createDirectory(temp.resolve("plain"))));
+    }
+
+    @Test
+    void directoryWithoutRepositoryAndRepositoryWithoutCommitNameTheRepository() throws Exception {
+        Path plain = Files.createDirectory(temp.resolve("plain"));
+        ConfigurationException none = assertThrows(ConfigurationException.class, () -> GitRepository.open(plain));
+        assertEquals("repository", none.option());
+        assertTrue(none.getMessage().startsWith(plain + " is not in a Git working tree."), none.getMessage());
+
+        TemporaryRepository unborn = new TemporaryRepository(temp.resolve("unborn"));
+        ConfigurationException empty = assertThrows(ConfigurationException.class,
+                () -> GitRepository.open(unborn.root).head());
+        assertEquals("repository", empty.option());
+        assertTrue(empty.getMessage().startsWith(unborn.root + " has no commit that is checked out."),
+                empty.getMessage());
+    }
+
+    @Test
+    void bareRepositoryAndGitDirectoryAreNoWorkingTree() throws Exception {
+        Path bare = temp.resolve("bare.git");
+        repo.git("clone", "-q", "--bare", repo.root.toUri().toString(), bare.toString());
+        for (Path directory : List.of(bare, repo.root.resolve(".git"))) {
+            ConfigurationException failure = assertThrows(ConfigurationException.class,
+                    () -> GitRepository.open(directory));
+            assertEquals("repository", failure.option());
+            assertTrue(failure.getMessage().startsWith(directory + " is not in a Git working tree."),
+                    failure.getMessage());
+        }
+    }
+
+    /**
+     * Git runs a filter while it compares, which gives a precise moment between the listing of the names and the
+     * comparison of the content. The edit there moves the only difference from one file to another: the listing is
+     * from before it and knows no new file, the comparison is from after it and finds the old file as in the commit.
+     */
+    @Test
+    void editDuringTheComparisonDoesNotGiveATreeThatNeverExisted() throws Exception {
+        interleave("printf added > new.txt && printf 'a\\n' > src/a.txt");
+        repo.write("src/a.txt", "edited\n");
+
+        Map<String, Status> found = changes();
+
+        assertEquals("added", Files.readString(repo.root.resolve("new.txt")));
+        assertEquals("a\n", Files.readString(repo.root.resolve("src/a.txt")));
+        assertEquals(Map.of("new.txt", Status.ADDED), found);
+        assertTrue(capture().dirty());
+    }
+
+    @Test
+    void comparisonFailsIfTheFilesNeverStopChanging() throws Exception {
+        repo.write("src/" + marker, "only in this repository\n");
+        base = repo.commit();
+        AtomicBoolean stop = new AtomicBoolean();
+        Thread writer = Thread.ofPlatform().start(() -> {
+            for (int i = 0; !stop.get(); i++) {
+                try {
+                    Files.writeString(repo.root.resolve("extra-" + i + ".txt"), "x");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        });
+        GitException failure;
+        try {
+            failure = assertThrows(GitException.class, this::changes);
+        } finally {
+            stop.set(true);
+            writer.join();
+        }
+        assertTrue(failure.getMessage().matches("The files of .* changed while the gate compared them with a commit, "
+                + "3 times in a row \\(extra-[0-9]+\\.txt changed\\)\\. Run it again when nothing else writes to the "
+                + "working tree\\."), failure.getMessage());
+        // Other test classes run at the same time and have indexes there too. Ours names the marker file.
+        try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            assertEquals(List.of(), files.filter(file -> file.getFileName().toString().startsWith("test-gate-git"))
+                    .filter(file -> contains(file.resolve("index"), marker)).toList(), "no index is left behind");
+        }
+    }
+
+    /** Lets Git run {@code edit} each time it reads src/c.txt, after the names of the files were listed. */
+    private void interleave(String edit) throws Exception {
+        repo.write(".gitattributes", "src/c.txt filter=interleave\n");
+        repo.write("src/" + marker, "only in this repository\n");
+        base = repo.commit();
+        repo.git("config", "filter.interleave.clean", "sleep 0.5 && " + edit + " && cat");
+        repo.git("config", "filter.interleave.required", "true");
+    }
+
+    private static boolean contains(Path file, String text) {
+        try {
+            return new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains(text);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     @Test
@@ -187,7 +378,7 @@ class GitRepositoryTest {
     }
 
     private WorkingTree capture() throws Exception {
-        return WorkingTree.capture(repo.root, GitRepository.open(repo.root), base, List.of("src"), path -> false,
+        return WorkingTree.capture(GitRepository.open(repo.root), base, List.of("src"), path -> false,
                 "gate.json"::equals);
     }
 }
