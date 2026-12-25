@@ -1,77 +1,98 @@
 = Escalations
 
-A change that requires all tests is called an escalation. `testGatePlan` then prints `FULL:` with the message of the first reason and up to four more after `also:`, and stores all of them in `build/test-gate/selection.json`. A full run is always correct. This page is for the case that you expected a scoped one.
+A change that requires all tests is called an escalation. `testGatePlan` then prints the code and the message of the first reason, up to four more, and how many others there are:
 
-On this page: <<find,from the message to the code>>, then the codes about <<baseline,the baseline>>, <<files,files>>, <<tests,tests>>, <<startup-code,startup code>>, and <<requested,requested full runs>>, and <<test-reasons,why a test was selected>>.
+[source,text]
+----
+> Task :testGatePlan
+FULL: UNMAPPED_FILE: Nothing is known about what depends on notes.txt.
+  also: TEST_WEAKENED: ...
+  and 2 more reasons in selection.json
+----
+
+A full run is always correct. This page is for the case that you expected a scoped one: find the code in the table, and read what it means and what to do.
 
 [TIP]
 ====
-Look at the age of the baseline first. A change that was merged after the baseline requires all tests in every run until xref:ci-setup.adoc#refresh[a newer baseline] contains it. The way out is a new baseline, not a change of the configuration.
+Look at the age of the baseline first. A change that was merged after the baseline requires all tests in every run until xref:ci-setup.adoc#refresh[a newer baseline] contains it. The way out is then a new baseline, not a change of the configuration.
 ====
 
 [#find]
-== Find the Code
+== The Codes
 
-The console shows the message, and `selection.json` shows the code with it. This table leads from one to the other.
-
-[cols="3,2",options="header"]
+[cols="2,4",options="header"]
 |===
-|The plan says |Code
-|`There is no complete baseline`, `There is no baseline to compare with` |<<BASELINE_MISSING>>
-|`The baseline cannot be read`, `... its content does not match its seal`, `... is not the one that the receipt describes`, `... not from the same clean commit`, `... not recorded from a green run` |<<BASELINE_INVALID>>
-|`The baseline has no receipt`, `The receipt of the baseline is not acceptable: it has no seal`, or a message about `TEST_GATE_SEAL_KEY` |<<BASELINE_UNSEALED>>
-|`The baseline commit ... is not in this clone` |<<BASELINE_COMMIT_UNAVAILABLE>>
-|`The baseline was recorded with another toolchain` |<<TOOLCHAIN_MISMATCH>>
-|`... matches the rule ...` |<<POLICY_PATH>>
-|`Nothing is known about what depends on ...`, `... was deleted, but compiled classes still come from it`, `... is ignored by Git but below a source directory` |<<UNMAPPED_FILE>>
-|`... cannot be analyzed`, `It is unknown what uses ...` |<<UNANALYZABLE_FILE>>
-|`An existing test source changed` |<<TEST_WEAKENED>>
-|`The baseline has no results of the test task ...` |<<NEW_TEST_TASK>>
-|`The baseline has results of the test task ..., which does not take part any more` |<<TEST_TASK_MISSING>>
-|`... finds its tests in another way than in the baseline` |<<TEST_DISCOVERY_CHANGED>>
-|`The class path of ... differs from the baseline` |<<TEST_CLASSPATH_CHANGED>>
-|`The baseline of ... has the test ..., which is not a class of this project` |<<UNMAPPED_TEST>>
-|`... ran while a shared context booted and is different now`, `... and it is unknown which of its methods did` |<<BOOT_METHOD_CHANGED>>
-|`The members, hierarchy, or annotations of ... changed, and ... ran while a shared context booted`, `... changed, and ..., which uses it, ran while a shared context booted` |<<BOOT_SHAPE_CHANGED>>
-|`... and frameworks can see it through ...` |<<FRAMEWORK_CLASS_CHANGED>>
-|`... depends on a changed file and ran while a shared context booted` |<<BOOT_VIEW_CHANGED>>
-|`... has its name in a string`, `... Grails finds it by convention`, `... it can only be found by discovery` |<<DISCOVERABLE_CLASS>>
-|`The static initializer of ... changed` |<<INITIALIZER_CHANGED>>
-|`The module descriptor was added, was deleted, or changed` |<<MODULE_CHANGED>>
-|`A full run was requested` |<<FORCED>>
-|`Shadow mode runs everything and checks the selection` |<<SHADOW_MODE>>
-|`The selector missed failures at ...`, `The kill-switch ... exists but cannot be read` |<<KILLSWITCH_ACTIVE>>
+|Code |In short
+2+|*<<baseline,The baseline>>*
+|<<BASELINE_MISSING>> |There is no baseline
+|<<BASELINE_INVALID>> |A file of the baseline is damaged, or the files don't belong together
+|<<BASELINE_UNSEALED>> |The baseline has no seal that this run can accept
+|<<BASELINE_COMMIT_UNAVAILABLE>> |The commit of the baseline is not in the clone
+|<<TOOLCHAIN_MISMATCH>> |Another operating system, architecture, Gradle version, or version of the gate
+2+|*<<files,Files>>*
+|<<POLICY_PATH>> |A changed file matches a rule, for example a build file or a migration
+|<<UNMAPPED_FILE>> |Nobody knows what a changed file affects
+|<<UNANALYZABLE_FILE>> |A template can't be analyzed, or nothing names it
+2+|*<<tests,Tests and test tasks>>*
+|<<TEST_WEAKENED>> |An existing test was edited, deleted, renamed, or moved
+|<<TEST_DISCOVERY_CHANGED>> |A test task finds its tests in another way, or runs on another Java
+|<<TEST_CLASSPATH_CHANGED>> |The libraries of a test task differ, or the jar of the project does
+|<<NEW_TEST_TASK>>, <<TEST_TASK_MISSING>> |The test tasks are not those of the baseline
+|<<UNMAPPED_TEST>> |The baseline has a test that is not a class of the project
+2+|*<<startup-code,Startup code>>*
+|<<BOOT_METHOD_CHANGED>> |Code that ran while a context started, or whose result a framework keeps, has changed
+|<<BOOT_SHAPE_CHANGED>> |A method, field, or annotation was added to such a class or removed from it
+|<<FRAMEWORK_CLASS_CHANGED>> |A class that a framework finds by its annotations was added, deleted, or reshaped
+|<<BOOT_VIEW_CHANGED>> |A view that was rendered during startup has changed
+|<<BOOT_READS_CLASSES>> |Startup code reads the compiled classes of the project, and a class changed
+|<<DISCOVERABLE_CLASS>> |A class was added or deleted that a framework can find without a reference
+|<<INITIALIZER_CHANGED>> |A static initializer that ran in the recording has changed
+|<<MODULE_CHANGED>> |`module-info` changed
+2+|*<<requested,Requested>>*
+|<<FORCED>>, <<SHADOW_MODE>>, <<KILLSWITCH_ACTIVE>> |Somebody asked for a full run, or the kill-switch is active
 |===
 
-Each reason in `selection.json` has a `code`, a `subject`, a `message`, and the `path` from the change to the subject. `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch. xref:files.adoc#selection[Files] has the other members.
+All reasons of a plan are in `escalations` of xref:files.adoc#selection[`build/test-gate/selection.json`], each with a `code`, a `subject`, a `message`, and the `path` from the change to the subject. `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch.
 
 [#baseline]
 == Baseline
 
+xref:ci-setup.adoc#reuse[Where a baseline is usable] has all conditions in one table.
+
 [#BASELINE_MISSING]
 === `BASELINE_MISSING`
 
-There is no `coverage.json` or no `graph.json`. xref:getting-started.adoc#record[Record a baseline], or check that CI restored all three files to the configured place.
+There is no `coverage.json` or no `graph.json`.
+
+*What to do:* xref:getting-started.adoc#record[record a baseline], or check that CI restored all three files to the configured place.
 
 [#BASELINE_INVALID]
 === `BASELINE_INVALID`
 
-A file can't be read, its content doesn't match the seal, the files come from different recordings, or the HMAC key is a different one. Restore the files or record again. If nobody can explain it, find out who can write to the storage.
+A file can't be read, its content doesn't match the seal, the files come from different recordings, the recording was not green, or the HMAC key is a different one. A baseline of an older format has this code too.
+
+*What to do:* restore the files or record again. If nobody can explain it, find out who can write to the storage.
 
 [#BASELINE_UNSEALED]
 === `BASELINE_UNSEALED`
 
-There is no acceptable seal. Either the receipt is missing or has none, or `TEST_GATE_SEAL_KEY` is set and the baseline has only a plain seal, or the baseline has an HMAC and the key is not set. The last case is normal for pull requests from forks. See xref:ci-setup.adoc#hmac[HMAC].
+There is no acceptable seal. Either the receipt is missing or has none, or `TEST_GATE_SEAL_KEY` is set and the baseline has only a plain seal, or the baseline has an HMAC and the key is not set.
+
+*What to do:* the last case is normal for pull requests from forks and for developers without the key: the run that decides is that of CI, which has it. Otherwise use the same key in the recording and in the gate. See xref:ci-setup.adoc#hmac[HMAC].
 
 [#BASELINE_COMMIT_UNAVAILABLE]
 === `BASELINE_COMMIT_UNAVAILABLE`
 
-The clone doesn't contain the commit of the baseline. Fetch the complete history (`fetch-depth: 0`). After a rewritten history, record again.
+The clone doesn't contain the commit of the baseline.
+
+*What to do:* fetch the complete history (`fetch-depth: 0` on GitHub). After a rewritten history, record again.
 
 [#TOOLCHAIN_MISMATCH]
 === `TOOLCHAIN_MISMATCH`
 
-The Gradle version, the plugin version, the operating system, the architecture, or the Java runtime of a test task (version and vendor) differs from the recording. The message names what differs. Record with the same toolchain, and one baseline per combination.
+The operating system, the architecture, the Gradle version, or the version of the gate differs from the recording. The message names what differs. Another Java is not this code but <<TEST_DISCOVERY_CHANGED>>.
+
+*What to do:* record one baseline for each system that runs a gate, and a new one after an upgrade of Gradle or of the gate. A developer on another system than CI xref:ci-setup.adoc#developers[records a baseline there].
 
 [#files]
 == Files
@@ -81,33 +102,63 @@ The Gradle version, the plugin version, the operating system, the architecture, 
 
 A changed file, under its old or new name, matches a rule: a xref:configuration.adoc#rules[built-in one] or one of your `alwaysFullRun` paths. The message names the rule, and only the first rule that matches a file. This is intended for build files, configuration, migrations, security code, and layouts.
 
-If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file. The file can then still require all tests as <<UNMAPPED_FILE>>.
+*What to do:* nothing, apart from a new baseline after the merge. If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file. The file can then still require all tests as <<UNMAPPED_FILE>>.
+
+For a file that your build writes with other content each time and that Git does not track, see <<generated>>.
 
 [#UNMAPPED_FILE]
 === `UNMAPPED_FILE`
 
-Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. Resource files, static files, test data, front-end sources, scripts, and files of other Gradle projects in the repository are typical.
+Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. Resource files, static files, test data, front-end sources, scripts, CI workflows, and files of other Gradle projects in the repository are typical.
 
+*What to do:*
+
+* If production code reads the file, or you are not sure who does, keep the full run. It is the right result.
 * If you know that the file can't affect any test and that no code of the project reads it, add exactly that file to xref:configuration.adoc#ignored[`ignored`]. A wide glob there hides files that you did not think of.
-* If tests read it, and you can name *every* test that does, and no production code reads it, add it to `ignored` and declare those tests in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The entry in `sourceReadingTests` alone selects the tests, but the run stays a full one. One reader that you forget is a missed test.
-* If production code reads it, or you are not sure who does, keep the full run. It is the right result.
+* If tests read it, you can name *every* test that does, and no production code reads it, add it to `ignored` and declare those tests in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. One reader that you forget is a missed test.
 
-Two other messages have this code. `... was deleted, but compiled classes still come from it` means that old class files are left in the build directory: build again. `... is ignored by Git but below a source directory` means that the file takes part in the build, but Git can't say whether it changed. Track the file in Git, or move it out of the source directory. Don't add it to `ignored`: the build uses it.
+Some messages with this code say more:
+
+[cols="2,3",options="header"]
+|===
+|The message says |Meaning and remedy
+|`Git does not track the file, so it is compared with what the baseline recorded` |See <<generated>>
+|`... changed. It decides which bytes a checkout writes for other files` |A `.gitattributes` file changed, in any directory. No option turns this off. Record a new baseline after the merge
+|`... was deleted, but compiled classes still come from it` |Old class files are left in the build directory. Build again
+|The path of a Git submodule |The submodule is not checked out, is at another commit than the one that is recorded, or has changed files. Check the submodules out for the recording and for every run
+|===
+
+[#generated]
+=== Files That Git Does Not Track
+
+Every file below a source or resource directory of the project takes part in the build, also one that Git ignores or that is not added yet. The gate therefore compares these files with what the baseline recorded. A difference is a changed file like any other, with <<POLICY_PATH>> or <<UNMAPPED_FILE>> and the addition `Git does not track the file`.
+
+[cols="2,3",options="header"]
+|===
+|The file is |What to do
+|A local settings file that tests can read, such as an ignored `application-local.yml` |The full run is right: your tests run against something that the baseline did not have. For scoped runs, record a xref:ci-setup.adoc#developers[baseline of your own], or move the file out of the source directories
+|A file that your build writes with other bytes each time, such as a generated resource with a time stamp |Name exactly that file in xref:configuration.adoc#ignored[`policy.ignored`]. For a file that Git does not track, the entry also leaves out the built-in rules. The plan then lists the file under `ignoredChanges`, and the output says `policy.ignored leaves out 1 changed file: ...`
+|`META-INF/build-info.properties` of Spring Boot (`buildInfo()`) |Nothing. The time of the build in it is left out of the comparison. Any other change of the file counts
+|`git.properties` of a Git properties plugin, in a resource directory |It changes with each commit, so name it in `policy.ignored`, unless a test reads it. This project has not tried that plugin
+|A generated source whose classes stay the same, for example with a new time in a comment |Nothing. Equal classes are no change
+|===
+
+A committed file is different: `policy.ignored` does not reach a built-in rule for it, and the message says so.
 
 [#UNANALYZABLE_FILE]
 === `UNANALYZABLE_FILE`
 
 Either a scanner gave up on the file, for example because it can't be parsed or because the template settings of the application can't be resolved, or it is unknown what uses the file: a template that no class names, or one that Spring Boot renders by convention, such as an error page. The message says which.
 
-Fix the syntax, or refer to the template by a constant name. For a template that is rendered by convention there is no way around the full run.
+*What to do:* fix the syntax, or refer to the template by a constant name. For a template that is rendered by convention there is no way around the full run.
 
 [#tests]
-== Tests
+== Tests and Test Tasks
 
 [#TEST_WEAKENED]
 === `TEST_WEAKENED`
 
-An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted or renamed. The check is strict on purpose: an edit of a test can make it pass without testing anything.
+An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted, renamed, or moved. The check is strict on purpose: an edit of a test can make it pass without testing anything.
 
 These edits of an existing test file stay scoped:
 
@@ -124,6 +175,7 @@ Everything else requires all tests. Common cases:
 * a new top-level class in the file, or changed annotations, modifiers, or supertypes of a class
 * an import on demand (`.*`) that was added, removed, or moved, a removed or changed import, and an import of a name that the file already uses
 * in a Spock table: a changed row, a new row that is not at the end, a cell that is not a literal, a second table, or a data pipe
+* a test file that moves, also to the source set of another test task: for the gate, one file was deleted and one was added
 
 A new test also requires all tests where the gate can't know what the addition does:
 
@@ -133,62 +185,135 @@ A new test also requires all tests where the gate can't know what the addition d
 * a new test in a class with a fixed order of methods or classes, such as `@TestMethodOrder` or Spock's `@Stepwise`
 * a new Spock feature or row in a class that is not proven to be a specification
 * a test in Kotlin or another language without a verifier: every edit
+* a generated test source that Git does not track and whose classes changed: the gate has no earlier text to compare with
 
-The message says which rule the edit broke. If the edit is right, the full run is the price. It is over with the next baseline.
-
-[#NEW_TEST_TASK]
-=== `NEW_TEST_TASK`
-
-A test task has no results in the baseline. Record a baseline that contains it.
-
-[#TEST_TASK_MISSING]
-=== `TEST_TASK_MISSING`
-
-The baseline has results of a test task that does not take part any more. Its tests would silently stop running. If that is intended, record a new baseline.
+*What to do:* the message says which rule the edit broke. If the edit is right, the full run is the price, and it is over with the next baseline. The full run can still fail: xref:troubleshooting.adoc#missing-tests[a test that vanished or is newly skipped] fails the gate in every mode.
 
 [#TEST_DISCOVERY_CHANGED]
 === `TEST_DISCOVERY_CHANGED`
 
-A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties, or a test class or a class nested in one that a pattern now leaves out or no longer leaves out. The message names the setting or the class. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both.
+A test task finds its tests in another way than in the recording, or runs them on another Java. The message names the task and the setting or the class. What is compared:
 
-If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+* the include and exclude patterns, the filters, the tags, and the engines
+* the xref:configuration.adoc#junit-options[JUnit options] (`junit.*` system properties), wherever they are set
+* the Java that runs the tests: its exact version and its vendor
+* `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, and `defaultCharacterEncoding`
+* which test classes, and classes nested in them, a pattern leaves out
+
+*What to do:* use the same settings in the recording and in the gate. The typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
 [#TEST_CLASSPATH_CHANGED]
 === `TEST_CLASSPATH_CHANGED`
 
-The content or the order of the libraries of a test task differs from the recording, although no file in the repository may have changed. Snapshots, dynamic versions, versions from the command line, and jars of included builds do that. The message names the files. Use fixed versions, and reproducible archives in included builds.
+The class path of a test task differs from the recording: the content, the name, or the position of a file that the project does not build. The message names the entries, or says `the order`.
+
+[cols="2,3",options="header"]
+|===
+|Cause |What to do
+|Snapshots, dynamic versions, versions from the command line |Use fixed versions
+|Jars of included builds |Build them reproducibly
+|A file that the manifest of a jar names (`Class-Path`) appeared or changed |It is part of the class path, although Gradle does not list it
+|The jar of the project itself, with an entry such as `app.jar!META-INF/MANIFEST.MF` |See below
+|===
+
+If a test task uses the project as a jar, as the test suites of Gradle do, the gate compares everything in that jar that is not a compiled class or a plain resource: the manifest, an index, a filtered resource, and files such as `LICENSE` and `NOTICE`. Files that stay the same are fine. A value that is new in every build, such as a build time or a commit in the manifest, makes every run a full run. The plan then prints a note that says so.
+
+*What to do for the jar:* write such values only into the archive that you release, for example in a release build or in `bootJar` and not in `jar`. Or give the test task `sourceSets.main.output` in the place of the jar.
+
+[#NEW_TEST_TASK]
+=== `NEW_TEST_TASK`
+
+A test task has no results in the baseline.
+
+*What to do:* record a baseline that contains it.
+
+[#TEST_TASK_MISSING]
+=== `TEST_TASK_MISSING`
+
+The baseline has results of a test task that does not take part any more. Its tests would silently stop running. The remaining tasks run all their tests.
+
+*What to do:* if the task is gone on purpose, record a new baseline. If you xref:ci-setup.adoc#developers[left it out for a quick local run], this is the expected result.
 
 [#UNMAPPED_TEST]
 === `UNMAPPED_TEST`
 
 The baseline has results of a test that is not a compiled class of the project, for example a scenario of another test engine that reports its own names. The gate can't select it by class, so everything runs.
 
+*What to do:* there is no setting for this. Take the task of such tests out of `testGate.testTasks`, run it without the gate, and record a new baseline.
+
+[#startup-code]
 == Startup Code
 
-The first four codes are about frameworks such as Spring. The others apply to every project.
+The first five codes are about frameworks such as Spring. The others apply to every project.
 
-A changed method body stays a local change. What requires all tests is a change to code that ran while a context started, and a change to what a framework can see without running it: a new, removed, or renamed method, field, or annotation of a bean.
+A changed method body normally stays a local change. What requires all tests is a change to code that ran while a context started, to code whose result a framework keeps, and to what a framework can see without running it: a new, removed, or renamed method, field, or annotation of a bean.
 
-With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first five codes select all tests that use a Spring context instead of everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always require all tests.
+With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first six codes select all tests that use a Spring context instead of everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always require all tests.
 
 [#BOOT_METHOD_CHANGED]
 === `BOOT_METHOD_CHANGED`
 
 A method that ran while a Spring context started has a different body, or is gone. Every test with a context depends on it. Typical cases are `@Bean` methods, `@PostConstruct` methods, constructors, and runners.
 
+The same holds for <<kept,code whose result a framework keeps>>.
+
+*What to do:* nothing. If such a method changes often, move the part that changes into a method that only requests run.
+
+[#kept]
+=== What a Framework Keeps
+
+Tests share a context, and a framework keeps some results of your code as long as the context lives. A later test class then gets the result without running the code, so its recording shows no connection. The gate therefore treats such code like startup code: an edit of it, or of anything that it calls, requires all tests.
+
+[cols="2,3",options="header"]
+|===
+|Kept |Code that counts as startup
+|Beans that are created late: a `@Lazy` bean, the object of a factory bean, a bean of a scope that lasts longer than a request (session and custom scopes) |Their constructors, factory methods, and initialization. A request-scoped bean stays with its test
+|Entries of a cache: `@Cacheable`, `@CachePut`, `@CacheResult` |The cached method and everything that decides about the entry: conditions, keys, key generators, cache resolvers, and `unless`. A method with only `@CacheEvict` stays with its test, but the condition and the key of the eviction count
+|Which argument resolver supports a parameter, and which converter converts a type |`supportsParameter` of your resolvers, and the lookup of a converter, printer, or parser. `resolveArgument` and `convert` run each time and stay with their tests
+|Which listeners get an event, and which advice applies to a method |The code that answers that question once
+|Validators, servlets, and filters that are initialized once |`initialize` of a constraint validator, `init` of a servlet or filter. `isValid` stays with its test
+|Serializers and deserializers of Jackson |Their creation, including `createContextual`. Writing and reading stay with the tests
+|Which Grails URL mapping matches an address |The constraints that the match asks
+|===
+
+For libraries that this table does not know, the gate looks at _callbacks_: methods of your classes that override a method of a library and return a value. If test classes share a context, an edit of such a method, or of what it calls, requires all tests, because the library may keep the result.
+
+[cols="1,3",options="header"]
+|===
+|Stays scoped |Callbacks that a library asks each time and whose result it does not keep: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
+|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` that is written as a class
+|Not a callback |Lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
+|===
+
+Three setups make this much wider:
+
+* *A context that a test leaves open*, for example in a static field, or an application that a test starts and does not close. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. Close what a test opens.
+* *Cached results that arrive later.* A cached method that returns a `Mono`, a `Flux`, or a future other than `CompletableFuture` can't be followed. The recording then fails as uncertain, so there is no baseline, and every run is a full run.
+* *Slow lazy beans on background threads.* While such a bean is created, code that other threads run counts as startup too.
+
 [#BOOT_SHAPE_CHANGED]
 === `BOOT_SHAPE_CHANGED`
 
 The members, hierarchy, or annotations changed in a class that took part in the startup, in one of its supertypes, or in an interface or annotation that startup code uses. Spring sees that by reflection, without running a changed method. A new method or field in a service or controller is the usual case. A new lambda inside a method body is not a change of the shape.
+
+*What to do:* nothing. Collect such changes, so that one full run covers several.
 
 [#FRAMEWORK_CLASS_CHANGED]
 === `FRAMEWORK_CLASS_CHANGED`
 
 A class that a framework can find without any reference to it was added or deleted, or its shape changed. The message names the type that makes it visible.
 
-A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too. If the baseline showed a shared context, an annotation of any other library counts as well, except those of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations: an unknown annotation may carry a Spring annotation.
+A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too. For an annotation of another library, the gate reads from the class path of the tests what the annotation carries. It counts if a framework annotation is behind it, or if it can't be read, for example because the library is on the compile class path only. On a class of the application it counts in any case if the tests share a context, because a library can act on its annotation by name, as an aspect does. Annotations of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations, never count.
 
-In a test class, annotations that only configure that test, such as `@SpringBootTest`, `@Autowired`, or `@Transactional`, do not count.
+A test class is on the class path of every other test, and component scanning takes it for a bean if it carries a stereotype. So only these count as harmless on a test class:
+
+* the test support of Spring, Spring Boot, Spring Security, and Grails, such as `@SpringBootTest`, `@WebMvcTest`, `@AutoConfigureMockMvc`, `@ActiveProfiles`, `@DirtiesContext`, and `@MockitoBean`
+* injection points: `@Autowired`, `@Value`, `@Qualifier`, `@Inject`, `@Resource`, `@PersistenceContext`
+* `@Import`, `@Transactional`, `@ServiceConnection`, and `@ImportTestcontainers`
+
+Everything else counts on a test class too: `@Component`, `@Configuration`, `@TestConfiguration`, `@TestComponent`, `@Named`, `@EmbeddedKafka`, and a nested configuration class. A new test method changes the shape of its class, so a test class with one of these requires all tests whenever it gains a test.
+
+*What to do:* for a test class that often gains tests, move the configuration into a class of its own and `@Import` it.
 
 [#BOOT_VIEW_CHANGED]
 === `BOOT_VIEW_CHANGED`
@@ -199,20 +324,35 @@ For GSP files, the recording shows which pages ran. For a page that was added, d
 
 The views of a controller count if a method of the controller other than constructors and setters ran during startup, for example one with `@PostConstruct`. A constructor or setter that renders a view itself is xref:known-limitations.adoc#startup-views[not noticed]. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
 
+*What to do:* nothing, or don't render views during startup.
+
+[#BOOT_READS_CLASSES]
+=== `BOOT_READS_CLASSES`
+
+A class that reads the compiled classes of the project ran while a shared context started, also if only its constructor did. It may have read every class, so any changed class requires all tests. The gate knows such classes by the library that they use: ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, and xref:configuration.adoc#class-readers[others].
+
+*What to do:* if a bean of your application scans the classes of the project, there is no way around this. If the class is a test helper, keep it out of the context.
+
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`
 
-A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or Grails finds it by convention, or no class refers to it at all. In each case a framework can find it without a visible reference, so its effect is not known. For a new class that is not used yet, this ends as soon as other code refers to it.
+A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or Grails finds it by convention, or no class refers to it at all. In each case a framework can find it without a visible reference, so its effect is not known.
+
+*What to do:* nothing. For a new class that is not used yet, this ends as soon as other code refers to it.
 
 [#INITIALIZER_CHANGED]
 === `INITIALIZER_CHANGED`
 
 The static initializer of a class that was initialized during the recording has changed. It runs once per JVM, for the first test that needs the class. All later tests use its result without a trace in the recording. Compile-time constants are not affected.
 
+*What to do:* nothing. A value that changes often is better computed in a method than in a static field.
+
 [#MODULE_CHANGED]
 === `MODULE_CHANGED`
 
 A `module-info` class was added, deleted, or changed. It decides what every class can access and which services it finds.
+
+*What to do:* nothing.
 
 [#requested]
 == Requested
@@ -225,12 +365,14 @@ Somebody asked for a full run with `-PtestGateForceFull=true`.
 [#SHADOW_MODE]
 === `SHADOW_MODE`
 
-`mode = 'shadow'` always runs everything. The line `The selector alone would have chosen ...` shows what a scoped run would have done.
+`-PtestGateMode=shadow` always runs everything. The line `The selector alone would have chosen ...` shows what a scoped run would have done.
 
 [#KILLSWITCH_ACTIVE]
 === `KILLSWITCH_ACTIVE`
 
-The kill-switch file exists. A file that can't be parsed counts too. See xref:troubleshooting.adoc#kill-switch[the kill-switch tripped].
+The kill-switch file exists. A file that can't be parsed counts too.
+
+*What to do:* see xref:troubleshooting.adoc#kill-switch[the kill-switch tripped].
 
 [#test-reasons]
 == Why a Test Was Selected
@@ -245,7 +387,7 @@ The kill-switch file exists. A file that can't be parsed counts too. See xref:tr
 |`DEPENDENCY_CHANGED` |The test class reaches something that changed, in the recording or in a graph. `path` is the chain
 |`SOURCE_READING_TEST` |A changed file matches the test's entry in `sourceReadingTests`
 |`CANARY` |The test class is a configured canary
-|`NO_COVERAGE` |The baseline has a result of the test class, but does not say what it depends on
+|`NO_COVERAGE` |The baseline has a result of the test class, but does not say what it depends on. That includes a class whose tests were all skipped in the recording: it is selected whenever any file differs
 |A startup code |`escalateOnBootSetTouch` is off, and the test class uses a shared context
 |===
 
