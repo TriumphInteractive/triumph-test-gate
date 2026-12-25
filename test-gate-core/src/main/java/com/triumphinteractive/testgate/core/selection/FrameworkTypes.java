@@ -20,14 +20,18 @@ final class FrameworkTypes {
             "com/fasterxml/jackson/", "tools/jackson/", "org/checkerframework/", "edu/umd/cs/findbugs/",
             "com/google/errorprone/", "org/apiguardian/", "org/junit/", "spock/", "org/spockframework/");
 
-    /** Configure one test class and are not candidates for component scanning. */
-    private static final Pattern TEST_ONLY = Pattern.compile("org/springframework/test/.*"
-            + "|org/springframework/boot/([a-z]+/)*test/.*"
+    /**
+     * Configure one test class and are not candidates for component scanning: the test packages of the Spring projects
+     * (framework, Boot, Security, Kafka, Modulith, and so on), injection, and the test support of Grails.
+     */
+    private static final Pattern TEST_ONLY = Pattern.compile("org/springframework/([a-z]+/)*test/.*"
+            + "|org/springframework/boot/testcontainers/.*"
             + "|org/springframework/beans/factory/annotation/(Autowired|Value|Qualifier)"
             + "|org/springframework/context/annotation/Import"
             + "|org/springframework/transaction/annotation/Transactional"
             + "|jakarta/inject/(Inject|Named)|jakarta/annotation/Resource|jakarta/transaction/Transactional"
-            + "|grails/testing/.*|grails/gorm/transactions/(Rollback|Transactional)");
+            + "|jakarta/persistence/Persistence(Context|Unit)"
+            + "|grails/testing/.*|grails/test/.*|grails/plugin/geb/.*|grails/gorm/transactions/(Rollback|Transactional)");
 
     private final List<Map<String, ClassInfo>> project;
     private final boolean hasBoot;

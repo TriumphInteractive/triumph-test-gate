@@ -585,6 +585,29 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void typesThatOnlyConfigureATestDoNotMakeItVisible() {
+        for (String type : List.of("org/springframework/security/test/context/support/WithMockUser",
+                "org/springframework/kafka/test/context/EmbeddedKafka",
+                "org/springframework/modulith/test/ApplicationModuleTest",
+                "org/springframework/boot/testcontainers/service/connection/ServiceConnection",
+                "jakarta/persistence/PersistenceContext")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").annotate("p/NewWebTest", type);
+            scoped("p.NewWebTest");
+            head().put("p/FakeClock", "src/test/java/p/FakeClock.java", true).annotate("p/FakeClock", type);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+        }
+        for (String type : List.of("grails/test/hibernate/HibernateSpec", "grails/plugin/geb/ContainerGebSpec")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);
+            scoped("p.NewWebTest");
+        }
+        head = null;
+        head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", "grails/artefact/Controller");
+        full("FRAMEWORK_CLASS_CHANGED");
+    }
+
+    @Test
     void addedClassWithoutUsersIsDiscoverable() {
         head().production("p/New", "run()V=1").production("p/New$1", "x()V=1").uses("p/New", "p/New$1")
                 .uses("p/New$1", "p/New");

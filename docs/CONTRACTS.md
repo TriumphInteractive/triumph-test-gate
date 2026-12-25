@@ -160,6 +160,13 @@ Escalate a changed class `C` when one of these holds:
 2. The shape of `C` changed, and `C` or a project subtype of `C` has boot methods.
 3. The shape of `C` changed, or `C` was added or deleted, and `C` has framework-visible annotations (Spring, Jakarta, or a
    project annotation that is itself annotated with one). Component scanning and auto-configuration would see it.
+   In a class that contains tests, types that only configure that test do not count (**Changed**: more of them): the `test`
+   packages of the Spring projects (`org/springframework/**/test/`, for example `@SpringBootTest`, `@WithMockUser`,
+   `@EmbeddedKafka`, `@ApplicationModuleTest`), `org/springframework/boot/testcontainers/`, injection (`@Autowired`,
+   `@Value`, `@Qualifier`, `@Inject`, `@Named`, `@Resource`, `@PersistenceContext`, `@PersistenceUnit`), `@Import`,
+   `@Transactional`, and the test support of Grails (`grails/testing/`, `grails/test/`, `grails/plugin/geb/`). A helper
+   class of a test source set that contains no test gets no such exemption. The list rests on what these types do in
+   their libraries; tests of this repository pin the rule, and the fixtures use only some of the types.
 4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
 5. `C` is production code, was added or deleted, and either some class names it in a string constant (edge kind `name`,
    for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
