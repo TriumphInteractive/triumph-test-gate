@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
@@ -14,7 +15,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * The test classes that the results of a reported class count for.
+ * The test classes that ran a reported class.
  *
  * <p>A report names a test by the class that declares it. For a nested class that is its own name, such as
  * {@code p.Base$Cases}, also if a test class runs it because it inherits it from {@code p.Base}. JUnit runs such a
@@ -23,10 +24,11 @@ import java.util.TreeSet;
  *
  * <p>The graph knows which test classes can run a nested class: discovery records a {@code test} edge to every
  * container that it visits. Which of them ran in a task is known from outside: a recording names them in its shards,
- * and a checked run has the classes that were selected. The results of a nested class count for each of these. With
- * one such class they are its results. With several, they are evidence for all of them together: each has the sum, a
- * baseline and a run are compared sum by sum, and the selector takes these classes together, so that a sum is always
- * that of the same classes.
+ * and a checked run has the classes that were selected. With one such class the results of the nested class are its
+ * results. With several, a result is evidence for none of them in particular: the entry of each of them lists the
+ * results of the nested class, which are the same results every time and not one set for each class. A checked run
+ * compares them once, for all of these classes together, and the selector takes the classes together, so that the
+ * results are always those of all of them.
  */
 public final class ReportOwners {
 
@@ -77,13 +79,24 @@ public final class ReportOwners {
         return owners;
     }
 
-    /** @return the nested classes that several test classes of the task run, with these test classes */
-    public SortedMap<String, SortedSet<String>> shared(String task) {
+    /**
+     * @return the test classes that have the class as a container, whatever task they belong to; empty for a class
+     *         that is no container
+     */
+    public SortedSet<String> heirs(String reportedClass) {
+        return Collections.unmodifiableSortedSet(runners.getOrDefault(reportedClass, Collections.emptySortedSet()));
+    }
+
+    /** @return the nested classes that several of the test classes run, in whatever tasks, with these test classes */
+    public SortedMap<String, SortedSet<String>> shared() {
+        Set<String> all = new HashSet<>();
+        tests.values().forEach(all::addAll);
         SortedMap<String, SortedSet<String>> shared = new TreeMap<>();
-        runners.keySet().forEach(container -> {
-            SortedSet<String> owners = of(task, container);
-            if (owners.size() > 1) {
-                shared.put(container, owners);
+        runners.forEach((container, heirs) -> {
+            SortedSet<String> known = new TreeSet<>(heirs);
+            known.retainAll(all);
+            if (known.size() > 1) {
+                shared.put(container, known);
             }
         });
         return shared;

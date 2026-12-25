@@ -31,6 +31,7 @@ import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
 import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.discovery.ClassSelector;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.engine.support.descriptor.MethodSource;
@@ -300,6 +301,128 @@ final class EngineProject {
             return listener.getSummary();
         } finally {
             thread.setContextClassLoader(previous);
+        }
+    }
+
+    /**
+     * One result of a run of the JUnit Platform.
+     *
+     * @param runner        the top-level class that JUnit ran, which is what the recorder writes into a shard
+     * @param reportedClass the class of the test method, which is what a report names
+     * @param name          the display name, as in a report
+     */
+    record Ran(String runner, String reportedClass, String name, boolean skipped) {
+    }
+
+    /**
+     * Runs the tests of compiled class directories with the JUnit Platform, as a test task does, and says for every
+     * result which top-level class ran it.
+     *
+     * @param includeTag  the only tag to run, or {@code null}
+     * @param excludeTag  a tag to leave out, or {@code null}
+     * @param directories below {@code build/classes}
+     */
+    List<Ran> launchTask(String includeTag, String excludeTag, String... directories) throws Exception {
+        Set<Path> roots = new LinkedHashSet<>();
+        List<URL> urls = new ArrayList<>(List.of(root.resolve("build/classes/main").toUri().toURL()));
+        for (String directory : directories) {
+            Path classes = root.resolve("build/classes/" + directory);
+            if (Files.exists(classes)) {
+                roots.add(classes);
+                urls.add(classes.toUri().toURL());
+            }
+        }
+        List<Ran> results = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), previous)) {
+            thread.setContextClassLoader(loader);
+            LauncherDiscoveryRequestBuilder request = LauncherDiscoveryRequestBuilder.request()
+                    .selectors(DiscoverySelectors.selectClasspathRoots(roots));
+            if (includeTag != null) {
+                request.filters(TagFilter.includeTags(includeTag));
+            }
+            if (excludeTag != null) {
+                request.filters(TagFilter.excludeTags(excludeTag));
+            }
+            LauncherFactory.create().execute(request.build(), new TestExecutionListener() {
+                @Override
+                public void executionFinished(TestIdentifier test, TestExecutionResult result) {
+                    if (result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) {
+                        failed.add(test.getUniqueId() + " " + result);
+                    }
+                    add(test, false);
+                }
+
+                @Override
+                public void executionSkipped(TestIdentifier test, String reason) {
+                    add(test, true);
+                }
+
+                private void add(TestIdentifier test, boolean skipped) {
+                    if (test.isTest() && test.getSource().orElse(null) instanceof MethodSource method) {
+                        String runner = test.getUniqueIdObject().getSegments().stream()
+                                .filter(segment -> segment.getType().equals("class")).map(UniqueId.Segment::getValue)
+                                .findFirst().orElseThrow();
+                        results.add(new Ran(runner, method.getClassName(), test.getDisplayName(), skipped));
+                    }
+                }
+            });
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+        if (!failed.isEmpty()) {
+            throw new AssertionError(failed);
+        }
+        return results.stream().sorted(Comparator.comparing(Ran::toString)).toList();
+    }
+
+    /**
+     * Writes the reports of a test task for results of the package {@code p}, as Gradle does: one file for a class,
+     * and for a nested class that several classes ran either one file for each of them, as Gradle 9.9.4 does, or one
+     * for all of them, as Gradle 9.0.0 does.
+     *
+     * @param directory  {@code build/results} or {@code build/itresults}
+     * @param filePerRun whether to write the files of Gradle 9.9.4
+     */
+    void report(String directory, List<Ran> results, boolean filePerRun) throws IOException {
+        Map<String, Map<String, List<String>>> byClass = new TreeMap<>();
+        for (Ran ran : results) {
+            byClass.computeIfAbsent(ran.reportedClass(), key -> new TreeMap<>())
+                    .computeIfAbsent(filePerRun ? ran.runner() : "", key -> new ArrayList<>())
+                    .add((ran.skipped() ? "?" : "") + ran.name());
+        }
+        for (Map.Entry<String, Map<String, List<String>>> ofClass : byClass.entrySet()) {
+            String test = ofClass.getKey().substring("p.".length());
+            int run = 0;
+            for (List<String> methods : ofClass.getValue().values()) {
+                run++;
+                reportIn(directory, "TEST-p." + test + (ofClass.getValue().size() == 1 ? "" : "-" + run) + ".xml", test,
+                        methods.toArray(String[]::new));
+            }
+        }
+    }
+
+    /**
+     * Writes what the recorder would for results of the package {@code p}: every class that ran a test ran the class
+     * Upper, and AdderTest ran Adder.
+     *
+     * @param second the results of the second task, or {@code null} if there is none
+     */
+    void shards(List<Ran> first, List<Ran> second) throws IOException {
+        Map<String, List<String>> tests = new TreeMap<>();
+        first.forEach(ran -> tests.put(ran.runner().substring("p.".length()),
+                List.of(ran.runner().equals("p.AdderTest") ? "Adder" : "Upper")));
+        shard(tests);
+        if (second != null) {
+            Map<String, Object> other = new TreeMap<>(json("build/shards/worker-1-1.json"));
+            Map<String, Object> recorded = new TreeMap<>();
+            second.forEach(ran -> recorded.put(ran.runner(), List.of("p/Upper")));
+            other.put("task", secondTask);
+            other.put("tests", recorded);
+            CanonicalJson.writeFile(root.resolve("build/shards/worker-2-1.json"), other);
+            repo.write("build/itrecorded", "recording\n");
         }
     }
 

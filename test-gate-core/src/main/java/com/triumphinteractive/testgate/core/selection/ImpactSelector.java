@@ -505,24 +505,24 @@ public final class ImpactSelector {
     }
 
     /**
-     * Test classes that run the same nested class, because they inherit it, run together: a report names the nested
-     * class and not the class that ran it, so its results can only be compared for all of them at once.
+     * Test classes that run the same nested class, because they inherit it, run together, in every task that has one
+     * of them: a report names the nested class and not the class that ran it, so its results can only be compared
+     * for all of them at once.
      */
     private void chooseSharedResults() {
-        ReportOwners owners = new ReportOwners(head, known);
+        SortedMap<String, SortedSet<String>> shared = new ReportOwners(head, known).shared();
+        // A class can run several such nested classes.
         for (boolean added = true; added; ) {
             added = false;
-            for (String task : known.keySet()) {
-                for (var shared : owners.shared(task).entrySet()) {
-                    String first = shared.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
-                    for (String test : shared.getValue()) {
-                        if (first != null && !chosen.containsKey(test)) {
-                            choose(test, "SHARED_RESULTS", "It runs " + shared.getKey() + ", and so does " + first
-                                    + ", which is selected. The reports do not say which class ran a test of it.",
-                                    List.of(NodeIds.testNode(first), NodeIds.classNode(shared.getKey()),
-                                            NodeIds.testNode(test)));
-                            added |= chosen.containsKey(test);
-                        }
+            for (var group : shared.entrySet()) {
+                String first = group.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
+                for (String test : group.getValue()) {
+                    if (first != null && !chosen.containsKey(test)) {
+                        choose(test, "SHARED_RESULTS", "It runs " + group.getKey() + ", and so does " + first
+                                + ", which is selected. The reports do not say which class ran a test of it.",
+                                List.of(NodeIds.testNode(first), NodeIds.classNode(group.getKey()),
+                                        NodeIds.testNode(test)));
+                        added = true;
                     }
                 }
             }

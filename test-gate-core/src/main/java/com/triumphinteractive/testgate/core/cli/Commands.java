@@ -363,7 +363,7 @@ final class Commands {
             }
         }
         DependencyGraph head = GraphJson.parse(headGraphFile.text());
-        ReportOwners owners = new ReportOwners(head, plan.selection().selectedTests());
+        ReportOwners owners = RunVerifier.owners(head, plan.selection());
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
         for (var entry : junitXml.entrySet()) {
             if (Files.isDirectory(entry.getValue())) {
@@ -380,7 +380,7 @@ final class Commands {
         RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
                 tree.localFileDigests(seal::fileDigest), seal.policy(), head, headGraphFile.sha256(), coverage,
                 coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
-        RunVerifier.Result result = RunVerifier.verify(input);
+        RunVerifier.Result result = RunVerifier.verify(input, owners);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }
