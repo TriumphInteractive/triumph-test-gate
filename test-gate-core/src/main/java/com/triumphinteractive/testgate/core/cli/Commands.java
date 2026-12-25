@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
+import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
@@ -154,7 +155,7 @@ final class Commands {
         Selection selection;
         try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
             selection = ImpactSelector.select(new SelectionInput(baseline.recorded(), baseline.recordedGraph(), head,
-                    baseline.problems(), testTasks, baseline.commit(), tree, weakened,
+                    baseline.problems(), testTasks, baseline.commit(), tree, weakened, enforceAppendOnly,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, canaries, sourceReadingTests, gateFiles),
@@ -361,10 +362,12 @@ final class Commands {
                 coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
             }
         }
+        DependencyGraph head = GraphJson.parse(headGraphFile.text());
+        ReportOwners owners = new ReportOwners(head, plan.selection().selectedTests());
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
         for (var entry : junitXml.entrySet()) {
             if (Files.isDirectory(entry.getValue())) {
-                SortedMap<String, TestCounts> found = JunitXmlReports.read(entry.getValue());
+                SortedMap<String, TestCounts> found = JunitXmlReports.read(entry.getValue(), entry.getKey(), owners);
                 if (!found.isEmpty()) {
                     reports.put(entry.getKey(), found);
                 }
@@ -375,9 +378,8 @@ final class Commands {
         WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
         RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
-                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.parse(headGraphFile.text()),
-                headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers(executions), reports,
-                infrastructureFailures, killSwitch.active());
+                tree.localFileDigests(seal::fileDigest), seal.policy(), head, headGraphFile.sha256(), coverage,
+                coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());

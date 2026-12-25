@@ -36,7 +36,13 @@ final class BuildInfo {
                 && file.getFileName().toString().equals(NAME) && directory.getFileName().toString().equals(DIRECTORY);
     }
 
-    /** Keep the key, its position and its line ending. Reject the whole file on an ambiguous logical line. */
+    /**
+     * Keep the key and its position. Reject the whole file on an ambiguous logical line.
+     *
+     * <p>A writer ends every line as its system does, so the same file has other bytes on Windows than on Linux, and
+     * Git, which ignores the file, converts nothing. A file with one line ending throughout therefore counts with
+     * line feeds.
+     */
     static byte[] withoutTime(byte[] content) {
         String text = new String(content, StandardCharsets.ISO_8859_1);
         String ending = text.contains("\r\n") ? "\r\n" : "\n";
@@ -54,9 +60,9 @@ final class BuildInfo {
                     return content;
                 }
                 found = true;
-                kept.append(TIME).append("1970-01-01T00\\:00\\:00Z").append(ending);
+                kept.append(TIME).append("1970-01-01T00\\:00\\:00Z\n");
             } else if (!DATE.matcher(line).matches()) {
-                kept.append(line).append(ending);
+                kept.append(line).append('\n');
             }
         }
         return kept.toString().getBytes(StandardCharsets.ISO_8859_1);

@@ -3,11 +3,15 @@ package com.triumphinteractive.testgate.core.coverage;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
@@ -45,7 +49,7 @@ class JunitXmlReportsTest {
         assertEquals(Map.of("p.FirstTest", counts(5, 0, 0, Map.of(
                 "p.FirstTest", Map.of("[1] 1", 1, "[2] 22", 1, "test()", 1, "shows p.Row#", 1),
                 "p.FirstTest$Inner", Map.of("test()", 1)), Map.of())),
-                JunitXmlReports.read(directory));
+                read(directory));
     }
 
     @Test
@@ -59,7 +63,7 @@ class JunitXmlReportsTest {
                 """);
         assertEquals(Map.of("p.FirstSpec", counts(3, 0, 0,
                 Map.of("p.FirstSpec", Map.of("a feature", 1, "iteration 1", 1, "iteration 22", 1)), Map.of())),
-                JunitXmlReports.read(directory));
+                read(directory));
     }
 
     @ParameterizedTest
@@ -103,7 +107,7 @@ class JunitXmlReportsTest {
         assertEquals(Map.of("p.CrashTest", counts(4, 1, 3,
                 Map.of("p.CrashTest", Map.of("bad()", 1, "error()", 1, "initializationError", 1)),
                 Map.of("p.CrashTest", Map.of("aborted()", 1)))),
-                JunitXmlReports.read(directory));
+                read(directory));
     }
 
     @Test
@@ -115,7 +119,7 @@ class JunitXmlReportsTest {
                 </testsuites>
                 """);
         assertEquals(Map.of("p.OneTest", counts(0, 0, 1, Map.of(), Map.of()), "p.TwoTest", counts(0, 0, 1, Map.of(), Map.of())),
-                JunitXmlReports.read(directory));
+                read(directory));
     }
 
     @ParameterizedTest
@@ -128,12 +132,68 @@ class JunitXmlReportsTest {
         ""})
     void everythingElseIsRejected(String document) throws IOException {
         report("p.A", document);
-        assertThrows(IOException.class, () -> JunitXmlReports.read(directory));
+        assertThrows(IOException.class, () -> read(directory));
     }
 
     @Test
     void aMissingDirectoryIsAnError() {
-        assertThrows(NoSuchFileException.class, () -> JunitXmlReports.read(directory.resolve("missing")));
+        assertThrows(NoSuchFileException.class, () -> read(directory.resolve("missing")));
+    }
+
+    /**
+     * The files that Gradle 9.9.4 wrote for two test classes that inherit {@code Cases} from the abstract class
+     * {@code p.Base}, without the time and the host. Gradle 9.0.0 writes both test cases into one file.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void inheritedNestedClassCountsForTheTestClassesThatRanIt(boolean filePerRun) throws IOException {
+        String run = """
+                  <testcase name="inherited()" classname="p.Base$Cases" time="0.001"/>
+                """;
+        String document = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <testsuite name="p.Base$Cases" tests="%d" skipped="0" failures="0" errors="0" time="0.004">
+                  <properties/>
+                %s  <system-out><![CDATA[]]></system-out>
+                  <system-err><![CDATA[]]></system-err>
+                </testsuite>
+                """;
+        if (filePerRun) {
+            report("p.Base$Cases-1", document.formatted(1, run));
+            report("p.Base$Cases-2", document.formatted(1, run));
+        } else {
+            report("p.Base$Cases", document.formatted(2, run + run));
+        }
+        report("p.FirstTest", """
+                <testsuite name="p.FirstTest" tests="1" skipped="0" failures="0" errors="0" time="0.05">
+                  <testcase name="own()" classname="p.FirstTest" time="0.011"/>
+                </testsuite>
+                """);
+        GraphFixture graph = new GraphFixture().test(":test", "p/FirstTest").test(":test", "p/SecondTest")
+                .test(":test", "p/ThirdTest").put("p/Base$Cases", "src/test/java/p/Base.java", true);
+        for (String test : List.of("p.FirstTest", "p.SecondTest")) {
+            graph.edge(NodeIds.testNode(test), NodeIds.classNode("p/Base$Cases"), "test");
+        }
+        TestCounts nested = counts(2, 0, 0, Map.of("p.Base$Cases", Map.of("inherited()", 2)), Map.of());
+        TestCounts withOwn = counts(3, 0, 0, Map.of("p.Base$Cases", Map.of("inherited()", 2),
+                "p.FirstTest", Map.of("own()", 1)), Map.of());
+        TestCounts own = counts(1, 0, 0, Map.of("p.FirstTest", Map.of("own()", 1)), Map.of());
+
+        // Both ran: the results are those of the two together.
+        assertEquals(Map.of("p.FirstTest", withOwn, "p.SecondTest", nested), JunitXmlReports.read(directory, ":test",
+                new ReportOwners(graph.data(null), graph.tests)));
+        // A class that did not run has no part in them, and neither has one that does not inherit the nested class.
+        assertEquals(Map.of("p.FirstTest", withOwn), JunitXmlReports.read(directory, ":test",
+                new ReportOwners(graph.data(null), Map.of(":test", Set.of("p.FirstTest", "p.ThirdTest")))));
+        // Nothing explains the results: they count for the top-level class, which nothing knows as a test.
+        assertEquals(Map.of("p.FirstTest", own, "p.Base", nested), JunitXmlReports.read(directory, ":test",
+                new ReportOwners(graph.data(null), Map.of(":test", Set.of("p.ThirdTest")))));
+        assertEquals(Map.of("p.FirstTest", own, "p.Base", nested), JunitXmlReports.read(directory, ":other",
+                new ReportOwners(graph.data(null), graph.tests)));
+    }
+
+    private static SortedMap<String, TestCounts> read(Path directory) throws IOException {
+        return JunitXmlReports.read(directory, ":test", new ReportOwners(new GraphFixture().data(null), Map.of()));
     }
 
     private void report(String name, String content) throws IOException {

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
@@ -69,8 +70,7 @@ public final class ImpactSelector {
         requireKnown("policy.sourceReadingTests", input.policy().sourceReadingTests().keySet());
         List<ChangedFile> changes = input.tree().changes().stream()
                 .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
-        checkPolicy(changes);
-        checkFiles(changes);
+        checkFiles(changes, checkPolicy(changes));
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
         // A file that is a reason for a complete run after all was not left out.
@@ -86,6 +86,7 @@ public final class ImpactSelector {
         for (String canary : input.policy().canaries()) {
             choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
         }
+        chooseSharedResults();
 
         SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
         Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
@@ -125,7 +126,7 @@ public final class ImpactSelector {
                 if (head.classes().containsKey(name)) {
                     // A test that the graph finds in another task and not in this one has moved there. A class that
                     // the graph does not take for a test stays: another test engine may run it.
-                    if (!head.movedFrom(task, test)) {
+                    if (!head.movedFrom(task, test) && !lostItsTests(task, test)) {
                         inTask.add(test);
                     }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
@@ -137,6 +138,26 @@ public final class ImpactSelector {
                 dropProvenNonTests(task, inTask, tests.keySet());
             }
         });
+    }
+
+    /**
+     * A class that the graph took for a test class of the task at the baseline, and takes for one in no task now: it
+     * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
+     * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
+     * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
+     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays.
+     */
+    private boolean lostItsTests(String task, String test) {
+        if (input.baseCommit() == null || !input.base().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                || head.tests().values().stream().anyMatch(tests -> tests.contains(test))) {
+            return false;
+        }
+        Set<String> edited = new HashSet<>(input.weakenedTests().keySet());
+        if (!input.appendOnlyEnforced()) {
+            input.tree().changes().forEach(change -> edited.add(change.path()));
+        }
+        return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
+                .map(ClassInfo::sourceFile).anyMatch(edited::contains);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */
@@ -201,7 +222,9 @@ public final class ImpactSelector {
         }
     }
 
-    private void checkPolicy(List<ChangedFile> changes) {
+    /** @return the local files that a rule already gave a reason for */
+    private Set<String> checkPolicy(List<ChangedFile> changes) {
+        Set<String> local = new HashSet<>();
         for (ChangedFile change : changes) {
             String path = change.path();
             boolean ignored = matches(userIgnored, path);
@@ -221,9 +244,13 @@ public final class ImpactSelector {
                                 ? " policy.ignored leaves this rule in place for files in the checked-out commit "
                                         + "and deletions reported by Git."
                                 : ""), List.of(node)));
+                if (isLocal(path)) {
+                    local.add(path);
+                }
                 break;
             }
         }
+        return local;
     }
 
     /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
@@ -232,7 +259,11 @@ public final class ImpactSelector {
                 && !(input.tree().digests().containsKey(path) && input.tree().digests().get(path) == null);
     }
 
-    private void checkFiles(List<ChangedFile> changes) {
+    /**
+     * @param explained local files with a reason of a rule. That reason says what the file is and what to do about it,
+     *                  and a second one about the same file would only say that nothing uses it
+     */
+    private void checkFiles(List<ChangedFile> changes, Set<String> explained) {
         List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
         Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
@@ -265,7 +296,8 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
+            } else if (!modeled.contains(path) && !explained.contains(path)
+                    && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
                 if (!matches(userIgnored, path)) {
                     problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
@@ -470,6 +502,31 @@ public final class ImpactSelector {
                 }
             }
         });
+    }
+
+    /**
+     * Test classes that run the same nested class, because they inherit it, run together: a report names the nested
+     * class and not the class that ran it, so its results can only be compared for all of them at once.
+     */
+    private void chooseSharedResults() {
+        ReportOwners owners = new ReportOwners(head, known);
+        for (boolean added = true; added; ) {
+            added = false;
+            for (String task : known.keySet()) {
+                for (var shared : owners.shared(task).entrySet()) {
+                    String first = shared.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
+                    for (String test : shared.getValue()) {
+                        if (first != null && !chosen.containsKey(test)) {
+                            choose(test, "SHARED_RESULTS", "It runs " + shared.getKey() + ", and so does " + first
+                                    + ", which is selected. The reports do not say which class ran a test of it.",
+                                    List.of(NodeIds.testNode(first), NodeIds.classNode(shared.getKey()),
+                                            NodeIds.testNode(test)));
+                            added |= chosen.containsKey(test);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private void choose(String test, String code, String message, List<String> path) {

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
@@ -59,6 +62,15 @@ class GeneratedFilesTest {
                 new ProjectDetails("com.example", "demo", version, "demo", Instant.parse(time), Map.of()));
     }
 
+    /** The writer ends a line as its system does. This gives the file the line ending of the other one. */
+    private void writeBuildInfo(String version, String time, String ending) throws IOException {
+        writeBuildInfo(version, time);
+        Path file = project.root.resolve(BUILD_INFO);
+        String written = Files.readString(file, StandardCharsets.ISO_8859_1);
+        assertTrue(written.endsWith(System.lineSeparator()), "the writer uses the line separator of the system");
+        Files.writeString(file, written.replace("\r\n", "\n").replace("\n", ending), StandardCharsets.ISO_8859_1);
+    }
+
     /** Records a baseline in which UpperTest passes for real only while the build info names the version 1.0. */
     private void recordReadingTheVersion() throws Exception {
         project.recordUpperTest(EngineProject.test("Upper", "one", """
@@ -107,10 +119,8 @@ class GeneratedFilesTest {
     private void isFull(Map<String, Object> selection, String file, String rule) {
         assertTrue(project.output.startsWith("FULL: POLICY_PATH: " + file + " matches the rule " + rule),
                 project.output);
-        List<String> codes = EngineProject.codes(selection);
-        // The file is unknown as well, unless the build configuration names it.
-        assertTrue(codes.equals(List.of("POLICY_PATH")) || codes.equals(List.of("POLICY_PATH", "UNMAPPED_FILE")),
-                project.output);
+        // One reason for a file that the commit does not have: the rule says what it is, and what to do about it.
+        assertEquals(List.of("POLICY_PATH"), EngineProject.codes(selection), project.output);
     }
 
     @Test
@@ -161,6 +171,30 @@ class GeneratedFilesTest {
     }
 
     @Test
+    void buildInfoThatAnotherSystemWroteWithItsLineEndingIsNoChange() throws Exception {
+        // Recorded on Linux, planned on Windows.
+        writeBuildInfo("1.0", "2026-01-01T10:00:00Z", "\n");
+        recordReadingTheVersion();
+        writeBuildInfo("1.0", "2026-01-02T11:30:00Z", "\r\n");
+        isUnchanged();
+        assertNull(project.runTest("UpperTest"), "the test does not depend on the line ending");
+        writeBuildInfo("1.1", "2026-01-02T11:30:00Z", "\r\n");
+        isFull(project.planAfterUpperTestBroke("the version is 1.1"), BUILD_INFO, "core:meta-inf");
+
+        // And the reverse.
+        writeBuildInfo("1.0", "2026-01-01T10:00:00Z", "\r\n");
+        record();
+        writeBuildInfo("1.0", "2026-01-02T11:30:00Z", "\n");
+        isUnchanged();
+
+        // A file with both line endings is none that a writer made, so all of its bytes count.
+        Path file = project.root.resolve(BUILD_INFO);
+        String mixed = Files.readString(file, StandardCharsets.ISO_8859_1).replaceFirst("\n", "\r\n");
+        Files.writeString(file, mixed, StandardCharsets.ISO_8859_1);
+        isFull(BUILD_INFO, "core:meta-inf");
+    }
+
+    @Test
     void anotherEntryOfBuildInfoIsAChange() throws Exception {
         writeBuildInfo("1.0", "2026-01-01T10:00:00Z");
         recordReadingTheVersion();
@@ -187,9 +221,12 @@ class GeneratedFilesTest {
 
         // Git reports the edit, and what Git reports is a change.
         project.repo.write(committed, "build.time=2\nbuild.version=1.0\n");
-        isFull(committed, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it.");
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"),
-                EngineProject.codes(project.json("build/selection.json")));
+        Map<String, Object> selection = plan();
+        assertTrue(project.output.startsWith("FULL: POLICY_PATH: " + committed + " matches the rule core:meta-inf "
+                + "(**/META-INF/**): Services and frameworks are discovered from it."), project.output);
+        assertFalse(project.output.contains("The checked-out commit does not contain this path"), project.output);
+        // A file of the commit that nothing is known to use says that as well.
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(selection));
     }
 
     @Test

@@ -17,6 +17,8 @@ import java.util.SortedMap;
  * @param baseCommit       commit that {@code tree} was compared with. With {@code null} the baseline may not narrow
  *                         the run, and says only which tests there are
  * @param weakenedTests    changed test source to the reason why the edit is not append-only
+ * @param appendOnlyEnforced whether {@code weakenedTests} names every edit that can remove a test. Without the check,
+ *                         any changed source can
  * @param killSwitch       why the kill-switch is active, or {@code null}
  * @param libraries        what the annotation types of the libraries are composed of
  */
@@ -29,13 +31,18 @@ public record SelectionInput(
         String baseCommit,
         WorkingTree tree,
         SortedMap<String, String> weakenedTests,
+        boolean appendOnlyEnforced,
         SelectionPolicy policy,
         String killSwitch,
         boolean forceFull,
         boolean shadow,
         LibraryAnnotations libraries) {
 
-    /** Compatibility constructor. Source membership comes from the two inventories. */
+    /**
+     * For the tests of the adapters, which the engine cannot change: without libraries and with the append-only check.
+     *
+     * @param sourceDirs not used. Whether a file is a source comes from the inventories of the tree and the baseline
+     */
     public SelectionInput(
             CoverageBaseline baseline,
             DependencyGraph base,
@@ -50,7 +57,7 @@ public record SelectionInput(
             String killSwitch,
             boolean forceFull,
             boolean shadow) {
-        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, policy,
+        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, true, policy,
                 killSwitch, forceFull, shadow, LibraryAnnotations.none());
     }
 }

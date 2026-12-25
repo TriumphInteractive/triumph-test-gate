@@ -2,15 +2,10 @@ package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClasspathRoots;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -19,10 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.platform.launcher.TagFilter;
-import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
-import org.junit.platform.launcher.core.LauncherFactory;
-import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.junit.platform.launcher.listeners.TestExecutionSummary;
 
 class TaggedTestsTest {
@@ -37,25 +28,7 @@ class TaggedTestsTest {
     }
 
     private TestExecutionSummary run(boolean slow, String... directories) throws Exception {
-        var roots = new LinkedHashSet<Path>();
-        List<URL> urls = new ArrayList<>(List.of(project.root.resolve("build/classes/main").toUri().toURL()));
-        for (String directory : directories) {
-            Path root = project.root.resolve("build/classes/" + directory);
-            roots.add(root);
-            urls.add(root.toUri().toURL());
-        }
-        Thread thread = Thread.currentThread();
-        ClassLoader previous = thread.getContextClassLoader();
-        try (var loader = new URLClassLoader(urls.toArray(URL[]::new), previous)) {
-            thread.setContextClassLoader(loader);
-            var listener = new SummaryGeneratingListener();
-            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request()
-                    .selectors(selectClasspathRoots(roots))
-                    .filters(slow ? TagFilter.includeTags("slow") : TagFilter.excludeTags("slow")).build(), listener);
-            return listener.getSummary();
-        } finally {
-            thread.setContextClassLoader(previous);
-        }
+        return project.launchTagged(slow, directories);
     }
 
     @Test
@@ -95,8 +68,15 @@ class TaggedTestsTest {
         assertEquals(Map.of(":test", List.of("p.UpperTest")), plan.get("selectedTests"));
         project.clearResults();
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperTest");
-        project.report("UpperTest", "!fast()");
+        // The report names the nested class as it is declared, and not the class that ran it.
+        project.report("Base$Cases", "!fast()");
         project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
+        project.repo.write(path, base.replace("// additional", "@Test void fast() { }"));
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("Base$Cases", "fast()");
+        project.expect(0, "verify", project.verifyRequest());
     }
 
     @ParameterizedTest

@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
+import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionInput;
@@ -88,10 +89,9 @@ class ClassReaderReachTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, new TreeSet<>(), coverage,
                 new TreeSet<>(), new TreeMap<>(Map.of(":test", ran)), new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(baseline, base, project.graph(), List.of(), new TreeMap<>(),
-                "b", new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), new TreeMap<>(),
-                List.of("src/main/java", "src/test/java", "src/main/resources"),
+                "b", new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), new TreeMap<>(), true,
                 new SelectionPolicy(List.of(), List.of(), true, new TreeSet<>(), new TreeMap<>(), path -> false),
-                null, false, false));
+                null, false, false, LibraryAnnotations.none()));
     }
 
     private void selects(Set<String> tests) throws Exception {

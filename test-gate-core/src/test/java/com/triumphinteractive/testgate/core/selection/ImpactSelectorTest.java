@@ -60,6 +60,7 @@ class ImpactSelectorTest {
     @TempDir
     private Path libraries;
     private boolean escalateOnBoot = true;
+    private boolean appendOnly = true;
     private boolean noBaseline;
     private String baseCommit = "b";
     private String killSwitch;
@@ -97,7 +98,7 @@ class ImpactSelectorTest {
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
                 new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), sources, localFiles), weakened,
-                new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
+                appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
@@ -111,6 +112,41 @@ class ImpactSelectorTest {
         assertEquals(set(tests), selected(selection));
         assertEquals(selected(selection), new TreeSet<>(selection.testReasons().keySet()));
         return selection;
+    }
+
+    /** BTest is still a class, and the graph finds no test in it any more. */
+    @Test
+    void classThatLostItsTestsIsNoTestIfThePlanNamesTheEdit() {
+        String source = "src/test/java/p/BTest.java";
+        head().shape("p/BTest", "abstract").tests.get(":test").remove("p.BTest");
+        changed(source);
+        // The edit is not known as one that can remove a test: another test engine may run the class.
+        assertEquals(set("p.BTest"), scoped("p.BTest").selectedTests().get(":test"));
+        weakened.put(source, "modifiers");
+        assertEquals(set("p.ATest"), full("TEST_WEAKENED").selectedTests().get(":test"));
+        // Without the append-only check, any edit of its sources can remove a test.
+        weakened.clear();
+        appendOnly = false;
+        assertEquals(set(), select().selectedTests().get(":test"));
+        changes.clear();
+        changed("src/test/java/p/ATest.java");
+        assertEquals(set("p.BTest"), select().wouldSelect().get(":test"));
+
+        // The edit of a base class explains it too.
+        head().put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/BTest", "p/Base");
+        changes.clear();
+        changed("src/test/java/p/Base.java");
+        assertEquals(set(), select().wouldSelect().get(":test"));
+
+        // Without a commit to compare with no edit is known.
+        weakened.put(source, "modifiers");
+        appendOnly = true;
+        baseCommit = null;
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
+        // A class that the graph did not take for a test at the baseline either: the recording ran it anyway.
+        baseCommit = "b";
+        base.tests.get(":test").remove("p.BTest");
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
     }
 
     private Selection full(String... codes) {
