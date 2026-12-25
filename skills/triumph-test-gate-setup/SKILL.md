@@ -29,33 +29,33 @@ plugins {
     // Grails, instead of the line above:
     // id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
 }
-
-testGate {
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
 ```
 
 - Make sure that the project has `mavenCentral()` in `repositories`.
 - Don't add `com.triumphinteractive.testgate:*` dependencies yourself.
 - Don't change `forkEvery`. Shared Spring contexts are supported.
-- The mode line makes `shadow` the default and lets a command choose another mode with `-PtestGateMode=preflight` or `-PtestGateMode=authoritative`. Every edit of a build file means full runs until the next baseline, so don't switch modes by editing.
+- Add no `mode` line. The mode is the Gradle property `testGateMode`: `-PtestGateMode=shadow`, `preflight`, or `authoritative`, which is the default. A build file that sets another mode than the property fails the build.
+- Every edit of a build file means full runs until the next baseline, so make all build changes before the recording.
 
-## Step 2: Check the Tests
+## Step 2: Check the Build and the Tests
 
-1. Look for parallel execution within a JVM (`junit.jupiter.execution.parallel.enabled=true`, or Spock's `runner.parallel`). It must be off while recording. `maxParallelForks` can stay.
-2. Look for tests that read repository files (`Files.walk`, `new File('src/...')`, architecture tests). Declare every one of them:
+1. Parallel execution within a JVM must be off while recording. The recording turns it off for JUnit Jupiter itself. For Spock, `runner.parallel` must be off. `maxParallelForks` can stay.
+2. Every task of `testGate.testTasks` takes part in every gate run. Look for `enabled = false`, `onlyIf`, and `-x` on such tasks, and on compile and resource tasks: they fail the gate. Take a test task that should not take part out of `testTasks`.
+3. Look for `junit.*` options. The gate must know them when it plans. `systemProperty` on the task is fine. A `jvmArgumentProviders` entry or an `environment` value of the task that sets one fails the build.
+4. Look for tests that read repository files with their own code (`Files.walk`, `new File('src/...')`). Declare every one of them:
 
    ```groovy
    testGate {
        policy {
-           sourceReadingTests = ['com.example.ArchitectureSpec': ['src/main/java/**']]
+           sourceReadingTests = ['com.example.LicenseHeaderSpec': ['src/main/java/**']]
        }
    }
    ```
 
-   A file that the gate knows nothing about, for example test data, requires all tests when it changes. That is the safe result, so leave it. Suggest `policy.ignored` only for a single known file, only if no production code reads it and every test that reads it is declared, and let the user decide. Never ignore a whole directory such as `.github/**`. A Git-ignored file below a source directory belongs tracked or moved, not in `ignored`. When unsure, keep the full run.
-
-3. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
+   Tests that read compiled classes with ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, or a similar library need no entry.
+5. A file that the gate knows nothing about, for example test data, requires all tests when it changes. That is the safe result, so leave it. Suggest `policy.ignored` only for a single known file, only if no production code reads it and every test that reads it is declared, and let the user decide. Never ignore a whole directory such as `.github/**`.
+6. A file below a source or resource directory counts also if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `Git does not track the file`. Then, and only then, name exactly that file in `policy.ignored`, and tell the user. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
+7. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
 
 ## Step 3: Record a Baseline
 
@@ -67,21 +67,26 @@ Ask before you commit. The checkout must be clean and must contain the build fil
 
 If it fails, read the reason: a failed test, parallel test classes, or a class that could not be recorded. Fix the cause. Never edit the JSON files.
 
+A baseline narrows runs only with the operating system, architecture, Gradle version, and plugin version of the recording, and with the same Java for the tests, by exact version and vendor. Record it where the gate will run. On another system, record another one.
+
 Decide with the user whether `.test-gate/baseline/` is committed or ignored by Git. Don't ignore `.test-gate/killswitch.json`.
 
 ## Step 4: Run the Gate
 
 ```bash
-./gradlew testGateVerify
+./gradlew testGateVerify -PtestGateMode=shadow
 ```
 
-The output has `SCOPED:` or `FULL:`, followed by the reason. Read `build/test-gate/selection.json` for the codes: `mode`, `decision`, `naturalDecision`, `escalations`, `wouldSelect`, `testReasons`. Confirm that `mode` is `shadow`. In shadow mode the decision is always `FULL`. To see a scoped run, add `-PtestGateMode=preflight`.
+The output has `SCOPED: <n> of <m> test classes`, or `FULL: <CODE>: <message>` with up to four `also:` lines. In shadow mode the first line is `FULL: SHADOW_MODE: ...`, and the line `The selector alone would have chosen ...` shows what a scoped run would do. `build/test-gate/selection.json` has everything: `mode`, `decision`, `naturalDecision`, `escalations`, `wouldSelect`, `testReasons`, `ignoredChanges`.
 
+- To see a scoped run, use `-PtestGateMode=preflight`. To see only the plan, without running tests, run `./gradlew testGatePlan` alone.
 - Don't use `--tests` with the gate, and don't exclude tasks with `-x`. The gate fails.
 - A plain `./gradlew test` is not gated.
-- Trust `build/test-gate/receipt.json` only if the Gradle call of the same run succeeded. A build that fails early can leave the receipt of an earlier run.
+- For a release, don't read the receipt yourself. Run `./gradlew testGateCheckReceipt --commit <full commit id>`, which fails unless `build/test-gate/receipt.json` is a passed run of that commit, and compare the test tasks that it prints with what the release needs.
 
 ## Step 5: Diagnose
+
+The code after `FULL:` is the reason. The escalations page of the documentation has one entry for each code, with what to do.
 
 ```bash
 ./gradlew testGateExplain --file <path from the repository root> --test <test class>
@@ -89,22 +94,24 @@ The output has `SCOPED:` or `FULL:`, followed by the reason. Read `build/test-ga
 
 | Code | First thing to check |
 | --- | --- |
-| `BASELINE_*` | Are all three files there, and is the baseline commit in the clone (`fetch-depth: 0`)? |
-| `TOOLCHAIN_MISMATCH` | Same Java runtime, Gradle version, and operating system as the recording? |
+| `BASELINE_*` | Are all three files there, is the baseline commit in the clone (`fetch-depth: 0`), and does the run have the seal key of the recording? |
+| `TOOLCHAIN_MISMATCH` | Same operating system, architecture, Gradle version, and plugin version as the recording? |
+| `TEST_DISCOVERY_CHANGED` | The message names the setting: a filter, a `junit.*` option, or the Java of the test task, by exact version and vendor. Use the same in both runs |
+| `TEST_CLASSPATH_CHANGED` | The message names the entry. Use fixed library versions. An entry such as `app.jar!META-INF/MANIFEST.MF` is a value in the jar of the project that changes with every build |
 | `NEW_TEST_TASK`, `TEST_TASK_MISSING`, `UNMAPPED_TEST` | Did the test tasks or `testTasks` change? Record a new baseline |
-| `TEST_DISCOVERY_CHANGED`, `TEST_CLASSPATH_CHANGED` | The message names the setting or the file. Use the same Gradle properties in both runs, and fixed library versions |
 | `UNANALYZABLE_FILE` | The message says why, for example a template that can't be parsed or that no class names |
-| `FORCED`, `SHADOW_MODE` | Requested by `-PtestGateForceFull=true` or `mode = 'shadow'` |
+| `FORCED`, `SHADOW_MODE` | Requested by `-PtestGateForceFull=true` or `-PtestGateMode=shadow` |
 | `POLICY_PATH`, `BOOT_*`, `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `MODULE_CHANGED` | Intended. If the change was merged long ago, the baseline is old: record a new one |
-| `UNMAPPED_FILE` | The gate knows nothing about the file, and a full run is the safe result. `ignored` is only for a single file that no production code reads and whose reading tests are all declared in `sourceReadingTests`; ask first. A Git-ignored file below a source directory: track it or move it |
-| `TEST_WEAKENED` | An existing test was edited in a way that can remove or change a test. A full run is correct, and a person should review the edit |
+| `UNMAPPED_FILE` | The gate knows nothing about the file, and a full run is the safe result. See items 5 and 6 of step 2, and ask first |
+| `TEST_WEAKENED` | An existing test was edited in a way that can remove or change a test, or its file moved. A full run is correct, and a person should review the edit |
 | `KILLSWITCH_ACTIVE` | A selection missed a failing test. `.test-gate/killswitch.json` names it. Find the cause before anybody clears it |
 
-If `testGateVerify` fails, the lines below `> Task :testGateVerify FAILED` start with a code such as `TEST_FAILED` or `FEWER_TESTS`. The troubleshooting page of the documentation explains each one.
+If the gate fails, the lines below `The test gate failed (verify):` start with a code such as `TEST_FAILED`, `FEWER_TESTS`, or `NEW_SKIP`. `FEWER_TESTS` and `NEW_SKIP` mean that a test of the baseline is missing or skipped now: no mode and no full run accepts that, and only a new baseline with the change does. A new test that is disabled passes with a `Note:`. `Configuration error (<option>): ...` names the setting to correct. The troubleshooting page of the documentation explains each code.
 
 ## Rules
 
 - Never disable rules, ignore files, set `requireSealed = false`, or turn off `enforceAppendOnlyTestEdits` only to get fewer full runs. Explain the trade-off and let the user decide.
+- Never disable, skip, or delete a test to make the gate green.
 - Never clear or delete the kill-switch without a confirmed cause.
 - Never write `TEST_GATE_SEAL_KEY` into a file, a build script, or a command line. Never expose it to jobs that build forks or unreviewed pull requests.
 - Recommend leaving shadow mode only after scoped plans have left tests out on real changes, a test that was broken on purpose was selected, and the kill-switch path was tried. Many green shadow runs alone prove little. Keep regular full runs.
