@@ -301,18 +301,9 @@ class RealEngineClassPathTest {
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
                 }
                 test { useJUnitPlatform() }
-                // An ordinary task that writes into the resources of the project, and a condition for one build of
-                // this test. The engine compares every file of a resource directory with the baseline, also a
-                // generated one, so the file must be the same in every build: without the time of the build.
-                springBoot {
-                    buildInfo {
-                        if (!providers.gradleProperty('time').isPresent()) {
-                            excludes = ['time']
-                        }
-                    }
-                }
-                if (providers.gradleProperty('time').isPresent()) {
-                    testGate.policy.ignored = ['build/bootBuildInfo/**']
+                springBoot { buildInfo() }
+                if (providers.gradleProperty('extraInfo').isPresent()) {
+                    tasks.named('bootBuildInfo') { properties { additional = [flavour: 'special'] } }
                 }
                 if (providers.gradleProperty('noInfo').isPresent()) {
                     tasks.named('bootBuildInfo') { onlyIf { false } }
@@ -366,13 +357,16 @@ class RealEngineClassPathTest {
         project.run(MERGE, COLLECT);
         assertTrue(project.exists(".test-gate/baseline/receipt.json"));
         assertEquals(Set.of("flow.GreeterFlowTest", "flow.OtherFlowTest"), project.reports("integrationTest"));
-        project.run(VERIFY);
+        String info = "build/bootBuildInfo/META-INF/build-info.properties";
+        String recorded = project.read(info);
+        assertTrue(recorded.contains("build.time="), recorded);
+        project.runTwice(VERIFY);
+        assertFalse(recorded.equals(project.read(info)));
         assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("integrationTest"));
 
-        // With the time of the build in it, the file is another one in every build, and below META-INF: a full run,
-        // also for a project that says that no test depends on the file.
-        project.run(VERIFY, "-Ptime");
+        // A different property still changes the resource.
+        project.run(VERIFY, "-PextraInfo");
         assertEquals("FULL", decision(project), project.read(SELECTION));
         assertEquals(List.of("POLICY_PATH"), RealEngineSelectionTest.codes(project, SELECTION));
         assertTrue(project.read(SELECTION).contains("build/bootBuildInfo/META-INF/build-info.properties matches the "

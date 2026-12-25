@@ -49,6 +49,25 @@ class RealEngineSourcesTest {
         return (String) project.json(SELECTION).get("decision");
     }
 
+    @Test
+    void summaryNamesTheIgnoredChangeButGitAttributesAlwaysRunEverything() throws Exception {
+        TestProject project = fixture(directory, "testGate.policy.ignored = ['scratch/**', '**/.gitattributes']");
+        project.run(MERGE, COLLECT);
+        project.write("scratch/data.txt", "example\n");
+        String summary = project.runTwice(VERIFY).getOutput();
+        assertEquals("SCOPED", decision(project));
+        assertEquals(List.of("scratch/data.txt"), project.json(SELECTION).get("ignoredChanges"));
+        assertTrue(summary.contains("policy.ignored leaves out 1 changed file: scratch/data.txt"), summary);
+        project.write("scratch/.gitattributes", "*.txt text eol=lf\n");
+        summary = project.run(VERIFY).getOutput();
+        assertTrue(summary.contains("Reusing configuration cache."), summary);
+        assertEquals("FULL", decision(project));
+        assertEquals(List.of("UNMAPPED_FILE"), RealEngineSelectionTest.codes(project, SELECTION));
+        assertEquals(List.of("scratch/data.txt"), project.json(SELECTION).get("ignoredChanges"));
+        assertTrue(summary.contains("scratch/.gitattributes changed."), summary);
+        assertTrue(summary.contains("policy.ignored leaves out 1 changed file: scratch/data.txt"), summary);
+    }
+
     /**
      * Local settings in a resource directory that Git ignores as a whole take part in the tests, and no commit says
      * what they were. The baseline does, so an edit and a deletion are changes like any other.
@@ -65,8 +84,8 @@ class RealEngineSourcesTest {
 
         project.run(VERIFY);
         assertEquals("SCOPED", decision(project), project.read(SELECTION));
-        assertEquals(List.of(local), project.json(SELECTION).get("localFiles"));
-        assertTrue(((Map<?, ?>) project.json(SELECTION).get("sourceFiles")).containsKey(local));
+        Map<?, ?> recorded = (Map<?, ?>) project.json(".test-gate/baseline/coverage.json").get("sourceFiles");
+        assertEquals(Map.of(local, recorded.get(local)), project.json(SELECTION).get("localFiles"));
         assertEquals(Set.of(), project.reports("test"));
         assertEquals(false, project.json("build/test-gate/receipt.json").get("dirty"));
         // A release has more in it than its commit, and the check of the receipt says so.
@@ -229,7 +248,7 @@ class RealEngineSourcesTest {
         assertFalse(before.equals(project.read(words)));
         assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("test"));
-        assertTrue(((Map<?, ?>) project.json(SELECTION).get("sourceFiles")).containsKey(words));
+        assertTrue(((Map<?, ?>) project.json(SELECTION).get("localFiles")).containsKey(words));
         assertTrue(project.passed());
 
         BuildResult red = project.fail(VERIFY, "-Pword=two");

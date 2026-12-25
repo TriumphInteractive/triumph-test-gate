@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.BuildTask;
 import org.junit.jupiter.api.Test;
@@ -31,9 +32,13 @@ class RealEngineReceiptTest {
     Path directory;
 
     private TestProject fixture() throws Exception {
+        return fixture("");
+    }
+
+    private TestProject fixture(String script) throws Exception {
         RealEngineTest fixture = new RealEngineTest();
         fixture.directory = directory;
-        return fixture.fixture("");
+        return fixture.fixture(script);
     }
 
     static String head(Path repository) throws Exception {
@@ -67,10 +72,14 @@ class RealEngineReceiptTest {
 
         // What the engine added to its two files, and what the plugin has to leave alone when it reads them.
         assertEquals("", project.json(SELECTION).get("project"));
-        assertTrue(project.json(SELECTION).containsKey("sourceFiles"));
-        assertTrue(project.json(SELECTION).containsKey("localFiles"));
+        assertFalse(project.json(SELECTION).containsKey("sourceFiles"));
+        assertEquals(Map.of(), project.json(SELECTION).get("localFiles"));
+        assertEquals("sha256", project.json(SELECTION).get("seal"));
+        assertEquals(List.of(), project.json(SELECTION).get("ignoredChanges"));
         assertEquals("", project.json(RECEIPT).get("project"));
-        assertTrue(project.json(RECEIPT).containsKey("sourceFilesSha256"));
+        String inventory = (String) project.json(SELECTION).get("sourceFilesSha256");
+        assertTrue(inventory.matches("[0-9a-f]{64}"));
+        assertEquals(inventory, project.json(RECEIPT).get("sourceFilesSha256"));
 
         // Twice from the configuration cache, and nothing but the task itself.
         String receipt = project.read(RECEIPT);
@@ -139,7 +148,25 @@ class RealEngineReceiptTest {
         BuildResult accepted = project.runTwice(CHECK, "--require-hmac");
 
         assertTrue(accepted.getOutput().contains("decision SCOPED, seal hmac-sha256"), accepted.getOutput());
+        assertTrue(((String) project.json(SELECTION).get("seal")).matches("hmac-sha256 [0-9a-f]{64}"));
         assertFalse(accepted.getOutput().contains("a key of this test"), accepted.getOutput());
+    }
+
+    @Test
+    void aDifferentSealAtVerificationRefusesTheRun() throws Exception {
+        TestProject project = fixture("""
+                testGateVerify.doFirst {
+                    def plan = selectionFile.get().asFile
+                    plan.text = plan.text.replace('"sha256"', '"hmac-sha256 ' + ('0' * 64) + '"')
+                }
+                """);
+        project.run(MERGE, COLLECT);
+        for (int i = 0; i < 2; i++) {
+            String failure = project.fail(VERIFY).getOutput();
+            assertTrue(failure.contains("SEAL_CHANGED: The tests were selected with a seal key"), failure);
+            assertFalse(project.passed());
+            assertEquals(i > 0, failure.contains("Reusing configuration cache."), failure);
+        }
     }
 
     /**
