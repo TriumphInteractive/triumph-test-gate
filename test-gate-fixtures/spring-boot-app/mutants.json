@@ -861,6 +861,21 @@
             "killedBy": [
                 "com.example.teashop.catalog.TeaRepositoryTest"
             ]
+        },
+        {
+            "id": "wish-from-another-book",
+            "category": "late-value",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/QuoteBook.java",
+                    "find": "Steep well, ",
+                    "replace": "Steep long, "
+                }
+            ],
+            "killedBy": [
+                
+            ]
         }
     ]
 }
