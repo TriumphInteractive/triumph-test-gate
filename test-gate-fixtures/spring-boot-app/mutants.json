@@ -815,6 +815,22 @@
                 "com.example.teashop.club.ClubDeskTest",
                 "com.example.teashop.club.ClubPageTest"
             ]
+        },
+        {
+            "id": "printed-coupon-in-small-letters",
+            "category": "generic-converter-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/PrintedCouponConverter.java",
+                    "find": "toUpperCase(Locale.ROOT)",
+                    "replace": "toLowerCase(Locale.ROOT)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
         }
     ]
 }

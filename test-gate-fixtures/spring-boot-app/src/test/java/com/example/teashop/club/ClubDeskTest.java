@@ -28,6 +28,7 @@ class ClubDeskTest {
         mvc.perform(get("/club/rate")).andExpect(content().string("Members save 5%"));
         mvc.perform(get("/club/offer")).andExpect(content().string("Today: Oolong"));
         mvc.perform(get("/club/coupon").param("code", "mint2")).andExpect(content().string("Coupon mint2"));
+        mvc.perform(get("/club/printed").param("code", "mint2")).andExpect(content().string("Coupon MINT2"));
         mvc.perform(get("/club/tea").param("code", "9")).andExpect(content().string("Tea T9"));
         mvc.perform(post("/club/members").param("name", "Di")).andExpect(content().string("Welcome, Di"));
     }
