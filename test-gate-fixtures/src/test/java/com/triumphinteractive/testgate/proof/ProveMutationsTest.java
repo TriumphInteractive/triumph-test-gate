@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -89,6 +90,21 @@ class ProveMutationsTest {
         // A class that had no tests in the baseline may still have none.
         wider.put("mayNotRun", Map.of(":smoke", List.of("p.OneTest")));
         assertNull(ProveMutations.unreported(workspace(), wider, reports));
+    }
+
+    /** Another red test must not hide that a test, which the mutant is known to break, is selected and passes. */
+    @Test
+    void theTestsThatAMutantBreaksMustBeRedAndNotOnlySelected() {
+        TreeSet<String> killedBy = new TreeSet<>(Set.of("p.OneTest", "p.TwoTest"));
+        TreeSet<String> selected = new TreeSet<>(Set.of("p.OneTest", "p.TwoTest", "p.ThreeTest"));
+
+        assertNull(ProveMutations.notKilledBy(killedBy, selected, selected));
+        assertNull(ProveMutations.notKilledBy(killedBy, selected, killedBy));
+        assertNull(ProveMutations.notKilledBy(new TreeSet<>(), selected, new TreeSet<>(Set.of("p.ThreeTest"))));
+        assertEquals("these tests are selected and must fail with the mutant, but did not: [p.TwoTest]",
+                ProveMutations.notKilledBy(killedBy, selected, new TreeSet<>(Set.of("p.OneTest", "p.ThreeTest"))));
+        assertEquals("does not select every test that the mutant breaks: [p.TwoTest]", ProveMutations.notKilledBy(
+                killedBy, new TreeSet<>(Set.of("p.OneTest")), new TreeSet<>(Set.of("p.OneTest"))));
     }
 
     /** The proof decides for itself what a kill is, and each part of that is asked wherever the question is put. */

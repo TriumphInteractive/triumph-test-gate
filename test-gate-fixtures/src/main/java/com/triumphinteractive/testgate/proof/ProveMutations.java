@@ -242,13 +242,31 @@ public final class ProveMutations {
             problem = unreported + ", see " + log;
         } else if (gated && selected.size() >= total) {
             problem = "selected everything";
-        } else if (gated && !classes(would).containsAll(mutant.killedBy())) {
-            problem = "does not select every test that the mutant breaks: " + without(mutant.killedBy(), classes(would));
+        } else {
+            problem = gated ? notKilledBy(mutant.killedBy(), classes(would), classes(red)) : null;
         }
         if (problem == null && decision.equals("SCOPED") && (generated || options.crossCheck())) {
             return crossCheck(workspace, mutant, would, name + ".full.log", data);
         }
         return new Result(mutant, problem == null ? Outcome.PASSED : Outcome.FAILED, problem, data);
+    }
+
+    /**
+     * The tests that a mutant is known to break must be red, and not only selected: a kill by another test would
+     * hide that one of them passes, or did not run.
+     *
+     * @param killedBy test classes that the mutant breaks
+     * @param selected test classes of the plan
+     * @param red      test classes that failed
+     * @return what is wrong, or null
+     */
+    static String notKilledBy(SortedSet<String> killedBy, SortedSet<String> selected, SortedSet<String> red) {
+        SortedSet<String> unselected = without(killedBy, selected);
+        if (!unselected.isEmpty()) {
+            return "does not select every test that the mutant breaks: " + unselected;
+        }
+        SortedSet<String> green = without(killedBy, red);
+        return green.isEmpty() ? null : "these tests are selected and must fail with the mutant, but did not: " + green;
     }
 
     /** Runs all tests without the gate, which acts only if its own tasks run, and compares the failures. */
