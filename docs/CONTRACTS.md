@@ -187,6 +187,9 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
   a boot, a restart, or another creation are part of that window. A factory bean is asked `isSingleton()` like the bean
   factory does; an object that is made for every caller has no window. A context that a test makes itself has none either.
   Cost: an edit of code that creates a lazy bean, including its constructor, is a full run, as for every other bean.
+  Known limit: a bean of another scope is credited to the test class that created it. That is right for scopes that end
+  with a request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope
+  of Spring Cloud, when only the code that created the bean changes.
 - The constructors of `TestContextManager`, only for the checks below.
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
