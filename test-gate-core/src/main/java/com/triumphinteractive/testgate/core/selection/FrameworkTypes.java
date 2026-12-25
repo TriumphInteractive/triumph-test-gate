@@ -5,7 +5,9 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.regex.Pattern;
 
 /** Decides whether a framework can see a class through its annotations or supertypes without any reference to it. */
@@ -14,7 +16,10 @@ final class FrameworkTypes {
     private static final List<String> FRAMEWORKS = List.of("org/springframework/", "jakarta/", "javax/inject/",
             "grails/", "org/grails/", "org/aspectj/", "org/hibernate/");
 
-    /** Libraries whose annotations do not register anything. An unknown library may use a Spring meta-annotation. */
+    /**
+     * Libraries whose annotations do not register anything and are not composed of a framework type, so that nothing
+     * has to be read for them.
+     */
     private static final List<String> HARMLESS = List.of("java/", "javax/", "groovy/", "org/codehaus/groovy/",
             "org/apache/groovy/", "kotlin/", "lombok/", "org/jetbrains/annotations/", "org/jspecify/",
             "com/fasterxml/jackson/", "tools/jackson/", "org/checkerframework/", "edu/umd/cs/findbugs/",
@@ -52,23 +57,44 @@ final class FrameworkTypes {
 
     private final List<Map<String, ClassInfo>> project;
     private final boolean hasBoot;
+    private final LibraryAnnotations libraries;
 
-    /** @param hasBoot the recording saw a shared context, so annotations of unknown libraries matter */
-    FrameworkTypes(List<Map<String, ClassInfo>> project, boolean hasBoot) {
+    /** @param hasBoot the recording saw a shared context, so annotations of libraries matter on any class of the application */
+    FrameworkTypes(List<Map<String, ClassInfo>> project, boolean hasBoot, LibraryAnnotations libraries) {
         this.project = project;
         this.hasBoot = hasBoot;
+        this.libraries = libraries;
+    }
+
+    /**
+     * @param type     the type of a framework, or the annotation of a library that could not be read
+     * @param composed the annotation of a library that the framework type is behind, or {@code null}
+     * @param unread   nothing says what {@code type} is composed of
+     */
+    private record Found(String type, String composed, boolean unread) {
+
+        String describe() {
+            String name = type.replace('/', '.');
+            if (unread) {
+                return name + ", which is not on the class path of the tests that the gate was given";
+            }
+            return composed == null ? name : name + ", which " + composed.replace('/', '.') + " is composed of";
+        }
     }
 
     /**
      * @param test the class holds tests, see {@link BootRules#isTestContainer}
-     * @return the framework type that makes the class visible, or {@code null}
+     * @return what makes the class visible, as the end of a sentence, or {@code null}
      */
     String visibleThrough(ChangedClass changed, boolean test) {
-        String annotation = search(changed.annotations(), test, true, new HashSet<>());
-        return annotation != null ? annotation : search(changed.supertypes(), test, false, new HashSet<>());
+        Found found = search(changed.annotations(), test, true, new HashSet<>());
+        if (found == null) {
+            found = search(changed.supertypes(), test, false, new HashSet<>());
+        }
+        return found == null ? null : found.describe();
     }
 
-    private String search(Collection<String> types, boolean test, boolean annotations, Set<String> seen) {
+    private Found search(Collection<String> types, boolean test, boolean annotations, Set<String> seen) {
         for (String type : types) {
             if (!seen.add(type) || test && TEST_ONLY.matcher(type).matches()) {
                 continue;
@@ -78,19 +104,46 @@ final class FrameworkTypes {
                 ClassInfo info = classes.get(type);
                 if (info != null) {
                     inProject = true;
-                    String found = search(annotations ? info.annotations() : info.supertypes(), test, annotations,
+                    Found found = search(annotations ? info.annotations() : info.supertypes(), test, annotations,
                             seen);
                     if (found != null) {
                         return found;
                     }
                 }
             }
-            if (!inProject && (startsWith(type, FRAMEWORKS)
-                    || annotations && hasBoot && !test && !startsWith(type, HARMLESS))) {
-                return type;
+            if (inProject) {
+                continue;
+            }
+            if (startsWith(type, FRAMEWORKS)) {
+                return new Found(type, null, false);
+            }
+            if (annotations && !startsWith(type, HARMLESS)) {
+                Found found = ofLibrary(type, test, seen);
+                if (found != null) {
+                    return found;
+                }
             }
         }
         return null;
+    }
+
+    /**
+     * The annotation of a library. Its name says nothing: a stereotype of a framework can be behind it, and then
+     * component scanning takes the class as it takes one with the stereotype itself. So the annotation counts if it is
+     * composed of a framework type, and if it cannot be read. With a shared context it counts on any class of the
+     * application, because a library can also act on its annotation by name, as an aspect does. A test class is no
+     * bean of that context, so there the composition decides.
+     */
+    private Found ofLibrary(String type, boolean test, Set<String> seen) {
+        if (hasBoot && !test) {
+            return new Found(type, null, false);
+        }
+        Optional<SortedSet<String>> composition = libraries.of(type);
+        if (composition.isEmpty()) {
+            return new Found(type, null, true);
+        }
+        Found found = search(composition.get(), test, true, seen);
+        return found == null || found.unread() ? found : new Found(found.type(), type, false);
     }
 
     private static boolean startsWith(String type, List<String> prefixes) {

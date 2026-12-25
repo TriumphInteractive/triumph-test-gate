@@ -51,12 +51,12 @@ final class BootRules {
     private final List<Map<String, TreeSet<String>>> pagesOfFiles = new ArrayList<>();
     private final Set<String> readAsText = new HashSet<>();
 
-    BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head) {
+    BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head, LibraryAnnotations libraries) {
         this.baseline = baseline;
         this.graphs = List.of(base, head);
         this.pages = ImpactGraph.pageClasses(graphs);
         boolean hasBoot = !baseline.bootMethods().isEmpty() || !baseline.contextTests().isEmpty();
-        frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot);
+        frameworkTypes = new FrameworkTypes(List.of(base.classes(), head.classes()), hasBoot, libraries);
         baseline.testCoverage().values().forEach(ranDuringRecording::addAll);
         ranDuringRecording.addAll(baseline.bootMethods().keySet());
         List<Edge> supertypeEdges = new ArrayList<>();
@@ -243,11 +243,11 @@ final class BootRules {
     }
 
     private void frameworkClassChanged(ChangedClass changed, List<Reason> reasons) {
-        String type = frameworkTypes.visibleThrough(changed, isTestContainer(changed.name()));
-        if (type != null) {
+        String through = frameworkTypes.visibleThrough(changed, isTestContainer(changed.name()));
+        if (through != null) {
             reasons.add(reason("FRAMEWORK_CLASS_CHANGED", changed, dotted(changed.name())
                     + " was added, was deleted, or changed its shape, and frameworks can see it through "
-                    + dotted(type) + ".", null));
+                    + through + ".", null));
         }
     }
 

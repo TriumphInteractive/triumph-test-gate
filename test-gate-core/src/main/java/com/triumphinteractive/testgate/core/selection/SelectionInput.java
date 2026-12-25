@@ -17,6 +17,7 @@ import java.util.SortedMap;
  * @param weakenedTests    changed test source to the reason why the edit is not append-only
  * @param sourceDirs       repository-relative source and resource directories
  * @param killSwitch       why the kill-switch is active, or {@code null}
+ * @param libraries        what the annotation types of the libraries are composed of
  */
 public record SelectionInput(
         CoverageBaseline baseline,
@@ -31,5 +32,25 @@ public record SelectionInput(
         SelectionPolicy policy,
         String killSwitch,
         boolean forceFull,
-        boolean shadow) {
+        boolean shadow,
+        LibraryAnnotations libraries) {
+
+    /** A selection that knows nothing about the libraries of the tests. */
+    public SelectionInput(
+            CoverageBaseline baseline,
+            DependencyGraph base,
+            DependencyGraph head,
+            List<Reason> baselineProblems,
+            SortedMap<String, TestTaskSetup> testTasks,
+            String baseCommit,
+            WorkingTree tree,
+            SortedMap<String, String> weakenedTests,
+            List<String> sourceDirs,
+            SelectionPolicy policy,
+            String killSwitch,
+            boolean forceFull,
+            boolean shadow) {
+        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, sourceDirs, policy,
+                killSwitch, forceFull, shadow, LibraryAnnotations.none());
+    }
 }

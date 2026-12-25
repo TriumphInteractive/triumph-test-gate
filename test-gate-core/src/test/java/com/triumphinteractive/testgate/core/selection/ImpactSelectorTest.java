@@ -12,6 +12,9 @@ import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +23,9 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 class ImpactSelectorTest {
 
@@ -50,6 +56,8 @@ class ImpactSelectorTest {
     private final SortedMap<String, String> ignoredNow = new TreeMap<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
+    @TempDir
+    private Path libraries;
     private boolean escalateOnBoot = true;
     private boolean noBaseline;
     private String killSwitch;
@@ -90,7 +98,7 @@ class ImpactSelectorTest {
                 List.of("src/main/java", "src/test/java", "src/main/resources"),
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
-                killSwitch, forceFull, shadow));
+                killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 
     private Selection scoped(String... tests) {
@@ -650,13 +658,65 @@ class ImpactSelectorTest {
         full("FRAMEWORK_CLASS_CHANGED");
     }
 
+    /**
+     * With a shared context, a library can act on its annotation by name. Without one, the annotation counts for what
+     * it is composed of, and if nothing says what that is.
+     */
     @Test
-    void annotationOfUnknownLibraryIsVisibleOnlyIfThereIsABoot() {
+    void annotationOfALibraryCountsWithABootOrByWhatItIsComposedOf() throws IOException {
         base.annotate("p/A", "com/example/lib/Handler");
         head().shape("p/A", "2");
-        full("FRAMEWORK_CLASS_CHANGED");
+        library("com/example/lib/Handler", "java/lang/annotation/Documented");
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "com.example.lib.Handler.", full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
         contextTests.clear();
         scoped("p.ATest");
+
+        Files.delete(libraries.resolve("com/example/lib/Handler.class"));
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "com.example.lib.Handler, which is not on the class path of the tests that the gate was given.",
+                full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
+
+        library("com/example/lib/Handler", "com/example/lib/Role");
+        library("com/example/lib/Role", "com/example/lib/Handler", "org/springframework/stereotype/Component");
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "org.springframework.stereotype.Component, which com.example.lib.Handler is composed of.",
+                full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
+    }
+
+    /** A test class is no bean of a shared context, so only the composition of the annotation decides, boot or not. */
+    @Test
+    void annotationOfALibraryOnATestClassCountsByWhatItIsComposedOf() throws IOException {
+        head().test(":test", "p/NewTest").annotate("p/NewTest", "com/example/lib/Marker");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through com.example.lib.Marker, which is not on the class path of the tests that the gate "
+                        + "was given."));
+        library("com/example/lib/Marker", "org/junit/jupiter/api/Tag", "java/lang/annotation/Documented");
+        scoped("p.NewTest");
+        library("com/example/lib/Marker", "org/springframework/boot/test/context/SpringBootTest");
+        scoped("p.NewTest");
+        library("com/example/lib/Marker", "com/example/lib/Unknown");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through com.example.lib.Unknown, which is not on the class path of the tests that the gate "
+                        + "was given."));
+        library("com/example/lib/Marker", "org/springframework/stereotype/Service");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through org.springframework.stereotype.Service, which com.example.lib.Marker is composed "
+                        + "of."));
+    }
+
+    /** Writes the class file of an annotation type that carries the given annotations. */
+    private void library(String name, String... annotations) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ANNOTATION | Opcodes.ACC_ABSTRACT
+                | Opcodes.ACC_INTERFACE, name, null, "java/lang/Object", new String[] {"java/lang/annotation/Annotation"});
+        for (String annotation : annotations) {
+            writer.visitAnnotation("L" + annotation + ";", true).visitEnd();
+        }
+        writer.visitEnd();
+        Path file = libraries.resolve(name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
     }
 
     @Test
@@ -730,7 +790,7 @@ class ImpactSelectorTest {
      * their anonymous and local classes, which no scanner takes. A helper class inside a test is a class like any other.
      */
     @Test
-    void helperClassInsideATestIsNoTestContainer() {
+    void helperClassInsideATestIsNoTestContainer() throws IOException {
         String injected = "org/springframework/beans/factory/annotation/Autowired";
         String nested = "org/junit/jupiter/api/Nested";
         for (String name : List.of("p/ATest$Inner", "p/ATest$1", "p/ATest$1Local", "p/ATest$Inner$1",
@@ -757,6 +817,7 @@ class ImpactSelectorTest {
         head = null;
         head().put("p/ATest$Config", "src/test/java/p/ATest.java", true)
                 .annotate("p/ATest$Config", "com/example/lib/Handler");
+        library("com/example/lib/Handler");
         full("FRAMEWORK_CLASS_CHANGED");
         contextTests.clear();
         scoped("p.ATest");

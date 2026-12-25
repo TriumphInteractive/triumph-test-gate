@@ -310,7 +310,7 @@ public final class ImpactSelector {
         }
 
         ImpactGraph graph = new ImpactGraph(List.of(base, head), baseline);
-        BootRules rules = new BootRules(baseline, base, head);
+        BootRules rules = new BootRules(baseline, base, head, input.libraries());
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
         boot.addAll(rules.checkClassReaders(seenByReaders));
