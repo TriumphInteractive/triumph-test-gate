@@ -149,7 +149,15 @@ class ContextLoadTransformerTest {
     @Test
     void aMethodThatKeepsOnlyAfterACallIsObservedOnlyWithThatCall() {
         String scoped = "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Object;Z)Ljava/lang/Object;";
-        assertEquals(Set.of(), ContextLoadTransformer.operations(declaring("a/Factory", "doGetBean", scoped).toByteArray()));
+        byte[] withoutScope = declaring("a/Factory", "doGetBean", scoped).toByteArray();
+        assertEquals(Set.of(), ContextLoadTransformer.operations(withoutScope));
+        assertNull(transformer.transform(getClass().getClassLoader(), "a/Factory", null, null, withoutScope));
+        assertNull(transformer.transform(ClassLoader.getPlatformClassLoader(), "a/Factory", null, null, withoutScope));
+        byte[] withoutSupports = declaring("a/Composite", "getArgumentResolver",
+                "(Lorg/springframework/core/MethodParameter;)Ljava/lang/Object;").toByteArray();
+        assertEquals(Set.of(), ContextLoadTransformer.operations(withoutSupports));
+        assertNull(transformer.transform(ClassLoader.getPlatformClassLoader(), "a/Composite", null, null, withoutSupports));
+        assertEquals(List.of(), uncertain);
 
         ClassWriter factory = classFile("a/Factory");
         MethodVisitor method = factory.visitMethod(Opcodes.ACC_PROTECTED, "doGetBean", scoped, null, null);
