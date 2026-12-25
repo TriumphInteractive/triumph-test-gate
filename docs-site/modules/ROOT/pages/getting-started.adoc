@@ -138,11 +138,16 @@ This runs all tests with the recorder attached. The last lines look like this:
 > Task :testGateGraph
 Graph: 4 classes, 6 edges, 2 test classes
 
+> Task :testGatePrepareRecording
+
 > Task :test
+The recording of :test turns parallel execution of JUnit Jupiter off (junit.jupiter.execution.parallel.enabled=false): the recorder cannot tell test classes apart that run at the same time in one JVM.
 
 > Task :testGateMergeCoverage
-Baseline: 2 test classes at 7ee5335dc7223e078b4f1ab8429e5c89549d9813
+Baseline: 2 test classes at da598a06257867558e8d2d7189ee819cdba60acf
 ----
+
+The line under `:test` is a notice, not a problem: it appears in every recording.
 
 The baseline is three files in `.test-gate/baseline/`: `coverage.json`, `graph.json`, and `receipt.json`. It belongs to the commit that is named in the output, which is your last commit.
 
@@ -232,7 +237,6 @@ With only `--file`, it lists every test class that the file can affect. With onl
 * `--tests`, `--test-dry-run`, and an excluded task (`-x`) can't be combined with the gate or a recording. The build fails if you try.
 * A baseline narrows a run only on the system that recorded it: the same operating system, architecture, Gradle version, and Java. On another system everything runs until you xref:ci-setup.adoc#developers[record a baseline there].
 * A test that reads the text of files of the repository needs an entry in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. Tests with ArchUnit and similar libraries, which read compiled classes, need none.
-* While recording, the test JVM may print `Sharing is only supported for boot loader classes because bootstrap classpath has been appended`. That comes from the recorder agent and is harmless.
 
 == Next Steps
 
@@ -331,7 +335,7 @@ gradle wrapper
 git init
 ----
 
-The outputs on this page are from a local run of exactly these files with a plugin built from source (commit `10254cb`) and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. Two details are newer than that run and are taken from the source: the code in the `FULL:` line, and the mode property without a line in the build file. The commit in the output of step 2 is different for you.
+The outputs on this page are from a local run of exactly these files with a plugin built from source (commit `21c5ea8`) and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. The outputs of xref:ci-setup.adoc[CI setup] and xref:troubleshooting.adoc[troubleshooting] are from the same project and the same plugin, with a second test task and one more test class. The commit in the output of step 2 is different for you.
 
 [#agent-prompt]
 == With a Coding Agent
