@@ -370,6 +370,37 @@ class GraphBuilderTest {
                 ofKind(project.graph(), EdgeKinds.SCANS));
     }
 
+    /** A class that is loaded by its name has no typed reference, but the name is a constant of the class. */
+    @Test
+    void classReaderThatIsNamedByAStringCounts() throws IOException {
+        project.library("com/tngtech/archunit/core/importer/ClassFileImporter.java", """
+                        package com.tngtech.archunit.core.importer;
+                        public class ClassFileImporter { }""")
+                .write("src/main/java/p/Main.java", "package p; public class Main { }")
+                .write("src/test/java/p/ByNameTest.java", """
+                        package p;
+                        class ByNameTest {
+                            Object importer() throws Exception {
+                                return Class.forName("com.tngtech.archunit.core.importer.ClassFileImporter")
+                                        .getConstructor().newInstance();
+                            }
+                        }""")
+                .write("src/test/java/p/ByInternalNameTest.java", """
+                        package p;
+                        class ByInternalNameTest { String name = "org/objectweb/asm/ClassReader"; }""")
+                .write("src/test/java/p/TextTest.java", """
+                        package p;
+                        class TextTest {
+                            String text = "com.tngtech.archunit is a library";
+                            String writer = "org.objectweb.asm.ClassWriter";
+                        }""")
+                .compile();
+        assertEquals(Set.of(
+                new Edge("class:p/ByNameTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ByInternalNameTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
     @Test
     void resourcePatternsCountInTestSourcesOnly() throws IOException {
         project.library("org/springframework/core/io/support/PathMatchingResourcePatternResolver.java", """

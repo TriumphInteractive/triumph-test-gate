@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.graph;
 
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Library types whose purpose is to read class files or to list the classes of a package. Whoever uses one may see every
@@ -57,12 +58,19 @@ final class ClassReaders {
             new Call("org/junit/platform/commons/util/ReflectionUtils", "findAllClassesIn"),
             new Call("org/junit/platform/commons/util/ReflectionUtils", "streamAllClassesIn"));
 
+    /** A string that can be the name of a class, in the binary or in the internal form. */
+    private static final Pattern CLASS_NAME = Pattern.compile("[\\w$]+(?:[./][\\w$]+)+");
+
     private ClassReaders() {
     }
 
     /** @param inTestSourceSet whether the class comes from a class directory of a test task */
     static boolean usedBy(ScannedClass type, boolean inTestSourceSet) {
         return uses(type, TYPES) || inTestSourceSet && uses(type, TYPES_IN_TESTS) || type.listsClasses
+                // A type that is loaded by its name: the name is a string of the class.
+                || type.strings.stream().anyMatch(string -> CLASS_NAME.matcher(string).matches()
+                        && (isAmong(List.of(string.replace('.', '/')), TYPES)
+                                || inTestSourceSet && isAmong(List.of(string.replace('.', '/')), TYPES_IN_TESTS)))
                 // A call by name has no owner: reflection, and the dynamic calls and method pointers of Groovy. The
                 // class must also refer to the type.
                 || CALLS.stream().anyMatch(call -> type.listingNames.stream().anyMatch(isCalled(call))
