@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -191,7 +192,7 @@ public final class Main {
         Set<String> members = switch (command) {
             case "graph" -> Set.of("gateFiles", "output");
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "testTasks",
-                    "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
+                    "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
             case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "recordingId", "executions",
                     "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
             case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
@@ -216,6 +217,26 @@ public final class Main {
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
         request.forEach(Main::validateMember);
+        if (command.equals("plan")) {
+            require(object(request, "testClasspath").keySet().equals(object(request, "testTasks").keySet()),
+                    "testClasspath of " + object(request, "testClasspath").keySet());
+        }
+        // The engine deletes this file first. It must not be something that the command reads.
+        if (request.get("output") instanceof String output) {
+            require(Path.of(output).isAbsolute(), "output is not absolute: " + output);
+            require(Path.of(output).normalize().equals(Path.of(output)), "output is not normalized: " + output);
+            require(occurrences(request, output) == 1, "output is also an input: " + output);
+        }
+    }
+
+    private static int occurrences(Object value, String text) {
+        if (value instanceof Map<?, ?> map) {
+            return map.values().stream().mapToInt(item -> occurrences(item, text)).sum();
+        }
+        if (value instanceof Collection<?> list) {
+            return list.stream().mapToInt(item -> occurrences(item, text)).sum();
+        }
+        return text.equals(value) ? 1 : 0;
     }
 
     private static void validateMember(String name, Object value) {
@@ -265,6 +286,8 @@ public final class Main {
             case "allowDirty" -> require(value == null || value instanceof Boolean, name);
             case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
+            case "testClasspath" -> object(value).forEach((task, files) ->
+                    CanonicalJson.strings(files, task).forEach(Main::absolute));
             case "gateFiles", "otherGateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
             case "infrastructureFailures" -> CanonicalJson.strings(value, name);
             case "reason", "recordingId" -> CanonicalJson.string(value, name);

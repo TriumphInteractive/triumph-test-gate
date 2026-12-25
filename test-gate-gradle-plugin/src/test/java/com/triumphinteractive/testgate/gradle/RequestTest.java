@@ -243,6 +243,40 @@ class RequestTest {
         assertTrue(project.exists(".test-gate/baseline/receipt.json"));
     }
 
+    /**
+     * The engine reads what an annotation of a library is composed of, and for that it gets the files that the tests
+     * of each task run with, as they are when the plan is made.
+     */
+    @Test
+    void sendsTheClassPathOfEachTestTaskInOrder() {
+        TestProject project = TestProject.java(directory, """
+                testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
+                // What the test JVM of each task gets, written by the task itself.
+                tasks.withType(Test).configureEach { task ->
+                    def seen = layout.buildDirectory.file("classpath-${task.name}.txt")
+                    doFirst { seen.get().asFile.text = classpath.files.join('\\n') }
+                }
+                """);
+        project.test("integrationTest", "FlowTest", "new Calculator();");
+
+        project.runTwice("testGateVerify");
+
+        Map<?, ?> sent = (Map<?, ?>) project.request("plan").get("testClasspath");
+        assertEquals(Set.of(":test", ":integrationTest"), sent.keySet());
+        for (String task : List.of("test", "integrationTest")) {
+            List<String> seen = project.read("build/classpath-" + task + ".txt").lines()
+                    .map(file -> file.replace('\\', '/')).toList();
+            assertEquals(seen, sent.get(":" + task), task);
+            assertTrue(seen.size() > 3, seen.toString());
+        }
+        String root = project.directory.toString().replace('\\', '/');
+        assertTrue(((List<?>) sent.get(":test")).contains(root + "/build/classes/java/main"), sent.toString());
+        assertTrue(((List<?>) sent.get(":integrationTest")).contains(root + "/build/libs/sample.jar"), sent.toString());
+        // A recording has other files on these class paths, and its engine command does not select anything.
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertFalse(project.request("merge").containsKey("testClasspath"));
+    }
+
     @Test
     void findsTheRepositoryRootAboveTheProject() {
         TestProject project = TestProject.java(directory.resolve("service"), "");

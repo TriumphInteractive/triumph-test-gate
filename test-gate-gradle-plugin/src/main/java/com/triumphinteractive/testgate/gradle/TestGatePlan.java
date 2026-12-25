@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
@@ -156,6 +157,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
                 getRequireSealed()));
         request.put("toolchain", toolchain());
         request.put("testTasks", run.testTasks());
+        request.put("testClasspath", testClasspath());
         request.put("policy", policy);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
@@ -175,6 +177,19 @@ public abstract class TestGatePlan extends ProjectEngineTask {
             getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
                     + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());
         }
+    }
+
+    /**
+     * Test task path to the files and directories that its tests run with, in order. The engine looks there for the
+     * class file of an annotation of a library, to see what it is composed of. Asked now, when the tasks that build
+     * the class paths have run.
+     */
+    private Map<String, List<String>> testClasspath() {
+        Map<String, List<String>> result = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            result.put(test.getPath().get(), test.getClasspath().getFiles().stream().map(Json::path).toList());
+        }
+        return result;
     }
 
     /**
