@@ -899,8 +899,10 @@ and a green complete run failed with `TEST_NOT_EXECUTED`). The move must not hid
 every task of the baseline that had the class and does not have it any more, while other tasks do, `verify` looks
 for what that task ran: each reported class and name must have run at least as often in the reports of the class
 in all tasks together, and so must the number of its tests, else `FEWER_TESTS` names the task that lost the class.
-A skip in a task that has no results of the class in the baseline is compared with the skips of the tasks that lost
-it (`NEW_SKIP`). The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
+The skips of a class in the tasks that have no results of it in the baseline are compared, together, with what it
+skipped in the tasks of the baseline that have no result of it now (`NEW_SKIP`). A skip that came along with its
+class, by source set or by tag, is therefore not new (**Changed**: a class with a disabled test that got the tag of
+another task failed, because only a task that the graph had lost the class from was compared). The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
 the old path and so a complete run. Losing a recorded class to another task is also `TEST_DISCOVERY_CHANGED`
 even if only the class directories changed. A complete run needs a nonempty report for it somewhere, bound
 to that plan, even when the remaining tasks previously filtered it out. This does not require a report for a
@@ -932,7 +934,10 @@ the class stays as a helper, or its tests get a tag with which another test task
 - *Otherwise* `TEST_NOT_EXECUTED` says why the edit does not explain the missing result: the first name that the
   other tasks ran less often than the baseline, that no other task has a result of the class, or, for a class in
   which the graph finds no test while the plan names no edit, that its tests have to come back or the class has to
-  go. A class that loses its tag and then belongs to no task still fails, because no task runs it.
+  go if the graph found them before, and that it has to run if another test engine runs it. A class that loses its
+  tag and then belongs to no task still fails, because no task runs it.
+- These rules are about the results that a report names the class for. Results of a nested class that it shares with
+  other test classes are no evidence for it (inherited nested classes, below).
 
 Tested with real runs of the JUnit Platform for the sources: a class made abstract with a new subclass and a class
 that lost its last test (both with and without the append-only check), a class that gets the tag of the other task
@@ -956,34 +961,86 @@ recorder is right and unchanged: its shards name the test class that ran. Now:
   The format of `coverage.json` is the same: the inventory entry of each of these classes has the counts of
   `p.Base$Cases`, each time for all classes, and `tests` of the entry includes them. The same holds for the counts of
   a test class in a receipt.
-- The plan selects test classes that share a nested class in a task together (`SHARED_RESULTS` in `testReasons`), so
-  the results of a run are those of the same classes as in the baseline. Only classes that the task can run count:
-  one that the recording proved to be left out by a tag is not selected for it.
-- `verify` compares the results with those of the baseline for each of these classes: a name that ran less often
-  fails with `FEWER_TESTS`, a failure with `TEST_FAILED`, for each class. If the classes are not the ones of the
-  baseline, the counts of the baseline are scaled. A class that is gone (deleted, moved to another task, or without
-  the nested class now) takes its share with it: with three classes and one gone, two thirds have to run, and a moved
-  class has to show its third where it runs now. A new class adds nothing to what has to run, and it is compared
-  with the same counts, also if the baseline does not know it. A test that the baseline skipped for every class and
-  ran for none may be skipped by a new class too; any other additional skip is `NEW_SKIP`.
-- A selected class that has no result of its own has run only if the nested class has at least one result for each
-  selected class that runs it. Else it fails with `TEST_NOT_EXECUTED`, and so does every other such class, because
-  nothing says which one is missing.
-- Known limits. The share of a class that is gone is exact if all classes run the same tests of the nested class.
-  If they do not (a parameterized test whose rows depend on the subclass), it is rounded down and `verify` prints a
-  notice. A new class that does not run the nested class is found by the number of results only: with as many
-  results as selected classes it passes, as long as nothing that the baseline has is missing. A new class that skips
-  an inherited test which the other classes run fails with `NEW_SKIP`, because the skip could be one of theirs.
+- The plan selects the test classes that inherit the same nested class together, in every task in which they can run
+  (`SHARED_RESULTS` in `testReasons`), so the results of a run are those of all of them. (**Changed**: it took them
+  together task by task. A change that only the class of one task ran left the class of another task out.) Only classes
+  that a task can run count: one that the recording proved to be left out by a tag is not selected for it.
+- A result of a nested class that several test classes run is evidence for none of them in particular. (**Changed**:
+  `verify` gave the same results to every class and every task that could have run them, so one run stood for two
+  classes. A class that no task ran after a typing error in its tag, a new class that never ran, and a class that moved
+  into a task which already had such a class passed, each with a sealed receipt.) `verify` takes these results out of
+  the entries again and compares them once, for the group of the test classes that inherit the nested class
+  (`SharedResults`). Every other check sees what a class has of its own: whether it ran, in which task, and whether it
+  moved. A class that has nothing of its own is decided by its group. A nested class is shared if the entries of the
+  baseline, the entries of the run, and the classes that the plan expects name more than one test class for it.
+- Runs. In the baseline, each test class that ran the nested class in a task is one run of it. In a checked run, each
+  class of the group that the plan expects owes runs. It owes those of the baseline if nothing that the plan names can
+  have changed where it runs: the baseline has it, the plan names no edit of its sources that can take tests away
+  (`TEST_WEAKENED`, or a changed file without the append-only check), and the plan expects it in every task that ran it.
+  Else it owes one run for each task in which it has results of its own, and at least one. A class that is gone owes
+  nothing if the plan compared the sources; without a base commit no edit is known and its runs stay due. Only the
+  results of tasks whose marker belongs to the plan count.
+- If the runs that are due are those of the baseline, each task is compared with itself, name by name, as for any class:
+  `FEWER_TESTS` and `NEW_SKIP` name the nested class once, not once for each test class.
+- Else a result cannot say for which class it is missing, but the number of results can say that one is missing: there
+  is one balance for each name over all tasks. Three cases:
+  - The classes are the same and one of them runs elsewhere (another tag, another source set): the sums of the baseline
+    have to be reached, and no more skips than in the baseline. The classes need not have run the name equally often for
+    that.
+  - The classes are not the same, and every run of the baseline had the name equally often (its executed and its skipped
+    results both divide evenly by the runs): each run that is due owes that number, a new class too, and may skip what
+    each run skipped. With three classes and one gone, two thirds have to run; with a new one, four thirds. The message
+    names the nested class, the name, both numbers, and the classes that owe a run.
+  - The classes are not the same, and the runs of the baseline did not have the name equally often, as with a condition
+    or with parameters that depend on the subclass. No report says what a class that is gone ran. The check takes the
+    bounds that can hide nothing: a class that is gone ran the name least and skipped it most, and a new class runs it
+    and does not skip it. A run that these bounds refuse can still be right, so the message says that, names the numbers
+    of the baseline, and names the remedy: declare the test in the test classes that run it instead of in the nested
+    class, so that a report names them. That edit of the base class is `TEST_WEAKENED`, which excuses the name. In
+    detail: if the results divide evenly and only the split into executed and skipped differs, a class may go if it
+    skipped the name and come if it runs it; a deleted class that ran the name, a new class that skips it, and every
+    renamed class fail. If the results do not divide evenly, a new class owes nothing for the name, and after a class is
+    gone, while another one of the baseline is left, everything that the baseline ran has to run and nothing may be
+    skipped, so a deleted class that had results of the name fails. If no class of the baseline is left, its results of
+    the name went with its classes, and the name may only not be skipped.
+- An edit that the plan names for the sources of the nested class excuses `FEWER_TESTS` of its names, as for any class.
+  It excuses neither an additional skip nor a missing run.
+- A class of the group that has no result of its own in any task has run only if the results of the nested class are
+  those of as many runs as are due. The names that every run of the baseline had equally often say how many runs they
+  are: the name with the fewest decides, and a name without a result does not count, because an edit can have removed
+  its test. If there is no such name, the names that the baseline does not know say it: a method (`name()`) has one
+  result for each run, and the method with the fewest decides. If there is no method either, the most frequent name
+  counts as one result for each run and `verify` prints a notice. With fewer runs than are due, every such class fails
+  with `TEST_NOT_EXECUTED`, because nothing says which one is missing. The message names the runs and what would show
+  that the class ran: a test that it declares itself.
+- Known limits. The balance takes it that classes which had a name equally often in sum each had it: two classes of
+  which one had a name twice and the other one never look like two classes that had it once. Classes that are the same
+  as in the baseline are compared by their sums, so a class that skips a test for the first time is not seen if another
+  class of the group runs that test for the first time in the same run, in the same task unless a class runs elsewhere. A name that is no method and comes up
+  several times in one run (two parameterized tests with the same values) can stand in for a missing run of a class
+  without a result of its own, if no name of the baseline and no method says otherwise; that is the case with the
+  notice. How often projects have a nested class whose tests depend on the subclass is not measured: no fixture
+  application of this repository has an inherited nested class, and the tests of these rules write their own sources.
 - A member class of an interface is static: JUnit runs it on its own, once, and report and recorder both lead to its
-  top-level class. Spock reports an inherited feature under the specification that ran (seen with Spock
-  2.4-groovy-5.0 and Gradle 9.9.4), so nothing is shared there.
+  top-level class. Spock reports an inherited feature under the specification that ran (seen with Spock 2.4-groovy-5.0
+  and Gradle 9.9.4), so nothing is shared there.
 
-Tested with reports of the form of both Gradle versions and real runs of the JUnit Platform for the sources: one
-class without a test of its own, three classes of which one has no test of its own (recording, scoped plan after a
-change that only one of them ran, a missing run, a failure), a deleted class, a new class that runs and one that does
-not, a new class with an inherited disabled test, a base class that runs itself with a subclass, a nested class in a
-nested class, a nested class of an interface, and two tasks that split the classes by tag. The scaling has unit tests
-of its own, which include a class that moved to another task and a baseline that an earlier version recorded.
+Tested with reports of the form of both Gradle versions and real runs of the JUnit Platform for the sources: one class
+without a test of its own, three classes of which one has no test of its own (recording, scoped plan after a change that
+only one of them ran, a missing run, a failure), a deleted class, a new class that runs and one that does not, a new
+class with an inherited disabled test, a base class that runs itself with a subclass, a nested class in a nested class,
+a nested class of an interface, and two tasks that split the classes by tag. The reports of the following are those of
+the JUnit Platform itself, which ran the selected classes with the tag filters of the tasks: a new class that never runs
+next to a nested class with two tests, a class that no task runs after a typing error in its tag, a class that moves
+into the task of another class by source set and by tag, a class that leaves its sibling for another task, a new test in
+the class of one task, a class with a disabled test that gets the tag of another task, a deleted class that skipped a
+test while a remaining class skips it for the first time, a deleted class that ran what the remaining class skips
+(refused, with the remedy), a renamed class, and a class of another task that is selected with its group. A table runs
+the combinations of one to three classes, one or two inherited tests, with and without tests of their own, in one task
+or split over two (by tag and by source set), for no change, a new, a deleted, and a renamed class, a class that moves
+by source set, one that gets another tag, one with a typing error in its tag, and one that is made abstract: each passes
+with the results of all classes and fails when the nested class lacks the run of the first or of the last class.
+`SharedResults` has unit tests for the numbers of each case.
 
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
