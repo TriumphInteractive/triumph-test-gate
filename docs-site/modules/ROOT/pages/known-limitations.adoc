@@ -1,54 +1,81 @@
 = Known Limitations
 
-A scoped run is not a proof that no other test would fail. These are the cases that the gate can't see or handles only by a full run. Keep regular full runs.
+A scoped run is not a proof that no other test would fail. This page lists what the gate can't see, what a passed run does not say, where it runs or fails more than you may expect, and what it does not support. In each section, the cases that you are most likely to meet come first, and each one says what to do.
 
-A change that requires all tests is called an _escalation_. xref:escalations.adoc[Escalations] lists them.
+Keep regular full runs. The nightly recording is one, and a full run on the main branch finds what a scoped run missed.
+
+A change that requires all tests is called an _escalation_. xref:escalations.adoc[Escalations] lists them by code.
 
 [#missed]
 == Tests Can Be Missed
 
-Background work of an earlier test::
-If work that test A started still runs while test B runs, the entered methods count for B. A change to them selects B but not A. Work that ends between two test classes counts for both. Wait for background work in the test that starts it.
+In these cases a scoped run can pass although a test that did not run would fail.
 
-State shared within a JVM::
-Tests can depend on what earlier tests left behind: static fields, caches, a system property, rows in a database. The gate knows this only as far as static initializers and startup code go. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently.
+State that tests share::
+Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
+*What to do:* let each test set up what it needs. A full run in random order shows which tests depend on others.
 
-Dynamic calls::
-Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known.
+[#outside]
+Things outside the repository::
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. A process that a test starts is not recorded. +
+*What to do:* keep a value that matters in a file of the repository. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
 
-Things outside the test JVM::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. Keep a value that matters in a file of the repository. A process that a test starts is not recorded.
+Flaky tests::
+A failure that depends on chance says nothing about the selection. A test that fails only sometimes can pass in the scoped run and fail in the next full run, where it xref:troubleshooting.adoc#kill-switch[trips the kill-switch]. +
+*What to do:* fix the test, or name it in xref:configuration.adoc#shadow[`infrastructureFailures`] if it depends on a system that you don't control.
 
-Files that tests read::
-A test that reads a file of the repository, for example an architecture test that scans the sources, has no connection to that file. Declare it in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. Without the entry, a changed comment in a source file does not select the test. The gate can't find such readers itself, so the list is only as complete as you make it. Only the names of documentation files, such as `README.md`, are recognized in the strings of a test class.
+Files that a test reads with its own code::
+A test that reads the text of a file of the repository has no connection to that file. The gate finds xref:configuration.adoc#class-readers[tests that read compiled classes with a known library] itself. It does not find a test that lists files with its own code, that uses `ApplicationContext.getResources`, or that uses a library which scans on behalf of its caller. Only the names of documentation files, such as `README.md`, are recognized in the strings of a test class. +
+*What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The list is only as complete as you make it.
 
 Wrong entries in the configuration::
-`ignored`, `disabledRules`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test. An ignored file is safe only if no production code reads it and every test that reads it is declared in `sourceReadingTests`. When you are not sure, keep the full run.
+`ignored`, `disabledRules`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test. +
+*What to do:* read xref:configuration.adoc#ignored[the conditions] before each entry, and look at `ignoredChanges` in the plan. When you are not sure, keep the full run.
+
+Dynamic calls::
+Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known. +
+*What to do:* add the path of such code to xref:configuration.adoc#policy[`alwaysFullRun`], or replace the call with a typed one.
+
+Results that a library keeps::
+The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; the cache of an actuator operation; and the second-level and query caches of Hibernate. A bean of a custom scope that outlives its test class, such as the refresh scope of Spring Cloud, counts only for the test class that created it. +
+*What to do:* add the path of such code to `alwaysFullRun`.
+
+Background work of an earlier test::
+If work that test A started still runs while test B runs, the entered methods count for B. A change to them selects B but not A. Work that ends between two test classes counts for both. +
+*What to do:* wait for background work in the test that starts it.
 
 [#startup-views]
 Views that a constructor or setter renders during startup::
-A changed view requires all tests if the startup rendered it. For Thymeleaf, FreeMarker, and Mustache templates, the gate concludes that from the class that renders the view: one of its methods must have run during startup. Constructors, static initializers, and plain setters do not count, because Spring runs them for every bean. So a view that a constructor or setter renders itself, without calling another method of the project, is treated like a view that only requests render: the tests that ran its controller are selected, and nothing else. To avoid that, render it in another method, for example one with `@PostConstruct`, or add the path of the view to xref:configuration.adoc#policy[`alwaysFullRun`]. A GSP that the baseline and the current code both have is not affected, because the recorder sees the page itself run.
+A changed view requires all tests if the startup rendered it. For Thymeleaf, FreeMarker, and Mustache templates, the gate concludes that from the class that renders the view: one of its methods must have run during startup. Constructors, static initializers, and plain setters do not count, because Spring runs them for every bean. So a view that a constructor or setter renders itself, without calling another method of the project, is treated like a view that only requests render: the tests that ran its controller are selected, and nothing else. A GSP that the baseline and the current code both have is not affected, because the recorder sees the page itself run. +
+*What to do:* render it in another method, for example one with `@PostConstruct`, or add the path of the view to `alwaysFullRun`.
 
 GSP text read during startup::
-A changed GSP file requires all tests if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed.
+A changed GSP file requires all tests if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
+*What to do:* add the path of such a page to `alwaysFullRun`.
 
-Library internals::
-Only project classes are recorded. Changed dependencies are covered by full runs for build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis.
+Line numbers and the build time::
+Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. The build time in Spring Boot's `build-info.properties` is left out of the comparison, so a test that depends on it is not selected by a new time. +
+*What to do:* don't assert on either. If you must, declare the test in `sourceReadingTests`.
 
-Unusual build logic::
-A task that a condition skips is noticed if it declares the class or resource directory as an output. A task that writes there without declaring it, that ends early with `StopExecutionException`, or that gets its condition very late from a `whenReady` hook, is not. Neither is an edit in the moments between compilation and `testGateGraph`.
+Tests that run only in parallel mode::
+A recording turns the parallel execution of JUnit Jupiter off. A test that is enabled only while it is on is skipped in the recording, so the baseline has no coverage of it, and a change that only this test would catch does not select it. +
+*What to do:* don't make a test depend on that property.
 
-Actions of a test task that does not run::
-A `Test` task that changes its filters, options, candidate classes, or libraries while the build runs, for example in `doFirst`, xref:troubleshooting.adoc#test-task[fails after its tests]. A task for which the plan selects nothing is skipped, so its actions do not run, and such a change is not seen in that build.
+Build logic that the gate can't see::
+A task that a condition skips is noticed if it declares what it writes and reads. Not noticed: a task that writes into a class or resource directory without declaring it as an output, a task that reads a file without declaring it as an input, an action that ends its task with `StopExecutionException`, a condition that a `whenReady` hook adds very late, and an edit in the moments between compilation and `testGateGraph`. With Gradle's isolated projects, skipped tasks of other projects are not checked at all. +
+*What to do:* xref:configuration.adoc#producers[declare inputs and outputs], and don't edit files while the gate runs.
 
-Additions that hide something::
-An addition to a test file stays scoped, but the check of such edits reads only the edited file and the project's own classes. It does not see a native method of a project supertype, a fixed test order that comes from a library, or a base class that finds test methods by reflection. A class of a library in a package of the project, or a member class inherited from a library, can hide an imported name.
+Libraries::
+Only project classes are recorded. A changed dependency is covered by full runs for build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis. +
+*What to do:* keep versions fixed, so that a dependency changes only with a build file.
 
-New classes that hide a name::
-Only edited test files are checked. A new class in the package of a test can hide a name that an unedited test imports with a wildcard. The gate does not report that as a changed test.
+Additions to a test file that hide something::
+An addition to a test file stays scoped. The check of such edits reads only the edited file and the project's own classes. It does not see a native method of a project supertype, a fixed test order that comes from a library, or a base class that finds test methods by reflection. A new class in the package of a test can hide a name that an unedited test imports with a wildcard. +
+*What to do:* nothing in most projects. If your tests rely on such a base class, add their directories to `alwaysFullRun`.
 
-Flaky tests::
-A failure that depends on chance says nothing about the selection. It can also trip the kill-switch.
+Line endings and Git settings::
+Line endings are no difference for the gate, so that one baseline works with `\n` and with `\r\n`. A test that depends on the line endings of a file is therefore not selected by them. A change of `core.autocrlf`, `core.eol`, or of attributes in `.git/info/attributes` is not seen as a change. +
+*What to do:* after a change of these settings, check out again and record a new baseline.
 
 [#passed]
 == What a Passed Run Does Not Say
@@ -56,31 +83,91 @@ A failure that depends on chance says nothing about the selection. It can also t
 xref:how-it-works.adoc#verification[Verification] checks that the planned classes ran, that no reported test failed, and that nothing went missing compared with the baseline. It does not check more than that.
 
 Weakened tests::
-An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. A reviewer has to judge the edit.
+An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. +
+*What to do:* a reviewer has to judge the edit.
 
-Tests without a baseline::
-The number of tests is compared only with a baseline. Without one, and for a test task that the baseline does not have, a class passes with any number of tests above zero. A new test class has nothing to be compared with either.
+New disabled tests::
+A new test that is disabled, or a new class of disabled tests, passes with a `Note:`, because it takes nothing away. Nothing requires that someone enables it later. +
+*What to do:* look for the note in the output, or for `notices` in the receipt.
+
+A baseline that is missing or damaged::
+The tests of a run are compared only with a baseline that can be read. Without one, and for a test task that the baseline does not have, a class passes with any number of tests above zero. Whoever deletes or damages the baseline turns the comparison off. The plan says so with xref:escalations.adoc#BASELINE_MISSING[`BASELINE_MISSING`] or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`]. +
+*What to do:* look at these two codes when a pull request shows them. Let only the recording job write the baseline.
+
+A green build without a receipt::
+A build in which the tasks of the gate and the test tasks are all disabled or skipped is green, and the gate had no say in it. A receipt also covers only the test tasks of its plan. +
+*What to do:* let a release run xref:ci-setup.adoc#receipts[`testGateCheckReceipt`], and compare the test tasks that it prints with what the release needs.
 
 Invocations of parameterized tests::
-Gradle reports an invocation of a parameterized test as `[1] value`, without its method. Methods with equal indexes and values share a count. In an edited test, an invocation of a new method can therefore stand in for a missing one of an old method. The receipt gets a notice in that case.
+Gradle reports an invocation of a parameterized test as `[1] value`, without its method. Methods with equal indexes and values share a count. In an edited test, an invocation of a new method can therefore stand in for a missing one of an old method. The receipt gets a notice in that case. +
+*What to do:* give such tests display names that differ.
 
 Nothing selected::
 `PASSED` with zero test classes means that the change reaches no test that the gate knows of. It is as reliable as the points under <<missed>>.
+
+The seal::
+The default seal detects accidents and is not a signature. Neither the seal nor the HMAC protects against code that runs in the build itself. See {repo-url}/SECURITY.md[the threat model].
+
+[#red]
+== A Run Can Fail Although No Test Is Broken
+
+A known test that you skip::
+No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. +
+*What to do:* record a baseline with the change. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
+
+Test names that change::
+Names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. +
+*What to do:* use xref:troubleshooting.adoc#names[stable display names].
+
+A clone without the commit of the baseline::
+If the plan can't compare the sources with the baseline, it knows no edit. A test that you deleted or changed then fails the run with `FEWER_TESTS`. +
+*What to do:* fetch the complete history, and give the job the seal key of the baseline.
+
+A build that changes while it runs::
+An action that changes a filter, an option, the class path, or a class file after the plan xref:troubleshooting.adoc#test-task[fails the test task]. +
+*What to do:* configure test tasks when the build is configured, and let generators run before the `classes` task.
 
 [#full-runs]
 == More Full Runs Than You May Expect
 
 Boundary changes since the baseline::
-A configuration, migration, build file, or startup change requires all tests until a baseline contains it. xref:ci-setup.adoc#refresh[Refresh the baseline often].
+A configuration, migration, build file, or startup change requires all tests until a baseline contains it. +
+*What to do:* xref:ci-setup.adoc#refresh[refresh the baseline often].
 
 Build files, including the configuration of the gate::
-Every edit of a Gradle file requires all tests, also an edit of the `testGate` block. Choose the mode xref:configuration.adoc#mode-property[on the command line] to avoid that for the mode.
-
-New members of Spring beans::
-A changed method body is a local change. A method, field, or annotation that is added to a bean or removed from it xref:escalations.adoc#BOOT_SHAPE_CHANGED[requires all tests], because Spring can react to it without running it. So does a new or deleted class that a framework can find on its own.
+Every edit of a Gradle file requires all tests, also an edit of the `testGate` block. +
+*What to do:* choose the mode xref:configuration.adoc#mode-property[on the command line], which needs no edit.
 
 Resources and other unknown files::
-Any file that is neither compiled, known to an adapter, nor ignored xref:escalations.adoc#UNMAPPED_FILE[requires all tests]. That includes resource files such as message bundles and static web resources, test data, front-end sources, and CI workflows. xref:configuration.adoc#ignored[`ignored`] ends that for single files that affect no test. Read the conditions there first.
+Any file that is neither compiled, known to an adapter, nor ignored xref:escalations.adoc#UNMAPPED_FILE[requires all tests]. That includes message bundles, static web resources, test data, front-end sources, and CI workflows. +
+*What to do:* xref:configuration.adoc#ignored[`ignored`] ends that for single files that affect no test. Read the conditions there first.
+
+Files that every build writes::
+A file in a source or resource directory counts also if Git ignores it. If a build writes it with other bytes each time, every run is a full run. +
+*What to do:* see xref:escalations.adoc#generated[files that Git does not track].
+
+Another system than the one of the recording::
+A baseline narrows a run only with the same operating system, architecture, Gradle version, version of the gate, and exact Java version and vendor. +
+*What to do:* xref:ci-setup.adoc#reuse[record one baseline for each combination], and a new one after an upgrade.
+
+New members of Spring beans::
+A changed method body is a local change. A method, field, or annotation that is added to a bean or removed from it xref:escalations.adoc#BOOT_SHAPE_CHANGED[requires all tests], because Spring can react to it without running it. So does a new or deleted class that a framework can find on its own. +
+*What to do:* refresh the baseline after such a change.
+
+Code whose result a framework keeps::
+An edit of a cached method, of a lazy bean, or of a callback such as a `UserDetailsService` or a JPA `AttributeConverter` requires all tests if test classes share a context. +
+*What to do:* xref:escalations.adoc#kept[what a framework keeps] lists what stays scoped. Close every context that a test opens itself.
+
+Startup code that reads classes::
+If code that runs during startup scans the classes of the project, every changed class xref:escalations.adoc#BOOT_READS_CLASSES[requires all tests]. +
+*What to do:* see the entry of that code.
+
+Edited tests::
+Only xref:escalations.adoc#TEST_WEAKENED[certain additions] to a test file stay scoped. Even a renamed or moved test requires all tests, once.
+
+Values in the jar that change with every build::
+If a test task uses the jar of the project and its manifest has a build time or a commit, xref:configuration.adoc#project-jar[every run is a full run]. +
+*What to do:* add such values only to the archive that is released.
 
 One project per gate::
 Changes in other Gradle projects of the repository are unknown files and require all tests. The plugin does not follow dependencies between projects.
@@ -88,38 +175,26 @@ Changes in other Gradle projects of the repository are unknown files and require
 Kotlin::
 Kotlin classes are mapped to their files like other classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test requires all tests. No fixture application covers Kotlin; the tests of this project use generated classes instead.
 
-Edited tests::
-Only xref:escalations.adoc#TEST_WEAKENED[certain additions] to a test file stay scoped. Even a renamed test requires all tests.
-
 Granularity::
 Selection works by test class, not by test method.
-
-Volatile test names::
-Test names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. See xref:troubleshooting.adoc#names[test names that change]. Use stable display names.
-
-New disabled tests::
-A skipped test that the baseline does not have fails the run with `NEW_SKIP`, also in a new test class and in a full run. It passes only with a baseline that was recorded with it.
-
-Toolchain::
-Each combination of operating system, Java runtime, and Gradle version needs a baseline of its own.
 
 [#not-supported]
 == Not Supported
 
-* Tests that run in parallel within one JVM, while recording. Parallel forks are fine.
-* Recording with load-time weaving or another Java agent that changes project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes makes the recording uncertain.
-* Recording of a test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures.
-* `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), with `dryRun` or `testDefinitionDirs`, or with a report directory that they share.
-* Compilers with `failOnError = false`.
-* Recording that is distributed over several machines.
-* A gate or recording with `--tests` or without some of its compile tasks.
+Most of these stop the build or the recording with a message. xref:troubleshooting.adoc[Troubleshooting] lists the messages.
+
+* Tests that run in parallel within one JVM, while recording. The recording turns that off for JUnit Jupiter. For Spock, turn `runner.parallel` off yourself. Parallel forks are fine.
+* Recording with load-time weaving, or with another Java agent that changes or loads project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes fails the recording.
 * Recording of Spring tests in AOT mode.
+* A cached method that returns a reactive type, or a future other than `CompletableFuture`. The recording fails, so there is no baseline.
+* A test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures. That jar must contain xref:configuration.adoc#project-jar[exactly the compiled classes], so a multi-release jar is not supported either.
+* `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), and tasks with `dryRun` or `testDefinitionDirs`.
+* A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`.
+* Compilers with `failOnError = false`.
+* Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
+* Gradle's isolated projects, for the checks of skipped tasks in other projects.
+* Recording that is distributed over several machines.
+* Gradle on a Java older than 21.
 * A project outside a Git repository, a repository without a commit, and a machine without the `git` command.
 * Maven, Android, Kotlin Multiplatform, TestNG, and JUnit 4 without a JUnit Platform engine.
 * Spring Boot 3, Grails 7, and older.
-
-Most of these stop the build with a message. xref:troubleshooting.adoc[Troubleshooting] lists them.
-
-== The Seal Is Not a Signature
-
-The default seal detects accidents. Neither the seal nor the HMAC protects against code that runs in the build itself. See {repo-url}/SECURITY.md[the threat model].
