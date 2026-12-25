@@ -186,7 +186,7 @@ xref:how-it-works.adoc#verification[Verification] says what `PASSED` covers.
 }
 ----
 
-A baseline narrows a run only where all entries are equal. Otherwise the run requires all tests with xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`]. The Java of a test task is not an entry here. The baseline stores it with the settings of that task, and another Java gives xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]. xref:ci-setup.adoc#reuse[Where a baseline is usable] has the complete list.
+A baseline narrows a run only where all entries are equal. Otherwise the run requires all tests with xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`]. A project with xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] has one more entry, `policy.perCallCallbacks`, with a digest of that list. The Java of a test task is not an entry here. The baseline stores it with the settings of that task, and another Java gives xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]. xref:ci-setup.adoc#reuse[Where a baseline is usable] has the complete list.
 
 [#seal]
 == Seal
