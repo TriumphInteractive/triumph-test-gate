@@ -670,6 +670,36 @@ class RecordedBootTest {
         assertUses(shard, "LoaderSecondRecorded", List.of(), List.of("Later", "OwnLoader", "PendingLoader"));
     }
 
+    /** Non-blocking warmup during boot completes while a plain unit test without a context is running. */
+    @Test
+    void whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "BootWarmFirstRecorded", "BootWarmPlainRecorded",
+                "BootWarmSecondRecorded");
+
+        assertEquals(List.of("bootWarmed"), names(members(shard, "boot").get("Later")), shard::toString);
+        assertUses(shard, "BootWarmSecondRecorded", List.of(), List.of("Later", "BootWarmLoader"));
+    }
+
+    /** A future returned by a callback of a context user completes while a plain unit test without a context is running. */
+    @Test
+    void whatCompletesAFutureStartedByAContextUserDuringAPlainTestBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LazyWarmFirstRecorded", "LazyWarmPlainRecorded",
+                "LazyWarmSecondRecorded");
+
+        assertEquals(List.of("lazyWarmed"), names(members(shard, "boot").get("Later")), shard::toString);
+        assertUses(shard, "LazyWarmSecondRecorded", List.of(), List.of("Later", "LazyWarmLoader"));
+    }
+
+    /** Precision control: a future that completes inside its own plain test without any context user stays scoped. */
+    @Test
+    void whatCompletesAFutureInAPlainTestStaysWithThatTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "PlainFutureRecorded");
+
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+        assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
+        assertUses(shard, "PlainFutureRecorded", List.of("Later", "PlainFutureLoader"), List.of());
+    }
+
     /** A result of a callback that the recorder cannot follow: the message names the callback and the class. */
     @Test
     void aCallbackWhoseResultCannotBeFollowedIsUncertainWhereSomethingIsKept() throws Exception {
@@ -678,7 +708,7 @@ class RecordedBootTest {
         assertEquals(List.of("The callback LazyKeys.generate returned a org.reactivestreams.Publisher of the class "
                 + "reactor.core.publisher.MonoSupplier, whose value may be made after the method has returned: the "
                 + "recorder cannot follow that. If its library asks the method each time and keeps nothing, name the "
-                + "contract in testgate.perCallCallbacks"), uncertain);
+                + "contract as a.b.Type.method in testGate.policy.perCallCallbacks"), uncertain);
     }
 
     /** The same callback in a test class that uses nothing that is kept: the library ends with the class. */
@@ -727,6 +757,27 @@ class RecordedBootTest {
         }
         assertUses(shard, "ReactiveSecondRecorded",
                 List.of("Later", "Stamp", "Tag", "Answer", "Recovery", "Routed", "Around"), List.of());
+    }
+
+    /**
+     * WebFlux argument resolution, ResponseEntityExceptionHandler advice, reactive decoders, and reactive transaction
+     * callbacks run per exchange and keep no publisher; only parameter support and codec capability checks stay in boot.
+     */
+    @Test
+    void webFluxArgumentResolverExceptionAdviceDecoderAndReactiveTxStayWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "WebFluxContractsFirstRecorded",
+                "WebFluxContractsSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("badgeSupported"), names(boot.get("Later")), shard::toString);
+        assertEquals(List.of("<init>", "supportsParameter"), names(boot.get("BadgeResolver")), shard::toString);
+        assertEquals(List.of("<init>"), names(boot.get("GlobalReactiveErrors")), shard::toString);
+        assertTrue(names(boot.get("TicketDecoder")).contains("canDecode"), shard::toString);
+        assertFalse(names(boot.get("TicketDecoder")).contains("decode"), shard::toString);
+        assertFalse(names(boot.get("TicketDecoder")).contains("decodeToMono"), shard::toString);
+        assertEquals(null, boot.get("ReactiveTxWork"), shard::toString);
+        assertUses(shard, "WebFluxContractsSecondRecorded",
+                List.of("Later", "BadgeResolver", "GlobalReactiveErrors", "TicketDecoder", "ReactiveTxWork"), List.of());
     }
 
     /** A context keeps a bean that is a future, and with it the value that the future gets after the boot. */

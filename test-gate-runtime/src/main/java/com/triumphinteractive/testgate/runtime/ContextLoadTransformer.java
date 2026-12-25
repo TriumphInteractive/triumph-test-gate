@@ -214,26 +214,28 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             for (Operation operation : Operation.values()) {
                 if (operation.matches(className, name, descriptor)
                         && ((access & Opcodes.ACC_STATIC) == 0 || needsNoObject(operation))) {
-                    changed = true;
-                    certain |= operation.certain;
                     Set<Operation.Inside> calls = insideCalls(reader, name, descriptor, operation);
                     List<Operation.Inside> missing = operation.inside.stream()
                             .filter(inside -> inside.required() && !calls.contains(inside)).toList();
+                    if (!missing.isEmpty() && operation.owner == null) {
+                        // In a row without a class, such a method is another method that has the same signature.
+                        continue;
+                    }
+                    changed = true;
+                    certain |= operation.certain;
                     List<String> names = operation.names().stream().filter(pattern -> Operation.like(pattern, name))
                             .map(pattern -> operation + " " + pattern).toList();
                     if (missing.isEmpty()) {
                         observed.add(operation);
-                        named.addAll(names);
-                    } else if (operation.owner != null) {
-                        // In a row without a class, such a method is another method that has the same signature.
+                    } else {
                         for (Operation.Inside inside : missing) {
                             incomplete.add("The method " + name + descriptor + " of class " + binaryName()
                                     + " does not call " + inside.name() + inside.descriptor()
                                     + " as the supported versions do: the operation " + operation
                                     + " cannot be observed");
                         }
-                        named.addAll(names);
                     }
+                    named.addAll(names);
                     boolean asksInside = operation.start != null && operation.start.asksInside()
                             && calls.containsAll(operation.inside);
                     return new Bracket(next, operation, asksInside, operation + " " + binaryName() + "." + name);

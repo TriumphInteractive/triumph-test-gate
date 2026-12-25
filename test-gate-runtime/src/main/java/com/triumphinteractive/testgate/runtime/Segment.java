@@ -27,6 +27,8 @@ final class Segment {
     final Set<String> fresh = new HashSet<>();
     /** A callback ran. The hits also belong to the boot set if a test class of the segment uses something that is kept. */
     boolean callbacks;
+    /** Test classes that opened a callback window which outlived them into this segment. */
+    final Set<String> callbackOpeners = new TreeSet<>();
     /** An object that nothing sees end kept something. If the segment has hits, its test classes use what is kept. */
     boolean usedIfEntered;
     /** What makes the recording uncertain if the hits belong to the boot set. */

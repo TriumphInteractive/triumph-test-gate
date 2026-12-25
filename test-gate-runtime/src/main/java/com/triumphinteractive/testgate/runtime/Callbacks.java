@@ -91,8 +91,9 @@ final class Callbacks {
             "org/springframework/jdbc/core/CallableStatementCallback#doInCallableStatement",
             "org/springframework/jdbc/core/PreparedStatementCreator#createPreparedStatement",
             "org/springframework/jdbc/core/CallableStatementCreator#createCallableStatement",
-            // A TransactionTemplate returns what the callback returned.
+            // A TransactionTemplate and a TransactionalOperator return what the callback returned.
             "org/springframework/transaction/support/TransactionCallback#doInTransaction",
+            "org/springframework/transaction/reactive/TransactionCallback#doInTransaction",
             // Operation.DESERIALIZER and Operation.DESERIALIZER_2 observe the construction. The use runs each time.
             "com/fasterxml/jackson/databind/JsonDeserializer#deserialize",
             "tools/jackson/databind/ValueDeserializer#deserialize",
@@ -107,6 +108,57 @@ final class Callbacks {
             "org/springframework/web/reactive/function/server/HandlerFunction#handle",
             "org/springframework/web/reactive/function/server/HandlerFilterFunction#filter",
             "org/springframework/web/reactive/function/client/ExchangeFilterFunction#filter",
+            // Operation.OTHER_ARGUMENT_RESOLVER observes supportsParameter. Resolution runs for each invocation.
+            "org/springframework/web/reactive/result/method/HandlerMethodArgumentResolver#resolveArgument",
+            "org/springframework/web/reactive/result/method/SyncHandlerMethodArgumentResolver#resolveArgumentValue",
+            "org/springframework/messaging/handler/invocation/reactive/HandlerMethodArgumentResolver#resolveArgument",
+            "org/springframework/messaging/handler/invocation/reactive/SyncHandlerMethodArgumentResolver#resolveArgumentValue",
+            // DispatcherHandler loops over these lists per exchange without caching; WebSocketHandler.handle runs per upgrade.
+            "org/springframework/web/reactive/HandlerResultHandler#supports",
+            "org/springframework/web/reactive/HandlerResultHandler#handleResult",
+            "org/springframework/web/reactive/HandlerAdapter#supports",
+            "org/springframework/web/reactive/HandlerAdapter#handle",
+            "org/springframework/web/reactive/HandlerMapping#getHandler",
+            "org/springframework/web/reactive/DispatchExceptionHandler#handleError",
+            "org/springframework/web/reactive/socket/WebSocketHandler#handle",
+            // ResponseEntityExceptionHandler dispatches per failed exchange. Not getMessageSource.
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleMethodNotAllowedException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleNotAcceptableStatusException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleUnsupportedMediaTypeStatusException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleMissingRequestValueException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleUnsatisfiedRequestParameterException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleWebExchangeBindException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleHandlerMethodValidationException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleServerWebInputException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleResponseStatusException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleServerErrorException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleErrorResponseException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleMethodValidationException",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#handleExceptionInternal",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#createResponseEntity",
+            "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#createProblemDetail",
+            // Reactive codecs and readers/writers: reading, writing, decoding, and encoding run per message. Not canRead,
+            // canWrite, canDecode, canEncode, or media/mime type getters, which configurers and constructors keep.
+            "org/springframework/http/codec/HttpMessageReader#read",
+            "org/springframework/http/codec/HttpMessageReader#readMono",
+            "org/springframework/http/codec/HttpMessageWriter#write",
+            "org/springframework/core/codec/Decoder#decode",
+            "org/springframework/core/codec/Decoder#decodeToMono",
+            "org/springframework/core/codec/Encoder#encode",
+            "org/springframework/core/codec/Encoder#encodeValue",
+            // Spring Security WebFlux filters ask these per exchange and keep no result.
+            "org/springframework/security/web/server/authentication/ServerAuthenticationConverter#convert",
+            "org/springframework/security/web/server/authentication/ServerAuthenticationSuccessHandler#onAuthenticationSuccess",
+            "org/springframework/security/web/server/authentication/ServerAuthenticationFailureHandler#onAuthenticationFailure",
+            "org/springframework/security/web/server/ServerAuthenticationEntryPoint#commence",
+            "org/springframework/security/web/server/authorization/ServerAccessDeniedHandler#handle",
+            "org/springframework/security/web/server/authentication/logout/ServerLogoutHandler#logout",
+            "org/springframework/security/web/server/authentication/logout/ServerLogoutSuccessHandler#onLogoutSuccess",
+            "org/springframework/security/web/server/util/matcher/ServerWebExchangeMatcher#matches",
+            "org/springframework/security/authorization/ReactiveAuthorizationManager#authorize",
+            "org/springframework/security/authorization/ReactiveAuthorizationManager#verify",
+            // ReactiveAuditingHandler asks ReactiveAuditorAware on every markCreated/markModified without caching.
+            "org/springframework/data/domain/ReactiveAuditorAware#getCurrentAuditor",
             // Asked for every request.
             "org/springframework/web/servlet/HandlerInterceptor#preHandle",
             "grails/artefact/Interceptor#before",
@@ -114,6 +166,8 @@ final class Callbacks {
 
     /** The setting with the contracts that the project adds to {@link #EACH_TIME}, as {@code Type.method} with commas. */
     static final String SETTING = "testgate.perCallCallbacks";
+    /** The Gradle DSL option that feeds {@link #SETTING}, named in user-facing uncertainty hints. */
+    static final String POLICY_OPTION = "testGate.policy.perCallCallbacks";
 
     /** The keywords and literals of Java 21. A name segment of an entry cannot be one of them. */
     private static final Set<String> RESERVED = Set.of("abstract", "assert", "boolean", "break", "byte", "case",

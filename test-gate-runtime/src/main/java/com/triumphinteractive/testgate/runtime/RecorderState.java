@@ -16,8 +16,13 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentSkipListSet;
 
 /**
- * Decides which test classes and boots a segment belongs to. A lock of this class may be held while the lock of
- * {@link HitStore} is taken, never the other way round; {@link #uncertain} takes none, because class loading calls it.
+ * Decides which test classes and boots a segment belongs to.
+ *
+ * <p><b>Concurrency.</b> All mutable recording state of this class is guarded by its intrinsic lock. This lock may be
+ * held while the lock of {@link HitStore} is taken, never the other way round; {@link ContextLoads} may call this class
+ * while holding its own lock (in {@code startKeep}), never the reverse. {@link #uncertain} takes no lock because class
+ * loading calls it. Completion actions registered on a {@code CompletableFuture} call only {@link #keepFinished} on
+ * whichever thread completes the future, without holding any lock of {@link ContextLoads}.
  */
 final class RecorderState {
 
@@ -42,6 +47,13 @@ final class RecorderState {
     /** The open windows of callbacks, and those of objects that nothing sees end. */
     private int openCallbacks;
     private int openObjects;
+    /**
+     * Test classes that had a callback window still open when they ended, or preceded a gap in which one opened: kept
+     * as a conservative union until {@link #openCallbacks} returns to zero. Empty in the steady state.
+     */
+    private final Set<String> carriedCallbackOpeners = new HashSet<>();
+    /** Whether an open callback window began during a boot or before the first test class. */
+    private boolean callbackOpenedInBoot;
     /**
      * The segment of each combination of these two kinds of windows, as long as nothing else changes. Such windows open
      * and close for every call of a callback, so their switch must cost nothing.
@@ -73,7 +85,7 @@ final class RecorderState {
 
     /** What a segment is credited to, apart from the test class that ends a gap. */
     private record Credit(boolean boot, boolean gap, Set<String> tests, Set<String> fresh, boolean callbacks,
-            boolean usedIfEntered) {
+            Set<String> callbackOpeners, boolean usedIfEntered) {
     }
 
     RecorderState(String task, ShardFile shard) {
@@ -181,6 +193,9 @@ final class RecorderState {
             if (!openBoots.isEmpty()) {
                 uncertain("Test class " + testClass + " finished while a context booted");
             }
+            if (openCallbacks > 0) {
+                carriedCallbackOpeners.add(testClass);
+            }
             openTests.remove(testClass);
             // Whatever lives on now is there for the test classes that follow.
             int readByAll = keptForAll.size();
@@ -259,7 +274,19 @@ final class RecorderState {
 
     synchronized void keepStarted(String container) {
         if (BootRecorder.CALLBACKS.equals(container)) {
-            if (openCallbacks++ == 0) {
+            boolean stateChanged = false;
+            if (!openBoots.isEmpty() || (openTests.isEmpty() && lastTest == null)) {
+                if (!callbackOpenedInBoot) {
+                    callbackOpenedInBoot = true;
+                    stateChanged = true;
+                }
+            } else if (openTests.isEmpty() && lastTest != null && carriedCallbackOpeners.add(lastTest)) {
+                stateChanged = true;
+            }
+            int before = openCallbacks++;
+            if (stateChanged) {
+                begin();
+            } else if (before == 0) {
                 toggle();
             }
         } else if (BootRecorder.KEPT.equals(container)) {
@@ -275,7 +302,14 @@ final class RecorderState {
     synchronized void keepFinished(String container) {
         if (BootRecorder.CALLBACKS.equals(container) && openCallbacks > 0) {
             if (--openCallbacks == 0) {
-                toggle();
+                boolean hadCarried = callbackOpenedInBoot || !carriedCallbackOpeners.isEmpty();
+                callbackOpenedInBoot = false;
+                carriedCallbackOpeners.clear();
+                if (hadCarried) {
+                    begin();
+                } else {
+                    toggle();
+                }
             }
         } else if (BootRecorder.KEPT.equals(container) && openObjects > 0) {
             if (--openObjects == 0) {
@@ -331,7 +365,8 @@ final class RecorderState {
             }
             // A library that a context user calls may live as long as the context.
             boolean inBoot = segment.boot || !segment.fresh.isEmpty()
-                    || (segment.callbacks && !Collections.disjoint(users(segment), contextUsers));
+                    || (segment.callbacks && (!Collections.disjoint(users(segment), contextUsers)
+                            || !Collections.disjoint(segment.callbackOpeners, contextUsers)));
             if (inBoot || segment.first) {
                 reasons.addAll(segment.doubts);
             }
@@ -399,8 +434,11 @@ final class RecorderState {
         boolean callbacks = openCallbacks > 0;
         boolean object = openObjects > 0;
         boolean kept = !fresh.keySet().containsAll(containers);
-        boolean boot = !credited || kept || object;
+        boolean boot = !credited || kept || object || (callbacks && callbackOpenedInBoot);
         Set<String> waiting = boot ? Set.of() : Set.copyOf(containers);
+        boolean callbackCredit = !boot && callbacks;
+        Set<String> openers = callbackCredit && !carriedCallbackOpeners.isEmpty()
+                ? Set.copyOf(carriedCallbackOpeners) : Set.of();
         // Nothing says who else uses what an object keeps, so only what ran in the window tells that it was used.
         boolean usedIfEntered = credited && !kept && object;
         boolean gap = credited && openTests.isEmpty();
@@ -410,11 +448,12 @@ final class RecorderState {
             // Also a test class that starts while the window is open.
             contextUsed();
         }
-        Segment current = reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting, !boot && callbacks,
+        Segment current = reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting, callbackCredit, openers,
                 usedIfEntered), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
             segment.callbacks = credit.callbacks;
+            segment.callbackOpeners.addAll(credit.callbackOpeners);
             segment.usedIfEntered = usedIfEntered;
             segment.gap = gap;
             segment.first = gap && lastTest == null;
@@ -465,9 +504,11 @@ final class RecorderState {
     /** Many containers come and go in a test class. Their segments become one, so that their number stays small. */
     private void join(Segment segment) {
         reusable.values().remove(segment);
+        boolean callbackCredit = !segment.boot && segment.callbacks;
         Segment same = segment.gap ? null
                 : reusable.putIfAbsent(new Credit(segment.boot, false, Set.copyOf(segment.tests), Set.of(),
-                        !segment.boot && segment.callbacks, false), segment);
+                        callbackCredit, callbackCredit ? Set.copyOf(segment.callbackOpeners) : Set.of(), false),
+                        segment);
         if (same != null) {
             store.merge(segment, same);
             same.doubts.addAll(segment.doubts);
