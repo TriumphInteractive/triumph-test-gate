@@ -447,7 +447,7 @@ public final class ContextLoads {
         Method getter = Class.forName(CONTEXT, false, loader).getMethod("getBeanFactory");
         Class<?> type = null;
         // Both base classes of Spring have a final method for this. Another one could do anything.
-        if (context.getClass().getMethod("getBeanFactory").getDeclaringClass().getName().startsWith("org.springframework.")) {
+        if (declaredBySpring(context.getClass().getMethod("getBeanFactory"))) {
             try {
                 type = getter.invoke(context).getClass();
             } catch (InvocationTargetException e) {
@@ -534,10 +534,17 @@ public final class ContextLoads {
         return result;
     }
 
+    /** Only for the statistics. A context with a method of its own for this is not asked and counts as active. */
     private static boolean isActive(Object context) throws ReflectiveOperationException {
-        return !isInstance(context, CONTEXT)
-                || (boolean) Class.forName(CONTEXT, false, context.getClass().getClassLoader())
-                        .getMethod("isActive").invoke(context);
+        if (!isInstance(context, CONTEXT) || !declaredBySpring(context.getClass().getMethod("isActive"))) {
+            return true;
+        }
+        return (boolean) Class.forName(CONTEXT, false, context.getClass().getClassLoader())
+                .getMethod("isActive").invoke(context);
+    }
+
+    private static boolean declaredBySpring(Method method) {
+        return method.getDeclaringClass().getName().startsWith("org.springframework.");
     }
 
     private static boolean isInstance(Object object, String type) {

@@ -248,6 +248,17 @@ class RecordedBootTest {
         assertStatistics(shard, 2, 0, 0);
     }
 
+    /** The next load counts the contexts that it closes. It asks only Spring for that. */
+    @Test
+    void theRecorderCallsNoMethodOfAContextOfTheProject() throws Exception {
+        Map<String, Object> shard = record(NEVER_PAUSE, "WatchedRecorded", "FirstRecorded");
+
+        assertEquals(null, members(shard, "boot").get("Watched"), shard::toString);
+        assertEquals(List.of(), members(shard, "tests").values().stream().filter(used -> used.contains("Watched")).toList(),
+                shard::toString);
+        assertStatistics(shard, 2, 0, 0);
+    }
+
     @Test
     void aMethodWithTheNameOfAnObservedOneIsNoProblem() throws Exception {
         record(List.of(), "NamedRecorded");

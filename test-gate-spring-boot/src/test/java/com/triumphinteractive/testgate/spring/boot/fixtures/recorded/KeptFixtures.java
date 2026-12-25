@@ -357,6 +357,42 @@ class PausedRecorded {
     }
 }
 
+/** Entered only if the recorder calls a method of the application. */
+class Watched {
+
+    static void byTheRecorder() {
+    }
+}
+
+class WatchedContext extends BaseContext {
+
+    @Override
+    public boolean isActive() {
+        if (StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                frame -> frame.getClassName().equals("com.triumphinteractive.testgate.runtime.ContextLoads")))) {
+            Watched.byTheRecorder();
+        }
+        return super.isActive();
+    }
+}
+
+class WatchedLoader extends AnnotationConfigContextLoader {
+
+    @Override
+    protected GenericApplicationContext createContext() {
+        return new WatchedContext();
+    }
+}
+
+@ExtendWith(SpringExtension.class)
+@ContextConfiguration(classes = Nothing.class, loader = WatchedLoader.class)
+class WatchedRecorded {
+
+    @Test
+    void test() {
+    }
+}
+
 /** Has a method of its own with the name of the one that asks factory beans. */
 class NamedFactory extends DefaultListableBeanFactory {
 
