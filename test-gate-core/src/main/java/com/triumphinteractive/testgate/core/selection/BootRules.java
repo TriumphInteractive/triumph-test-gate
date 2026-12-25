@@ -284,7 +284,7 @@ final class BootRules {
     }
 
     private void discoverableClass(ChangedClass changed, List<Reason> reasons) {
-        if (!changed.addedOrDeleted() || changed.testClass()) {
+        if (!changed.addedOrDeleted()) {
             return;
         }
         String verb = changed.base() == null ? " was added" : " was deleted";
@@ -293,6 +293,9 @@ final class BootRules {
         if (naming != null) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb + ", and "
                     + dotted(naming.first()) + " has its name in a string.", List.of(name, naming.first())));
+        } else if (changed.testClass()) {
+            // A named condition sees the test class path too. Ordinary test helpers need no discovery rule.
+            return;
         } else if (foundByConvention.contains(name)) {
             reasons.add(reason("DISCOVERABLE_CLASS", changed, dotted(name) + verb
                     + ", and Grails finds it by convention.", null));

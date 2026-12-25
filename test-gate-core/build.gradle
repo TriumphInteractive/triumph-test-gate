@@ -12,6 +12,7 @@ dependencies {
     // For tests that compile small test classes against the real libraries and run them: component scanning of
     // Spring, with the annotations that it takes for a bean.
     testRuntimeOnly libs.spring.context
+    testRuntimeOnly "org.springframework.boot:spring-boot-autoconfigure:${libs.versions.springBoot.get()}"
     testRuntimeOnly "org.springframework.boot:spring-boot-test:${libs.versions.springBoot.get()}"
     testRuntimeOnly 'jakarta.inject:jakarta.inject-api:2.0.1'
     // Writes META-INF/build-info.properties for the tests as the Gradle plugin of Spring Boot does.
