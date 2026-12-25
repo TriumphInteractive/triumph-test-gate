@@ -27,10 +27,12 @@ import org.objectweb.asm.Opcodes;
  *       {@code suite()}, whatever that returns.
  * </ul>
  */
-final class TestDiscovery {
+public final class TestDiscovery {
 
     /** Spock's compiler puts it on every specification, also if the base class comes from a library. */
     private static final String SPEC_METADATA = "org/spockframework/runtime/model/SpecMetadata";
+    /** Spock's compiler puts it on every feature method, which is a test. */
+    private static final String FEATURE_METADATA = "org/spockframework/runtime/model/FeatureMetadata";
     private static final String NESTED = "org/junit/jupiter/api/Nested";
     private static final Set<String> VINTAGE_ANNOTATIONS = Set.of("org/junit/runner/RunWith", "org/junit/Ignore");
     private static final Set<String> TEST_ANNOTATIONS = Set.of(
@@ -101,6 +103,17 @@ final class TestDiscovery {
         SortedSet<String> undecided = new TreeSet<>(result.keySet());
         undecided.removeAll(certain);
         return new Found(result, undecided);
+    }
+
+    /** Whether an annotation of a class or its members makes a test certainly, without those of the project. */
+    public static boolean marksTests(ClassInfo type) {
+        return type.annotations().stream()
+                .anyMatch(name -> TEST_ANNOTATIONS.contains(name) || name.equals(FEATURE_METADATA));
+    }
+
+    /** Whether a type that the project does not have could declare tests that its subclasses inherit. */
+    public static boolean canDeclareTests(String libraryType) {
+        return !harmlessSupertype(libraryType);
     }
 
     private static boolean runsOnItsOwn(ScannedClass candidate) {

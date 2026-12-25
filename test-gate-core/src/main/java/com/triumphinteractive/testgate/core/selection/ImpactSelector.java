@@ -143,7 +143,8 @@ public final class ImpactSelector {
      * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
      * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
      * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
-     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays.
+     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays. It also
+     * stays if it left tests behind that no test class runs now.
      */
     private boolean lostItsTests(String task, String test) {
         if (input.baseCommit() == null || !input.base().tests().getOrDefault(task, new TreeSet<>()).contains(test)
@@ -155,7 +156,7 @@ public final class ImpactSelector {
             input.tree().changes().forEach(change -> edited.add(change.path()));
         }
         return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
-                .map(ClassInfo::sourceFile).anyMatch(edited::contains);
+                .map(ClassInfo::sourceFile).anyMatch(edited::contains) && !TestFamily.leftTestsBehind(test, head);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -60,6 +61,78 @@ class ClassWithoutResultTest {
         // The subclass is a test class like any other.
         project.repo.delete("build/results/TEST-p.UpperCaseTest.xml");
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperCaseTest");
+    }
+
+    private static final String LEFT_BEHIND = "TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run. "
+            + "It still has tests, or a base class from a library that can have some, and no test class runs them: the "
+            + "class cannot run on its own, for example because it is abstract, and no test class extends it. Add a "
+            + "subclass, or delete the class or its tests.";
+
+    @ParameterizedTest
+    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    void classMadeAbstractWithoutASubclassLostItsTests(boolean appendOnly, boolean inherited) throws Exception {
+        project.policy.put("enforceAppendOnlyTestEdits", appendOnly);
+        project.createWithBaseline();
+        String test = EngineProject.test("Upper", "one", "new Upper().of(\"x\");");
+        if (inherited) {
+            // Another class runs the same tests, but that is a run of its own.
+            project.repo.write("src/test/java/p/Base.java", test.replace("class UpperTest", "abstract class Base"));
+            project.repo.write("src/test/java/p/OtherTest.java", "package p;\nclass OtherTest extends Base { }\n");
+            test = "package p;\nclass UpperTest extends Base { }\n";
+            project.repo.write(EngineProject.UPPER_TEST, test);
+            project.repo.commit();
+            project.graph();
+            List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+            project.repo.delete("build/results/TEST-p.UpperTest.xml");
+            project.report("build/results", results, true);
+            project.shards(results, null);
+            project.expect(0, "merge", project.mergeRequest());
+        }
+        project.repo.commit();
+        project.repo.write(EngineProject.UPPER_TEST, test.replace("class UpperTest", "abstract class UpperTest"));
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> appendOnly).toList(), true);
+        project.expectRefusedReceipt(LEFT_BEHIND);
+
+        project.repo.delete(EngineProject.UPPER_TEST);
+        project.repo.commit();
+        project.graph();
+        List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+        project.plan();
+        project.clearResults();
+        project.report("build/results", results.stream().filter(ran -> appendOnly).toList(), true);
+        project.expect(0, "verify", project.verifyRequest());
+    }
+
+    /** Nothing in the project says which tests a base class from a library has. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classWithTheTestsOfALibraryMadeAbstractLostThem(boolean appendOnly) throws Exception {
+        project.policy.put("enforceAppendOnlyTestEdits", appendOnly);
+        project.createWithBaseline();
+        project.library("contract", "q/Contract.java", "package q;\npublic abstract class Contract {\n"
+                + "    @org.junit.jupiter.api.Test void one() { }\n}\n");
+        project.repo.write(EngineProject.UPPER_TEST, "package p;\nclass UpperTest extends q.Contract { }\n");
+        project.repo.commit();
+        project.graph();
+        List<EngineProject.Ran> results = project.launchTask(null, null, "test");
+        project.repo.delete("build/results/TEST-p.UpperTest.xml");
+        project.report("build/results", results, true);
+        project.shards(results, null);
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.commit();
+        project.repo.write(EngineProject.UPPER_TEST, "package p;\nabstract class UpperTest extends q.Contract { }\n");
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> appendOnly).toList(), true);
+        project.expectRefusedReceipt(LEFT_BEHIND);
     }
 
     @ParameterizedTest

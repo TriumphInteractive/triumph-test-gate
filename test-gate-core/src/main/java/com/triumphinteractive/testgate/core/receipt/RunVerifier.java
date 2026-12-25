@@ -217,6 +217,11 @@ public final class RunVerifier {
             return withoutComparison();
         }
         if (input.head().tests().values().stream().noneMatch(tests -> tests.contains(test))) {
+            if (TestFamily.leftTestsBehind(test, input.head())) {
+                return " It still has tests, or a base class from a library that can have some, and no test class runs "
+                        + "them: the class cannot run on its own, for example because it is abstract, and no test "
+                        + "class extends it. Add a subclass, or delete the class or its tests.";
+            }
             return " The baseline has results of it, the graph finds no test in it, and the plan names no edit of "
                     + "its sources that explains a class without tests. If the graph found its tests before, restore "
                     + "them or delete the class; if another test engine runs it, it has to run.";
@@ -359,8 +364,7 @@ public final class RunVerifier {
             int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
                 checkNewSkip(test, named(test, reportedClass) + " skipped '" + method + "' " + now + " times in "
-                        + tasks,
-                        "and " + then + " times in the baseline.", knownToBaseline(test, reportedClass, method));
+                        + tasks, "and " + then + " times in the baseline.", knownToBaseline(test, reportedClass, method));
             }
         }));
     }
