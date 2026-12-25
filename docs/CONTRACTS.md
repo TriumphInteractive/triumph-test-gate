@@ -80,8 +80,11 @@ unless the owner did more at boot than being created (section 6).
   (`ReflectionSupport::findAllClassesInPackage`), a method handle as a constant, and the bootstrap method of a dynamic
   call or constant with its arguments. A name without an owner counts if the class also refers to the type: a string
   constant (reflection with `getMethod("forPackage", ...)`), a dynamic call of Groovy, a method pointer or method
-  reference of Groovy, and an entry of a call site table of Groovy. Not found: a type that is itself only named in a
-  string (`Class.forName`). These three are tested with stand-ins and with the real `ReflectionSupport`.
+  reference of Groovy, and an entry of a call site table of Groovy. A type of the lists also counts if the class only
+  names it in a string (**Changed**, `Class.forName("com.tngtech.archunit.core.importer.ClassFileImporter")`): a string
+  constant that is as a whole a class name, with dots or slashes, and begins with an entry of the list. A sentence
+  that contains such a name does not count, and neither does a name that the code puts together at run time. These
+  uses are tested with stand-ins and with the real `ReflectionSupport`.
   Known limits: `ApplicationContext.getResources` and other resolvers with a pattern for class files, the resolver in
   production code, a Groovy class compiled with call site arrays instead of `invokedynamic`, code of the project that lists
   class files itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
@@ -159,10 +162,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   and the tree is dirty if that holds against `HEAD`. Its digest in `selection.json` stands for the checked-out commit
   and the content of every file that differs from it, so `verify` sees a later edit inside it. A repository that the
   compared commit does not record (not yet committed as a submodule, or not a submodule at all) counts as added in the
-  same way. The files that Git ignores in the source directories are listed for such a repository as for the
-  repository itself (next item but one), and are not a part of its digest. A source directory can be below the
-  repository, be the repository, or contain it: the last two make the whole repository a source directory, and so on
-  for repositories inside of it (**Changed**: such a source directory lost its ignored files).
+  same way. The files of such a repository that lie in a source directory are in the inventory of the source
+  directories like all others (next item but one), wherever the source directory is: below the repository, the
+  repository itself, or around it. They are not a part of its digest.
   A submodule that is not checked out does not have the files of its commit and counts as deleted: check
   the submodules out for the baseline and for every run, or the run is `FULL` and dirty. A submodule directory that
   has files but no repository (no `.git` in it) says nothing about a commit: it is a change whose digest stands for its
@@ -171,36 +173,126 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - **Edits while the engine compares (Changed).** The names of the files, the differences, and the checked-out commit are
   read at slightly different times, and so is each repository inside the working tree. One look therefore covers the
   whole tree: the repository and every repository inside it, with the checked-out commits, the differences against
-  each compared commit, the SHA-256 of every file that differs, and the files that Git ignores in the source
-  directories with theirs. A capture counts only if two looks in a row are equal. Otherwise the later look is compared
+  each compared commit, the SHA-256 of every file that differs, and which files of the source directories no commit
+  contains. A capture counts only if two looks in a row are equal. Otherwise the later look is compared
   with one more, and after three unequal pairs the command fails (exit code 3) and names a path that changed. This
   rules out a result that combines a listing from before an edit with differences from after it, or one repository
   from before an edit with another one from after it. A later look uses the indexes of the first one, so it reads only
   the files whose size or time changed since, as Git does. Not seen: an edit after the last look (`verify` compares
   the digests of the plan with the files again and fails on a difference), an edit and its exact reversal between two
   looks, and an edit between two looks that keeps size and time of a file that equals its commit.
-- **Files that Git ignores (Changed).** A file in a source or resource directory takes part in the build also if Git
-  ignores it, for example local settings in `src/test/resources`, and no commit says what it was. So the baseline
-  says it: `coverage.json` has `ignoredFiles`, the repository-relative path of each such file to the SHA-256 of its
-  content, as it was when the recording was merged. Files in repositories inside the tree have the path of the
-  repository in front; a repository that Git ignores as a whole is one entry with the digest of its state. A source
-  directory that Git ignores as a whole is left out, because it holds generated sources. The plan compares the files
-  on disk with this inventory. One that was added, changed, or deleted is a changed file like any other: it is in
-  `changedFiles`, the policy rules, `policy.ignored`, and `sourceReadingTests` apply to it, and if nothing models it,
-  it is an `UNMAPPED_FILE` whose message says that Git ignores it and what happened to it. One that is as in the
-  baseline is no change. `selection.json` has the inventory of the plan in `ignoredFiles`, and `verify` compares it
-  with the files again (`WORKING_TREE_CHANGED`). These files never make the tree dirty: `dirty` says whether the
-  files differ from the commit, and the commit does not have them. The receipt has `ignoredFilesSha256`, the SHA-256
-  of the canonical JSON of the inventory of the plan (of `{}` if there is none), and `check-receipt` adds a `Note:`
-  line that names up to ten of the files: the commit alone does not say everything that was tested. Without a usable
-  baseline nothing is compared, and the run is `FULL` anyway. A baseline without `ignoredFiles` is `BASELINE_INVALID`.
-  Cost: every such file is read at each look, so twice per command. The baseline holds digests, never content; the
-  digest of a file with few possible contents can be guessed, which matters if the baseline is committed. The
-  inventory is that of the checkout that recorded the baseline: with a baseline from another machine, a local file
-  that Git ignores counts as added until `policy.ignored` names it. Not seen: a file that Git ignores outside of the
-  source directories and that a test reads by its path, such as `.env` in the project directory. Build output is
-  ignored in the same way and changes all the time, so nothing tells the two apart.
-- `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
+- **One inventory of the source directories (Changed).** Git compares a file with a commit after its own
+  conversions and says nothing about a file that it ignores; a test reads bytes. So there is one inventory of what
+  takes part in the build: every file below the source and resource directories of the request, with its path as it
+  is spelled on disk and the SHA-256 of its bytes, whatever Git knows about it. An entry with the name `.git` is left
+  out, a link counts with the content that it leads to, and a file outside of the repository has the path that leads
+  there from the top level (`../shared/src/A.java`). `sourcesDigest` of the graph is the digest of this inventory.
+  It replaces the separate list of ignored files (`ignoredFiles`), and with it the rule that left out a source
+  directory that Git ignores as a whole.
+  - *Baseline.* `coverage.json` has `sourceFiles`, path to digest, as the files were when the recording was merged,
+    and `filesNotFromCheckout`: the paths whose bytes were not what a checkout of `B` writes at that place. Those are
+    files that Git ignores, files of submodules and of other repositories inside the tree, links, and tracked files
+    with other line endings than a checkout gives them. A baseline without the two members is `BASELINE_INVALID`:
+    record a new one.
+  - *Plan.* The inventory is read once, then Git is asked, and both are put together **once, before any policy rule,
+    the append-only check, or the walk** looks at a change. To what Git reports the inventory adds: a file that the
+    baseline does not have (added), a file that only the baseline has (deleted), and a file with another digest
+    about which Git reports nothing (modified). The last case has one exception, so that a baseline that was
+    recorded on Linux does not make every plan `FULL` in a Windows checkout: a file that is not in
+    `filesNotFromCheckout` is unchanged if its bytes are what a checkout of `B` writes in this working tree. Git says
+    what that is (`cat-file --batch --filters` with the object of `B`, so with `core.autocrlf`, `core.eol`, the
+    attributes `text`, `eol`, `working-tree-encoding`, and `ident`, and the configured filters). Git reports no change
+    for such a file, so its content is that of `B`, and both the recorded bytes and these are a checkout of it. Bytes
+    that are neither the recorded ones nor those of a checkout here are a change, for example `\r\n` in a file that
+    Git would check out with `\n`. Tested with real Git in both directions: recorded with `\n` and checked out with
+    `core.autocrlf=true`, and the reverse; the plan stays `SCOPED` with no changed source, and a file with mixed line
+    endings is a change.
+  - A file that Git calls added, because `B` does not have it, but that the inventory of the baseline has (Git
+    ignored it then and tracks it now) is the file of the baseline: with the same bytes it is no change, with other
+    bytes it is modified, so that a test in it is an existing test and no new one.
+  - A rename that differs only in case is a deletion and an addition, also where Git does not see it (not staged, on
+    a file system that ignores case).
+  - Such a change is a changed file like any other: it is in `changedFiles`, the policy rules, `policy.ignored`, and
+    `sourceReadingTests` apply to it, and if nothing models it, it is an `UNMAPPED_FILE`. For a file that the
+    checked-out commit does not contain, the message adds that Git does not track it and that it was compared with
+    what the baseline recorded.
+  - *Test sources that Git does not track.* The append-only check needs the earlier text, and `B` does not have it.
+    An existing test source of that kind that was deleted is `TEST_WEAKENED`, and so is one that changed, with one
+    exception for generated sources, which is decided with the compiled classes: every class that differs between
+    the two graphs has a known source file, this file is not among them, and the head graph has classes from it. A
+    generated test with a new time stamp in a comment therefore changes nothing, and one with another assertion
+    escalates. The same holds for production code as for every source: a changed text with the same classes selects
+    nothing. Tested with source directories below `build/` that Git ignores.
+  - *Verification.* `selection.json` has `sourceFiles`, the inventory of the plan with plain digests (the plan is not
+    committed), and `localFiles`: those that the checked-out commit does not contain (ignored, not yet added, or
+    spelled in another way than in the commit; a file of a submodule only if the commit of the submodule does not
+    contain it). `fileDigests` stays what Git reports. `verify` reads the inventory again and fails with
+    `WORKING_TREE_CHANGED: <path> changed after the tests were selected.` for every path that was added, deleted, or
+    has other bytes. No exception applies here: between plan and verification the bytes count, so an edit that Git
+    calls equal and an edit of an ignored file are both found.
+  - *Receipt.* `dirty` says what Git says: whether the files differ from the commit. A file that Git ignores and a
+    difference in line endings that Git calls equal do not make the tree dirty. The receipt therefore has
+    `sourceFilesSha256`, the SHA-256 of the canonical JSON of `sourceFiles` of the plan, and `check-receipt` compares
+    it with the plan and adds a `Note:` line that names up to ten of `localFiles`: the commit alone does not say
+    everything that was tested.
+  - *Key.* The baseline holds digests, never content. The digest of a file with few possible contents can be guessed,
+    which matters for a committed baseline with local settings in it. If `TEST_GATE_SEAL_KEY` is set when the
+    baseline is merged, `sourceFiles` holds HMAC-SHA-256 values of `file <sha256>` with that key and no plain digest;
+    a plan needs the same key, as it does for the seal. Without a key the digests are plain.
+  - *The files of the baseline.* `coverage.json` and `graph.json` are committed, so a checkout can convert their line
+    endings too. They are hashed and parsed with `\r\n` read as `\n`; canonical JSON has neither inside of a string.
+  - *Cost.* Measured for 3300 files (3000 classes and 300 tests with short paths, one changed class) against the
+    engine of commit `88cf852`, on Windows 11 with Git 2.45.1 and Java 21. `coverage.json` grows from 172 KB to
+    509 KB and `selection.json` from 2 KB to 338 KB: about 100 bytes per file, more with longer paths. `plan` read
+    every file before, for the digest of the sources; `verify` reads them now too. Cold engine processes, median of
+    7, on a quiet machine, with the tree that became commit `708c341` but with one process of Git for the checkout
+    form: `plan` 1.51 s before and 1.57 s after, `verify` 1.03 s and 1.24 s, `merge` 1.87 s and 3.34 s (it asks Git
+    for every file once), and `plan` in a checkout with other line endings than those of the baseline 2.86 s,
+    because Git is asked for every converted file. Git alone needed 1.36 s for these files. The files are split
+    among up to four processes of Git since; for the same files four took 0.77 to 1.08 s where one took 2.58 to
+    2.80 s, on a machine that ran other builds. The commands were not measured again on a quiet machine.
+  - *Limits.* Files of a submodule or of another repository inside the tree are compared by their bytes only, so a
+    checkout of a submodule with other line endings is a change. A file that was recorded as a checkout and is a
+    checkout here counts as unchanged although its bytes differ between the two systems: a test that depends on the
+    line endings of its platform fails in a complete run there as well, whatever was changed. A path that begins
+    with a blank or a tab or contains a line feed cannot be given to Git and is compared by its bytes only. A file
+    system that reports names in another Unicode normal form than the one that recorded the baseline (HFS+) shows
+    such a name as deleted and added; this is not tested. Asking Git runs the filters that the repository
+    configures for these files (Git LFS), as a checkout does. The inventory is that of the source directories of
+    the request: a build that adds or removes one adds or removes its files. A generated file in a source
+    directory that is no source of a class, such as a resource with a time stamp, is a change each time it is
+    written with other bytes: name it in `policy.ignored`. A checkout whose directories are spelled in another case
+    than in the commit (possible where the file system ignores case, after a rename that changed only the case)
+    shows their files as deleted and added until the directory is renamed. The inventory is that of the checkout
+    that recorded the baseline: with a baseline from another machine, a local file that Git ignores counts as added
+    until `policy.ignored` names it. Not seen at all, because only Git looks there: outside of the source and
+    resource directories, a file that Git ignores and that a test reads by its path (`.env` in the project
+    directory), a difference in line endings that Git calls equal, and a rename that differs only in case and is
+    not staged. Build output is ignored in the same way and changes all the time, so nothing tells the two apart.
+- **Readable and trusted (Changed).** Two questions about a baseline were one, and a baseline that could not narrow
+  a run was dropped, so that the run was compared with nothing: a known test that was disabled passed. They are
+  separate now.
+  - *Can it be read?* `coverage.json` and `graph.json` exist, can be parsed, are from the same commit, and are from
+    a green run. Then `selection.json` names both (`baselineCoverageSha256`, `baselineGraphSha256`), whatever else
+    is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the rules for
+    renamed tasks and moved tests (section 9), and `BASELINE_CHANGED` if the file is another one by then.
+  - *May it narrow the run?* Only if also its receipt is acceptable (`BASELINE_UNSEALED`, or `BASELINE_INVALID` for a
+    receipt that is damaged or describes other files), `B` is in the clone (`BASELINE_COMMIT_UNAVAILABLE`), and the
+    toolchain is the recorded one (`TOOLCHAIN_MISMATCH`). Otherwise the run is `FULL` with that reason. With a
+    toolchain mismatch the sources are still compared with `B`, so the append-only check runs and `baseCommit` is set.
+    With the other three reasons nothing vouches for `B` or `B` is not there: `baseCommit` is `null`, no source is
+    compared, and no edit of a test is known. `verify` therefore excuses no missing test there: `FEWER_TESTS` fails
+    also for a test whose source was edited, and its message says why. Fetch the history or repair the receipt.
+  - *Not readable* (`BASELINE_MISSING`; `BASELINE_INVALID` for a file that cannot be parsed, files of two commits, or
+    a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
+    whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
+    and the files are committed, so the commit shows it.
+  - The toolchain keys of the Gradle plugin contain the path of the test task (`java:<task path>`), so a renamed
+    task and a patch update of Java are both a `TOOLCHAIN_MISMATCH`. Tested with these keys: after either, a test of
+    the baseline that is disabled fails with `NEW_SKIP`, and one that is missing fails with `FEWER_TESTS`; the same
+    for a deleted receipt, a receipt with another seal, a receipt that describes other files, and a baseline whose
+    commit is not in the clone.
+- A dirty recording is refused by `merge`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
 
@@ -268,12 +360,18 @@ Escalate a changed class `C` when one of these holds:
    path, in order. For an annotation type that occurs on a changed class and belongs neither to the project, nor to a
    framework (Spring, Jakarta, `javax.inject`, Grails, AspectJ, Hibernate), nor to a library that is known to
    register nothing (the JDK, Groovy, Kotlin, Lombok, JetBrains and JSpecify annotations, Jackson, Checker Framework,
-   SpotBugs, Error Prone, API Guardian, JUnit, Spock), the class file of the type is read from these entries, of all
-   test tasks together, first hit first, and so are the annotations that it carries, recursively. Nothing else of the
-   class path is read. The annotation makes the class visible if a framework type is behind it (on a test container
-   one that is not in the list above), with a message that names both, and if its class file is not found or cannot
-   be read, with a message that says so. Without `testClasspath` nothing can be read, so every such annotation counts:
-   a build should always send it. On a class of the application the annotation counts in any case if the recording
+   SpotBugs, Error Prone, API Guardian, JUnit, Spock), the class file of the type is read from these entries, and so
+   are the annotations that it carries, recursively. Nothing else of the class path is read. Each test task has its
+   own class path, and a class loader takes a type from the first entry that has it, so the type is looked up **for
+   each task, in the order of its class path** (**Changed**: the class paths of all tasks were one list, and the first
+   hit hid the others). The annotation makes the class visible if a framework type is behind it in the class path
+   of any task (on a test container one that is not in the list above), with a message that names both. A task
+   whose class path does not have the type says nothing: the JVM drops an annotation whose type is missing. It also
+   makes the class visible, with a message that says that it cannot be read, if no class path has the type, if a
+   class file of it cannot be read, or if the first archive that has the name is a multi-release archive
+   (`Multi-Release: true` in its manifest) with an entry for the type below `META-INF/versions/`: which of the two
+   the tests load depends on the Java version that runs them (**Changed**: the base entry was read). Without
+   `testClasspath` nothing can be read, so every such annotation counts: a build should always send it. On a class of the application the annotation counts in any case if the recording
    saw a shared context, as before: a library can act on its annotation by name, as an aspect does, and a class of
    the application can be a bean of that context. Without a shared context its composition decides (**Changed**: it
    did not count there at all). The lists of types above cannot become shorter through this: a framework type acts
@@ -282,7 +380,8 @@ Escalate a changed class `C` when one of these holds:
    class with a library annotation that carries `@Component`, directly or through a second library annotation, from
    a class directory and from a jar, becomes a bean, breaks a test that scans the package, and the plan is `FULL`; a
    library annotation that carries nothing of a framework leaves the plan scoped; without the class path, or without
-   the library on it, the plan is `FULL`. Not covered: a stereotype that a test class inherits from a library
+   the library on it, the plan is `FULL`; with two tasks of which only one has the stereotype behind the annotation,
+   in either order, and with a multi-release jar that has another version of the annotation, the plan is `FULL`. Not covered: a stereotype that a test class inherits from a library
    superclass through an `@Inherited` annotation; the supertypes of library types are not read.
    **Not modeled:** what one test leaves behind for another in the same JVM or outside of it: rows in a shared
    database or container, static fields, system properties, a broker, a context that two tests share through the
@@ -537,7 +636,8 @@ Known limits: a `native` method of a project supertype and an order that a libra
 are not visible; a base class that looks up test methods by reflection can see a new test;
 a **library** class in a package of the project, or a member class inherited from a library, is not visible and could hide an
 imported name. The verifier checks only edited files, so it does not report a new class that hides a
-name in an unedited test.
+name in an unedited test. An existing test source that Git does not track has no earlier text to compare with:
+section 5, "Test sources that Git does not track".
 
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, `.editorconfig`, unless
 they are below a source or resource directory of the project. `sourceReadingTests` are evaluated before that, and so
@@ -552,7 +652,9 @@ audit log paths are exempt from every rule, tracked or not; a similar name is no
 `**` crosses segments, everything else is literal and case-sensitive. Rejected as the configuration error of its
 option: an empty or blank pattern, a leading or trailing slash, `//`, white space at the beginning or the end, a
 segment that is `.` or `..` (paths of the repository are in their normal form, so such a pattern would silently match
-nothing), and the characters `?`, `{`, `}`, `[`, `]`, `\`, and `!`. `docs/glob-cases.json` lists accepted and rejected
+nothing), and the characters `?`, `{`, `}`, `[`, `]`, `\`, and `!`. A character outside of the basic plane (a pair
+of surrogates in Java) is one literal character (**Changed**: its two halves were quoted apart, and the pattern
+matched nothing). `docs/glob-cases.json` lists accepted and rejected
 patterns; the engine is tested against it, and so is the plugin, so that both decide the same.
 
 **Shadow check (Changed).** The kill-switch trips when a complete run has a failing test outside `wouldSelect` and
@@ -605,6 +707,15 @@ task that kept its name. A task that was added while all tasks of the baseline a
 with; the tasks of the baseline are checked as always. The plan of such a change is `FULL` in both cases
 (`NEW_TEST_TASK`, `TEST_TASK_MISSING`).
 
+**Moved tests (Changed).** A test class that moves to the source set of another test task is found by the graph in
+the new task and not in the old one any more. The plan then expects it in the new task only (it expected it in both,
+and a green complete run failed with `TEST_NOT_EXECUTED`). `verify` compares it there with what the baseline counted
+for it in the tasks that lost it, so that the move cannot hide a skip or a missing test: `NEW_SKIP` and `FEWER_TESTS`
+as if it had stayed. The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
+the old path and so a complete run. A class that the old task still has is not moved: two tasks can share their
+classes and split them by tag, and each is compared with its own results. A class of the baseline that the graph
+does not take for a test in any task stays where it was, because another test engine may run it.
+
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
 class and name in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
@@ -622,8 +733,8 @@ reads the receipt of a run and the plan, nothing else: not the working tree, not
 commit as the full id; `null` or absent means the commit that is checked out in `project.repoRoot`), `allowDirty` (`null`
 or absent means `false`), and `modes` (the accepted modes, at least one of `preflight`, `shadow`, `authoritative`; anything
 else is the configuration error `modes`). Exit code 0 prints `Receipt accepted: <outcome>, mode <mode>, commit <id>,
-decision <decision>, seal <algorithm>` and `Note:` lines: one for a plain seal, and one if the run had files that Git
-ignores in the source directories (section 5), which names up to ten of them. Exit code 2 prints one line
+decision <decision>, seal <algorithm>` and `Note:` lines: one for a plain seal, and one if the run had files in the
+source directories that the commit does not contain (`localFiles`, section 5), which names up to ten of them. Exit code 2 prints one line
 `<CODE>: <sentence>` per problem on stderr and nothing on stdout:
 
 | Code | When |
@@ -633,7 +744,7 @@ ignores in the source directories (section 5), which names up to ten of them. Ex
 | `RECEIPT_TYPE` | `type` is not `RUN`, for example the receipt of a baseline; nothing else is checked |
 | `RECEIPT_NOT_KEYED` | `requireSealed` is true and the receipt does not name the seal `hmac-sha256` |
 | `RECEIPT_SEAL` | the rule of section 5 for seals: no seal, the content does not match it, sealed with a key but `TEST_GATE_SEAL_KEY` is not set, or sealed without a key although it is set |
-| `PLAN_MISMATCH` | the plan file is absent, cannot be read, or its SHA-256 is not `selectionSha256` of the receipt; or (**Changed**) the plan with that digest is no valid plan, or says something else than the receipt in `planId`, `decision`, `mode`, `commitSha` (`headCommit` of the plan), `dirty`, `project`, or `ignoredFilesSha256`. The message names each such member with both values |
+| `PLAN_MISMATCH` | the plan file is absent, cannot be read, or its SHA-256 is not `selectionSha256` of the receipt; or (**Changed**) the plan with that digest is no valid plan, or says something else than the receipt in `planId`, `decision`, `mode`, `commitSha` (`headCommit` of the plan), `dirty`, `project`, or `sourceFilesSha256`. The message names each such member with both values |
 | `RECEIPT_NOT_PASSED` | `outcome` is not `PASSED` |
 | `RECEIPT_PROJECT` | (**Changed**: new) `project` of the receipt is not the project of the request |
 | `RECEIPT_COMMIT` | `commitSha` is not the expected commit |
