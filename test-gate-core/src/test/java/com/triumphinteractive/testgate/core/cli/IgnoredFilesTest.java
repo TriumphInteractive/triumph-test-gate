@@ -59,10 +59,16 @@ class IgnoredFilesTest {
         return project.plan();
     }
 
-    private void isFull(String failure, String message) throws Exception {
+    private static String unmapped(String path) {
+        return "FULL: UNMAPPED_FILE: Nothing is known about what depends on " + path
+                + ". The checked-out commit does not contain this path. The gate compares it with the baseline "
+                + "inventory. If the build generates it, policy.ignored can name it.";
+    }
+
+    private void isFull(String failure) throws Exception {
         Map<String, Object> selection = project.planAfterUpperTestBroke(failure);
         assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection), project.output);
-        assertEquals("FULL: UNMAPPED_FILE: " + message, project.output.strip());
+        assertEquals(unmapped(LOCAL), project.output.strip());
         assertEquals(false, selection.get("dirty"), "Git does not track the file, so the commit is still what it was");
     }
 
@@ -82,12 +88,10 @@ class IgnoredFilesTest {
     @Test
     void deletedChangedAndAddedIgnoredFilesAreChanges() throws Exception {
         project.repo.delete(LOCAL);
-        isFull("the setting is missing", "Nothing is known about what depends on " + LOCAL + ".");
+        isFull("the setting is missing");
 
         project.repo.write(LOCAL, "prod");
-        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track the "
-                + "file, so it is compared with what the baseline recorded. If each build writes it with other "
-                + "bytes, policy.ignored can name it.");
+        isFull("the setting is prod");
 
         project.repo.write(LOCAL, "dev");
         assertEquals(null, project.runTest("UpperTest"));
@@ -95,9 +99,7 @@ class IgnoredFilesTest {
 
         project.repo.write("src/main/resources/more.local", "x");
         Map<String, Object> selection = plan();
-        assertEquals("FULL: UNMAPPED_FILE: Nothing is known about what depends on src/main/resources/more.local. Git "
-                + "does not track the file, so it is compared with what the baseline recorded. If each build writes "
-                + "it with other bytes, policy.ignored can name it.", project.output.strip());
+        assertEquals(unmapped("src/main/resources/more.local"), project.output.strip());
         assertTrue(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles")
                 .contains("src/main/resources/more.local"));
 
