@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.policy.Glob;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -36,6 +37,18 @@ class GlobCasesTest {
                     () -> TestGatePlan.requireGlobs(OPTION, List.of(glob)), "'" + glob + "'");
             assertTrue(failure.getMessage().startsWith(OPTION + " has the glob '" + glob + "', which "),
                     failure.getMessage());
+        }
+    }
+
+    /** The engine itself, as the tests of the plugin have it on their class path, against the same table. */
+    @Test
+    void theEngineDecidesEachCaseAsThePluginDoes() throws IOException {
+        Map<String, Object> cases = CanonicalJson.readFile(Path.of(System.getProperty("testgate.globCases")));
+        for (String glob : CanonicalJson.strings(cases.get("accepted"), "accepted")) {
+            assertDoesNotThrow(() -> Glob.of(glob), "'" + glob + "'");
+        }
+        for (String glob : CanonicalJson.strings(cases.get("rejected"), "rejected")) {
+            assertThrows(IllegalArgumentException.class, () -> Glob.of(glob), "'" + glob + "'");
         }
     }
 }
