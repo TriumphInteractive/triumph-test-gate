@@ -323,6 +323,8 @@ public abstract class CurrentBuild
      * @param tasks paths of the participating test tasks
      */
     public void requireSetupsCompared(String step, Collection<String> tasks) {
+        // NO-SOURCE bypasses the action that would have reported a failure from the condition.
+        tasks.stream().sorted().forEach(this::failIfStopped);
         List<String> missing = tasks.stream().filter(task -> !comparedSetups.contains(task)).sorted().toList();
         if (!missing.isEmpty()) {
             throw new GradleException(step + " cannot accept this run: " + String.join(", ", missing) + " did not "
