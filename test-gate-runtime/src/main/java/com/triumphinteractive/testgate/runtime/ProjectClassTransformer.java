@@ -72,7 +72,7 @@ final class ProjectClassTransformer implements ClassFileTransformer {
             return ids.isEmpty() ? null
                     : EntryInstrumenter.instrument(classFile, ids, page ? Set.of() : callbacks.of(original, loader));
         } catch (Throwable e) {
-            uncertain.accept("Class " + className + " could not be instrumented: " + e);
+            uncertain.accept("Class " + className + " could not be instrumented: " + Failures.text(e));
             return null;
         }
     }

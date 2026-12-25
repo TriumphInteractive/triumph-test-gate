@@ -101,6 +101,13 @@ final class Callbacks {
             "jakarta/validation/ConstraintValidator#isValid",
             // Operation.ADVICE observes the choice. The advice runs for each call, around all that the method does.
             "org/aopalliance/intercept/MethodInterceptor#invoke",
+            // Asked for every exchange. What they return is the exchange that goes on, which nothing keeps.
+            "org/springframework/web/server/WebFilter#filter",
+            "org/springframework/web/server/WebHandler#handle",
+            "org/springframework/web/server/WebExceptionHandler#handle",
+            "org/springframework/web/reactive/function/server/HandlerFunction#handle",
+            "org/springframework/web/reactive/function/server/HandlerFilterFunction#filter",
+            "org/springframework/web/reactive/function/client/ExchangeFilterFunction#filter",
             // Asked for every request.
             "org/springframework/web/servlet/HandlerInterceptor#preHandle",
             "grails/artefact/Interceptor#before",

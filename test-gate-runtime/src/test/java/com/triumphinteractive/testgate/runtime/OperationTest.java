@@ -18,6 +18,7 @@ import java.util.zip.ZipEntry;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -82,11 +83,70 @@ class OperationTest {
         assertEquals(Set.of(), Set.copyOf(row.constants()));
     }
 
-    private static void assertEveryOperation(String path) throws IOException {
+    /**
+     * A version that renames a call inside of an operation, or one of several methods of a row, must not look like the
+     * versions that the table was written for: what the row would have seen there is missing in the recording.
+     */
+    @Test
+    void aClassThatLacksAPartOfItsRowMakesTheRecordingUncertain() throws IOException {
+        List<File> jars = jars(System.getProperty("operation.libraries"));
+        Operation.Inside call = Operation.CACHE.inside.getFirst();
+        byte[] withoutCall = renamed(read(jars, Operation.CACHE.owner), null, call);
+        byte[] withoutMethod = renamed(read(jars, Operation.SERIALIZER.owner), "findPropertyTypeSerializer", null);
+
+        List<String> ofCall = uncertainAfter(Operation.CACHE.owner, withoutCall);
+        List<String> ofMethod = uncertainAfter(Operation.SERIALIZER.owner, withoutMethod);
+
+        assertEquals(1, ofCall.size(), ofCall.toString());
+        assertTrue(ofCall.getFirst().contains("CACHE") && ofCall.getFirst().contains(call.name())
+                && ofCall.getFirst().contains("execute"), ofCall.toString());
+        assertFalse(ContextLoadTransformer.operations(withoutCall).contains(Operation.CACHE));
+        assertEquals(1, ofMethod.size(), ofMethod.toString());
+        assertTrue(ofMethod.getFirst().contains("SERIALIZER")
+                && ofMethod.getFirst().contains("findPropertyTypeSerializer"), ofMethod.toString());
+    }
+
+    private static List<String> uncertainAfter(String className, byte[] classFile) {
+        List<String> uncertain = new ArrayList<>();
+        new ContextLoadTransformer(uncertain::add).transform(OperationTest.class.getClassLoader(), className, null, null,
+                classFile);
+        return uncertain;
+    }
+
+    /** The class with another name for a method, or for the method that a call inside names. */
+    private static byte[] renamed(byte[] classFile, String method, Operation.Inside call) {
+        ClassReader reader = new ClassReader(classFile);
+        ClassWriter writer = new ClassWriter(reader, 0);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                String declared = name.equals(method) ? "renamed" : name;
+                return new MethodVisitor(Opcodes.ASM9, super.visitMethod(access, declared, descriptor, signature,
+                        exceptions)) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String called, String calledDescriptor,
+                            boolean isInterface) {
+                        boolean renames = call != null && call.matches(owner, called, calledDescriptor);
+                        super.visitMethodInsn(opcode, owner, renames ? "renamed" : called, calledDescriptor,
+                                isInterface);
+                    }
+                };
+            }
+        }, 0);
+        return writer.toByteArray();
+    }
+
+    private static List<File> jars(String path) {
         List<File> jars = new ArrayList<>();
         for (String jar : path.split(File.pathSeparator)) {
             jars.add(new File(jar));
         }
+        return jars;
+    }
+
+    private static void assertEveryOperation(String path) throws IOException {
+        List<File> jars = jars(path);
         for (Operation operation : Operation.values()) {
             String declaring = operation.owner != null ? operation.owner : DECLARED_BY.get(operation);
             assertNotNull(declaring, "This test names no class for " + operation);
@@ -94,36 +154,19 @@ class OperationTest {
             assertNotNull(classFile, declaring + " is in none of " + jars);
             assertTrue(ContextLoadTransformer.operations(classFile).contains(operation),
                     operation + " is not in " + declaring + " of " + jars);
-            // A row without a class may have each of its methods in another class.
-            for (String name : operation.owner == null ? List.<String>of() : operation.names()) {
-                assertTrue(hasMethod(classFile, operation, name),
-                        operation + " finds no method " + name + " in " + declaring + " of " + jars);
-            }
+            // The question that a recording asks: a method for each name of a row with a class, and every call that
+            // the row needs. A row without a class may have each of its methods in another class.
+            assertEquals(List.of(), ContextLoadTransformer.problems(classFile));
             if (operation.start != null && operation.start.asksInside()) {
                 // Without the call inside, every load of the delegate of Spring would count as a boot.
-                assertTrue(ContextLoadTransformer.hasInside(new ClassReader(classFile), operation.method,
-                        operation.descriptor, operation), operation + " has not its calls inside in " + declaring);
+                assertEquals(Set.copyOf(operation.inside), ContextLoadTransformer.insideCalls(new ClassReader(classFile),
+                        operation.method, operation.descriptor, operation), declaring);
             }
             List<String> uncertain = new ArrayList<>();
             assertNotNull(new ContextLoadTransformer(uncertain::add).transform(OperationTest.class.getClassLoader(),
                     declaring, null, null, classFile));
             assertEquals(List.of(), uncertain);
         }
-    }
-
-    /** Whether a class has a method with code that the row finds under this one of its names. */
-    private static boolean hasMethod(byte[] classFile, Operation operation, String name) {
-        boolean[] found = new boolean[1];
-        new ClassReader(classFile).accept(new ClassVisitor(Opcodes.ASM9) {
-            @Override
-            public MethodVisitor visitMethod(int access, String method, String descriptor, String signature,
-                    String[] exceptions) {
-                found[0] |= (access & Opcodes.ACC_ABSTRACT) == 0 && Operation.like(name, method)
-                        && Operation.like(operation.descriptor, descriptor);
-                return null;
-            }
-        }, ClassReader.SKIP_CODE);
-        return found[0];
     }
 
     private static byte[] read(List<File> jars, String className) throws IOException {

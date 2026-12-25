@@ -29,6 +29,8 @@ final class Segment {
     boolean callbacks;
     /** An object that nothing sees end kept something. If the segment has hits, its test classes use what is kept. */
     boolean usedIfEntered;
+    /** What makes the recording uncertain if the hits belong to the boot set. */
+    final Set<String> doubts = new TreeSet<>();
     /** No test class was running. */
     boolean gap;
     /** A gap that no test class precedes. */

@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.runtime;
 import java.lang.instrument.ClassFileTransformer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -74,12 +75,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             Brackets brackets = new Brackets(writer, reader);
             reader.accept(brackets, 0);
-            for (Operation operation : Operation.values()) {
-                if (className.equals(operation.owner) && !brackets.observed.contains(operation)) {
-                    uncertain.accept("Class " + className + " has no method " + operation.method + operation.descriptor
-                            + " as the supported versions have it");
-                }
-            }
+            brackets.problems().forEach(uncertain);
             if (!brackets.changed) {
                 return null;
             }
@@ -95,12 +91,12 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             brackets.observed.forEach(operation -> ContextLoads.observed(operation, loader, binaryName));
             return writer.toByteArray();
         } catch (Throwable e) {
-            uncertain.accept("Class " + className + " could not be observed: " + e);
+            uncertain.accept("Class " + className + " could not be observed: " + Failures.text(e));
             return null;
         }
     }
 
-    /** The operations that a class file has, for the tests of the table. */
+    /** The operations that a class file has, with every call that they need: for the tests of the table. */
     static Set<Operation> operations(byte[] classFile) {
         ClassReader reader = new ClassReader(classFile);
         Brackets brackets = new Brackets(null, reader);
@@ -108,8 +104,20 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         return brackets.observed;
     }
 
-    /** Whether a method of a class has each of the calls that the row is told of inside. */
-    static boolean hasInside(ClassReader reader, String method, String descriptor, Operation operation) {
+    /**
+     * What a class file lacks of the rows that name its class, one text for each: a method for each name of the row,
+     * and in it every call that the row needs. A recording with such a class is uncertain, and the tests of the table
+     * ask the same question about the supported versions.
+     */
+    static List<String> problems(byte[] classFile) {
+        ClassReader reader = new ClassReader(classFile);
+        Brackets brackets = new Brackets(null, reader);
+        reader.accept(brackets, 0);
+        return brackets.problems();
+    }
+
+    /** The calls that a method of a class has of those that the row is told of inside. */
+    static Set<Operation.Inside> insideCalls(ClassReader reader, String method, String descriptor, Operation operation) {
         Set<Operation.Inside> found = new HashSet<>();
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
@@ -128,7 +136,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 };
             }
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return found.size() == operation.inside.size();
+        return found;
     }
 
     private static byte[] bytes(String text) {
@@ -182,7 +190,11 @@ final class ContextLoadTransformer implements ClassFileTransformer {
 
         private final ClassReader reader;
         private final String className;
+        /** The rows that have a method here with every call that the row needs. */
         private final Set<Operation> observed = EnumSet.noneOf(Operation.class);
+        /** For the rows of this class: the names that have a method, and what these methods lack. */
+        private final Set<String> named = new HashSet<>();
+        private final List<String> incomplete = new ArrayList<>();
         private boolean changed;
         private boolean certain;
 
@@ -204,19 +216,54 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                         && ((access & Opcodes.ACC_STATIC) == 0 || needsNoObject(operation))) {
                     changed = true;
                     certain |= operation.certain;
-                    if (!operation.needsInside()) {
+                    Set<Operation.Inside> calls = insideCalls(reader, name, descriptor, operation);
+                    List<Operation.Inside> missing = operation.inside.stream()
+                            .filter(inside -> inside.required() && !calls.contains(inside)).toList();
+                    List<String> names = operation.names().stream().filter(pattern -> Operation.like(pattern, name))
+                            .map(pattern -> operation + " " + pattern).toList();
+                    if (missing.isEmpty()) {
                         observed.add(operation);
+                        named.addAll(names);
+                    } else if (operation.owner != null) {
+                        // In a row without a class, such a method is another method that has the same signature.
+                        for (Operation.Inside inside : missing) {
+                            incomplete.add("The method " + name + descriptor + " of class " + binaryName()
+                                    + " does not call " + inside.name() + inside.descriptor()
+                                    + " as the supported versions do: the operation " + operation
+                                    + " cannot be observed");
+                        }
+                        named.addAll(names);
                     }
                     boolean asksInside = operation.start != null && operation.start.asksInside()
-                            && hasInside(reader, name, descriptor, operation);
-                    return new Bracket(next, operation, asksInside, () -> observed.add(operation));
+                            && calls.containsAll(operation.inside);
+                    return new Bracket(next, operation, asksInside, operation + " " + binaryName() + "." + name);
                 }
             }
             return next;
         }
 
+        private String binaryName() {
+            return className.replace('/', '.');
+        }
+
+        private List<String> problems() {
+            List<String> result = new ArrayList<>(incomplete);
+            for (Operation operation : Operation.values()) {
+                for (String pattern : className.equals(operation.owner) ? operation.names() : List.<String>of()) {
+                    if (!named.contains(operation + " " + pattern)) {
+                        result.add("Class " + binaryName() + " has no method " + pattern + operation.descriptor
+                                + " as the supported versions have it: the operation " + operation
+                                + " cannot be observed");
+                    }
+                }
+            }
+            return result;
+        }
+
+        /** Whether the calls of the row need no {@code this}. What a method returns, a static one returns too. */
         private static boolean needsNoObject(Operation operation) {
-            return operation.start != null && operation.start.arguments() == 0 && operation.finish.arguments() == 0;
+            return operation.start != null && operation.start.arguments() == 0
+                    && operation.finish.arguments() != Operation.Entry.THIS;
         }
     }
 
@@ -229,14 +276,15 @@ final class ContextLoadTransformer implements ClassFileTransformer {
 
         private final Operation operation;
         private final boolean asksInside;
-        private final Runnable found;
+        /** The row and the method, for the messages of the recorder. */
+        private final String where;
         private final Label start = new Label();
 
-        private Bracket(MethodVisitor next, Operation operation, boolean asksInside, Runnable found) {
+        private Bracket(MethodVisitor next, Operation operation, boolean asksInside, String where) {
             super(Opcodes.ASM9, next);
             this.operation = operation;
             this.asksInside = asksInside;
-            this.found = found;
+            this.where = where;
         }
 
         @Override
@@ -245,7 +293,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             Operation.Entry entry = operation.start;
             if (entry != null) {
                 for (int local = 0; local < entry.arguments(); local++) {
-                    super.visitVarInsn(Opcodes.ALOAD, local);
+                    super.visitVarInsn(Opcodes.ALOAD, entry.from() + local);
                 }
                 if (entry.type() != null) {
                     super.visitLdcInsn(entry.type());
@@ -253,7 +301,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 if (entry.asksInside()) {
                     super.visitInsn(asksInside ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
                 }
-                report(entry.name(), entry.descriptor());
+                reportWithPlace(entry);
                 super.visitLabel(start);
             }
         }
@@ -263,11 +311,12 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             Operation.Entry entry = operation.finish;
             if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
                 if (entry.arguments() == Operation.Entry.RESULT) {
-                    super.visitInsn(Opcodes.DUP);
+                    // Only an object can get its value later.
+                    super.visitInsn(opcode == Opcodes.ARETURN ? Opcodes.DUP : Opcodes.ACONST_NULL);
                 } else if (entry.arguments() == Operation.Entry.THIS) {
                     super.visitVarInsn(Opcodes.ALOAD, 0);
                 }
-                report(entry.name(), entry.descriptor());
+                reportWithPlace(entry);
             }
             super.visitInsn(opcode);
         }
@@ -283,7 +332,6 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                     copyCalledObject(Type.getArgumentTypes(descriptor));
                 }
                 report(inside.entry(), inside.entryDescriptor());
-                found.run();
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
@@ -324,10 +372,15 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 if (entry.arguments() == Operation.Entry.RESULT) {
                     super.visitInsn(Opcodes.ACONST_NULL);
                 }
-                report(entry.name(), entry.descriptor());
+                reportWithPlace(entry);
                 super.visitInsn(Opcodes.ATHROW);
             }
             super.visitMaxs(maxStack, maxLocals);
+        }
+
+        private void reportWithPlace(Operation.Entry entry) {
+            super.visitLdcInsn(where);
+            report(entry.name(), entry.descriptor());
         }
 
         private void report(String name, String descriptor) {

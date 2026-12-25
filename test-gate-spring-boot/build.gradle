@@ -61,9 +61,12 @@ dependencies {
     testImplementation "org.springframework:spring-jdbc:${libs.versions.springFramework.get()}"
     testImplementation 'com.h2database:h2:2.4.240'
     testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.21.9'
+    // A library that keeps a future, and the reactive filters that Spring asks each time.
+    testImplementation 'com.github.ben-manes.caffeine:caffeine:3.2.3'
+    testImplementation "org.springframework:spring-webflux:${libs.versions.springFramework.get()}"
 
     springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
-    ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc', 'jdbc', 'tx'].each {
+    ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc', 'webflux', 'jdbc', 'tx'].each {
         springNextRuntimeClasspath "org.springframework:spring-${it}:${next.springFramework}"
     }
     springNextRuntimeClasspath "tools.jackson.core:jackson-databind:${next.jackson}"
