@@ -14,8 +14,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Set;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import java.util.zip.Deflater;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -97,6 +101,48 @@ class DigestsTest {
         assertEquals(List.of("demo/one.txt", "two.txt"), List.copyOf(archive.entries().keySet()));
         assertEquals(ONE, archive.entries().get("demo/one.txt"));
         assertEquals(Set.of(), archive.duplicates());
+    }
+
+    private Path withClassPath(String classPath) throws IOException {
+        Path jar = directory.resolve("lib/some.jar");
+        Files.createDirectories(jar.getParent());
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
+        // Not compressed, so that two manifests of one length give two files of one size.
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            out.setLevel(Deflater.NO_COMPRESSION);
+            out.putNextEntry(new JarEntry(JarFile.MANIFEST_NAME));
+            manifest.write(out);
+        }
+        Files.setLastModifiedTime(jar, FileTime.fromMillis(now - 60_000));
+        return jar;
+    }
+
+    /** As the JVM resolves them: relative to the jar, and only files. The answer is kept like a digest. */
+    @Test
+    void readsTheClassPathOfAManifestAndKeepsIt() throws IOException {
+        Digests digests = new Digests(() -> now);
+        Path other = directory.resolve("other/absolute.jar");
+        Path jar = withClassPath("a.jar  sub/b%20c.jar ../up.jar classes/ " + other.toUri()
+                + " https://example.com/d.jar %zz");
+        Path lib = directory.resolve("lib");
+        List<java.io.File> expected = List.of(lib.resolve("a.jar").toFile(), lib.resolve("sub/b c.jar").toFile(),
+                directory.resolve("up.jar").toFile(), lib.resolve("classes").toFile(), other.toFile());
+        assertEquals(expected, digests.classPath(jar.toFile()));
+        assertEquals("0 files read, 0 digests reused", digests.counts());
+
+        // Rewritten in a way that the cache does not notice, to show that the manifest was not read again.
+        withClassPath("x.jar  sub/b%20c.jar ../up.jar classes/ " + other.toUri() + " https://example.com/d.jar %zz");
+        assertEquals(expected, digests.classPath(jar.toFile()));
+        Files.setLastModifiedTime(jar, FileTime.fromMillis(now - 59_000));
+        assertEquals(lib.resolve("x.jar").toFile(), digests.classPath(jar.toFile()).get(0));
+
+        // No manifest, no such attribute, or no archive at all.
+        assertEquals(List.of(), digests.classPath(file("1\n", now - 60_000).toFile()));
+        Path plain = directory.resolve("plain.jar");
+        new JarOutputStream(Files.newOutputStream(plain)).close();
+        assertEquals(List.of(), digests.classPath(plain.toFile()));
     }
 
     /** No tool should write such an archive, and Gradle does when a build script asks for it. */

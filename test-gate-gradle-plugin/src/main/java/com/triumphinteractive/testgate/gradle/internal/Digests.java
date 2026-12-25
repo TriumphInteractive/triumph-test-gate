@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,9 +15,11 @@ import java.nio.file.attribute.FileTime;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.SortedMap;
@@ -26,6 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -58,6 +65,7 @@ public final class Digests {
 
     private final Map<Path, Known<String>> files = new ConcurrentHashMap<>();
     private final Map<Path, Known<Archive>> archives = new ConcurrentHashMap<>();
+    private final Map<Path, Known<List<File>>> classPaths = new ConcurrentHashMap<>();
     private final LongSupplier clock;
     private final AtomicLong read = new AtomicLong();
     private final AtomicLong reused = new AtomicLong();
@@ -90,20 +98,37 @@ public final class Digests {
         return known(archives, archive.toPath(), Digests::readArchive);
     }
 
+    /**
+     * The files that the manifest of a jar adds to a class path with {@code Class-Path}, as the JVM resolves them:
+     * relative to the directory of the jar. Whether they exist is not asked here. Empty for a file that is no archive.
+     */
+    public List<File> classPath(File archive) {
+        return known(classPaths, archive.toPath(), Digests::readClassPath, false);
+    }
+
     /** How often this build has read a file, and how often it knew the digest already. For the log. */
     public String counts() {
         return read.get() + " files read, " + reused.get() + " digests reused";
     }
 
     private <T> T known(Map<Path, Known<T>> all, Path file, Function<Path, T> reader) {
+        return known(all, file, reader, true);
+    }
+
+    /** @param counted whether the content is read, and not only the table of contents and one entry */
+    private <T> T known(Map<Path, Known<T>> all, Path file, Function<Path, T> reader, boolean counted) {
         try {
             BasicFileAttributes now = Files.readAttributes(file, BasicFileAttributes.class);
             Known<T> before = all.get(file);
             if (before != null && before.stillHolds(now)) {
-                reused.incrementAndGet();
+                if (counted) {
+                    reused.incrementAndGet();
+                }
                 return before.value;
             }
-            this.read.incrementAndGet();
+            if (counted) {
+                this.read.incrementAndGet();
+            }
             // Before the content: a change while it is read then looks younger than this.
             long read = clock.getAsLong();
             T value = reader.apply(file);
@@ -152,6 +177,41 @@ public final class Digests {
             throw new UncheckedIOException("Cannot read " + file, e);
         }
         return new Archive(Collections.unmodifiableSortedMap(entries), Collections.unmodifiableSortedSet(duplicates));
+    }
+
+    /**
+     * As the class loader of the JVM does it: the references are separated by spaces, each is a URL relative to the
+     * jar, and only files count.
+     */
+    private static List<File> readClassPath(Path file) {
+        String value;
+        try (JarFile jar = new JarFile(file.toFile(), false)) {
+            Manifest manifest = jar.getManifest();
+            value = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.CLASS_PATH);
+        } catch (IOException e) {
+            // Not an archive. The JVM finds nothing in it either.
+            return List.of();
+        }
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        List<File> result = new ArrayList<>();
+        for (String reference : value.strip().split("\\s+")) {
+            try {
+                URI resolved = file.toUri().resolve(new URI(reference));
+                if ("file".equals(resolved.getScheme())) {
+                    result.add(new File(resolved).toPath().normalize().toFile());
+                }
+            } catch (URISyntaxException | IllegalArgumentException e) {
+                // The JVM cannot follow such a reference either.
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** The SHA-256 of a text, in hexadecimal digits. */
+    static String ofText(String text) {
+        return HexFormat.of().formatHex(sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static MessageDigest sha256() {

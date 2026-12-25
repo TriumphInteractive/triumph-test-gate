@@ -107,7 +107,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   framework, `scanForTestClasses`, `enableAssertions`, and system properties that begin with `junit.`. `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
-  has the name and the SHA-256 of each file on the runtime class path, in order, without the class and resource
+  has the name and the SHA-256 of each file on the runtime class path, in order, and of each file that the manifest of
+  one of them names (`Class-Path`), without the class and resource
   directories of the project and without the recorder. A jar of a source set of the project counts as the directories
   that it was built from, in a recording and in a gate run alike, so an additional output directory of a source set
   (`output.dir`) is listed in both.
@@ -510,6 +511,13 @@ named as limits in this section.
     that the jar leaves out. An entry that equals the file of that name in the directories gives nothing, so an edit of
     a plain resource does not change the class path and stays with the rules for resources.
   - Any other file or directory: `<file name> <SHA-256>`, for a directory of the names and digests of its files.
+  - A file that the manifest of a jar names (`Class-Path`), directly after that jar (**Changed**):
+    `<jar name> -> <file name> <SHA-256>`, or `<jar name> -> <name> (project)` and what follows it for a directory
+    or jar of the project. The JVM loads these files although Gradle does not list them. Names are resolved as the
+    JVM does it, relative to the jar; only local files count. A file that such a file names follows in the same way,
+    each jar once. A name that leads to no file gives no entry, which is the case for the manifests of most
+    libraries in a Gradle cache; the file is an entry, and so a changed class path, as soon as it exists. The names
+    in a manifest are kept with the digest of the jar, so a jar is opened for them once in a build.
   - The jars of the recorder are left out.
   A baseline of an earlier version of the plugin has other entries, which gives one full run and then needs a new
   baseline.

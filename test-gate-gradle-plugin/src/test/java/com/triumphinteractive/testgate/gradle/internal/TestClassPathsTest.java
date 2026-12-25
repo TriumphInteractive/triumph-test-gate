@@ -11,8 +11,10 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import org.gradle.api.GradleException;
 import org.gradle.api.Project;
 import org.gradle.testfixtures.ProjectBuilder;
@@ -133,6 +135,57 @@ class TestClassPathsTest {
                 + "project: META-INF/versions/21/demo/C.class is a class for one version of Java, "
                 + "demo/A.class has other code in the jar, demo/B.class is not in the jar, "
                 + "demo/D.class is only in the jar. "), failure.getMessage());
+    }
+
+    private File archive(String path, String classPath) throws IOException {
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (classPath != null) {
+            manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
+        }
+        Path file = directory.resolve(path);
+        Files.createDirectories(file.getParent());
+        new JarOutputStream(Files.newOutputStream(file), manifest).close();
+        return file.toFile();
+    }
+
+    /**
+     * The JVM loads from the files that the manifest of a jar names, relative to the jar, and from those that these
+     * name in turn. A file that is not there, and a reference that is no file, are nothing to it.
+     */
+    @Test
+    void filesThatAManifestNamesAreEntriesAfterTheirJar() throws IOException {
+        File vendor = archive("vendor/library.jar",
+                "support.jar missing.jar sub/deep%20one.jar https://example.com/remote.jar ../build/classes/java/main/");
+        // Back to the first one: a circle must end.
+        File support = archive("vendor/support.jar", "library.jar");
+        File deep = archive("vendor/sub/deep one.jar", null);
+        Digests digests = new Digests();
+        assertEquals(List.of(
+                "library.jar " + digests.of(vendor),
+                "library.jar -> support.jar " + digests.of(support),
+                "library.jar -> support.jar -> library.jar " + digests.of(vendor),
+                "library.jar -> deep one.jar " + digests.of(deep),
+                "library.jar -> build:classes/java/main (project)",
+                "library.jar " + ONE), entries(vendor, library));
+        assertEquals("library.jar -> deep one.jar", TestClassPaths.name("library.jar -> deep one.jar " + ONE));
+
+        // The jar of the project is no exception, and what it names follows the same rules.
+        Files.createDirectories(jar.toPath().getParent());
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, "../../vendor/sub/deep%20one.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar.toPath()), manifest)) {
+            out.putNextEntry(new JarEntry("demo/A.class"));
+            out.write("1\n".getBytes());
+            out.putNextEntry(new JarEntry("note.txt"));
+            out.write("1\n".getBytes());
+        }
+        List<String> own = entries(jar);
+        assertEquals(3, own.size(), own.toString());
+        assertEquals("sample.jar (project)", own.get(0));
+        assertTrue(own.get(1).startsWith("sample.jar!META-INF/MANIFEST.MF "), own.toString());
+        assertEquals("sample.jar -> deep one.jar " + digests.of(deep), own.get(2));
     }
 
     @Test

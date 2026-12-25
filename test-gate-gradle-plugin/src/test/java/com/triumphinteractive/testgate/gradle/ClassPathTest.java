@@ -6,11 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -228,6 +235,71 @@ class ClassPathTest {
                     + "and would be called 'outside:classes'."), result.getOutput());
             assertFalse(project.passed());
         }
+    }
+
+    static void archive(TestProject project, String path, String classPath, Map<String, String> entries)
+            throws IOException {
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (classPath != null) {
+            manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
+        }
+        Path file = project.directory.resolve(path);
+        Files.createDirectories(file.getParent());
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(file), manifest)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                out.putNextEntry(new JarEntry(entry.getKey()));
+                out.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    private static List<String> entriesOf(TestProject project, String command, String start) {
+        Map<?, ?> setup = (Map<?, ?>) ((Map<?, ?>) project.request(command).get("testTasks")).get(":test");
+        return ((List<?>) setup.get("classpath")).stream().map(String.class::cast)
+                .filter(entry -> entry.startsWith(start)).toList();
+    }
+
+    /**
+     * The manifest of a jar can name more files for the class path, and the JVM loads from them. They are compared
+     * like the jar itself; one that is not there is nothing until it is.
+     */
+    @Test
+    void filesThatTheManifestOfALibraryNamesAreOnTheClassPath() throws IOException {
+        TestProject project = TestProject.java(directory, "dependencies { testRuntimeOnly files('vendor/library.jar') }");
+        archive(project, "vendor/library.jar", "support.jar missing.jar", Map.of());
+        archive(project, "vendor/support.jar", "deep/more.jar", Map.of("value.txt", "works"));
+        archive(project, "vendor/deep/more.jar", null, Map.of("more.txt", "more"));
+        project.test("test", "AlphaTest", """
+                try (java.io.InputStream in = getClass().getResourceAsStream("/value.txt")) {
+                    org.junit.jupiter.api.Assertions.assertEquals("works", new String(in.readAllBytes()));
+                }
+                org.junit.jupiter.api.Assertions.assertNotNull(getClass().getResource("/more.txt"));
+                """);
+        project.run(MERGE, COLLECT);
+        List<String> recorded = entriesOf(project, "merge", "library.jar");
+        assertEquals(3, recorded.size(), recorded.toString());
+        assertTrue(recorded.get(0).matches("library\\.jar [0-9a-f]{64}"), recorded.toString());
+        assertTrue(recorded.get(1).matches("library\\.jar -> support\\.jar [0-9a-f]{64}"), recorded.toString());
+        assertTrue(recorded.get(2).matches("library\\.jar -> support\\.jar -> more\\.jar [0-9a-f]{64}"),
+                recorded.toString());
+        project.runTwice(VERIFY);
+        assertEquals(recorded, entriesOf(project, "plan", "library.jar"));
+        assertTrue(project.passed());
+
+        archive(project, "vendor/support.jar", "deep/more.jar", Map.of("value.txt", "broken"));
+        BuildResult red = project.fail(VERIFY);
+        assertTrue(red.getOutput().contains("Reusing configuration cache."), red.getOutput());
+        assertTrue(red.getOutput().contains("failed: demo.AlphaTest"), red.getOutput());
+        List<String> changed = entriesOf(project, "plan", "library.jar");
+        assertEquals(recorded.get(0), changed.get(0));
+        assertNotEquals(recorded.get(1), changed.get(1));
+        assertEquals(recorded.get(2), changed.get(2));
+
+        // A file that was not there counts once it is.
+        archive(project, "vendor/missing.jar", null, Map.of());
+        project.fail(VERIFY);
+        assertEquals(4, entriesOf(project, "plan", "library.jar").size());
     }
 
     /** The first of two files with one name wins, so the directories of the project keep their place in the list. */

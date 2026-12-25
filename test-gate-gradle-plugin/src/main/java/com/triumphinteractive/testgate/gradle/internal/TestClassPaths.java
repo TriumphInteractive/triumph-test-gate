@@ -29,6 +29,9 @@ import org.gradle.api.file.FileCollection;
  * <li>A jar of the recorder, which only a recording has. It is left out.</li>
  * <li>Anything else is a library: its name and the digest of its content.</li>
  * </ul>
+ *
+ * <p>The manifest of a jar can add files to the class path ({@code Class-Path}). Each such file that exists is an entry
+ * of its own after its jar, by the same rules, and so are the files that it names in turn.
  */
 public final class TestClassPaths {
 
@@ -40,6 +43,8 @@ public final class TestClassPaths {
     private static final String OWN = " (project)";
     private static final String ABSENT = " absent";
     private static final String DUPLICATE = " duplicate";
+    /** Between a jar and a file that its manifest adds to the class path. */
+    private static final String REFERENCE = " -> ";
 
     private final Map<File, String> directories;
     private final Map<File, List<File>> jars;
@@ -65,21 +70,36 @@ public final class TestClassPaths {
      */
     public List<String> entries(Iterable<File> classpath, String task, Digests digests) {
         Set<File> recorderJars = new HashSet<>(recorder.getFiles());
+        Set<File> followed = new HashSet<>();
         List<String> result = new ArrayList<>();
         for (File file : classpath) {
-            if (recorderJars.contains(file)) {
-                continue;
-            }
-            if (directories.containsKey(file)) {
-                // Also if it does not exist yet: the first resource of a source set does not change the class path.
-                result.add(directories.get(file) + OWN);
-            } else if (jars.containsKey(file)) {
-                result.addAll(jar(file, jars.get(file), task, digests));
-            } else if (file.exists()) {
-                result.add(file.getName() + " " + digests.of(file));
+            if (!recorderJars.contains(file)) {
+                add(file, "", task, digests, followed, result);
             }
         }
         return result;
+    }
+
+    /**
+     * @param owner    the jars that led here with the {@code Class-Path} of their manifests, as the start of the name
+     * @param followed jars whose manifest was read, so that each is read once and a circle ends
+     */
+    private void add(File file, String owner, String task, Digests digests, Set<File> followed, List<String> result) {
+        if (directories.containsKey(file)) {
+            // Also if it does not exist yet: the first resource of a source set does not change the class path.
+            result.add(owner + directories.get(file) + OWN);
+        } else if (jars.containsKey(file)) {
+            jar(file, jars.get(file), task, digests).forEach(entry -> result.add(owner + entry));
+        } else if (file.exists()) {
+            result.add(owner + file.getName() + " " + digests.of(file));
+        }
+        // The JVM also loads from the files that the manifest of a jar names. Most libraries name none, or files
+        // that are not there, which the JVM ignores: such a file counts as soon as it exists.
+        if (file.isFile() && followed.add(file)) {
+            for (File reference : digests.classPath(file)) {
+                add(reference, owner + file.getName() + REFERENCE, task, digests, followed, result);
+            }
+        }
     }
 
     /** The names of the jars of the project, sorted. An entry for something in such a jar starts with one and "!". */
