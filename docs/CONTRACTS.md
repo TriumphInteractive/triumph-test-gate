@@ -208,7 +208,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
   framework, `scanForTestClasses`, `enableAssertions`, `java` (the Java that runs the tests of the task, section 10),
   and `junitOptions`: every place that gives the test JVM a
-  `junit.*` system property, as it stands (section 10). `excluded` has the
+  `junit.*` system property, with the option as it stands and nothing readable of the text around it (section 10).
+  `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
   has the name and the SHA-256 of each file on the runtime class path, in order, and of each file that the manifest of
@@ -719,8 +720,47 @@ named as limits in this section.
   step that is disabled or that a condition skips fails the next one, so a plan, markers, reports, or shards that an
   earlier build left cannot stand in for it. The plan and the start of a recording also fail if the class files of a
   test task are not the ones that `testGateGraph` found; the start of a recording runs after `testGateGraph` for that.
+- The gate accepts that a participating task had nothing to run only if the task compared its complete setup with
+  the plan in this build, after everything that it depends on (**Changed**). A plan is made before the task has its
+  turn and can be wrong about it. When Gradle asks the conditions of a participating task, which it also does for a
+  task without selected tests, the condition of the gate compares the filters, the options, the candidate classes,
+  the class path with its digests, and the class files of the project with what the engine was told, and the
+  build service notes that. `testGateVerify` fails if one participating task has no such note, selected or not
+  (`testGateVerify cannot accept this run: :test did not compare itself with the plan in this build`): the task is
+  disabled, or a condition of the build script, which Gradle asks before ours, skipped it. So a resource that a
+  dependency of the task writes after the plan fails the task although the plan selects nothing for it, and
+  `enabled = false` or `onlyIf { false }` on a participating task fails the gate with and without selected tests. A
+  task that should not take part must be left out of `testGate.testTasks`.
+  A failure in that condition is the failure of the task. Gradle says of a condition that throws only
+  `Could not evaluate onlyIf predicate`, and shows the reason only with `--stacktrace`. So the condition keeps the
+  reason and lets the task start, and the first action of the gate, before any test, fails with it:
+  `Execution failed for task ':test'` and the reason below it. The tests of the plugin run their builds without
+  `--stacktrace` (**Changed**), so every message that a test looks for is in the output of a plain build.
+  Named limit: a build in which the tasks of the gate and the test tasks are all disabled or skipped together is
+  green and has no receipt. Neither a plan nor a test nor `testGateVerify` ran, so no code of the gate had a say; a
+  test shows it. A release must therefore ask for the receipt (`testGateCheckReceipt`) and not only for the exit
+  code of the build.
+- The class files of the project must stay as the graph found them (**Changed**). A class path names the class
+  directories of the project without a digest, because their content is the business of the graph. So nothing else
+  would notice a class file that is replaced under its name after `testGateGraph`: the plan would find nothing
+  changed, and the tests would run code that it knows nothing about. `testGateGraph` takes the SHA-256 of every
+  class file below the class directories that it gives the engine (those of the production code and of every
+  participating test task), directly before the engine reads them. `testGatePlan` and the start of a recording
+  fail if a class file there has other content, is gone, or is new. Each participating task fails if one has other
+  content or is gone, when Gradle asks its conditions and directly before and after its tests, with up to five
+  names
+  (`The compiled classes of the project changed after testGateGraph had read them: demo/Calculator.class has other content`).
+  A class file that appears after the plan does not count: tests may add class files, and may write one again with
+  the same bytes, but must not change or delete one that the graph read.
+  Cost: each class file is read once for the graph. A later comparison reads the attributes of each file, and the
+  file itself only if the cache of digests cannot vouch for it (below). The `--info` output of `testGateGraph`,
+  `testGatePlan`, and each test task has the times.
+  Not covered: a file in a class directory that is no class file, such as the list of compiled Grails views
+  (`gsp/views.properties`), because a test may write such a file again in every build; the resource directories of
+  the project, whose files the graph knows by their sources and into which tests may write; a class file that
+  appears after the plan; and what the cache of digests does not notice.
 - In a gate run, `testGatePlan` deletes the run receipt, shards, markers, and `TEST-*.xml` of all participating tasks, also of
-  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too. It also
+  tasks that a condition then skips, and no other file: the report directory can belong to something else, too. It also
   empties the directories with the copies of the reports. The start
   of a recording deletes the same, apart from the receipt. `testGatePlan` without `testGateVerify` in the task graph is a
   preview: it writes `selection.json` and deletes nothing else.
@@ -771,6 +811,7 @@ named as limits in this section.
   projects that this one depends on, in the same build and in included builds, the jar of the project itself, and
   what those need. A condition may skip one of them as long as nothing uses a file below its declared outputs.
   `testGatePlan` and the start of a recording fail if such a file is on the class path of a participating test task,
+  which includes the files that the manifests of the jars there name (**Changed**),
   or among the declared inputs of another of these tasks that did run
   (`A condition skipped :lib:compileJava, and :lib:jar reads what it left from an earlier build: <file>`, with
   `(of another build)` for an included build): the old file would be compared with the baseline, found unchanged, and
@@ -788,17 +829,18 @@ named as limits in this section.
   skipped tasks of other projects, but not what they write or who reads it, so it could only refuse every condition
   in every project.
 - A test task fails if its filters, options, candidate classes, or its class path differ from what the engine was
-  told, directly before its tests (**Changed**) and directly after them, for example because of a `doFirst` or of a
-  task that ran in between. It then writes no marker, so there is no receipt and no
-  baseline. No other action runs between these checks and the tests, so an action that narrows the task and a later one
-  that puts it back are seen. An action of a task that the plan skips does not run, so it is not seen; its setup is
-  still described and compared with the baseline when the run is planned (**Changed**), so a changed or missing jar
-  of the project is noticed although the plan selects nothing for the task. Its filters and options are compared
-  once more when Gradle asks its conditions (**Changed**), so an argument file that changed after the plan fails a
-  task that the plan gave nothing to do, too. A class file that was not there
-  when the run started does not count: tests may write into the class and resource directories of the project, and no
-  pattern can have hidden a file that did not exist. A directory on the class path that the project does not build must
-  stay as it is.
+  told: when Gradle asks its conditions (**Changed**), directly before its tests (**Changed**), and directly after
+  them, for example because of a `doFirst` or of a task that ran in between. It then writes no marker, so there is
+  no receipt and no baseline. No other action runs between the last two checks and the tests, so an action that
+  narrows the task and a later one that puts it back are seen. An action of a task that the plan gives nothing to do
+  does not run, so it is not seen; everything that is there when Gradle asks the conditions of the task is compared,
+  as the rule above says. The setup of every task is also described and compared with the baseline when the run is
+  planned, so a changed or missing jar of the project is noticed although the plan selects nothing for the task.
+  A class file that was not there when the run started does not count: tests may add files to the class and
+  resource directories of the project, and no pattern can have hidden a file that did not exist. A directory on the
+  class path that the project does not build must stay as it is. A task that writes a file of the class path must
+  run before the plan: the collection says that the task builds the file (`builtBy`), or `testGatePlan` and
+  `testGatePrepareRecording` depend on the task; the failure says so.
 - The class path of a task, as the engine gets it and as the two checks compare it, is one ordered list of entries
   (**Changed**). One model in the plugin (`TestClassPaths`) makes it for the plan, for the recording, and for the
   checks. The engine shows an entry without its last word and compares the whole list, so another order alone is
@@ -821,11 +863,26 @@ named as limits in this section.
   - Any other file or directory: `<file name> <SHA-256>`, for a directory of the names and digests of its files.
   - A file that the manifest of a jar names (`Class-Path`), directly after that jar (**Changed**):
     `<jar name> -> <file name> <SHA-256>`, or `<jar name> -> <name> (project)` and what follows it for a directory
-    or jar of the project. The JVM loads these files although Gradle does not list them. Names are resolved as the
-    JVM does it, relative to the jar; only local files count. A file that such a file names follows in the same way,
-    each jar once. A name that leads to no file gives no entry, which is the case for the manifests of most
-    libraries in a Gradle cache; the file is an entry, and so a changed class path, as soon as it exists. The names
-    in a manifest are kept with the digest of the jar, so a jar is opened for them once in a build.
+    or jar of the project. The JVM loads these files although Gradle does not list them. A file that such a file
+    names follows in the same way, each jar once. A reference that leads to no file gives no entry, which is the
+    case for the manifests of most libraries in a Gradle cache; the file is an entry, and so a changed class path,
+    as soon as it exists. The references of a manifest are kept with the digest of the jar, so a jar is opened for
+    them once in a build.
+    A reference is resolved as the class loader of the JVM resolves it (**Changed**): as a URL against the URL of
+    the jar, which starts from the real place of the file, by the URL handler of the platform. So on Windows a
+    backslash is a slash (`lib\support.jar`), and nowhere else. A reference that ends with a slash names a
+    directory, any other one an archive; a directory without the slash and an archive with it are nothing to the
+    JVM and give no entry. Escapes are bytes of UTF-8. A URL that is no file URL, and a file URL with a host other
+    than `localhost` outside of Windows, give no entry. A reference that is no URL at all (a drive letter as in
+    `c:x.jar`, an unknown scheme) makes the JVM give up the whole manifest, so none of its references gives an
+    entry. A percent sign that starts no escape fails the step with the name of the jar: Java 21 fails on such a
+    reference when a class is looked up and Java 25 ignores it (seen with Corretto 21.0.11 and Corretto 25), so its
+    meaning cannot be established. A test compares 23 references with a class loader of the JVM that runs it; it
+    has run on Windows with Java 21 and 25, and on no other system yet.
+    Named cost: a reference that ends with a slash and names a large directory is read whole.
+  - One list of files stands behind these entries (**Changed**): the class path of the task without the recorder,
+    and after each jar the existing files that its manifest names. The entries are made of this list, the check for
+    what a skipped task left searches it, and the engine gets it as `testClasspath`.
   - The jars of the recorder are left out.
   A baseline of an earlier version of the plugin has other entries, which gives one full run and then needs a new
   baseline.
@@ -843,20 +900,34 @@ named as limits in this section.
   text, and two patterns must not read like one pattern with a comma.
 - The discovery settings have one list, `junitOptions`, of every place that gives the test JVM a `junit.*` system
   property (**Changed**): the JUnit Platform reads its configuration from them. Nothing decides which value wins,
-  and nothing is parsed as a comment or an escape: each place is listed as it stands, in a fixed order, twice if it
-  is there twice, and any difference between two lists is a changed setting (a full run against the baseline, a
-  failed task within a build). The places, in this order: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS`, the system
-  properties of the task whose names begin with `junit.` (`systemProperty: <name>=<value>`), its `jvmArgs`
+  and nothing is parsed as a comment or an escape: each place is listed, in a fixed order, twice if it is there
+  twice, and any difference between two lists is a changed setting (a full run against the baseline, a failed task
+  within a build). The places, in this order: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS`, the system properties of
+  the task whose names begin with `junit.` (`systemProperty: <name>=<value>`), its `jvmArgs`
   (`jvmArgs: <argument>`), and `_JAVA_OPTIONS`. An argument file (`@file` in `jvmArgs` and in `JDK_JAVA_OPTIONS`,
   `-XX:VMOptionsFile=` everywhere) is read where it is named, and a file that it names in turn, too:
   `file <name>: <line>`, with the path below the project directory or else the file name. A text mentions such a
-  property if it has `-Djunit.` in it after quotes and backslashes are taken away. Of a file, each line that mentions
-  one is kept whole, commented or not, and no other line. Of a variable that mentions one, the words that do and
-  the SHA-256 of its value are kept
-  (`environment <variable>: <words> (SHA-256 of the value: <digest>)`), so any other value of that variable is a
-  difference and nothing else of it is stored. No other argument is kept or sent to the engine: it can
-  hold a secret. A task without such an option has no `junitOptions` at all, so a baseline of an earlier version
-  still fits it.
+  property if it has `-Djunit.` in it after quotes and backslashes are taken away.
+- The list goes into `run.json`, into the request for `merge`, and into `coverage.json`, and a variable or a line
+  of a file can hold the secret of another option. So one rule decides what is kept of a variable, of a line of a
+  file, and of a JVM argument that mentions such a property (**Changed**). The text is split at white space. A word
+  that mentions the property is kept as it stands. Of any other word only the characters `#`, `"`, `'`, and `\`
+  are kept, with one `*` for each run of other characters, and a word without these four characters is left out:
+  `-Dtoken=secret "-Dname=a b" -Djunit.x=1` is kept as `"* *" -Djunit.x=1`. These four are what the JVM makes a
+  comment, one text of several words, or an escape with, so they can decide whether the JVM gets the option at all;
+  nothing else in another word can.
+  No digest is kept, neither of a line nor of the value of a variable (it was
+  `(SHA-256 of the value: <digest>)`). A digest of the rest was needed for nothing: what is kept already tells
+  every difference that can change a `junit.*` option. And a digest of a short secret can be guessed, alone or
+  together with words that are known. The price: another change of such a variable or line, such as a new heap
+  size, is no difference any more, which is right, because no other option is among the compared settings either.
+  Of a file that mentions the property, each line that mentions it is listed, and each line with a quote, because
+  a quoted text can go on in the next line; no line of a file without such an option is listed. A `junit.*` option
+  that goes on in the next line after a backslash at the end of a line fails the step and says to write it in one
+  line (**Changed**: it was not read). A word that mentions the property is stored whole, so a secret must not be
+  in the same word, for example in the value of the `junit.*` property itself.
+  A task without such an option has no `junitOptions` at all, so a baseline of an earlier version still fits it. A
+  baseline with a digest in this list gives one full run (`TEST_DISCOVERY_CHANGED`) and then needs a new baseline.
 - Everything in that list that comes from a file or from the environment is read when the tasks run, never when the
   build is configured (**Changed**): `testGatePlan` and the start of a recording read it in their task action, after
   the tasks that they depend on, and each participating task reads it again when Gradle asks its conditions and
@@ -871,7 +942,7 @@ named as limits in this section.
   when the tests start; the build fails when the run is planned, or the task fails before its tests, with the class
   of the provider), and a task with its own value of one of the three variables (`environment`) if that value or the
   value of the build has such an option or names a file.
-  Not read: an option that is split over two lines of an argument file, a file whose name has a space in it, what a
+  Not read: a file whose name has a space in it, what a
   launcher script (`executable`) or a Java agent of the project sets
   inside the JVM, and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
   an edit is a changed file that no test is known to read (a full run, tested with the engine), in a library it
@@ -891,8 +962,9 @@ named as limits in this section.
   Known limit: a test that runs only while parallel execution of Jupiter is on, for example with
   `@EnabledIfSystemProperty` on that property, is skipped in a recording. The baseline has no coverage of it, so a
   change that only this test would catch does not select it.
-- `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
-  to `testGateVerify`, but fails a recording.
+- `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build when the task graph is
+  ready, and so does `-x` on a participating `Test` task, in a gate run and in a recording (**Changed**: a gate run
+  left an excluded test task to `testGateVerify`). `The test gate needs :test, which -x excludes.`
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
 - `testGate.mode` defaults to the Gradle property `testGateMode` (`-PtestGateMode=shadow`, or
   `ORG_GRADLE_PROJECT_testGateMode` in the environment), and without it to `authoritative`. So the mode can change
@@ -931,14 +1003,17 @@ named as limits in this section.
   and nothing of a receipt, so `project` and `ignoredFiles` in a plan and `project` and `ignoredFilesSha256` in a
   receipt need nothing from it. `output` of a request is an absolute, normalized path that no other member of the
   request has; the stub engine of the tests of the plugin refuses every request that breaks this.
-- The toolchain that the engine gets has `gradle`, `os`, `arch`, `plugin`, and `java`: the runtime version and
-  vendor of every Java that runs the tests of a participating task, sorted, without the names of the tasks
-  (**Changed**). It was one entry for each task, `java:<task path>`. A task with a new name was then another
-  toolchain, the baseline was unusable (`TOOLCHAIN_MISMATCH`), and `verify` compared the task with nothing: a test
-  that got lost on the way to the new name passed. Which Java a task has is the entry `java` of its discovery
-  settings, read when the tasks run, so two tasks that exchange theirs run everything (`TEST_DISCOVERY_CHANGED`).
-  A baseline of an earlier version of the plugin has the old entries, which gives one full run and then needs a new
-  baseline.
+- The toolchain that the engine gets has `gradle`, `os`, `arch`, and `plugin`, and no Java (**Changed**). The Java
+  that runs the tests of a task, its runtime version and vendor, is the entry `java` of the discovery settings of
+  that task, read when the tasks run. So another Java, or another vendor of the same version, has one reason,
+  `TEST_DISCOVERY_CHANGED` with the name of the task, and no longer `TOOLCHAIN_MISMATCH` as well. The run is a
+  full run in both cases. The difference: with `TOOLCHAIN_MISMATCH` the baseline counted as unusable and `verify`
+  compared the run with nothing; now the run is compared with the baseline, as for every other changed setting.
+  So a test that the baseline has and that the other Java leaves out is expected to fail the gate until a new
+  baseline is recorded; no test here runs that case. Two tasks that exchange their Java run everything, and a task
+  with a new name keeps the baseline usable, as before.
+  A baseline of an earlier version of the plugin has `java` in its toolchain, which gives one full run
+  (`TOOLCHAIN_MISMATCH`) and then needs a new baseline.
 - A configuration error of the engine (exit code 4, any command) fails the task with the one line that the engine
   wrote, `Configuration error (<option>): <message>`, and nothing else (**Changed**). For the other codes apart from 2,
   what the engine said comes first and a line with the exit code follows.
