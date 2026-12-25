@@ -147,8 +147,7 @@ public final class RunVerifier {
     private void checkExecution() {
         selection.selectedTests().forEach((task, tests) -> {
             for (String test : tests) {
-                if (!executed(task, test) && !excludedFrom(task, test)
-                        && !selection.mayNotRun().getOrDefault(task, new TreeSet<>()).contains(test)) {
+                if (!executed(task, test) && !excludedFrom(task, test) && expectedIn(task, test)) {
                     if (provenEmpty(task, test)) {
                         notices.add(test + " was selected for " + task + ", which found no test in it. The graph cannot "
                                 + "tell whether it is a test, because it depends on a library.");
@@ -238,7 +237,7 @@ public final class RunVerifier {
         input.baseline().inventory().forEach((task, tests) -> tests.forEach((test, before) -> {
             boolean compared = input.reports().keySet().stream().anyMatch(other ->
                     currentResult(other, test) && baselineTasks(other).contains(task));
-            if (compared || selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)) {
+            if (compared || expectedIn(task, test)) {
                 return;
             }
             List<TestCounts> elsewhere = input.reports().keySet().stream()
@@ -248,8 +247,8 @@ public final class RunVerifier {
             if (!elsewhere.isEmpty() && moved) {
                 checkCounts(test, TestCounts.sum(elsewhere), "in the other tasks", before, "in the baseline of " + task
                         + ", which does not have the class any more");
-            } else if (selection.baseCommit() == null || moved && selection.decision() == Decision.FULL
-                    && !expectedSomewhere(test)) {
+            } else if (selection.baseCommit() == null || selection.decision() == Decision.FULL && moved
+                    && selection.selectedTests().keySet().stream().noneMatch(other -> expectedIn(other, test))) {
                 problem("FEWER_TESTS", test, test + " ran " + before.tests() + " tests in " + task
                         + " in the baseline, and this run has no result of it." + withoutComparison());
             }
@@ -261,9 +260,9 @@ public final class RunVerifier {
     }
 
     /** A missing report for one of these is already a failure in checkExecution. */
-    private boolean expectedSomewhere(String test) {
-        return selection.selectedTests().entrySet().stream().anyMatch(entry -> entry.getValue().contains(test)
-                && !selection.mayNotRun().getOrDefault(entry.getKey(), new TreeSet<>()).contains(test));
+    private boolean expectedIn(String task, String test) {
+        return selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)
+                && !selection.mayNotRun().getOrDefault(task, new TreeSet<>()).contains(test);
     }
 
     /** What the baseline counted for a class in the tasks that do not have it as a test any more. */

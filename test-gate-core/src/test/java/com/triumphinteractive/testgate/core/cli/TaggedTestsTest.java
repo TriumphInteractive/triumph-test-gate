@@ -80,6 +80,9 @@ class TaggedTestsTest {
         project.repo.delete("build/results/TEST-p.UpperTest.xml");
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+        project.excluded.add("p.Base$Cases");
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(project.plan()));
+        project.excluded.clear();
 
         project.repo.write(path, base.replace("// additional", "@Test void fast() { throw new AssertionError(); }"));
         project.graph();

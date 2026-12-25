@@ -30,7 +30,10 @@ public final class TestFamily {
         // Discovery records every container, including @Nested classes of any superclass. Keep generated
         // companions (for example Groovy closures) and classes of engines unknown to discovery too.
         String node = NodeIds.testNode(test);
-        for (Edge edge : graph.edges().subSet(new Edge(node, "", ""), new Edge(node + "\0", "", ""))) {
+        for (Edge edge : graph.edges().tailSet(new Edge(node, "", ""))) {
+            if (!edge.source().equals(node)) {
+                break;
+            }
             if (edge.kind().equals(EdgeKinds.TEST) && edge.target().startsWith(NodeIds.CLASS)) {
                 open.add(edge.target().substring(NodeIds.CLASS.length()));
             }
