@@ -48,12 +48,14 @@ final class RecorderState {
     private int openCallbacks;
     private int openObjects;
     /**
-     * Test classes that had a callback window still open when they ended, or preceded a gap in which one opened: kept
-     * as a conservative union until {@link #openCallbacks} returns to zero. Empty in the steady state.
+     * The test classes before a callback window that was still open when the next test class started, whether it
+     * began in such a class or in the gap after it: kept as a conservative union until {@link #openCallbacks} returns
+     * to zero. Empty in the steady state. This is decided when a test class starts, and not at the window, so that a
+     * window between two test classes costs no more than one inside of a test class.
      */
     private final Set<String> carriedCallbackOpeners = new HashSet<>();
-    /** Whether an open callback window began during a boot or before the first test class. */
-    private boolean callbackOpenedInBoot;
+    /** Whether a callback window that is open began before the first test class: it belongs to no test class. */
+    private boolean callbackFromTheStart;
     /**
      * The segment of each combination of these two kinds of windows, as long as nothing else changes. Such windows open
      * and close for every call of a callback, so their switch must cost nothing.
@@ -179,11 +181,29 @@ final class RecorderState {
             contextUsedInGap = false;
             contextTests.add(testClass);
         }
+        if (openCallbacks > 0 && openTests.size() == 1) {
+            // A window outlives the test class before, or the gap. Until now its segments had that class as their own.
+            if (lastTest == null) {
+                callbackFromTheStart = true;
+            } else {
+                carriedCallbackOpeners.add(lastTest);
+            }
+        }
         startedTests.add(testClass);
         begin();
     }
 
-    synchronized void testFinished(String testClass) {
+    void testFinished(String testClass) {
+        String note = finished(testClass);
+        if (note != null) {
+            // Without the lock: the stream belongs to the build.
+            System.err.println(note);
+        }
+    }
+
+    /** @return a note for the build, or null */
+    private synchronized String finished(String testClass) {
+        String note = null;
         Integer depth = openTests.get(testClass);
         if (depth == null) {
             uncertain("Test class " + testClass + " finished but never started");
@@ -193,23 +213,21 @@ final class RecorderState {
             if (!openBoots.isEmpty()) {
                 uncertain("Test class " + testClass + " finished while a context booted");
             }
-            if (openCallbacks > 0) {
-                carriedCallbackOpeners.add(testClass);
-            }
             openTests.remove(testClass);
             // Whatever lives on now is there for the test classes that follow.
             int readByAll = keptForAll.size();
             List.copyOf(fresh.keySet()).forEach(container -> settle(container, true));
             if (keptForAll.size() > readByAll) {
                 // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set.
-                System.err.println("Test Gate: a bean factory or an application context that was made during test class "
+                note = "Test Gate: a bean factory or an application context that was made during test class "
                         + testClass + " was not destroyed when the class ended. Nothing says who reads it, so every "
-                        + "test class after it counts as a user of what is kept");
+                        + "test class after it counts as a user of what is kept";
             }
             forget(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
             begin();
         }
+        return note;
     }
 
     synchronized void bootStarted(String contextId) {
@@ -274,19 +292,7 @@ final class RecorderState {
 
     synchronized void keepStarted(String container) {
         if (BootRecorder.CALLBACKS.equals(container)) {
-            boolean stateChanged = false;
-            if (!openBoots.isEmpty() || (openTests.isEmpty() && lastTest == null)) {
-                if (!callbackOpenedInBoot) {
-                    callbackOpenedInBoot = true;
-                    stateChanged = true;
-                }
-            } else if (openTests.isEmpty() && lastTest != null && carriedCallbackOpeners.add(lastTest)) {
-                stateChanged = true;
-            }
-            int before = openCallbacks++;
-            if (stateChanged) {
-                begin();
-            } else if (before == 0) {
+            if (openCallbacks++ == 0) {
                 toggle();
             }
         } else if (BootRecorder.KEPT.equals(container)) {
@@ -302,8 +308,8 @@ final class RecorderState {
     synchronized void keepFinished(String container) {
         if (BootRecorder.CALLBACKS.equals(container) && openCallbacks > 0) {
             if (--openCallbacks == 0) {
-                boolean hadCarried = callbackOpenedInBoot || !carriedCallbackOpeners.isEmpty();
-                callbackOpenedInBoot = false;
+                boolean hadCarried = callbackFromTheStart || !carriedCallbackOpeners.isEmpty();
+                callbackFromTheStart = false;
                 carriedCallbackOpeners.clear();
                 if (hadCarried) {
                     begin();
@@ -434,7 +440,7 @@ final class RecorderState {
         boolean callbacks = openCallbacks > 0;
         boolean object = openObjects > 0;
         boolean kept = !fresh.keySet().containsAll(containers);
-        boolean boot = !credited || kept || object || (callbacks && callbackOpenedInBoot);
+        boolean boot = !credited || kept || object || (callbacks && callbackFromTheStart);
         Set<String> waiting = boot ? Set.of() : Set.copyOf(containers);
         boolean callbackCredit = !boot && callbacks;
         Set<String> openers = callbackCredit && !carriedCallbackOpeners.isEmpty()
