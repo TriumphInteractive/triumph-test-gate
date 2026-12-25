@@ -258,6 +258,19 @@ class CallbacksTest {
         }
     }
 
+    /** Only the list of the recorder may speak for all types. */
+    @Test
+    void anEntryOfAProjectNamesOneType() {
+        for (String entry : List.of("*.load", "a.*.load", "a.b*.load", "*.*", ".load", "a..B.load", "a.b.Type#load",
+                "a.2b.Type.load")) {
+            List<String> problems = new ArrayList<>();
+
+            assertEquals(List.of(), Callbacks.entries(entry, problems::add), entry);
+            assertEquals(1, problems.size(), entry);
+            assertTrue(problems.getFirst().contains("'" + entry + "'"), problems.toString());
+        }
+    }
+
     /**
      * A class of the library that declares the method of such a contract again is asked through the contract too. The
      * same method under another contract of the library stays a callback.

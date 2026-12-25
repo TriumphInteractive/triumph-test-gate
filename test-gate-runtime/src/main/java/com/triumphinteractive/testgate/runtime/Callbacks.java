@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
@@ -47,7 +48,8 @@ final class Callbacks {
     /**
      * Contracts whose library calls the method each time it needs the result and keeps nothing of it beyond the call,
      * as {@code Type#method}, with {@code *} for all types or all methods. An entry is a claim about the library: without
-     * it, an edit of such a method is a full run in a project with a shared context, which is safe.
+     * it, an edit of such a method is a full run in a project with a shared context, which is safe. Only this list
+     * names all types: an entry of a project names one type.
      */
     static final List<String> EACH_TIME = List.of(
             // The Groovy runtime asks for every call and every property. The compiler writes these methods itself.
@@ -147,7 +149,8 @@ final class Callbacks {
 
     /**
      * Reads the value of {@link #SETTING}: {@code a.b.Type.method} or {@code a.b.Type.*}, with the binary name of the
-     * type that declares the method.
+     * type that declares the method. Each part of that name must be a name: an entry that could mean every type, like
+     * {@code *.load}, would take the methods of that name out of every class.
      */
     static List<String> entries(String setting, Consumer<String> uncertain) {
         List<String> result = new ArrayList<>();
@@ -158,7 +161,8 @@ final class Callbacks {
                 continue;
             }
             String method = text.substring(dot + 1);
-            if (dot <= 0 || !(method.equals("*") || isName(method)) || text.contains("/") || text.contains("#")) {
+            if (dot <= 0 || !(method.equals("*") || isName(method))
+                    || !Stream.of(text.substring(0, dot).split("\\.", -1)).allMatch(Callbacks::isName)) {
                 uncertain.accept("The entry '" + text + "' of " + SETTING + " is not of the form Type.method");
                 continue;
             }
@@ -310,7 +314,8 @@ final class Callbacks {
                     }
                     types.addAll(List.of(reader.getInterfaces()));
                 } catch (IOException | RuntimeException e) {
-                    uncertain.accept("The supertypes of the class file " + file + " could not be read: " + e);
+                    uncertain.accept("The supertypes of the class file " + file + " could not be read: "
+                            + Failures.text(e));
                 }
             }
         }
