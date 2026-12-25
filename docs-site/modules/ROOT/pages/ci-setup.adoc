@@ -1,7 +1,8 @@
 = CI Setup
 
-Two jobs are enough: one records a baseline on the main branch, and one runs the gate on changes.
+Two jobs are enough: one records a baseline on the main branch, and one runs the gate on changes. The examples are for GitHub Actions. The steps are the same in every CI system.
 
+[#record]
 == Record on the Main Branch
 
 [source,yaml]
@@ -35,12 +36,17 @@ jobs:
 * Record all test tasks in one job. A baseline from several jobs is not supported.
 * `maxParallelForks` can stay as it is. JUnit's parallel execution within one JVM must be off while recording.
 * The checkout must be clean. If an earlier step changes tracked files or creates files that Git doesn't ignore, there is no baseline.
-* The baseline belongs to one toolchain: Gradle version, operating system, architecture, plugin version, and the exact Java runtime of each test task. Record one for every combination that runs a gate. Pin the Java version if runner updates cause xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`].
+* The baseline belongs to one xref:files.adoc#toolchain[toolchain]: Gradle version, operating system, architecture, plugin version, and the exact Java runtime of each test task. Record one for every combination that runs a gate. Pin the Java version if runner updates cause xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`].
+* If the recording fails, the old baseline stays. That is safe but slow, so watch this job. See xref:troubleshooting.adoc#recording[when a recording fails].
 
-=== Refresh Often
+[#refresh]
+== Refresh the Baseline Often
 
-The diff starts at the baseline commit. A migration, a configuration change, or a changed startup method that was merged after it escalates in *every* later run, until a newer baseline contains it. Record every night, and additionally after a merge that escalated if the suite is short enough. A failed recording leaves the old baseline in place, which is safe but slow, so watch that job.
+The diff of every plan starts at the commit of the baseline, not at the main branch. A migration, a configuration change, an edited build file, or a changed startup method that was merged after the baseline escalates in *every* later run on *every* branch, until a newer baseline contains it.
 
+An old baseline costs time, not safety. Record every night, and additionally after a merge that escalated if the suite is short enough.
+
+[#gate]
 == Run the Gate
 
 [source,yaml]
@@ -76,9 +82,50 @@ jobs:
           path: build/test-gate/*.json
 ----
 
-* `fetch-depth: 0` matters. The baseline commit must be in the clone, or the run escalates with xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`].
+* `fetch-depth: 0` matters. The commit of the baseline must be in the clone, or the run escalates with xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`].
 * Without a baseline everything runs, so a missing cache entry is not an error.
+* The uploaded files are the xref:files.adoc#selection[plan] and the xref:files.adoc#run-receipt[receipt]. They answer most questions about a run without a second build.
 * Pin actions to commit SHAs in real workflows.
+
+[#leave-shadow]
+== From Shadow Mode to Scoped Runs
+
+In shadow mode the gate job above runs everything and compares each failure with the selection. Stay there until many real changes have gone through without a xref:troubleshooting.adoc#kill-switch[missed failure], and until you know how often your changes escalate: `naturalDecision` and `wouldSelect` in the xref:files.adoc#selection[plan] of each run say what a scoped run would have done. How long that takes is your decision. This project can't give you a number.
+
+Then switch the gate job, not the build file:
+
+[source,yaml]
+----
+      - run: ./gradlew testGateVerify -PtestGateMode=authoritative
+----
+
+This needs the xref:configuration.adoc#mode-property[mode line] from xref:getting-started.adoc#apply[getting started] in the build file. An edit of the build file works too, but then every run is a full run until a baseline contains the edit.
+
+[#ci-files]
+=== Workflow Files Escalate Too
+
+The gate knows nothing about a workflow file, so an edit of one escalates as xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`] until a baseline contains it. If no test reads your CI files, declare that once:
+
+[source,groovy]
+----
+testGate {
+    policy {
+        ignored = ['.github/**']
+    }
+}
+----
+
+Keep full runs after the switch. A common setup:
+
+[cols="1,2,2",options="header"]
+|===
+|When |Command |Purpose
+|Pull request |`testGateVerify -PtestGateMode=authoritative` |Scoped run, or everything after an escalation
+|Push to the main branch |`testGateVerify -PtestGateMode=shadow` |Full run that checks the selector against real failures
+|Every night |`testGateMergeCoverage -PtestGateCollect=true` |New baseline
+|===
+
+The run on the main branch needs the same checkout depth and the same restored baseline as the gate job.
 
 == Where to Keep the Baseline
 
@@ -87,7 +134,7 @@ jobs:
 |Storage |Notes
 |CI cache |Simple. Entries expire. On GitHub, pull requests can read the entries of the default branch, but can't replace them
 |Object storage |Good for several CI systems. Give write access only to the recording job
-|The repository |Commit the three files. They are exempt from all rules, so the commit itself doesn't escalate. The files change with every recording and add to the history
+|The repository |Commit the three files. They are never part of the diff, so the commit itself doesn't escalate. The files change with every recording and add to the history
 |===
 
 Ignore `.test-gate/baseline/` in Git if you don't commit it.
@@ -95,13 +142,41 @@ Ignore `.test-gate/baseline/` in Git if you don't commit it.
 [#kill-switch]
 == Keep the Kill-Switch
 
-A hosted runner forgets its files. If a full run trips the kill-switch, `.test-gate/killswitch.json` must reach all later runs, or the switch has no effect. The simplest durable place is the repository: treat a failed full run that wrote the file as an incident, and commit the file to the main branch. In object storage, restore it before every gate and upload it if it exists afterwards, also when the build has failed.
+A hosted runner forgets its files. If a full run trips the kill-switch, `.test-gate/killswitch.json` must reach all later runs, or the switch has no effect.
 
-== Sealed Receipts
+* The simplest durable place is the repository: treat a failed full run that wrote the file as an incident, and commit the file to the main branch.
+* In object storage, restore the file before every gate and upload it if it exists afterwards, also when the build has failed.
 
-A receipt describes one run: commit, digest of the change set, decision, toolchain, input digests, and executed tests. Archive it with the release. A release step should check that the receipt names the commit that you release.
+xref:troubleshooting.adoc#kill-switch[What to do when it has tripped].
 
-A receipt is only as trustworthy as the job that wrote it. Run the authoritative gate on reviewed code in a protected branch, not on a pull request from outside.
+[#receipts]
+== Receipts
+
+`testGateVerify` writes xref:files.adoc#run-receipt[`build/test-gate/receipt.json`], which describes one run: commit, digest of the change set, decision, toolchain, input digests, and executed tests. Archive it with the build.
+
+A step that takes the receipt as evidence, for example before a release, should check these members:
+
+[cols="1,1,3",options="header"]
+|===
+|Member |Expected |Why
+|`type` |`RUN` |The receipt of a baseline has the same file name
+|`outcome` |`PASSED` |A failed gate writes a receipt too
+|`commitSha` |The commit that you release |The receipt of another commit says nothing
+|`dirty` |`false` |Otherwise the tested files were not those of the commit
+|`mode` |`authoritative` or `shadow` |`preflight` runs the same checks, but marks a run that was not meant as evidence
+|===
+
+For example with `jq`:
+
+[source,bash]
+----
+jq -e --arg sha "$(git rev-parse HEAD)" '
+  .type == "RUN" and .outcome == "PASSED" and .commitSha == $sha
+  and .dirty == false and (.mode == "authoritative" or .mode == "shadow")
+' build/test-gate/receipt.json
+----
+
+A receipt is only as trustworthy as the job that wrote it. Run the gate that decides on reviewed code in a protected branch, not on a pull request from outside. The plugin has no task that checks the seal of a run receipt again.
 
 [#hmac]
 == HMAC
