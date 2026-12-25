@@ -2,9 +2,11 @@ package com.triumphinteractive.testgate.gradle;
 
 import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import javax.inject.Inject;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.RegularFileProperty;
@@ -24,6 +26,7 @@ import org.gradle.api.tasks.options.Option;
 public abstract class TestGateCheckReceipt extends EngineTask {
 
     private static final List<String> RELEASABLE_MODES = List.of("authoritative", "preflight");
+    private static final Pattern FULL_COMMIT_ID = Pattern.compile("(?i)[0-9a-f]{40}|[0-9a-f]{64}");
 
     private final ProjectLayoutSpec projectLayout;
 
@@ -62,7 +65,8 @@ public abstract class TestGateCheckReceipt extends EngineTask {
     public abstract Property<Boolean> getRequireHmac();
 
     @Internal
-    @Option(option = "commit", description = "The commit that the receipt must be about. Default: HEAD.")
+    @Option(option = "commit", description = "The full id of the commit that the receipt must be about. "
+            + "Default: HEAD.")
     public abstract Property<String> getCommit();
 
     @Internal
@@ -83,16 +87,23 @@ public abstract class TestGateCheckReceipt extends EngineTask {
                         + new TreeSet<>(TestGatePlan.MODES) + ".");
             }
         }
+        String commit = getCommit().map(String::strip).getOrNull();
         // An empty variable of a release job must not mean "whatever HEAD is".
-        if (getCommit().isPresent() && getCommit().get().isBlank()) {
+        if (commit != null && commit.isEmpty()) {
             throw new GradleException("--commit is empty. Name the commit that is released, or leave the option out "
                     + "to compare with HEAD.");
+        }
+        // The receipt has the full id, and the engine compares the two as they are.
+        if (commit != null && !FULL_COMMIT_ID.matcher(commit).matches()) {
+            throw new GradleException("--commit must be the full id of a commit, 40 hexadecimal digits (64 in a "
+                    + "repository with SHA-256), not '" + commit + "'. A short id, a branch, or a tag can name another "
+                    + "commit tomorrow, and a release is about one commit. 'git rev-parse <name>' prints the full id.");
         }
         Map<String, Object> request = new TreeMap<>();
         request.put("receipt", existing(getReceiptFile(), "receipt", "testGateVerify writes it"));
         request.put("selection", existing(getSelectionFile(), "plan", "testGatePlan writes it"));
         request.put("requireSealed", getRequireHmac().getOrElse(false));
-        request.put("head", getCommit().getOrNull());
+        request.put("head", commit == null ? null : commit.toLowerCase(Locale.ROOT));
         request.put("allowDirty", getAllowDirty().getOrElse(false));
         request.put("modes", new TreeSet<>(modes));
         request.put("project", projectLayout.toJson());

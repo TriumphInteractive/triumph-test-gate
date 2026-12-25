@@ -229,6 +229,26 @@ class GateRunTest {
         assertFalse(project.passed());
     }
 
+    /** Exit code 4: the engine names the option and what is wrong with it. That line is the failure. */
+    @Test
+    void configurationErrorOfTheEngineIsTheFailure() {
+        TestProject project = TestProject.java(directory, "");
+        project.write("stub/exit-plan", "4");
+        project.write("stub/stderr-plan", "Configuration error (policy.disabledRules): there is no rule 'X1'.\n");
+
+        String output = project.fail("testGateVerify").getOutput();
+
+        String failure = output.substring(output.indexOf("* What went wrong:"), output.indexOf("* Try:"));
+        assertTrue(failure.contains("> Configuration error (policy.disabledRules): there is no rule 'X1'."), output);
+        assertFalse(failure.contains("exit code"), output);
+        assertFalse(project.passed());
+
+        // Without a message there is nothing to show but the code.
+        project.write("stub/stderr-plan", "");
+        output = project.fail("testGateVerify").getOutput();
+        assertTrue(output.contains("ended with exit code 4 (plan) and without a message"), output);
+    }
+
     /** A release job reads the receipt. A run that fails before the gate has a say must not leave the old one. */
     @ParameterizedTest
     @ValueSource(strings = {"exclusion", "compiler", "resources", "dependencies"})

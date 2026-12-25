@@ -488,12 +488,19 @@ named as limits in this section.
   nothing), or uses one of `? { } [ ] \ !`. [`glob-cases.json`](glob-cases.json) lists globs that are accepted and
   globs that are rejected. The plugin is tested against that table, and the engine has to follow the same one.
 - `testGateCheckReceipt` asks the engine (`check-receipt`) whether a run receipt covers a release: `--receipt` and
-  `--selection` (default: the files of the last run, relative paths from the project directory), `--require-hmac`
-  (key only from `TEST_GATE_SEAL_KEY`), `--commit` (default `HEAD`; an empty value fails), `--allow-dirty`, and
-  `--accept-mode` (repeatable; default `authoritative` and `preflight`, not `shadow`). The task depends on nothing,
+  `--selection` (default: where `testGateVerify` and `testGatePlan` write, relative paths from the project directory),
+  `--require-hmac` (key only from `TEST_GATE_SEAL_KEY`), `--commit` (default: the commit that is checked out),
+  `--allow-dirty`, and `--accept-mode` (repeatable; default `authoritative` and `preflight`, not `shadow`).
+  `--commit` takes the full id of a commit, 40 hexadecimal digits or 64 with SHA-256 (**Changed**). The plugin does
+  not resolve a short id, a branch, or a tag: it fails and says how to get the full id, because such a name can
+  stand for another commit by the time of the release. An empty value fails, too. The task depends on nothing,
   so it does not compile, plan, run tests, or delete; it is never up to date, does not turn the gate on, and in one
   build with `testGateVerify` it runs after it. A missing receipt or plan fails in the plugin. Tested with the stub
-  engine only: the engine command is not in this revision.
+  engine only: the engine command is not in this revision, and the stub follows its specification (`head` and
+  `allowDirty` may be absent or `null`, one line `<CODE>: <sentence>` per problem).
+- A configuration error of the engine (exit code 4, any command) fails the task with the one line that the engine
+  wrote, `Configuration error (<option>): <message>`, and nothing else (**Changed**). For the other codes apart from 2,
+  what the engine said comes first and a line with the exit code follows.
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
   because the recorder knows project classes by directory. The order stays, and the recorder is the last entry.
   Any other archive that this build makes of the project fails the recording if it is on the class path of a recorded

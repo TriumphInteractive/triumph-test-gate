@@ -20,6 +20,7 @@ class CheckReceiptTest {
     private static final String TASK = ":testGateCheckReceipt";
     private static final String RECEIPT = "build/test-gate/receipt.json";
     private static final String SELECTION = "build/test-gate/selection.json";
+    private static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
     @TempDir
     Path directory;
@@ -67,7 +68,7 @@ class CheckReceiptTest {
         String root = project.directory.toString().replace('\\', '/');
 
         project.runTwice("testGateCheckReceipt", "--receipt", "release/receipt.json", "--selection",
-                root + "/release/selection.json", "--require-hmac", "--commit", "0123abc", "--allow-dirty",
+                root + "/release/selection.json", "--require-hmac", "--commit", COMMIT.toUpperCase(), "--allow-dirty",
                 "--accept-mode", "shadow", "--accept-mode", "authoritative");
 
         Map<String, Object> request = project.request("check-receipt");
@@ -75,7 +76,7 @@ class CheckReceiptTest {
         assertEquals(root + "/release/selection.json", request.get("selection"));
         assertEquals(true, request.get("requireSealed"));
         assertEquals(true, request.get("allowDirty"));
-        assertEquals("0123abc", request.get("head"));
+        assertEquals(COMMIT, request.get("head"));
         assertEquals(List.of("authoritative", "shadow"), request.get("modes"));
         // The project was never compiled, and the task did not change that.
         assertFalse(project.exists("build/classes"));
@@ -91,7 +92,7 @@ class CheckReceiptTest {
 
         String failure = output.substring(output.indexOf("* What went wrong:"));
         assertTrue(failure.contains("The test gate failed (check-receipt):"), output);
-        assertTrue(failure.contains("the run did not pass"), output);
+        assertTrue(failure.contains("RECEIPT_NOT_PASSED: The run did not pass: its outcome is FAILED."), output);
         assertTrue(failure.contains("The receipt that was checked: "
                 + project.directory.resolve(RECEIPT).toFile()), output);
     }
@@ -119,6 +120,12 @@ class CheckReceiptTest {
         assertTrue(output.contains("An empty argument was provided for command-line option '--commit'"), output);
         output = project.fail("testGateCheckReceipt", "--commit", " ").getOutput();
         assertTrue(output.contains("--commit is empty."), output);
+        // The receipt has the full id. A short one or a name could mean another commit by the time of the release.
+        for (String commit : List.of("0123abc", "main", "HEAD", COMMIT + "0")) {
+            output = project.fail("testGateCheckReceipt", "--commit", commit).getOutput();
+            assertTrue(output.contains("--commit must be the full id of a commit, 40 hexadecimal digits (64 in a "
+                    + "repository with SHA-256), not '" + commit + "'."), output);
+        }
         assertFalse(project.exists("build/stub/check-receipt.json"));
     }
 

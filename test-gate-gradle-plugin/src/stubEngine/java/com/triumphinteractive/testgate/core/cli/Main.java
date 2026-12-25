@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
  * Stand-in for the engine. Validates every request against docs/CONTRACTS.md, section 9, keeps a copy of it in
  * {@code build/stub/<command>.json}, and does as much as the plugin tests need. A file {@code stub/plan.json} scripts
  * the plan, a file {@code stub/exit-<command>} the exit code, and {@code stub/stderr-<command>} what it says then.
+ * Exit codes as in the contract: 2 with one line {@code <CODE>: <sentence>} per problem, 4 with the one line
+ * {@code Configuration error (<option>): <message>}.
  */
 public final class Main {
 
@@ -152,7 +154,7 @@ public final class Main {
         Map<String, Object> receipt = CanonicalJson.readFile(file("receipt"));
         CanonicalJson.readFile(file("selection"));
         if (!"PASSED".equals(receipt.get("outcome"))) {
-            System.err.println("the run did not pass");
+            System.err.println("RECEIPT_NOT_PASSED: The run did not pass: its outcome is " + receipt.get("outcome") + ".");
             System.exit(2);
         }
         System.out.println("stub check: accepted");
@@ -205,7 +207,13 @@ public final class Main {
         if (!command.equals("clear-killswitch")) {
             all.add("project");
         }
-        keys(request, all);
+        Map<String, Object> present = new TreeMap<>(request);
+        if (command.equals("check-receipt")) {
+            // These two may be absent or null: then the commit is HEAD, and a dirty working tree is not accepted.
+            present.putIfAbsent("head", null);
+            present.putIfAbsent("allowDirty", null);
+        }
+        keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
         request.forEach(Main::validateMember);
     }
@@ -253,7 +261,8 @@ public final class Main {
             }
             case "mode" -> require(MODES.contains(value), "mode");
             case "modes" -> require(MODES.containsAll(CanonicalJson.strings(value, name)), "modes");
-            case "forceFull", "tripOnMissedFailure", "requireSealed", "allowDirty" -> CanonicalJson.bool(value, name);
+            case "forceFull", "tripOnMissedFailure", "requireSealed" -> CanonicalJson.bool(value, name);
+            case "allowDirty" -> require(value == null || value instanceof Boolean, name);
             case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
             case "gateFiles", "otherGateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
@@ -266,7 +275,10 @@ public final class Main {
                 CanonicalJson.strings(setup.get("excluded"), "excluded");
                 CanonicalJson.strings(setup.get("classpath"), "classpath");
             });
-            case "file", "test", "baseRef", "head" -> require(value == null || value instanceof String, name);
+            case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);
+            // The receipt has the full id, so nothing shorter can be equal to it.
+            case "head" -> require(value == null
+                    || value instanceof String id && id.matches("[0-9a-f]{40}|[0-9a-f]{64}"), "head " + value);
             case "baselineCoverage" -> {
                 if (value != null) {
                     absolute(value);

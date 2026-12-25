@@ -28,6 +28,7 @@ public abstract class EngineTask extends DefaultTask {
     static final String MAIN_CLASS = "com.triumphinteractive.testgate.core.cli.Main";
 
     private static final int GATE_FAILED = 2;
+    private static final int CONFIGURATION_ERROR = 4;
 
     @Classpath
     public abstract ConfigurableFileCollection getToolsClasspath();
@@ -61,8 +62,11 @@ public abstract class EngineTask extends DefaultTask {
             throw new GradleException("The test gate failed (" + command + "):\n"
                     + (message.isEmpty() ? "The engine gave no reason." : message) + failureHint(message));
         }
+        if (exit == CONFIGURATION_ERROR && !message.isEmpty()) {
+            // One line that names the option and what is wrong with it. Nothing of ours makes it clearer.
+            throw new GradleException(message);
+        }
         if (exit != 0) {
-            // A mistake in the configuration ends like this, too, so what the engine said comes first.
             String ended = "The test gate engine ended with exit code " + exit + " (" + command + ")";
             throw new GradleException(message.isEmpty() ? ended + " and without a message. The gate counts as failed."
                     : message + "\n" + ended + ". The gate counts as failed.");
