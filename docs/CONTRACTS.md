@@ -174,31 +174,76 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
   `CacheAwareContextLoaderDelegate` count, since context loaders have the same signature. On entry, the delegate's own
   `isContextLoaded` says hit or miss, which does not touch the LRU order. A miss is a boot window from entry to exit, also by
   exception. It contains evictions, pauses, parent contexts (nested windows), Spring Boot runners, and failed starts.
-- `restart()` and `pause()`. Spring 7.0 and 7.1 run application code during a hit only through these two, called by the context
+- `restart()V` and `pause()V` of every class (**Changed**: an override in a subclass that names no type of Spring is
+  observed too). Spring 7.0 and 7.1 run application code during a hit only through these two, called by the context
   cache. Inside a hit they are windows; an ordinary hit has none, so background threads of a test stay out of the boot set.
   Outside of a load (pause mode `always` after a class, `@DirtiesContext`) pausing and closing belong to the running test.
-- `getSingleton(String, ObjectFactory)Object` and `getObjectFromFactoryBean(FactoryBean, ...)Object` of bean factories
-  (**Changed**: late creation). A cached context creates lazy singletons, for example a `@Lazy` bean behind an
-  `ObjectProvider`, and the objects of singleton factory beans in the test that asks first. Later tests get them from the
-  context and enter nothing that made them. Each such creation is therefore a window, if its bean
-  factory belongs to a cached context: the context that a load returned has it, or it created something inside a window
-  (child contexts). Unlike a boot, such a window adds to the boot set and takes nothing from the running test classes,
-  because a background thread may cause it at any time; it may span test classes and the end of the plan. Creations inside
-  a boot, a restart, or another creation are part of that window. A factory bean is asked `isSingleton()` like the bean
-  factory does; an object that is made for every caller has no window. A context that a test makes itself has none either.
-  Cost: an edit of code that creates a lazy bean, including its constructor, is a full run, as for every other bean.
-  Known limit: a bean of another scope is credited to the test class that created it. That is right for scopes that end
-  with a request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope
-  of Spring Cloud, when only the code that created the bean changes.
-- The constructors of `TestContextManager`, only for the checks below.
+- The calls of the keep windows below, and the constructors of `TestContextManager`, the latter only for the checks.
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
+The recorder calls no method of the application. What it needs to know, it reads from the calls that Spring makes, or
+asks a method that a class of Spring declares.
+
+**Keep windows (Changed, replaces the rule for late creation).** A container is a bean factory, an application context,
+or a Spring Boot application. It keeps what it makes, and later tests get that from it without entering the code that
+made it: a `@Lazy` bean behind an `ObjectProvider`, the object of a factory bean, a context that test classes hand to
+each other in a static field. The rule has three parts.
+
+1. A keep window is one call, on any thread and in any class, of `getSingleton(String, ObjectFactory)Object`, of
+   `getObjectFromFactoryBean(FactoryBean, ...)Object`, of `refresh()V` on a `ConfigurableApplicationContext`, or of
+   `run(String[])ConfigurableApplicationContext`. The receiver is the container.
+2. While a keep window is open anywhere, every hit of every thread goes to the running test classes as always and to
+   the boot set as well. Open windows are counted. No thread and no context is matched to a test.
+3. The exception is a container that provably served one test class: no test class ended between its first window and
+   its destruction (`destroySingletons()V`, `destroyBeans()V`). Its windows add nothing to the boot set. With the first
+   test class that ends while it lives, a container is kept for good, with all that it made before, and the test classes
+   of its windows are context users (`contextTests`). At the end of the recording, an undecided container counts as kept.
+
+Details that follow from the rule:
+
+- A boot window wins: inside of it, hits go to the boot set only, as before.
+- Spring decides inside `getObjectFromFactoryBean` whether it keeps the object, with `FactoryBean.isSingleton()` and
+  `containsSingleton(String)`. The transformer passes each of these two results on (`objectKept(boolean)`), and a `false`
+  ends the window at once. So an object that is made for every caller stays with its test, also for a factory bean that
+  is a prototype itself, and the recorder never asks a factory bean anything.
+- What a Spring Boot application made in `run` shares the fate of the context that `run` returned. A failed start counts
+  as kept.
+- A container that is destroyed inside its own window, for example by a failed refresh, is decided at that point. What
+  remains of the window counts as kept.
+- A window that begins in one test class may end in another one or after the last. A container that makes something
+  again after its destruction is a new container.
+
+Cost, which is precision only:
+
+- An edit of code that makes a kept object, including a constructor, is a full run, as for every bean of a boot.
+- A test that makes a context and leaves it open when its class ends puts the making of it into the boot set. Close it.
+- While a window of a kept container is open, code that tests run on other threads is in the boot set too. A slow lazy
+  bean that a background thread creates can therefore add methods that have nothing to do with it, and two recordings
+  of such a suite may differ. That can only escalate more.
+
+Known limits:
+
+- A bean of another scope is credited to the test class that created it. That is right for scopes that end with a
+  request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope of
+  Spring Cloud, when only the code that created the bean changes.
+- Spring calls `getObjectType()` and `isSingleton()` of a factory bean also when it matches types, outside of every
+  window, and keeps the names of the beans of a type once the configuration is frozen. These two methods are in the
+  boot set only if the boot matched types, which injection by type does.
+- Other things that a framework remembers about a decision of the application, for example which listeners support an
+  event type or which argument resolver supports a parameter, are credited to the test that caused the decision.
+  Section 7 names the general limit.
+- With `escalateOnBootSetTouch = false`, the users of a container that is not a context of the TestContext framework
+  are only the test classes of its windows. A test class that reads such a container without creating anything in it
+  is missing there.
 
 `uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
-delegate's `loadContext` was not observed, if a context class has a `restart()` that was not observed, if the class that
-declares one of the two creating methods of a context's bean factory was not observed, if a context booted during a load
-that began as a hit, and in Spring AOT mode. "Observed" means the class of this name and this class
-loader, so another delegate says nothing about the one in use. Hidden classes cannot be observed.
+delegate's `loadContext` was not observed, if the class that declares `restart()` or `pause()` of a loaded context was not
+observed, if `getBeanFactory()` of a loaded context is not declared by Spring, or the class that declares one of the two
+creating methods of its bean factory was not observed, if a context booted during a load that began as a hit, if a
+window ends that never began, if a class whose observed method names a type of Spring cannot call the recorder, and in
+Spring AOT mode. "Observed" means the class of this name and this class loader, so another delegate says nothing about
+the one in use. Hidden classes cannot be observed. A method that only has the name of an observed one, with other
+parameters, is neither observed nor required.
 
 While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
 
@@ -246,7 +291,11 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
   written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
-- `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts (section 6). They use reflection and names, so
+  A segment that runs again gets its own array back (**Changed**), so a window allocates nothing: in
+  `windowsCostNoMemory` of `RecorderStateTest`, 1000 windows with 20,000 registered methods allocate less than 2 MB on
+  the thread that switches. With a new array for each switch it was 49 MB (the same loop at revision `617f0d6` with the
+  old allocation, JDK 21 on Windows, `ThreadMXBean.getCurrentThreadAllocatedBytes`, one run).
+- `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6). They use reflection and names, so
   that the jar has no Spring dependency. Statistics are observed facts: contexts returned by a load, returned again for an
   equal configuration, and closed during a load.
 
@@ -258,8 +307,11 @@ public final class TestGateRecorder {
     public void testFinished(String testClass);
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
-    public void creationStarted(String contextId); // a window that also stays with the running test classes
-    public void creationFinished(String contextId);
+    public void containerStarted(String container);   // before its first keep window
+    public void containerDestroyed(String container); // before a test class ended: it served that class only
+    public void containerFollows(String container, String other); // shares the fate of the other one; null: kept
+    public void keepStarted(String container);     // a window that also stays with the running test classes
+    public void keepFinished(String container);
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
     public void contextRebooted();                 // stats only: that boot was not the first of its configuration
     public void contextEvicted();                  // stats only
