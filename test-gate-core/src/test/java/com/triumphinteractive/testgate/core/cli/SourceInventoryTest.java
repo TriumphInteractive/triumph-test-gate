@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.triumphinteractive.testgate.core.graph.Links;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import java.nio.charset.StandardCharsets;
@@ -105,6 +107,30 @@ class SourceInventoryTest {
         Map<String, Object> selection = plan();
         assertEquals("SCOPED", selection.get("decision"), project.output);
         assertEquals(false, selection.get("dirty"), "Git does not track the file, so the commit is what it was");
+    }
+
+    /** The directory behind the link is one that Git ignores, as that of a generator is. */
+    @Test
+    void fileBehindALinkToADirectoryIsCompared() throws Exception {
+        Path target = Files.createDirectories(project.root.resolve("build/generated"));
+        String file = "src/test/resources/data/expected.txt";
+        Files.createDirectories(project.root.resolve("src/test/resources"));
+        assumeTrue(Links.createAny(project.root.resolve("src/test/resources/data"), target),
+                "This user cannot create a link to a directory");
+        project.repo.write(".gitignore", "build/\nsrc/test/resources/data\n");
+        recordReading(file, "OK\n");
+
+        Files.writeString(target.resolve("expected.txt"), "BAD\n");
+        isFullFor("other bytes", file);
+
+        Files.writeString(target.resolve("expected.txt"), "OK\n");
+        assertEquals("SCOPED", plan().get("decision"), project.output);
+        project.clearResults();
+        project.expect(0, "verify", project.verifyRequest());
+        Files.writeString(target.resolve("expected.txt"), "BAD\n");
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("WORKING_TREE_CHANGED: " + file + " changed after the tests were selected.",
+                project.errors.strip());
     }
 
     @Test

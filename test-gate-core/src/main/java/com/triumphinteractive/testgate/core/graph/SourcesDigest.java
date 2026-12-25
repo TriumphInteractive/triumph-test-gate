@@ -10,7 +10,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.SortedMap;
@@ -79,23 +81,13 @@ public final class SourcesDigest {
     private static void add(Path root, Path dir, SortedMap<String, FileContent> digests) throws IOException {
         List<Path> files = new ArrayList<>();
         List<Boolean> regular = new ArrayList<>();
-        Files.walkFileTree(dir, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-                return isGit(directory) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-                if (!isGit(file)) {
-                    files.add(file);
-                    // A build follows links, so the content counts and not only the target.
-                    regular.add(attributes.isRegularFile()
-                            || attributes.isSymbolicLink() && Files.isRegularFile(file));
-                }
-                return FileVisitResult.CONTINUE;
-            }
-        });
+        if (Files.exists(dir)) {
+            walk(dir, dir.toRealPath(), new ArrayDeque<>(), files, regular);
+        } else {
+            // A link that leads nowhere.
+            files.add(dir);
+            regular.add(false);
+        }
         FileContent[] contents = new FileContent[files.size()];
         Exception[] failures = new Exception[files.size()];
         // Most of the time is spent on opening the files, which several threads do faster than one. No read throws out
@@ -126,6 +118,69 @@ public final class SourcesDigest {
             }
             throw (RuntimeException) first;
         }
+    }
+
+    /**
+     * Collects the files of a directory under the paths with which a build reads them, which follows links.
+     *
+     * @param logical the path of the directory for a build
+     * @param real where it is, without any link
+     * @param inside for each link that led here: the directory without links that the walk started in, and the one in
+     *        it that the link lies in. The directories from the first to the second are the ones that the walk is in
+     */
+    private static void walk(Path logical, Path real, Deque<Path[]> inside, List<Path> files, List<Boolean> regular)
+            throws IOException {
+        Files.walkFileTree(real, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+                    throws IOException {
+                if (isGit(directory)) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                // A junction of Windows: a directory for Java, which would walk through it without an end.
+                if (attributes.isOther() && !directory.equals(real)) {
+                    follow(directory);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                if (isGit(file)) {
+                    return FileVisitResult.CONTINUE;
+                }
+                if (attributes.isSymbolicLink() && Files.isDirectory(file)) {
+                    follow(file);
+                } else {
+                    files.add(named(file));
+                    regular.add(attributes.isRegularFile() || attributes.isSymbolicLink() && Files.isRegularFile(file));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                throw new IOException("Cannot read " + named(file) + " (" + e + ").", e);
+            }
+
+            private Path named(Path file) {
+                return logical.resolve(real.relativize(file));
+            }
+
+            private void follow(Path link) throws IOException {
+                Path target = link.toRealPath();
+                inside.push(new Path[] {real, link.getParent()});
+                for (Path[] walked : inside) {
+                    if (target.startsWith(walked[0]) && walked[1].startsWith(target)) {
+                        throw new IOException("The link " + named(link) + " leads to " + target
+                                + ", which contains it, so the files below it have no end.");
+                    }
+                }
+                walk(named(link), target, inside, files, regular);
+                inside.pop();
+            }
+        });
     }
 
     private static boolean isGit(Path path) {
