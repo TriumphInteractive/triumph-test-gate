@@ -365,7 +365,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private TestTaskSpec describe(Test test) {
             TestTaskSpec spec = place(test);
-            spec.getDiscovery().set(TestSetup.discovery(test));
+            spec.getDiscovery().set(TestSetup.settings(test));
+            spec.getJunitSystemProperties().set(TestSetup.junitSystemProperties(test));
+            spec.getJunitArguments().set(TestSetup.junitArguments(test));
+            spec.getWorkingDirectory().set(test.getWorkingDir());
             spec.getCandidates().from(test.getCandidateClassFiles());
             spec.getClasspath().from(test.getClasspath());
             // The value, because the property itself would bring a dependency on the test task.
@@ -556,8 +559,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             if (planned.isEmpty()) {
                 return;
             }
-            // The JVM reads options from these, and they can set junit.* properties. Asked through Gradle, so that a
-            // build from the configuration cache starts anew when one of them has another value.
+            // The JVM reads options from these, and they can set junit.* properties. The tasks read them when they
+            // run. Asked through Gradle here as well, so that a build from the configuration cache starts anew when
+            // one of them has another value: a test task whose environment a build script touched keeps the
+            // variables of the build that filled the cache, and would not agree with the plan any more.
             for (String variable : TestSetup.JVM_OPTION_VARIABLES) {
                 project.getProviders().environmentVariable(variable).getOrNull();
             }
@@ -566,7 +571,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             File selection = gating ? selectionFile().getAsFile() : null;
             Set<File> otherArchives = gating ? Set.of() : otherArchives(taskGraph);
             for (Test test : planned) {
-                TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(), classPaths, current);
+                TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(),
+                        project.getProjectDir(), classPaths, current);
                 if (gating) {
                     GatedTest.configure(test, selection, run, current);
                 } else {

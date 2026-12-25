@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.gradle;
 import com.triumphinteractive.testgate.gradle.internal.CurrentBuild;
 import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.Json;
+import com.triumphinteractive.testgate.gradle.internal.JunitOptions;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import com.triumphinteractive.testgate.gradle.internal.TestClassPaths;
@@ -151,8 +152,12 @@ public abstract class ProjectEngineTask extends EngineTask {
             SortedSet<String> all = classFiles.get(path);
             SortedSet<String> looked = TestSetup.candidates(directories, test.getCandidates().getFiles());
             candidates.put(path, looked);
+            // Now and not when the build was configured: a task that this one depends on may have written a file.
+            List<String> junitOptions = JunitOptions.read(path, test.getJunitSystemProperties().get(),
+                    test.getJunitArguments().get(), test.getWorkingDirectory().get().getAsFile(),
+                    getProjectLayout().getProjectDirectory().get().getAsFile(), System::getenv);
             testTasks.put(path, new TreeMap<>(Map.of(
-                    "discovery", new TreeMap<>(test.getDiscovery().get()),
+                    "discovery", TestSetup.withJunitOptions(test.getDiscovery().get(), junitOptions),
                     "excluded", TestSetup.excluded(all, looked),
                     "classpath", classPaths.entries(test.getClasspath().getFiles(), path, build.digests()))));
         }

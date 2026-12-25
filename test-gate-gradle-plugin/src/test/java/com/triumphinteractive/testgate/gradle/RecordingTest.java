@@ -169,8 +169,8 @@ class RecordingTest {
         TestProject project = TestProject.java(directory, """
                 test {
                     systemProperty '%1$s', 'true'
-                    // As a plugin does that sets options of the test JVM late. The last value on the command line wins.
-                    doFirst { jvmArgumentProviders.add({ ['-D%1$s=true'] } as CommandLineArgumentProvider) }
+                    // As a plugin does that sets options of the test JVM late. Ours must still be the last one.
+                    doFirst { jvmArgumentProviders.add({ ['-Dother.option=true'] } as CommandLineArgumentProvider) }
                 }
                 """.formatted(parallel));
         project.write("src/test/resources/junit-platform.properties", parallel + """
@@ -213,7 +213,8 @@ class RecordingTest {
         project.run("testGateVerify");
         assertEquals("2", project.read("build/running-alpha"));
         assertEquals(setup(project, "merge"), setup(project, "plan"));
-        assertEquals("true", ((Map<?, ?>) setup(project, "plan").get("discovery")).get("systemProperty." + parallel));
+        assertEquals("[\"systemProperty: " + parallel + "=true\"]",
+                ((Map<?, ?>) setup(project, "plan").get("discovery")).get("junitOptions"));
     }
 
     /** Other engines than Jupiter keep their parallel classes, and the recorder reports them. */

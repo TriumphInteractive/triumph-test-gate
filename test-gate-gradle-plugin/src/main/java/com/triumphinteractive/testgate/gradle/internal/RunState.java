@@ -69,26 +69,11 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
      *
      * @param planned tells which of the class files the test gate left in the task
      */
-    void requireSameSetup(Test test, TestClassPaths classPaths, Digests digests, Predicate<String> planned) {
+    void requireSameSetup(Test test, File projectDir, TestClassPaths classPaths, Digests digests,
+            Predicate<String> planned) {
         String path = test.getPath();
-        TestChecks.check(test);
+        requireSameSettings(test, projectDir);
         Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
-
-        Map<?, ?> planDiscovery = before.get("discovery") instanceof Map<?, ?> settings ? settings : Map.of();
-        Map<String, String> discovery = TestSetup.discovery(test);
-        if (!discovery.equals(planDiscovery)) {
-            SortedSet<String> names = new TreeSet<>(discovery.keySet());
-            planDiscovery.keySet().forEach(name -> names.add((String) name));
-            List<String> changes = new ArrayList<>();
-            for (String name : names) {
-                if (!Objects.equals(planDiscovery.get(name), discovery.get(name))) {
-                    changes.add(name + " was " + shown(planDiscovery.get(name)) + " and is "
-                            + shown(discovery.get(name)));
-                }
-            }
-            throw new GradleException("The filters or the options of " + path + " changed while the build ran: "
-                    + String.join("; ", changes) + "." + ADVICE);
-        }
 
         SortedSet<String> expected = new TreeSet<>(strings(candidates.get(path)));
         expected.removeIf(planned.negate());
@@ -125,6 +110,35 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
                     + " Tests may write into the class and resource directories of the project, but not into "
                     + "another directory on their class path: let them write below the build directory instead.");
         }
+    }
+
+    /**
+     * The part of {@link #requireSameSetup} that needs no file of the class path. A task also calls it when Gradle
+     * asks its conditions: a task that the plan gives nothing to do never reaches its tests, and the plan may have
+     * been wrong about it.
+     */
+    void requireSameSettings(Test test, File projectDir) {
+        String path = test.getPath();
+        TestChecks.check(test);
+        Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
+        Map<?, ?> planDiscovery = before.get("discovery") instanceof Map<?, ?> settings ? settings : Map.of();
+        Map<String, String> discovery = TestSetup.discovery(test, projectDir);
+        if (discovery.equals(planDiscovery)) {
+            return;
+        }
+        SortedSet<String> names = new TreeSet<>(discovery.keySet());
+        planDiscovery.keySet().forEach(name -> names.add((String) name));
+        List<String> changes = new ArrayList<>();
+        for (String name : names) {
+            if (!Objects.equals(planDiscovery.get(name), discovery.get(name))) {
+                changes.add(name + " was " + shown(planDiscovery.get(name)) + " and is " + shown(discovery.get(name)));
+            }
+        }
+        throw new GradleException("The filters or the options of " + path + " changed while the build ran: "
+                + String.join("; ", changes) + "." + ADVICE + (names.contains(JunitOptions.NAME)
+                        && !Objects.equals(planDiscovery.get(JunitOptions.NAME), discovery.get(JunitOptions.NAME))
+                        ? " A task that writes an argument file of the tests must run before testGatePlan and "
+                                + "testGatePrepareRecording: let them depend on it." : ""));
     }
 
     private static String shown(Object value) {

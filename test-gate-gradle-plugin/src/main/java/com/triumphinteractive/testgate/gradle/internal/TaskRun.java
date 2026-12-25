@@ -15,20 +15,32 @@ public final class TaskRun {
     private final File state;
     private final File marker;
     private final File reports;
+    private final File projectDir;
     private final TestClassPaths classPaths;
     private final Provider<CurrentBuild> build;
 
     /**
-     * @param state   the setups of the test tasks when the run started
-     * @param marker  says that the task finished, and with which plan or recording
-     * @param reports directory of the gate for the JUnit XML of this task
+     * @param state      the setups of the test tasks when the run started
+     * @param marker     says that the task finished, and with which plan or recording
+     * @param reports    directory of the gate for the JUnit XML of this task
+     * @param projectDir of the project of the task, which a task may not ask for while it runs
      */
-    public TaskRun(File state, File marker, File reports, TestClassPaths classPaths, Provider<CurrentBuild> build) {
+    public TaskRun(File state, File marker, File reports, File projectDir, TestClassPaths classPaths,
+            Provider<CurrentBuild> build) {
         this.state = state;
         this.marker = marker;
         this.reports = reports;
+        this.projectDir = projectDir;
         this.classPaths = classPaths;
         this.build = build;
+    }
+
+    /**
+     * When Gradle asks the conditions of the task, which it also does for a task without planned tests: its filters
+     * and options must be those that the plan was made with.
+     */
+    void beforeDecision(Test test) {
+        RunState.read(state).requireSameSettings(test, projectDir);
     }
 
     /** The id of the recording, or nothing that means something in a gate run. */
@@ -55,7 +67,7 @@ public final class TaskRun {
 
     private void requireSameSetup(Test test, Predicate<String> planned) {
         long start = System.nanoTime();
-        RunState.read(state).requireSameSetup(test, classPaths, build.get().digests(), planned);
+        RunState.read(state).requireSameSetup(test, projectDir, classPaths, build.get().digests(), planned);
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
                 + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, build.get().digests().counts());
     }

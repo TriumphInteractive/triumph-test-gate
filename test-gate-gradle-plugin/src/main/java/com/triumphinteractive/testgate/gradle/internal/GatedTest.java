@@ -23,7 +23,7 @@ public final class GatedTest {
         test.getFailOnNoDiscoveredTests().set(false);
         TestChecks.check(test);
         test.usesService(build);
-        test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
+        test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path, run));
         AroundTests.add(test, new ApplySelection(selection, path, run), new WriteMarker(selection, path, run, build));
     }
 
@@ -32,14 +32,18 @@ public final class GatedTest {
 
         private final File selection;
         private final String path;
+        private final TaskRun run;
 
-        HasTests(File selection, String path) {
+        HasTests(File selection, String path, TaskRun run) {
             this.selection = selection;
             this.path = path;
+            this.run = run;
         }
 
         @Override
         public boolean isSatisfiedBy(Task task) {
+            // First: a plan that knew other options than the task has may be wrong to select nothing.
+            run.beforeDecision((Test) task);
             return !PlannedTests.read(selection, path).nothingToRun();
         }
     }

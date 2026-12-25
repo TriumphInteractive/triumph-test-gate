@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.gradle;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Input;
@@ -23,9 +24,24 @@ public abstract class TestTaskSpec {
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getClassesDirs();
 
-    /** Settings that decide which tests the task finds. */
+    /** Settings of the task that decide which tests it finds. */
     @Input
     public abstract MapProperty<String, String> getDiscovery();
+
+    /** The system properties of the task for the JUnit Platform. */
+    @Input
+    public abstract MapProperty<String, String> getJunitSystemProperties();
+
+    /**
+     * The JVM arguments of the task that can set a property of the JUnit Platform or that name an argument file. The
+     * file is read when a task of the gate runs, not when the build is configured: another task may write it.
+     */
+    @Input
+    public abstract ListProperty<String> getJunitArguments();
+
+    /** Where the test JVM starts. A relative name of an argument file refers to it. */
+    @Internal
+    public abstract DirectoryProperty getWorkingDirectory();
 
     /** The class files that the task looks at. */
     @Internal

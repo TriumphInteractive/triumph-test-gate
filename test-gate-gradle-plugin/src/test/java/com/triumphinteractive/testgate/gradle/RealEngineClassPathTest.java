@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -232,6 +234,46 @@ class RealEngineClassPathTest {
     }
 
     /**
+     * Two places that decide what the tests see and that no source file stands for: a jar that the manifest of a
+     * library names, and a line in an argument file of the test JVM. Git ignores both here, so only the plugin can
+     * tell the engine that they changed.
+     */
+    @Test
+    void jarThatAManifestNamesAndLineOfAnArgumentFileCount() throws Exception {
+        TestProject project = fixture("""
+                dependencies { testRuntimeOnly files('vendor/library.jar') }
+                test.jvmArgs '@extra.args'
+                """);
+        project.write(".gitignore", "build/\n.gradle/\nvendor/\nextra.args\n");
+        ClassPathTest.archive(project, "vendor/library.jar", "support.jar", java.util.Map.of());
+        ClassPathTest.archive(project, "vendor/support.jar", null, java.util.Map.of("value.txt", "works"));
+        String option = "-Djunit.jupiter.conditions.deactivate=*";
+        project.write("extra.args", "# " + option + "\n");
+        commit(directory);
+        project.run(MERGE, COLLECT);
+        Set<String> all = project.reports("test");
+        project.runTwice(VERIFY);
+        assertEquals("SCOPED", decision(project));
+        assertEquals(Set.of(), project.reports("test"));
+
+        project.write("extra.args", option + "\n");
+        project.run(VERIFY);
+        assertEquals("FULL", decision(project));
+        assertTrue(project.read(SELECTION).contains("TEST_DISCOVERY_CHANGED"), project.read(SELECTION));
+        assertTrue(project.read(SELECTION).contains("file extra.args: " + option), project.read(SELECTION));
+        assertEquals(all, project.reports("test"));
+        project.write("extra.args", "# " + option + "\n");
+
+        ClassPathTest.archive(project, "vendor/support.jar", null, java.util.Map.of("value.txt", "broken"));
+        project.run(VERIFY);
+        assertEquals("FULL", decision(project));
+        assertTrue(project.read(SELECTION).contains("The class path of :test differs from the baseline: "
+                + "library.jar -> support.jar."), project.read(SELECTION));
+        assertFalse(project.read(SELECTION).contains("UNMAPPED_FILE"), project.read(SELECTION));
+        assertEquals(all, project.reports("test"));
+    }
+
+    /**
      * Spring Boot starts the application of the suite from the jar of the project. The agent of the recorder separates
      * what runs while the context starts from what a test calls, also for classes that come from that jar.
      */
@@ -259,6 +301,12 @@ class RealEngineClassPathTest {
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
                 }
                 test { useJUnitPlatform() }
+                // An ordinary task that writes into the resources of the project, with a time that is new in every
+                // build, and a condition for one build of this test.
+                springBoot { buildInfo() }
+                if (providers.gradleProperty('noInfo').isPresent()) {
+                    tasks.named('bootBuildInfo') { onlyIf { false } }
+                }
                 testing.suites.register('integrationTest', JvmTestSuite) {
                     useJUnitJupiter('%4$s')
                     dependencies {
@@ -319,6 +367,23 @@ class RealEngineClassPathTest {
         assertTrue(red.getOutput().contains("TEST_FAILED: flow.GreeterFlowTest"), red.getOutput());
         assertEquals(Set.of("flow.GreeterFlowTest"), project.reports("integrationTest"));
         assertEquals(Set.of("demo.GreeterTest"), project.reports("test"));
+
+        // The file that bootBuildInfo left would be tested as if this build had written it.
+        BuildResult skipped = project.fail(VERIFY, "-PnoInfo");
+        assertTrue(skipped.getOutput().contains("A condition skipped :bootBuildInfo, and :processResources reads what "
+                + "it left from an earlier build: "), skipped.getOutput());
+        assertTrue(skipped.getOutput().contains("build-info.properties. testGatePlan cannot go on"),
+                skipped.getOutput());
+
+        // Without that file the condition does no harm, and the run goes on to the red test.
+        try (Stream<Path> files = Files.walk(directory.resolve("build/bootBuildInfo"))) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(file);
+            }
+        }
+        BuildResult without = project.fail(VERIFY, "-PnoInfo");
+        assertTrue(without.getOutput().contains("TEST_FAILED: flow.GreeterFlowTest"), without.getOutput());
+        assertFalse(without.getOutput().contains("A condition skipped"), without.getOutput());
     }
 
     private static String service(String name, String word) {

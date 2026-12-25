@@ -104,7 +104,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
-  framework, `scanForTestClasses`, `enableAssertions`, and system properties that begin with `junit.`. `excluded` has the
+  framework, `scanForTestClasses`, `enableAssertions`, and `junitOptions`: every place that gives the test JVM a
+  `junit.*` system property, as it stands (section 10). `excluded` has the
   classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
   entries of their own: a helper can be a candidate although its test is not. `classpath`
   has the name and the SHA-256 of each file on the runtime class path, in order, and of each file that the manifest of
@@ -118,7 +119,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   replaced, the old ones come back.
 
 **Not compared**, because it differs between machines without a reason, or can be a secret: environment variables,
-`jvmArgs`, and system properties other than `junit.*`. Values from outside the repository that `processResources` or a
+`jvmArgs`, and system properties, apart from what mentions a `junit.*` system property (section 10). Values from
+outside the repository that `processResources` or a
 generator writes into the outputs of the project are not compared either. If such a value matters to tests, keep it in a file
 of the repository.
 
@@ -504,7 +506,9 @@ named as limits in this section.
   baseline. No other action runs between these checks and the tests, so an action that narrows the task and a later one
   that puts it back are seen. An action of a task that the plan skips does not run, so it is not seen; its setup is
   still described and compared with the baseline when the run is planned (**Changed**), so a changed or missing jar
-  of the project is noticed although the plan selects nothing for the task. A class file that was not there
+  of the project is noticed although the plan selects nothing for the task. Its filters and options are compared
+  once more when Gradle asks its conditions (**Changed**), so an argument file that changed after the plan fails a
+  task that the plan gave nothing to do, too. A class file that was not there
   when the run started does not count: tests may write into the class and resource directories of the project, and no
   pattern can have hidden a file that did not exist. A directory on the class path that the project does not build must
   stay as it is.
@@ -550,27 +554,47 @@ named as limits in this section.
 - The lists among the discovery settings of a task (`includes`, `excludes`, the filter patterns, tags, and engines) are
   sorted JSON arrays in a string (**Changed**), for example `["*ATest","*BTest"]`. The engine compares the settings as
   text, and two patterns must not read like one pattern with a comma.
-- The discovery settings have every `junit.*` system property that the test JVM gets (`systemProperty.<name>`), with
-  the value that wins there (**Changed**): the JUnit Platform reads its configuration from them. The sources, in the
-  order in which the JVM reads them, where the last value wins: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` in the
-  environment of the task, its system properties, its `jvmArgs`, its argument providers
-  (`CommandLineArgumentProvider`) in their order, and `_JAVA_OPTIONS`. An argument file (`@file`, or
-  `-XX:VMOptionsFile=`) is read in its place, split at white space outside of quotes. Nothing else of the arguments
-  is kept or sent to the engine: they can hold secrets. A test compares the result with the properties that the test
-  JVM has. The three variables are also read through Gradle, so a build from the configuration cache starts anew when
-  one changes. An argument provider that cannot answer when the run is planned fails the build with the name of its
-  class; one that answers differently when the tests start fails the task before its tests.
-  Not read: comments and escapes in an argument file (a commented option counts, which can only cause a needless
-  full run), what a launcher script (`executable`) or a Java agent of the project sets inside the JVM, and
-  `junit-platform.properties`. That file is on the class path: in a resource directory of the project
+- The discovery settings have one list, `junitOptions`, of every place that gives the test JVM a `junit.*` system
+  property (**Changed**): the JUnit Platform reads its configuration from them. Nothing decides which value wins,
+  and nothing is parsed as a comment or an escape: each place is listed as it stands, in a fixed order, twice if it
+  is there twice, and any difference between two lists is a changed setting (a full run against the baseline, a
+  failed task within a build). The places, in this order: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS`, the system
+  properties of the task whose names begin with `junit.` (`systemProperty: <name>=<value>`), its `jvmArgs`
+  (`jvmArgs: <argument>`), and `_JAVA_OPTIONS`. An argument file (`@file` in `jvmArgs` and in `JDK_JAVA_OPTIONS`,
+  `-XX:VMOptionsFile=` everywhere) is read where it is named, and a file that it names in turn, too:
+  `file <name>: <line>`, with the path below the project directory or else the file name. A text mentions such a
+  property if it has `-Djunit.` in it after quotes and backslashes are taken away. Of a file, each line that mentions
+  one is kept whole, commented or not, and no other line. Of a variable that mentions one, the words that do and
+  the SHA-256 of its value are kept
+  (`environment <variable>: <words> (SHA-256 of the value: <digest>)`), so any other value of that variable is a
+  difference and nothing else of it is stored. No other argument is kept or sent to the engine: it can
+  hold a secret. A task without such an option has no `junitOptions` at all, so a baseline of an earlier version
+  still fits it.
+- Everything in that list that comes from a file or from the environment is read when the tasks run, never when the
+  build is configured (**Changed**): `testGatePlan` and the start of a recording read it in their task action, after
+  the tasks that they depend on, and each participating task reads it again when Gradle asks its conditions and
+  directly before and after its tests. So a build from the configuration cache reads the files of that build, and an
+  argument file that a task writes is read after its task if `testGatePlan` and `testGatePrepareRecording` depend on
+  it. A file that the JVM would read and that is not there fails the step with that advice; a file that changed
+  after the plan fails the test task. The variables are those of the environment of the build, which the test JVM
+  inherits; they are also read through Gradle when the build is configured, so that a build from the configuration
+  cache starts anew when one changes.
+  Refused, because the plan cannot know them: an argument provider (`CommandLineArgumentProvider`) of a
+  participating task that gives a `junit.*` system property or names an argument file (Gradle asks a provider only
+  when the tests start; the build fails when the run is planned, or the task fails before its tests, with the class
+  of the provider), and a task with its own value of one of the three variables (`environment`) if that value or the
+  value of the build has such an option or names a file.
+  Not read: an option that is split over two lines of an argument file, a file whose name has a space in it, what a
+  launcher script (`executable`) or a Java agent of the project sets
+  inside the JVM, and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
   an edit is a changed file that no test is known to read (a full run, tested with the engine), in a library it
   changes the digest of the library, and which of two such files wins is the order of the class path.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
   time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
-  argument provider, added directly before the tests start. So it goes before a value in the build script, in
-  `junit-platform.properties`, and of a provider that a plugin or an action adds, and it is not among the compared
+  argument provider, added directly before the tests start. So it goes before a value in the build script and in
+  `junit-platform.properties` (another provider may not set such a property), and it is not among the compared
   settings: a gate run runs the tests as the project configures them and finds the settings of the recording
   unchanged. The task prints one line about it. What decides in the end is what the test JVM does: code in that JVM
   that turns parallel execution on again (a launcher session listener that sets the system property, for example) is

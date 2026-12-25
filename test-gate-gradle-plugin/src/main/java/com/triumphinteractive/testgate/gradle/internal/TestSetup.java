@@ -10,28 +10,34 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
+import org.gradle.api.GradleException;
 import org.gradle.api.tasks.testing.Test;
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
+import org.gradle.process.CommandLineArgumentProvider;
 
 /** What decides, apart from the code of the project, which tests a task finds and what they run against. */
 public final class TestSetup {
 
     /** Environment variables from which a JVM takes options, in the environment of a test task. */
-    public static final List<String> JVM_OPTION_VARIABLES = JunitProperties.VARIABLES;
+    public static final List<String> JVM_OPTION_VARIABLES = JunitOptions.VARIABLES;
 
     private static final String CLASS = ".class";
 
     private TestSetup() {
     }
 
-    /** Settings that decide what counts as a test and which tests run. */
-    public static Map<String, String> discovery(Test test) {
+    /**
+     * Settings that decide what counts as a test and which tests run, as far as they are values of the task itself.
+     * The configuration cache keeps them together with the task, so they are the same for a plan and for the tests.
+     */
+    public static Map<String, String> settings(Test test) {
         Map<String, String> result = new TreeMap<>();
         result.put("includes", sorted(test.getIncludes()));
         result.put("excludes", sorted(test.getExcludes()));
@@ -48,10 +54,79 @@ public final class TestSetup {
         } else {
             result.put("framework", "other");
         }
-        // They turn conditions, extensions, and parallel execution on and off. Other system properties and arguments
-        // can hold paths, times, and secrets, so they are neither compared nor stored.
-        JunitProperties.of(test).forEach((name, value) -> result.put("systemProperty." + name, value));
         return result;
+    }
+
+    /** The system properties of the task for the JUnit Platform. Others can hold secrets and are not kept. */
+    public static Map<String, String> junitSystemProperties(Test test) {
+        return JunitOptions.ofPlatform(test.getSystemProperties());
+    }
+
+    /** The JVM arguments of the task that can set a property of the JUnit Platform or that name an argument file. */
+    public static List<String> junitArguments(Test test) {
+        List<String> arguments = test.getJvmArgs();
+        return arguments == null ? List.of() : arguments.stream().filter(JunitOptions::argumentMatters).toList();
+    }
+
+    /**
+     * The settings with what the test JVM gets for the JUnit Platform from outside of them: conditions, extensions,
+     * and parallel execution are turned on and off there. A task without any has no entry for them.
+     *
+     * @param options as {@link JunitOptions#read} lists them
+     */
+    public static Map<String, String> withJunitOptions(Map<String, String> settings, List<String> options) {
+        Map<String, String> result = new TreeMap<>(settings);
+        if (!options.isEmpty()) {
+            result.put(JunitOptions.NAME, JsonOutput.toJson(options));
+        }
+        return result;
+    }
+
+    /**
+     * What a plan was told about the task, read from the task itself while it runs. Only here are the argument
+     * providers and the environment of the task known: Gradle asks a provider when the tests start, and reading the
+     * environment while the build is configured would fix it in the configuration cache. A plan cannot see either, so
+     * neither may say anything about the JUnit Platform that the plan did not get from elsewhere.
+     */
+    static Map<String, String> discovery(Test test, File projectDir) {
+        String path = test.getPath();
+        for (CommandLineArgumentProvider provider : test.getJvmArgumentProviders()) {
+            // Only a recording has it, and it is not among the settings that a gate run is compared with.
+            if (provider instanceof SequentialJupiterClasses) {
+                continue;
+            }
+            Iterable<String> arguments;
+            try {
+                arguments = provider.asArguments();
+            } catch (RuntimeException e) {
+                throw new GradleException("The test gate cannot ask an argument provider of " + path + " ("
+                        + provider.getClass().getName() + ") for its arguments: " + e.getMessage() + ". It must know "
+                        + "that the provider sets no junit.* system property before it lets the task go on.", e);
+            }
+            for (String argument : arguments) {
+                if (JunitOptions.argumentMatters(argument)) {
+                    throw new GradleException("An argument provider of " + path + " (" + provider.getClass().getName()
+                            + ") gives the test JVM '" + argument + "'. The test gate must know the junit.* system "
+                            + "properties and the argument files of a task when it plans the tests, and Gradle asks a "
+                            + "provider only when the tests start. Set the property with systemProperty, or name "
+                            + "the file with jvmArgs.");
+                }
+            }
+        }
+        Map<String, Object> environment = test.getEnvironment();
+        for (String variable : JunitOptions.VARIABLES) {
+            String own = environment.get(variable) == null ? null : String.valueOf(environment.get(variable));
+            String ofBuild = System.getenv(variable);
+            if (!Objects.equals(own, ofBuild)
+                    && (JunitOptions.variableMatters(own) || JunitOptions.variableMatters(ofBuild))) {
+                throw new GradleException(path + " has its own value of the environment variable " + variable
+                        + ", and junit.* system properties or an argument file are in that value or in the value of "
+                        + "the build. The test gate takes the variable from the environment of the build when it "
+                        + "plans the tests. Set the property with systemProperty, or name the file with jvmArgs.");
+            }
+        }
+        return withJunitOptions(settings(test), JunitOptions.read(path, junitSystemProperties(test),
+                junitArguments(test), test.getWorkingDir(), projectDir, System::getenv));
     }
 
     /**
