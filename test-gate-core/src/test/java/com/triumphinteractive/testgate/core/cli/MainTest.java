@@ -551,6 +551,38 @@ class MainTest {
         failsVerification("FEWER_TESTS");
     }
 
+    private void reportSkipped(String test, String method) throws Exception {
+        project.repo.write("build/results/TEST-p." + test + ".xml", "<testsuite name='p." + test + "'><testcase name='"
+                + method + "' classname='p." + test + "'><skipped/></testcase></testsuite>");
+    }
+
+    @Test
+    void skipOfANewTestPassesWithANoteUnlessAKnownTestIsMissing() throws Exception {
+        project.repo.write("src/test/java/p/LaterTest.java", EngineProject.test("Later", "soon", "")
+                .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.LaterTest")), project.plan().get("selectedTests"));
+        project.clearResults();
+        reportSkipped("LaterTest", "soon()");
+        project.expect(0, "verify", project.verifyRequest());
+        assertTrue(project.output.contains("Note: p.LaterTest skipped 'soon()' 1 times in :test. The baseline does not "
+                + "know this test, and every test that it knows is still there, so the skip takes nothing away."),
+                project.output);
+        assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
+
+        project.repo.write(ADDER_TEST, EngineProject.test("Adder", "renamed", "new Adder().add(1, 2);")
+                .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
+        project.graph();
+        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        project.clearResults();
+        reportSkipped("LaterTest", "soon()");
+        reportSkipped("AdderTest", "renamed()");
+        project.report("UpperTest", "one()");
+        failsVerification("NEW_SKIP");
+        assertTrue(project.errors.contains("p.AdderTest ran 'one()' 0 times in :test and 1 times in the baseline"),
+                project.errors);
+    }
+
     @Test
     void skipCannotMoveToAnotherMethod() throws Exception {
         String results = "<testsuite name='p.AdderTest'><testcase name='one()'>%s</testcase>"

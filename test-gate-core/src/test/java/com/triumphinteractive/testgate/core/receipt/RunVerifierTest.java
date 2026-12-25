@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.receipt;
 
 import static com.triumphinteractive.testgate.core.selection.GraphFixture.set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
@@ -231,6 +232,100 @@ class RunVerifierTest {
         problems("NEW_SKIP", "FEWER_TESTS");
         inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
         problems();
+    }
+
+    private static TestCounts countsOf(String reportedClass, String... methods) {
+        TestCounts counts = counts(0, methods);
+        return new TestCounts(counts.tests(), counts.skipped(), 0,
+                new TreeMap<>(Map.of(reportedClass, counts.methods().get("p.ATest"))),
+                new TreeMap<>(Map.of(reportedClass, counts.skippedMethods().get("p.ATest"))));
+    }
+
+    private void addNewTest(String... methods) {
+        graph.test(":test", "p/NewTest");
+        selected.get(":test").add("p.NewTest");
+        report("p.NewTest", countsOf("p.NewTest", methods));
+    }
+
+    /** The edit of the test source may remove tests, so nothing else reports a missing one. */
+    private void weakened() {
+        escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
+    }
+
+    @Test
+    void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
+        report("p.ATest", counts(0, "one()", "two()", "~three()"));
+        problems();
+        assertEquals(List.of("p.ATest skipped 'three()' 1 times in :test. The baseline does not know this test, and "
+                + "every test that it knows is still there, so the skip takes nothing away."), verify().notices());
+
+        addNewTest("~x()", "~y()");
+        problems();
+        assertEquals(3, verify().notices().size());
+        fullRun();
+        problems();
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownTestOfTheClassIsMissing() {
+        weakened();
+        report("p.ATest", counts(0, "one()"));
+        problems();
+        report("p.ATest", counts(0, "one()", "~renamed()"));
+        problems("NEW_SKIP");
+        assertEquals("p.ATest skipped 'renamed()' 1 times in :test, and 0 times in the baseline. The baseline does "
+                + "not know this test, but p.ATest ran 'two()' 0 times in :test and 1 times in the baseline, so the "
+                + "skipped test may stand in for it.", verify().problems().getFirst().message());
+        assertEquals(List.of(), verify().notices());
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAParameterizedNameIsMissing() {
+        weakened();
+        inventory.get(":test").put("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2"));
+        report("p.ATest", counts(0, "[1] 1", "[2] 2", "~check(int)"));
+        problems("NEW_SKIP");
+        report("p.ATest", counts(0, "[1] 1", "[2] two", "[2] two", "~[3] three"));
+        problems("NEW_SKIP");
+        report("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2", "~[3] three"));
+        problems();
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownTestOfAnotherClassIsMissing() {
+        weakened();
+        fullRun();
+        graph.put("p/BTest", A_SOURCE, true);
+        inventory.get(":test").put("p.BTest", counts(0, "x()", "y()"));
+        problems();
+        addNewTest("~y()");
+        problems("NEW_SKIP");
+    }
+
+    @Test
+    void unknownSkipIsRefusedIfAKnownClassIsGone() {
+        fullRun();
+        graph.remove("p/BTest");
+        selected.get(":test").remove("p.BTest");
+        reports.get(":test").remove("p.BTest");
+        problems();
+        addNewTest("~x()");
+        problems("NEW_SKIP");
+        assertTrue(verify().problems().getFirst().message().contains("p.BTest of the baseline is not a test class any more"),
+                verify().problems()::toString);
+    }
+
+    @Test
+    void skipInAnotherTaskOfATestThatTheBaselineKnowsFails() {
+        inventory.put(":it", new TreeMap<>(Map.of("p.CTest", countsOf("p.CTest", "c()"))));
+        graph.test(":it", "p/CTest");
+        selected.put(":it", set("p.ATest"));
+        markers.put(":it", "plan");
+        report(":it", "p.ATest", counts(0, "~one()", "~two()"));
+        problems("NEW_SKIP", "NEW_SKIP");
+        reports.get(":test").remove("p.ATest");
+        report(":it", "p.ATest", counts(0, "~first()", "~second()"));
+        problems("TEST_NOT_EXECUTED", "NEW_SKIP", "NEW_SKIP");
     }
 
     @Test

@@ -455,6 +455,17 @@ unique `planId`. `verify` recomputes them and fails on any difference: a receipt
 It also needs one execution marker per `Test` task with selected tests (`"executions": {task: file}` in the request; the file
 holds the `planId`), so that reports of an earlier run cannot be used. The receipt names the digest of the change set.
 
+**Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
+in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
+class and name in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
+is missing if its class is no test class of the head graph any more, if its class has no report in its task although it
+was selected there or ran in another task, or if one of its names ran less often than in the baseline. This check does
+not ask whether an edit explains the loss, unlike `FEWER_TESTS`: a test that is renamed and disabled, moved to another
+class or task, replaced by another class, or whose parameterized name changes still fails, because the old name is
+missing in the same run. A change that removes a test and adds a skipped one therefore fails too. A new disabled
+test, a new class of disabled tests, and a new skipped invocation next to the unchanged old ones pass. Once a baseline
+has recorded the skip, the name is known and compared as before.
+
 `failClosed` from the README DSL does not exist (**Changed**): there is no way to turn it off.
 
 **Configuration errors (Changed).** Exit code 4 means that the build or the repository is set up in a way that the gate
