@@ -51,6 +51,22 @@ class BuildInfoTest {
     }
 
     @Test
+    void fileOfAWriterCountsWithLineFeedsWhateverItsLineEndingIs() {
+        String file = "build.name=demo\n" + FIRST + "build.version=1\n";
+        String kept = "build.name=demo\nbuild.time=1970-01-01T00\\:00\\:00Z\nbuild.version=1\n";
+        assertEquals(kept, withoutTime(file));
+        assertEquals(kept, withoutTime(file.replace("\n", "\r\n")));
+        assertEquals(kept, withoutTime(file.replace(FIRST, SECOND).replace("\n", "\r\n")));
+        // Also without a time, as with excludes = ['time'].
+        assertEquals("build.name=demo\n", withoutTime("build.name=demo\r\n"));
+        // One line with another ending, and the file is none that a writer made.
+        for (String mixed : new String[] {file.replaceFirst("\n", "\r\n"), file.replace("\n", "\r\n") + "a=1\n",
+                file.replace("\n", "\r\n").replaceFirst("\r\n", "\r"), file.replace("\n", "\r\n") + "\r"}) {
+            assertEquals(mixed, withoutTime(mixed), mixed);
+        }
+    }
+
+    @Test
     void ambiguousFilesKeepEveryByte() {
         for (String file : new String[] {FIRST.strip(), FIRST + SECOND, FIRST.replace("\\:", ":"),
                 FIRST.replace("01-01", "02-30"), FIRST.replace("Z", "Z "), FIRST.replace("Z", "Z\\uZZZZ"),
@@ -68,7 +84,7 @@ class BuildInfoTest {
     void commentWithTheDateOfPropertiesIsLeftOut() {
         String date = "#" + new Date(0);
         assertEquals("#Properties\na=1\n", withoutTime("#Properties\n" + date + "\na=1\n"));
-        assertEquals("#Properties\r\na=1\r\n", withoutTime("#Properties\r\n" + date + "\r\na=1\r\n"));
+        assertEquals("#Properties\na=1\n", withoutTime("#Properties\r\n" + date + "\r\na=1\r\n"));
         assertEquals("a=1\n", withoutTime("#Fri Dec 25 12:40:17 GMT+01:00 2026\na=1\n"));
         for (String line : new String[] {"#Properties", date + " ", " " + date, date.substring(1),
                 "!" + date.substring(1), "#Fri Dec 25 2026", "#fri dec 25 12:40:17 CET 2026",
@@ -89,6 +105,7 @@ class BuildInfoTest {
         assertNotEquals(FileContent.of(Files.writeString(info, large + FIRST + "\n")),
                 FileContent.of(Files.writeString(info, large + second + "\n")));
         assertNotEquals(FileContent.of(Files.writeString(other, FIRST)), FileContent.of(Files.writeString(other, second)));
-        assertEquals(LineEnding.CRLF, FileContent.of(Files.writeString(info, FIRST.replace("\n", "\r\n"))).ending());
+        assertEquals(FileContent.of(Files.writeString(other, FIRST.replace("2026-01-01T10", "1970-01-01T00"))),
+                FileContent.of(Files.writeString(info, FIRST.replace("\n", "\r\n"))));
     }
 }

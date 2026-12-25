@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
@@ -57,6 +59,15 @@ class GeneratedFilesTest {
     private void writeBuildInfo(String version, String time) throws IOException {
         new BuildPropertiesWriter(project.root.resolve(BUILD_INFO).toFile()).writeBuildProperties(
                 new ProjectDetails("com.example", "demo", version, "demo", Instant.parse(time), Map.of()));
+    }
+
+    /** The writer ends a line as its system does. This gives the file the line ending of the other one. */
+    private void writeBuildInfo(String version, String time, String ending) throws IOException {
+        writeBuildInfo(version, time);
+        Path file = project.root.resolve(BUILD_INFO);
+        String written = Files.readString(file, StandardCharsets.ISO_8859_1);
+        assertTrue(written.endsWith(System.lineSeparator()), "the writer uses the line separator of the system");
+        Files.writeString(file, written.replace("\r\n", "\n").replace("\n", ending), StandardCharsets.ISO_8859_1);
     }
 
     /** Records a baseline in which UpperTest passes for real only while the build info names the version 1.0. */
@@ -158,6 +169,30 @@ class GeneratedFilesTest {
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
         assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
+    }
+
+    @Test
+    void buildInfoThatAnotherSystemWroteWithItsLineEndingIsNoChange() throws Exception {
+        // Recorded on Linux, planned on Windows.
+        writeBuildInfo("1.0", "2026-01-01T10:00:00Z", "\n");
+        recordReadingTheVersion();
+        writeBuildInfo("1.0", "2026-01-02T11:30:00Z", "\r\n");
+        isUnchanged();
+        assertNull(project.runTest("UpperTest"), "the test does not depend on the line ending");
+        writeBuildInfo("1.1", "2026-01-02T11:30:00Z", "\r\n");
+        isFull(project.planAfterUpperTestBroke("the version is 1.1"), BUILD_INFO, "core:meta-inf");
+
+        // And the reverse.
+        writeBuildInfo("1.0", "2026-01-01T10:00:00Z", "\r\n");
+        record();
+        writeBuildInfo("1.0", "2026-01-02T11:30:00Z", "\n");
+        isUnchanged();
+
+        // A file with both line endings is none that a writer made, so all of its bytes count.
+        Path file = project.root.resolve(BUILD_INFO);
+        String mixed = Files.readString(file, StandardCharsets.ISO_8859_1).replaceFirst("\n", "\r\n");
+        Files.writeString(file, mixed, StandardCharsets.ISO_8859_1);
+        isFull(BUILD_INFO, "core:meta-inf");
     }
 
     @Test

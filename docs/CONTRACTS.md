@@ -264,10 +264,17 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     date that `java.util.Properties` writes (`#` and the text of `Date.toString()`). The digest of such a file is
     that of its other bytes, in the baseline, in the plan, and in the verification alike, so `localFiles` and
     `sourceFilesSha256` have it in this form too. The names count as they are spelled, on every system.
-    **Changed.** The key, its position and its line ending stay. Only the canonical UTC instant with escaped
+    **Changed.** The key and its position stay. Only the canonical UTC instant with escaped
     colons that the writer produces is replaced by the epoch. A continuation, malformed escape, lone carriage
     return, mixed or missing line ending, duplicate timestamp or another value keeps the complete bytes.
     A file of more than 64 KiB is compared with all of its bytes.
+    **Line endings (Changed).** The writer ends each line as its system does (`\r\n` on Windows, seen with
+    Spring Boot 4.1.3), and Git, which ignores the file, converts nothing, so a baseline that was recorded on Linux
+    made every plan on Windows `FULL`. A file that passes the checks above, which include one line ending
+    throughout, therefore counts with `\n` for each line ending, with a time and without one. This is the limit of
+    "Limits" below for this one file: a test that depends on the line endings of the file fails in a complete run
+    on the other system as well. Tested in both directions with the file of the writer; a file with both line
+    endings stays a change.
     Everything else in the file counts. If Git tracks the file and
     reports an edit, the edit is a change whatever it is. Tested with the writer that the Gradle task of Spring
     Boot 4.1.3 uses (`BuildPropertiesWriter`), which writes no comment, and with `Properties.store`: with only
