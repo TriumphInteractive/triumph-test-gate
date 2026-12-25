@@ -195,7 +195,11 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   line that names up to ten of the files: the commit alone does not say everything that was tested. Without a usable
   baseline nothing is compared, and the run is `FULL` anyway. A baseline without `ignoredFiles` is `BASELINE_INVALID`.
   Cost: every such file is read at each look, so twice per command. The baseline holds digests, never content; the
-  digest of a file with few possible contents can be guessed, which matters if the baseline is committed.
+  digest of a file with few possible contents can be guessed, which matters if the baseline is committed. The
+  inventory is that of the checkout that recorded the baseline: with a baseline from another machine, a local file
+  that Git ignores counts as added until `policy.ignored` names it. Not seen: a file that Git ignores outside of the
+  source directories and that a test reads by its path, such as `.env` in the project directory. Build output is
+  ignored in the same way and changes all the time, so nothing tells the two apart.
 - `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
