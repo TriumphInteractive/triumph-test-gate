@@ -168,49 +168,111 @@ text of a page without such a constant, for example through a page locator, is n
 Precompiled (`gsp_*`) and run-time compiled pages are the same here, because the merger translates the names.
 
 **Context detection (Changed).** The agent observes Spring itself; there are no listeners, customizers, or `spring.factories` of
-ours, because tests can replace and reorder those. `ContextLoadTransformer` brackets, by signature and not by class name:
+ours, because tests can replace and reorder those. The methods that it observes are the rows of one table (below). Three
+rows are about the contexts of the TestContext framework:
 
-- `loadContext(MergedContextConfiguration)ApplicationContext`. At run time only objects that implement
-  `CacheAwareContextLoaderDelegate` count, since context loaders have the same signature. On entry, the delegate's own
-  `isContextLoaded` says hit or miss, which does not touch the LRU order. A miss is a boot window from entry to exit, also by
+- `LOAD`: `loadContext(MergedContextConfiguration)ApplicationContext`. At run time only objects that implement
+  `CacheAwareContextLoaderDelegate` count, since context loaders have the same signature. On entry, `isContextLoaded`
+  says hit or miss, which does not touch the LRU order. A delegate whose `isContextLoaded` is not declared by a class of
+  Spring is not asked (**Changed**): each of its loads is a miss. A miss is a boot window from entry to exit, also by
   exception. It contains evictions, pauses, parent contexts (nested windows), Spring Boot runners, and failed starts.
-- `restart()V` and `pause()V` of every class (**Changed**: an override in a subclass that names no type of Spring is
+- `SWITCH`: `restart()V` and `pause()V` of every class (an override in a subclass that names no type of Spring is
   observed too). Spring 7.0 and 7.1 run application code during a hit only through these two, called by the context
   cache. Inside a hit they are windows; an ordinary hit has none, so background threads of a test stay out of the boot set.
   Outside of a load (pause mode `always` after a class, `@DirtiesContext`) pausing and closing belong to the running test.
-- The calls of the keep windows below, and the constructors of `TestContextManager`, the latter only for the checks.
+- `MANAGER`: the constructors of `TestContextManager`, only for the checks.
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
 The recorder calls no method of the application. What it needs to know, it reads from the calls that Spring makes, or
 asks a method that a class of Spring declares.
 
-**Keep windows (Changed, replaces the rule for late creation).** A container is a bean factory, an application context,
-or a Spring Boot application. It keeps what it makes, and later tests get that from it without entering the code that
-made it: a `@Lazy` bean behind an `ObjectProvider`, the object of a factory bean, a context that test classes hand to
-each other in a static field. The rule has three parts.
+**What a framework keeps (Changed, replaces the keep windows of containers alone).** The principle: the result of project
+code that a framework may keep beyond the test class belongs to the boot set as well, with everything that this code
+calls. A later test class gets what was kept without entering the code that made it, so nothing in its recording shows
+that it depends on that code: a `@Lazy` bean behind an `ObjectProvider`, the object of a factory bean, a bean of a scope
+that lasts as long as a thread, the result of a `@Cacheable` method, the answer of an argument resolver to the question
+whether it supports a parameter, a constraint validator that was initialized once.
 
-1. A keep window is one call, on any thread and in any class, of `getSingleton(String, ObjectFactory)Object`, of
-   `getObjectFromFactoryBean(FactoryBean, ...)Object`, of a `getTypeForFactoryBean` with any parameters, of
-   `isSingleton(String)Z` or `isPrototype(String)Z` on a `BeanFactory`, of `refresh()V` on a
-   `ConfigurableApplicationContext`, or of `run(String[])ConfigurableApplicationContext`. The receiver is the container.
-2. While a keep window is open anywhere, every hit of every thread goes to the running test classes as always and to
+A keep window is one call, on any thread, of a method of the table. The rules:
+
+1. While a keep window is open anywhere, every hit of every thread goes to the running test classes as always and to
    the boot set as well. Open windows are counted. No thread and no context is matched to a test.
-3. The exception is a container that provably served one test class: no test class ended between its first window and
-   its destruction (`destroySingletons()V`, `destroyBeans()V`). Its windows add nothing to the boot set. With the first
-   test class that ends while it lives, a container is kept for good, with all that it made before, and the test classes
-   of its windows are context users (`contextTests`). At the end of the recording, an undecided container counts as kept.
+2. A boot window wins: inside of it, hits go to the boot set only, as before.
+3. The window of a **container** has one exception. A container is a bean factory, an application context, or a Spring
+   Boot application; it is the receiver of the call. A container that provably served one test class adds nothing to
+   the boot set: no test class ended between its first window and its destruction (`DESTROY`). With the first test class
+   that ends while it lives, a container is kept for good, with all that it made before, and the test classes of its
+   windows are context users (`contextTests`). At the end of the recording, an undecided container counts as kept.
+4. The window of an **object that nothing sees end** (a conversion service, an event multicaster, a proxy, a cache, an
+   object mapper, a validator factory, a servlet, the URL mappings) is always in the boot set, also if the object
+   belongs to a context that ends with its test class. A test class of such a window is a context user if project code
+   ran in the window.
+5. A **callback** window is the net for libraries that the table does not know. It has a paragraph of its own below.
 
-Details that follow from the rule:
+**The table of observed operations.** `Operation` in `test-gate-runtime` is the only list. `ContextLoadTransformer` reads
+it to add the calls to the recorder, and `ContextLoads` reads it for the checks that an operation could be observed, so
+the two cannot differ. A row has the class that declares the method, or none; then every class with such a method
+counts, also one of another library or of the project. It has the method names and the descriptor, in which `*` stands
+for any text. It says which type must be visible: either the signature alone identifies the operation, and then a class
+with the method that cannot call the recorder makes the recording uncertain, or the receiver must be of a named type at
+run time (`BeanFactory`, `ConfigurableApplicationContext`). And it names the check that needs the row.
 
-- A boot window wins: inside of it, hits go to the boot set only, as before.
+| Row | Declared by | Method | Window, and what is kept |
+|---|---|---|---|
+| `LOAD` | any class | `loadContext(MergedContextConfiguration)ApplicationContext` | boot, on a miss |
+| `SWITCH` | any class | `restart()V`, `pause()V` | boot, inside a hit |
+| `MANAGER` | `TestContextManager` | constructors | none |
+| `SINGLETON` | any class | `getSingleton(String, ObjectFactory)Object` | container: a singleton |
+| `OBJECT` | any class | `getObjectFromFactoryBean(FactoryBean, ...)Object` | container: the object of a factory bean, until Spring says that it does not keep it |
+| `OBJECT_TYPE` | any class | `getTypeForFactoryBean` with any parameters, returning a type of Spring | container: what a factory bean says about its object |
+| `QUESTION` | any `BeanFactory` | `isSingleton(String)Z`, `isPrototype(String)Z` | container: the same, and the names of the beans of a type |
+| `SCOPED_BEAN` | any class | `doGetBean(String, Class, Object[], boolean)Object`, from its call of `Scope.get(String, ObjectFactory)` | container, which is the bean factory: a bean of another scope than singleton and prototype |
+| `CREATED` | any `BeanFactory` | `createBean(Class, ...)Object`, `autowire(Class, ...)Object` | container: an object that a caller has made by class, to keep it |
+| `REFRESH` | any `ConfigurableApplicationContext` | `refresh()V` | container |
+| `RUN` | any class | `run(String[])ConfigurableApplicationContext` | container: a Spring Boot application |
+| `DESTROY` | any class | `destroySingletons()V`, `destroyBeans()V` | the end of a container |
+| `ARGUMENT_RESOLVER`, `OTHER_ARGUMENT_RESOLVER` | `HandlerMethodArgumentResolverComposite` of Spring Web, and any class | `getArgumentResolver(MethodParameter)`, from its first call of `supportsParameter(MethodParameter)Z` | object: which resolver supports a parameter |
+| `CONVERTER` | `GenericConversionService$Converters` | `find(TypeDescriptor, TypeDescriptor)` | object: which converter converts one type to another |
+| `LISTENERS` | `AbstractApplicationEventMulticaster` | `retrieveApplicationListeners(ResolvableType, ...)Collection` | object: which listeners get an event of a type from a source of a type |
+| `ADVICE` | `DefaultAdvisorChainFactory` | `getInterceptorsAndDynamicInterceptionAdvice(Advised, Method, Class)List` | object: which advice applies to a method of a proxy |
+| `CACHE`, `CACHED_METHOD` | `CacheAspectSupport` | `execute(CacheOperationInvoker, Object, Method, Object[])Object`, `invokeOperation(CacheOperationInvoker)Object` | object: the result of a method with `@Cacheable` or `@CachePut` |
+| `JCACHE_RESULT` | `CacheResultInterceptor` | `invoke(CacheOperationInvocationContext, CacheOperationInvoker)Object` | object: the result of a method with `@CacheResult` |
+| `CONSTRAINT_VALIDATOR` | `AbstractConstraintValidatorManagerImpl` of Hibernate Validator | `createAndInitializeValidator(...)ConstraintValidator` | object: a validator, and what its `initialize` did |
+| `SERVLET`, `FILTER` | any class | `init(ServletConfig)V`, `init(FilterConfig)V` | object: a servlet or a filter that is initialized with the first request |
+| `SERIALIZER`, `DESERIALIZER`, `SERIALIZER_2`, `DESERIALIZER_2` | `SerializationContext` and `deser.DeserializerCache` of Jackson 3, `SerializerProvider` and `deser.DeserializerCache` of Jackson 2 | `_createAndCache*` | object: the serializer or the deserializer of a type |
+| `URL_MAPPING` | `DefaultUrlMappingsHolder` of Grails | `matchMapping(UrlMapping, ...)UrlMappingInfo` | object: which mapping matches an address, with the constraints that it asked |
+
+`OperationTest` reads the class files of the lowest and of the newest versions that the tests use (Spring Framework 7.0.11
+and 7.1.0, Spring Boot 4.1.3 and 4.2.0, Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6,
+the URL mappings of Grails 8.1.1 and 9.0.0-M1, Servlet API 6.1.0) and fails if a row matches no method there. At run
+time, a class that a row names and that does not have the method of the row makes the recording uncertain, so another
+version of a library does not go unobserved. The rows of Jackson 2, `JCACHE_RESULT`, and `OTHER_ARGUMENT_RESOLVER` are
+tested in this way only; the others also have a test with test classes that share what is kept (`RecordedBootTest`),
+and `URL_MAPPING` has the mutant `tracking-code-rule` of the Grails sample.
+
+Details that follow from the rules:
+
+- The rows bracket the choice and not the use. `resolveArgument`, `convert`, `onApplicationEvent`, `isValid`, the advice
+  of a proxy, and writing with a serializer run for every call and stay with their tests. Spring asks the resolvers only
+  about a parameter that it does not know, so the window opens at the first question; a known parameter costs no window.
 - Spring decides inside `getObjectFromFactoryBean` whether it keeps the object, with `FactoryBean.isSingleton()` and
   `containsSingleton(String)`. The transformer passes each of these two results on (`objectKept(boolean)`), and a `false`
   ends the window at once. So an object that is made for every caller stays with its test, also for a factory bean that
   is a prototype itself, and the recorder never asks a factory bean anything.
 - To match types, a bean factory asks a factory bean what it makes and whether that is a singleton, creates a factory
-  bean that it does not have yet, and remembers the names of the beans of a type. The three questions of the rule
-  contain all of that, so a factory bean that does its work in `getObjectType()`, in `isSingleton()`, or in its
-  constructor is covered like one that does it in `getObject()`.
+  bean that it does not have yet, and remembers the names of the beans of a type. `OBJECT_TYPE` and `QUESTION` contain all
+  of that, so a factory bean that does its work in `getObjectType()`, in `isSingleton()`, or in its constructor is
+  covered like one that does it in `getObject()`. This has a price: Spring asks before it knows that a factory bean keeps
+  nothing. Of a factory bean that makes an object for every caller, the constructor, `getObjectType()`, and
+  `isSingleton()` are therefore in the boot set, and only `getObject()` and what it calls stay with the test
+  (`aFactoryBeanForEveryCallerIsAskedBeforeSpringKnowsThatItKeepsNothing`).
+- Spring asks a scope for its bean inside `doGetBean`. The window opens at that call, so a singleton or a prototype has
+  none. The bean factory is the container: a scoped bean of a context that ends with its test class stays with that
+  class. The exact class `org.springframework.web.context.request.RequestScope` gets no window, because its beans end
+  with the request (mutant `basket-without-a-sample`). The scope of a session and every other scope get one.
+- The cache aspect is observed twice. `execute` only passes on what Spring finds as the cache operations of the method:
+  with none, or with evictions alone (`@CacheEvict`), nothing is kept, and the call of the method (`invokeOperation`) has
+  no window. In every other case, also when the operations are not known, that call is a window.
 - What a Spring Boot application made in `run` shares the fate of the context that `run` returned. A failed start counts
   as kept.
 - A container that is destroyed inside its own window, for example by a failed refresh, is decided at that point. What
@@ -218,35 +280,95 @@ Details that follow from the rule:
 - A window that begins in one test class may end in another one or after the last. A container that makes something
   again after its destruction is a new container.
 
+**Callbacks.** A miss of this kind needs three things: project code that only a library calls, so that the graph has no
+caller of the project; a result that the library keeps; and a later test class that gets the result. For the libraries
+that the table does not know, `Callbacks` finds in every project class the methods that override a method of a library
+and return a value. The library type is any supertype that belongs neither to the project nor to the JDK; supertypes
+are read as class files through the loader of the class, and one that cannot be read makes every candidate of the class
+a callback. Static, private, and abstract methods and constructors are no candidates. The entry instrumentation gives
+each callback a window that begins before the hit and ends with every return and every exception. Inside another
+callback of the same thread it adds nothing.
+
+A callback window goes to the boot set if a test class of the window is a context user at the end of the recording.
+Otherwise the library object is taken to end with the test class that made it, and the hits stay with the test classes.
+
+No callbacks are:
+
+- a method that only a type of the JDK declares (`Supplier.get`, `Comparator.compare`, `toString`);
+- a method without a result;
+- a lambda, a method reference, and a Groovy closure. They are methods of the class that makes them, or override
+  nothing that a library declares;
+- what the Groovy compiler writes: the methods of `GroovyObject`, `$getStaticMetaClass`, the bridges of a trait
+  (`@Traits.TraitBridge`), and the accessors of the fields of a trait (`$Trait$FieldHelper`);
+- the contracts of the list `EACH_TIME` in `Callbacks`, which a library asks every time and whose result it does not
+  keep beyond the call: `Script.run` and every method of a `GroovyPage`, `FactoryBean.getObject` (decided by `OBJECT`),
+  `Converter.convert` and `GenericConverter.convert`, `HandlerMethodArgumentResolver.resolveArgument`,
+  `ValueDeserializer.deserialize` of Jackson 3, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`,
+  `HandlerInterceptor.preHandle`, and `before` and `after` of a Grails interceptor. An entry is a claim about a library.
+  `RecordedBootTest` shows for the entries of Spring, Jackson, and Hibernate Validator that a later test class enters
+  the method and that it is not in the boot set. For `GenericConverter.convert` the scoped mutant
+  `printed-coupon-in-small-letters` of the Spring sample shows it, and for pages and the interceptors of Grails the
+  scoped mutants `leaf-view`, `admin-token-check`, and `admin-checker-name` of the Grails sample do.
+
 Cost, which is precision only:
 
-- An edit of code that makes a kept object, including a constructor, is a full run, as for every bean of a boot.
+- An edit of code that makes something that is kept, including a constructor, is a full run, as for every bean of a boot.
 - A test that makes a context and leaves it open when its class ends puts the making of it into the boot set. Close it.
-- While a window of a kept container is open, code that tests run on other threads is in the boot set too. A slow lazy
-  bean that a background thread creates can therefore add methods that have nothing to do with it, and two recordings
-  of such a suite may differ. That can only escalate more.
+- While a window of something that is kept is open, code that tests run on other threads is in the boot set too. A slow
+  lazy bean that a background thread creates can therefore add methods that have nothing to do with it, and two
+  recordings of such a suite may differ. That can only escalate more.
+- An edit of a callback that is not on the list, or of anything that it calls, is a full run in a project whose test
+  classes share a context. A callback that wraps much code puts all of it into the boot set: a `TransactionCallback` or
+  a `HandlerFunction` written as a class, a `UserDetailsService`, a `RowMapper`. The list can only be extended in
+  `Callbacks` so far; an option of the plugin would need a change outside of the recorder.
+- What an object window records does not end with a container, so a context that a test makes and closes still puts
+  the choices of its conversion service into the boot set.
 
 Known limits:
 
-- A bean of another scope is credited to the test class that created it. That is right for scopes that end with a
-  request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope of
-  Spring Cloud, when only the code that created the bean changes.
-- Other things that a framework remembers about a decision of the application are credited to the test that caused
-  the decision: which listeners support an event type, which argument resolver supports a parameter, what a
-  `SmartFactoryBean` answers to `supportsType`, what a post processor predicts as the type of a bean. Section 7 names
-  the general limit.
-- With `escalateOnBootSetTouch = false`, the users of a container that is not a context of the TestContext framework
-  are only the test classes of its windows. A test class that reads such a container without creating anything in it
-  is missing there.
+- A library that keeps what a method of a JDK interface returned (`Supplier`, `Function`, `Callable`), or the result of
+  a lambda, a method reference, or a closure that the project handed to it, where no row of the table observes it.
+- A library that keeps what a method without a result did, where no row observes it. `Servlet.init`, `Filter.init`, and
+  `ConstraintValidator.initialize` have rows.
+- Test classes that share a library object in a static field, without a context and without a row of the table: their
+  callbacks are not in the boot set.
+- A scope object that several bean factories share. Each bean factory counts on its own.
+- A result that a `@Cacheable` method completes on another thread after it has returned (`CompletableFuture`, reactive
+  types): the window ends with the call.
+- Caches that an application switches on and that are not in the table: the cache of an actuator operation
+  (`management.endpoint.*.cache.time-to-live`), whose method is found by its annotation, and the second-level and query
+  caches of Hibernate.
+- With `escalateOnBootSetTouch = false`, the users of a container that is not a context of the TestContext framework,
+  and of an object that nothing sees end, are only the test classes of its windows. A test class that starts while such
+  a window is open counts (**Changed**). A test class that reads such a container or object without making anything in
+  it is missing there.
+- Not tested: a Grails command object evaluates its `constraints` closure once and keeps the result in a static field.
+  The closure is a class that the command class creates, so the graph leads from it to every test that uses the command
+  class; no fixture shows that yet.
+
+Examined without a row, for Spring Core, Beans, Context, Web, Web MVC, Cache, Data, Security, and Boot 4.1 and 4.2,
+Jackson, Hibernate Validator, and Grails 8.1.1 and 9.0.0-M1:
+
+| What | Why it needs no row |
+|---|---|
+| Return value handlers (the composite has no cache), message converters, handler interceptors, exception resolvers, locale and content negotiation strategies of Spring MVC | asked for every call, and no answer is kept. Their methods with a result are callbacks |
+| Handler mappings, the lookups of `@ControllerAdvice`, `@InitBinder`, and `@ExceptionHandler` methods, session attribute handlers | filled at boot or from reflection alone; the beans come from the bean factory (`SINGLETON`) |
+| View resolver caches, the template caches of Thymeleaf and of GSP (`pageCache`, `templateCache`), layout and page locators, message sources, resource resolvers | keep what was read from files, and the rules for files and views decide about those |
+| Reflection, annotation, and type caches of Spring Core, `SpringFactoriesLoader`, merged bean definitions, injection metadata, the transaction and cache attribute sources, the metadata of Hibernate Validator and of Spring Data, the introspection of Jackson | content from class files and annotations alone, and a change there is a change of shape |
+| SpEL expressions (`@Value`, cache keys, conditions of listeners, method security) | the parsed text is kept, and it is evaluated for every call |
+| Repositories and their fragments, converters, and callbacks of Spring Data | beans (`SINGLETON`, `OBJECT`), `CONVERTER`, or asked for every call |
+| Filter chains, authentication managers, and authorization of Spring Security | built at boot or by the bean factory, and asked for every request |
+| Binding of configuration properties, endpoint discovery, and error pages of Spring Boot | inside the creation of beans, or at boot |
+| Tag library lookup and tag invocation, codecs, data binding converters (`conversionHelpers`), binding include lists, the link generator cache, artefact, renderer, and mime type lookups of Grails | registered at boot, when the beans are in the boot set, or asked for every call |
 
 `uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
 delegate's `loadContext` was not observed, if the class that declares `restart()` or `pause()` of a loaded context was not
 observed, if `getBeanFactory()` of a loaded context is not declared by Spring, or a class that declares one of the
-methods of the keep windows of its bean factory was not observed, if a context booted during a load that began as a hit, if a
-window ends that never began, if a class whose observed method names a type of Spring cannot call the recorder, and in
-Spring AOT mode. "Observed" means the class of this name and this class loader, so another delegate says nothing about
-the one in use. Hidden classes cannot be observed. A method that only has the name of an observed one, with other
-parameters, is neither observed nor required.
+methods of the container rows of its bean factory was not observed, if a class that a row names does not have the method
+of the row, if a context booted during a load that began as a hit, if a window ends that never began, if a class whose
+observed method names a type of Spring cannot call the recorder, and in Spring AOT mode. "Observed" means the class of
+this name and this class loader, so another delegate says nothing about the one in use. Hidden classes cannot be
+observed. A method that only has the name of an observed one, with other parameters, is neither observed nor required.
 
 While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
 
@@ -280,7 +402,8 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   there is one copy of the classes). It contains a relocated ASM and no other dependency.
 - The transformer inserts one static call at the entry of every method with code, including `<clinit>`, constructors, and
   synthetic methods. It adds no member, so reflection, Spring, and serialization see unchanged classes, and it coexists with
-  the `jacoco` plugin.
+  the `jacoco` plugin. A callback (section 6) gets two more static calls: one before the hit, and one at every return and
+  in a handler for every exception, which throws the exception again.
 - Only project classes are instrumented: a class with the name of a project class file, or a page compiled at run time. A
   project class that cannot be instrumented, or whose loader cannot see the recorder, calls `uncertain`.
 - The bytes that the JVM defines must be those of a class file. Nothing else counts, neither the code source nor what the class
@@ -298,9 +421,13 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   `windowsCostNoMemory` of `RecorderStateTest`, 1000 windows with 20,000 registered methods allocate less than 2 MB on
   the thread that switches. With a new array for each switch it was 49 MB (the same loop at revision `617f0d6` with the
   old allocation, JDK 21 on Windows, `ThreadMXBean.getCurrentThreadAllocatedBytes`, one run).
-- `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6). They use reflection and names, so
-  that the jar has no Spring dependency. Statistics are observed facts: contexts returned by a load, returned again for an
-  equal configuration, and closed during a load.
+- A window costs at most two switches of the segment, at its start and at its end. Nothing is switched by a callback inside of
+  another callback of its thread, by `doGetBean` for a singleton or a prototype, by `getArgumentResolver` for a parameter
+  that Spring knows, and by the cache aspect for a method without a result to keep: these only note the call for
+  their thread.
+- `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6), for the
+  rows of `Operation`. They use reflection and names, so that the jar has no dependency on a framework. Statistics are
+  observed facts: contexts returned by a load, returned again for an equal configuration, and closed during a load.
 
 ```java
 public final class TestGateRecorder {
@@ -322,6 +449,9 @@ public final class TestGateRecorder {
     public void uncertain(String reason);          // the recording cannot become a baseline
 }
 ```
+
+Two container names are reserved: `kept` for an object that nothing sees end, whose windows are always in the boot set,
+and `callbacks`, whose windows are in the boot set if a test class of the window is a context user at the end.
 
 Ownership is per top-level test class; `@BeforeAll`, `setupSpec`, `cleanupSpec`, and `@AfterAll` belong to it. A JUnit
 Platform `TestExecutionListener` drives it for Jupiter and Spock alike. One case needs a Spock global
@@ -352,6 +482,10 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test 
   "stats": {"boots": 1, "evictions": 0, "reboots": 0, "gapFlushes": 0, "millis": 1234}
 }
 ```
+
+After the last test plan has ended with nothing open, the shutdown of the JVM writes nothing more (**Changed**). Spring
+closes its contexts in a shutdown hook, and what that does would otherwise mark the last test class as a context user
+by chance (`whatHappensAfterTheLastPlanIsNotRecorded`).
 
 `initialized` lists classes whose `<clinit>` ran. A class with two digests in one run or a digest that differs from the class
 file (except pages compiled at run time), a missing shard, `complete: false`, or a nonempty `uncertain` fails the merge.
