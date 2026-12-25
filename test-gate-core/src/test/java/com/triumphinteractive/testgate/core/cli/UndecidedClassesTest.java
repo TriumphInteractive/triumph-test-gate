@@ -144,7 +144,8 @@ public class UndecidedClassesTest {
         project.report("UpperTest", "one()");
         project.shard("Adder", "Upper");
         project.expect(0, "merge", project.mergeRequest());
-        assertTrue(project.output.contains("may be tests") && project.output.contains("p.Helper"), project.output);
+        assertTrue(project.output.contains("No tests ran in 1 class that depends on a library and may be a test. "
+                + "The gate does not expect it until it changes: p.Helper"), project.output);
         assertFalse(project.output.contains("tags"), project.output);
         assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
 

@@ -154,7 +154,7 @@ class MainTest {
         project.repo.write(ADDER_TEST, EngineProject.test("Adder", "one", ""));
         project.graph();
         assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
-        assertTrue(project.output.startsWith("FULL: "), project.output);
+        assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: An existing test source changed: "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", false);
         assertEquals("SCOPED", project.plan().get("decision"));
         project.policy.put("enforceAppendOnlyTestEdits", true);
@@ -634,7 +634,7 @@ class MainTest {
         assertTrue(project.output.startsWith("No path"), project.output);
         request.put("test", null);
         project.expect(0, "explain", request);
-        assertTrue(project.output.startsWith(ADDER + " can affect 1 test classes"), project.output);
+        assertEquals(ADDER + " can affect 1 test class", project.output.lines().findFirst().orElseThrow());
         request.put("test", "p.AdderTest");
         request.put("file", null);
         project.expect(0, "explain", request);
@@ -663,10 +663,7 @@ class MainTest {
         assertTrue(project.errors.contains("forceFull"), project.errors);
 
         project.plan();
-        project.policy.put("canaries", List.of("p.None"));
-        project.expect(3, "plan", project.planRequest());
-        assertFalse(Files.exists(project.root.resolve("build/selection.json")));
-        project.policy.put("canaries", List.of());
+        project.clearResults();
 
         project.plan();
         project.clearResults();
@@ -683,6 +680,81 @@ class MainTest {
         request.put("forceFull", true);
         project.expect(0, "plan", request);
         assertEquals(List.of("FORCED"), codes(project.json("build/selection.json")));
-        assertTrue(project.output.startsWith("FULL: A full run was requested."), project.output);
+        assertTrue(project.output.startsWith("FULL: FORCED: A full run was requested."), project.output);
+    }
+
+    @Test
+    void preflightDiffersFromAuthoritativeOnlyInItsName() throws Exception {
+        changeAdder();
+        project.repo.write("notes.txt", "x\n");
+        List<Map<String, Object>> receipts = new ArrayList<>();
+        List<Map<String, Object>> plans = new ArrayList<>();
+        for (String mode : List.of("preflight", "authoritative")) {
+            Map<String, Object> request = project.planRequest();
+            request.put("mode", mode);
+            project.expect(0, "plan", request);
+            String summary = project.output;
+            plans.add(project.json("build/selection.json"));
+            project.clearResults();
+            project.report("AdderTest", "one()");
+            project.report("UpperTest", "one()");
+            project.expect(0, "verify", project.verifyRequest());
+            receipts.add(project.json("build/receipt.json"));
+            assertTrue(summary.startsWith("FULL: UNMAPPED_FILE: "), summary);
+        }
+        for (List<Map<String, Object>> pair : List.of(plans, receipts)) {
+            assertEquals("preflight", pair.get(0).get("mode"));
+            assertEquals("authoritative", pair.get(1).get("mode"));
+            for (Map<String, Object> document : pair) {
+                document.keySet().removeAll(List.of("mode", "planId", "selectionSha256", "seal"));
+            }
+            assertEquals(pair.get(0), pair.get(1));
+        }
+    }
+
+    @Test
+    void fullRunListsTheCodeOfEveryReason() throws Exception {
+        project.repo.write("notes.txt", "x\n");
+        Map<String, Object> request = project.planRequest();
+        request.put("forceFull", true);
+        project.expect(0, "plan", request);
+        List<String> lines = project.output.lines().toList();
+        assertTrue(lines.get(0).startsWith("FULL: UNMAPPED_FILE: "), project.output);
+        assertEquals("  also: FORCED: A full run was requested.", lines.get(1));
+        assertEquals(2, lines.size(), project.output);
+    }
+
+    @Test
+    void configurationMistakeNamesTheOptionAndHasItsOwnExitCode() throws Exception {
+        project.plan();
+        Map<String, Object> mistakes = new TreeMap<>();
+        mistakes.put("canaries", List.of("p.None"));
+        mistakes.put("sourceReadingTests", Map.of("p.None", List.of("docs/**")));
+        mistakes.put("ignored", List.of("docs/[a-z].md"));
+        mistakes.put("alwaysFullRun", List.of("/absolute/**"));
+        mistakes.put("disabledRules", List.of("core.typo"));
+        for (var mistake : mistakes.entrySet()) {
+            Object valid = project.policy.put(mistake.getKey(), mistake.getValue());
+            project.expect(4, "plan", project.planRequest());
+            assertTrue(project.errors.startsWith("Configuration error (policy." + mistake.getKey() + "): "),
+                    project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+            assertFalse(Files.exists(project.root.resolve("build/selection.json")));
+            project.policy.put(mistake.getKey(), valid);
+        }
+        project.policy.put("sourceReadingTests", Map.of("p.AdderTest", List.of("docs/{a,b}")));
+        project.expect(4, "plan", project.planRequest());
+        assertEquals("Configuration error (policy.sourceReadingTests): Glob 'docs/{a,b}' uses '{': only * and ** are "
+                + "supported", project.errors.strip());
+    }
+
+    @Test
+    void repositoryWithoutACommitIsExplained() throws Exception {
+        EngineProject empty = new EngineProject(temp.resolve("empty"));
+        empty.repo.write("src/main/java/p/Adder.java", EngineProject.adder("a + b"));
+        empty.expect(4, "graph", empty.graphRequest());
+        assertTrue(empty.errors.startsWith("Configuration error (repository): "), empty.errors);
+        assertTrue(empty.errors.contains("has no commit"), empty.errors);
+        assertFalse(empty.errors.contains("rev-parse"), empty.errors);
     }
 }

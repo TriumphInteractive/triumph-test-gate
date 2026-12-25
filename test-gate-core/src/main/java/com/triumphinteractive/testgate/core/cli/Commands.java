@@ -10,6 +10,7 @@ import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
@@ -38,6 +39,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.SequencedMap;
@@ -77,8 +79,9 @@ final class Commands {
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
         GraphJson.writeFile(output, graph);
-        out.println("Graph: " + graph.classes().size() + " classes, " + graph.edges().size()
-                + " edges, " + count(graph.tests()) + " test classes");
+        out.println("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
+                + Summary.number(graph.edges().size(), "edge") + ", "
+                + Summary.number(count(graph.tests()), "test class"));
     }
 
     void plan(StrictObject request) throws IOException {
@@ -106,13 +109,15 @@ final class Commands {
         Path auditLog = Request.path(request, "auditLog");
         Path output = Request.path(request, "output");
         request.end();
+        // First of all: no failure below may leave the plan of an earlier run in place.
+        Files.deleteIfExists(output);
         if (!MODES.contains(mode)) {
             throw new JsonException("Unknown mode '" + mode + "'");
         }
-        ignored.forEach(Glob::of);
-        sourceReadingTests.values().forEach(globs -> globs.forEach(Glob::of));
+        requireGlobs("policy.ignored", ignored);
+        requireGlobs("policy.alwaysFullRun", alwaysFullRun);
+        sourceReadingTests.values().forEach(globs -> requireGlobs("policy.sourceReadingTests", globs));
 
-        Files.deleteIfExists(output);
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
         String headGraphSha256 = Digests.sha256(headGraph);
@@ -139,6 +144,16 @@ final class Commands {
                 baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
                 enforceAppendOnly, toolchain, tree.digests()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+    }
+
+    private static void requireGlobs(String option, Collection<String> globs) {
+        for (String glob : globs) {
+            try {
+                Glob.of(glob);
+            } catch (IllegalArgumentException e) {
+                throw new ConfigurationException(option, e.getMessage());
+            }
+        }
     }
 
     private static SortedMap<String, TestTaskSetup> testTasks(StrictObject request, ProjectLayout layout) {
@@ -226,19 +241,24 @@ final class Commands {
                 Files.deleteIfExists(file);
             }
         }
-        out.println("Baseline: " + receipt.testClasses() + " test classes at " + coverage.commitSha());
+        out.println("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
                         .anyMatch(tests -> tests.containsKey(test))).toList();
         printWithoutTests(withoutTests.stream().filter(head.undecidedTests()::contains).toList(),
+                "class that depends on a library and may be a test",
                 "classes that depend on a library and may be tests");
         printWithoutTests(withoutTests.stream().filter(test -> !head.undecidedTests().contains(test)).toList(),
+                "test class, for example because its tags are excluded",
                 "test classes, for example because their tags are excluded");
     }
 
-    private void printWithoutTests(List<String> classes, String kind) {
-        if (!classes.isEmpty()) {
-            out.println("No tests ran in " + classes.size() + " " + kind + ". The gate does not expect them until they "
+    private void printWithoutTests(List<String> classes, String one, String many) {
+        if (classes.size() == 1) {
+            out.println("No tests ran in 1 " + one + ". The gate does not expect it until it changes: "
+                    + classes.getFirst());
+        } else if (!classes.isEmpty()) {
+            out.println("No tests ran in " + classes.size() + " " + many + ". The gate does not expect them until they "
                     + "change: " + String.join(", ", classes));
         }
     }
@@ -297,7 +317,8 @@ final class Commands {
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
         int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
-        out.println("PASSED: " + executed + " test classes ran as planned (" + plan.selection().decision() + ")");
+        out.println("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
+                + plan.selection().decision() + ")");
     }
 
     void explain(StrictObject request) throws IOException {

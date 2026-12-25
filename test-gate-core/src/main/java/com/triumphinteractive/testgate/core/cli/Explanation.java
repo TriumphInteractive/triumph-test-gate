@@ -47,7 +47,7 @@ final class Explanation {
                     files.addAll(sources(node.substring(NodeIds.CLASS.length())));
                 }
             }
-            out.println(test + " depends on " + files.size() + " files");
+            out.println(test + " depends on " + Summary.number(files.size(), "file"));
             files.forEach(path -> out.println("  " + path));
             return;
         }
@@ -65,7 +65,7 @@ final class Explanation {
             return;
         }
         List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
-        out.println(path + " can affect " + tests.size() + " test classes");
+        out.println(path + " can affect " + Summary.number(tests.size(), "test class"));
         tests.forEach(node -> out.println("  " + String.join(" -> ", ImpactGraph.path(walk, node))));
         tests.stream().map(node -> node.substring(NodeIds.TEST.length())).filter(undecided::contains)
                 .forEach(name -> out.println(name + UNDECIDED));

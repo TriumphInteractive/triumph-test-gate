@@ -98,6 +98,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 
 - **The diff always starts at `B`** (tree diff `B` to the working tree, untracked files included), not at the merge base.
   Anything else would miss changes between `B` and the merge base. `baseRef` is recorded for information only.
+- The comparison uses an index of its own, filled from the commit, and reads the content of every tracked file once
+  (`update-index --refresh`, then `diff`). The index of the user is not used: its flags `assume-unchanged` and
+  `skip-worktree` hide edits, and its file sizes and times would let an edit pass that keeps both.
 - `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
@@ -368,8 +371,8 @@ audit log paths are exempt from every rule, tracked or not; a similar name is no
 
 ## 9. Engine command line
 
-`Main <command> --request <file.json>`; exit code 0 success, 2 gate failed (reasons on stderr), 3 usage or internal error.
-The plugin treats every code except 0 as a failure of the gate. Every request has
+`Main <command> --request <file.json>`; exit code 0 success, 2 gate failed (reasons on stderr), 3 usage or internal error,
+4 configuration error. The plugin treats every code except 0 as a failure of the gate. Every request has
 `"schemaVersion": 1` and, except `clear-killswitch`, `"project"`: the fields of `ProjectLayout` with string paths. Absent
 optional inputs are `null`. All members are required.
 
@@ -395,6 +398,25 @@ It also needs one execution marker per `Test` task with selected tests (`"execut
 holds the `planId`), so that reports of an earlier run cannot be used. The receipt names the digest of the change set.
 
 `failClosed` from the README DSL does not exist (**Changed**): there is no way to turn it off.
+
+**Configuration errors (Changed).** Exit code 4 means that the build or the repository is set up in a way that the gate
+cannot work with, and that the user can correct it. Stderr then has exactly one line:
+`Configuration error (<option>): <message>`. `<option>` is the setting as the build script names it: `policy.canaries`
+and `policy.sourceReadingTests` (a class that is not a test of the project), `policy.ignored`, `policy.alwaysFullRun`, and
+`policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id), `adapters` (an
+adapter that is not on the class path), or `repository` (no Git working tree, no checked-out commit, or no `git` executable).
+`plan` deletes an earlier `selection.json` before it checks anything, so no error leaves an old plan in place.
+
+**Modes.** `preflight` and `authoritative` are the same to the engine: both select, escalate, and verify in the same way.
+The mode is only written to `selection.json` and to the receipt, so that whoever accepts a receipt as evidence can
+require `authoritative`. The engine itself rejects nothing because of `preflight`. Only `shadow` changes the plan: it adds
+`SHADOW_MODE`, which runs everything, and `verify` then compares the failures with `wouldSelect`.
+
+**Summary of `plan`.** One line `SCOPED: <n> of <m> test classes (<p>%)`, or `FULL: <CODE>: <sentence>` for the first
+escalation, `  also: <CODE>: <sentence>` for up to four more, the number of the others, and what the selector alone would have
+chosen if only `FORCED`, `SHADOW_MODE`, or `KILLSWITCH_ACTIVE` made the run full. The codes are those of section 8. The
+share is rounded to the nearest tenth of a percent, but is never `0.0%` for a selection and never `100.0%` for less than
+everything.
 
 ## 10. Gradle behavior
 

@@ -23,20 +23,35 @@ final class Summary {
             return;
         }
         List<Reason> reasons = selection.escalations();
-        out.println("FULL: " + reasons.getFirst().message());
-        reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.println("  also: " + reason.message()));
+        out.println("FULL: " + line(reasons.getFirst()));
+        reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.println("  also: " + line(reason)));
         if (reasons.size() > TOP_REASONS) {
-            out.println("  and " + (reasons.size() - TOP_REASONS) + " more reasons in selection.json");
+            out.println("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
         }
         if (selection.naturalDecision() == Decision.SCOPED) {
             out.println("  The selector alone would have chosen " + scoped);
         }
     }
 
-    /** Rounded up, so that a selection never looks smaller than it is. */
+    /** The code is what the documentation and {@code selection.json} list a reason under. */
+    private static String line(Reason reason) {
+        return reason.code() + ": " + reason.message();
+    }
+
+    /** To the nearest tenth of a percent. A selection never shows as 0.0%, and less than everything never as 100.0%. */
     static String share(int selected, int all) {
-        long tenths = all == 0 ? 0 : (selected * 1000L + all - 1) / all;
-        return selected + " of " + all + " test classes (" + tenths / 10 + "." + tenths % 10 + "%)";
+        long tenths = all == 0 ? 0 : (selected * 2000L + all) / (2L * all);
+        if (selected > 0 && tenths == 0) {
+            tenths = 1;
+        } else if (selected < all && tenths == 1000) {
+            tenths = 999;
+        }
+        return selected + " of " + number(all, "test class") + " (" + tenths / 10 + "." + tenths % 10 + "%)";
+    }
+
+    /** @param noun singular; its plural ends in {@code s}, or in {@code es} after an {@code s} */
+    static String number(int count, String noun) {
+        return count + " " + (count == 1 ? noun : noun + (noun.endsWith("s") ? "es" : "s"));
     }
 
     static int known(SortedMap<String, SortedSet<String>> selected, SortedMap<String, SortedSet<String>> graph) {

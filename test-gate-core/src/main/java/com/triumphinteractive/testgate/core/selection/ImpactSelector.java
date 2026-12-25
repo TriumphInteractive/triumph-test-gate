@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRule;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
@@ -44,7 +45,7 @@ public final class ImpactSelector {
         this.head = input.head();
     }
 
-    /** @throws IllegalArgumentException for a canary or a source-reading test that does not exist */
+    /** @throws ConfigurationException for a canary or a source-reading test that does not exist */
     public static Selection select(SelectionInput input) {
         return new ImpactSelector(input).select();
     }
@@ -52,8 +53,8 @@ public final class ImpactSelector {
     private Selection select() {
         escalations.addAll(input.baselineProblems());
         collectKnownTests();
-        requireKnown("canary", input.policy().canaries());
-        requireKnown("source-reading test", input.policy().sourceReadingTests().keySet());
+        requireKnown("policy.canaries", input.policy().canaries());
+        requireKnown("policy.sourceReadingTests", input.policy().sourceReadingTests().keySet());
         List<ChangedFile> changes = input.tree().changes().stream()
                 .filter(change -> !input.policy().gateFiles().test(change.path())).toList();
         checkPolicy(changes);
@@ -169,10 +170,11 @@ public final class ImpactSelector {
         }
     }
 
-    private void requireKnown(String kind, Set<String> tests) {
+    private void requireKnown(String option, Set<String> tests) {
         for (String test : tests) {
             if (known.values().stream().noneMatch(inTask -> inTask.contains(test))) {
-                throw new IllegalArgumentException("The configured " + kind + " " + test + " does not exist");
+                throw new ConfigurationException(option, test + " is not a test class of this project. Give the "
+                        + "binary name of a top-level class, for example com.example.OrderTest.");
             }
         }
     }
