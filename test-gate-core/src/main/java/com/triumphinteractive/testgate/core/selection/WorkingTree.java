@@ -44,7 +44,8 @@ public record WorkingTree(
         SortedMap<String, String> digests = new TreeMap<>();
         for (ChangedFile change : changes) {
             try {
-                digests.put(change.path(), digest(root, change));
+                String repository = compared.nestedSinceBase().get(change.path());
+                digests.put(change.path(), repository != null ? repository : digest(root, change));
             } catch (IOException e) {
                 String advice = compared.listing().untracked().contains(change.path())
                         ? advice(change.path(), sourceDirs) : "";
@@ -69,7 +70,7 @@ public record WorkingTree(
                 : " If a build writes it, add it to .gitignore.";
     }
 
-    private static String digest(Path root, ChangedFile change) throws IOException {
+    static String digest(Path root, ChangedFile change) throws IOException {
         if (change.status() == ChangedFile.Status.DELETED) {
             return null;
         }

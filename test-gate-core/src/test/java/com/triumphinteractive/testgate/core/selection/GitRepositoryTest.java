@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +32,7 @@ class GitRepositoryTest {
 
     private TemporaryRepository repo;
     private String base;
+    private final String marker = "marker-" + UUID.randomUUID() + ".txt";
 
     @BeforeEach
     void createRepository() throws Exception {
@@ -247,6 +249,67 @@ class GitRepositoryTest {
         assertEquals("repository", empty.option());
         assertTrue(empty.getMessage().startsWith(unborn.root + " has no commit that is checked out."),
                 empty.getMessage());
+    }
+
+    @Test
+    void bareRepositoryAndGitDirectoryAreNoWorkingTree() throws Exception {
+        Path bare = temp.resolve("bare.git");
+        repo.git("clone", "-q", "--bare", repo.root.toUri().toString(), bare.toString());
+        for (Path directory : List.of(bare, repo.root.resolve(".git"))) {
+            ConfigurationException failure = assertThrows(ConfigurationException.class,
+                    () -> GitRepository.open(directory));
+            assertEquals("repository", failure.option());
+            assertTrue(failure.getMessage().startsWith(directory + " is not in a Git working tree."),
+                    failure.getMessage());
+        }
+    }
+
+    /**
+     * Git runs a filter while it compares, which gives a precise moment between the listing of the names and the
+     * comparison of the content. The edit there moves the only difference from one file to another: the listing is
+     * from before it and knows no new file, the comparison is from after it and finds the old file as in the commit.
+     */
+    @Test
+    void editDuringTheComparisonDoesNotGiveATreeThatNeverExisted() throws Exception {
+        interleave("printf added > new.txt && printf 'a\\n' > src/a.txt");
+        repo.write("src/a.txt", "edited\n");
+
+        Map<String, Status> found = changes();
+
+        assertEquals("added", Files.readString(repo.root.resolve("new.txt")));
+        assertEquals("a\n", Files.readString(repo.root.resolve("src/a.txt")));
+        assertEquals(Map.of("new.txt", Status.ADDED), found);
+        assertTrue(capture().dirty());
+    }
+
+    @Test
+    void comparisonFailsIfTheFilesNeverStopChanging() throws Exception {
+        interleave("printf x > \"extra-$$.txt\"");
+        GitException failure = assertThrows(GitException.class, this::changes);
+        assertTrue(failure.getMessage().startsWith("The files of " + repo.root + " changed while the gate compared "
+                + "them with a commit, 3 times in a row (the list of files changed)."), failure.getMessage());
+        // Other test classes run at the same time and have indexes there too. Ours names the marker file.
+        try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            assertEquals(List.of(), files.filter(file -> file.getFileName().toString().startsWith("test-gate-git"))
+                    .filter(file -> contains(file.resolve("index"), marker)).toList(), "no index is left behind");
+        }
+    }
+
+    /** Lets Git run {@code edit} each time it reads src/c.txt, after the names of the files were listed. */
+    private void interleave(String edit) throws Exception {
+        repo.write(".gitattributes", "src/c.txt filter=interleave\n");
+        repo.write("src/" + marker, "only in this repository\n");
+        base = repo.commit();
+        repo.git("config", "filter.interleave.clean", "sleep 0.5 && " + edit + " && cat");
+        repo.git("config", "filter.interleave.required", "true");
+    }
+
+    private static boolean contains(Path file, String text) {
+        try {
+            return new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains(text);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     @Test
