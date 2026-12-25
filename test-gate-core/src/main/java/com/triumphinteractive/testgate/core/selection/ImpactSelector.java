@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
@@ -86,6 +87,7 @@ public final class ImpactSelector {
         for (String canary : input.policy().canaries()) {
             choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
         }
+        chooseSharedResults();
 
         SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
         Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
@@ -470,6 +472,31 @@ public final class ImpactSelector {
                 }
             }
         });
+    }
+
+    /**
+     * Test classes that run the same nested class, because they inherit it, run together: a report names the nested
+     * class and not the class that ran it, so its results can only be compared for all of them at once.
+     */
+    private void chooseSharedResults() {
+        ReportOwners owners = new ReportOwners(head, known);
+        for (boolean added = true; added; ) {
+            added = false;
+            for (String task : known.keySet()) {
+                for (var shared : owners.shared(task).entrySet()) {
+                    String first = shared.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
+                    for (String test : shared.getValue()) {
+                        if (first != null && !chosen.containsKey(test)) {
+                            choose(test, "SHARED_RESULTS", "It runs " + shared.getKey() + ", and so does " + first
+                                    + ", which is selected. The reports do not say which class ran a test of it.",
+                                    List.of(NodeIds.testNode(first), NodeIds.classNode(shared.getKey()),
+                                            NodeIds.testNode(test)));
+                            added |= chosen.containsKey(test);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private void choose(String test, String code, String message, List<String> path) {

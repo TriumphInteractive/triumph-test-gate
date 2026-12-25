@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
+import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.Decision;
@@ -618,7 +619,7 @@ class RunVerifierTest {
     private TestCounts read(String className, String name) throws IOException {
         Files.writeString(directory.resolve("TEST-p.ATest.xml"), "<testsuite name='" + className
                 + "'><testcase classname='" + className + "' name='" + name + "'/></testsuite>");
-        return JunitXmlReports.read(directory).get("p.ATest");
+        return JunitXmlReports.read(directory, ":test", new ReportOwners(graph.data(null), selected)).get("p.ATest");
     }
 
     @Test

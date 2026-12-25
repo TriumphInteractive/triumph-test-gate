@@ -21,13 +21,26 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.discovery.ClassSelector;
+import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.junit.platform.engine.support.descriptor.MethodSource;
+import org.junit.platform.launcher.TagFilter;
+import org.junit.platform.launcher.TestExecutionListener;
+import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
+import org.junit.platform.launcher.listeners.TestExecutionSummary;
 
 /** A compiled Java project in a Git repository, and requests for it. */
 final class EngineProject {
@@ -215,6 +228,67 @@ final class EngineProject {
         }
     }
 
+    /**
+     * Runs compiled test classes of the package {@code p} with the JUnit Platform, each one by its name, as a test
+     * task does for the class files that it keeps.
+     *
+     * @return the class and the name of every test that ran, as a report has them, with {@code !} before a failed one
+     */
+    List<String> launch(String... simpleNames) throws Exception {
+        Thread thread = Thread.currentThread();
+        ClassLoader before = thread.getContextClassLoader();
+        List<String> results = new ArrayList<>();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {root.resolve("build/classes/main").toUri().toURL(),
+                root.resolve("build/classes/test").toUri().toURL()}, before)) {
+            thread.setContextClassLoader(loader);
+            List<ClassSelector> selectors = new ArrayList<>();
+            for (String name : simpleNames) {
+                selectors.add(DiscoverySelectors.selectClass(loader.loadClass("p." + name)));
+            }
+            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request().selectors(selectors).build(),
+                    new TestExecutionListener() {
+                        @Override
+                        public void executionFinished(TestIdentifier test, TestExecutionResult result) {
+                            if (test.isTest() && test.getSource().orElse(null) instanceof MethodSource method) {
+                                results.add((result.getStatus() == TestExecutionResult.Status.SUCCESSFUL ? "" : "!")
+                                        + method.getClassName() + " " + test.getDisplayName());
+                            }
+                        }
+                    });
+        } finally {
+            thread.setContextClassLoader(before);
+        }
+        return results.stream().sorted().toList();
+    }
+
+    /**
+     * Runs the tests of compiled class directories with the JUnit Platform, as a test task with a tag filter does.
+     *
+     * @param slow        whether to run only tests with the tag {@code slow}, or all others
+     * @param directories below {@code build/classes}
+     */
+    TestExecutionSummary launchTagged(boolean slow, String... directories) throws Exception {
+        Set<Path> roots = new LinkedHashSet<>();
+        List<URL> urls = new ArrayList<>(List.of(root.resolve("build/classes/main").toUri().toURL()));
+        for (String directory : directories) {
+            Path classes = root.resolve("build/classes/" + directory);
+            roots.add(classes);
+            urls.add(classes.toUri().toURL());
+        }
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), previous)) {
+            thread.setContextClassLoader(loader);
+            SummaryGeneratingListener listener = new SummaryGeneratingListener();
+            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request()
+                    .selectors(DiscoverySelectors.selectClasspathRoots(roots))
+                    .filters(slow ? TagFilter.includeTags("slow") : TagFilter.excludeTags("slow")).build(), listener);
+            return listener.getSummary();
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+    }
+
     /** Puts the files below {@code src} back to the commit, and compiles them. */
     void restoreSources() throws Exception {
         repo.git("checkout", "-q", "--", "src");
@@ -360,7 +434,20 @@ final class EngineProject {
         reportIn("build/itresults", test, methods);
     }
 
+    /**
+     * One of several results of a class, as Gradle 9.9.4 writes them when test classes inherit a {@code @Nested}
+     * class: {@code TEST-p.Base$Cases-1.xml} for the first class that ran it, {@code -2} for the second. Gradle 9.0.0
+     * writes one file with all of them, which {@link #report} does.
+     */
+    void reportRun(int run, String test, String... methods) throws IOException {
+        reportIn("build/results", "TEST-p." + test + "-" + run + ".xml", test, methods);
+    }
+
     private void reportIn(String directory, String test, String... methods) throws IOException {
+        reportIn(directory, "TEST-p." + test + ".xml", test, methods);
+    }
+
+    private void reportIn(String directory, String file, String test, String... methods) throws IOException {
         StringBuilder xml = new StringBuilder("<testsuite name=\"p." + test + "\">\n");
         for (String method : methods) {
             boolean failed = method.startsWith("!");
@@ -369,7 +456,7 @@ final class EngineProject {
                     .append("\" classname=\"p.").append(test).append("\">")
                     .append(failed ? "<failure/>" : skipped ? "<skipped/>" : "").append("</testcase>\n");
         }
-        repo.write(directory + "/TEST-p." + test + ".xml", xml.append("</testsuite>\n").toString());
+        repo.write(directory + "/" + file, xml.append("</testsuite>\n").toString());
     }
 
     void expect(int exitCode, String command, Map<String, Object> request) throws Exception {

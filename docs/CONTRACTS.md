@@ -113,7 +113,8 @@ unless the owner did more at boot than being created (section 6).
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
   and head, so inlined constants are found exactly.
 - `DependencyGraph.tests` lists classes that contain tests (JUnit Platform annotations, also inherited and composed, or
-  `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class.
+  `spock.lang.Specification` subclasses), not helpers or abstract bases. Nested test classes count as their top-level class;
+  one that test classes inherit from a base class counts for these test classes (section 9, inherited nested classes).
   Discovery records `test` edges to every container it visits, including inherited `@Nested` classes, even after a
   definite test was found. The test family includes these containers, project supertypes, interfaces, nested classes
   and annotations, transitively. An exclusion can change for any of their class files. Class output directories
@@ -898,6 +899,52 @@ still have is not moved, and each is compared with its own results. If such a cl
 of them, the other one has lost it, and its part must run in the task that still has the class (**Changed**: that
 task was compared with its own results only, so the part of the other task ran nowhere). A class of the baseline
 that the graph does not take for a test in any task stays where it was, because another test engine may run it.
+
+**Inherited nested classes (Changed).** A test class that inherits a `@Nested` class from a base class runs it, and a
+report names the nested class as it is declared: `p.Base$Cases`, in the suite and in every test case. Nothing in it
+names the test class that ran it. Seen with JUnit 6.0.3: Gradle 9.9.4 writes one file for each run
+(`TEST-p.Base$Cases-1.xml`, `-2`, and one without a number if there is only one run), Gradle 9.0.0 writes one file
+with a test case for each run, and neither writes a file for a test class that has no test of its own. The engine
+counted these results for `p.Base`, which is no test class, so `merge` refused every recording of such a project
+("ran but is in no shard", and "is in a shard but has no report" for the class without a test of its own). The
+recorder is right and unchanged: its shards name the test class that ran. Now:
+
+- The results of a nested class count for the test classes that have it as a container (`test` edge of the graph)
+  and that ran in the task: in a recording the classes that the shards of the task name, in a checked run the classes
+  that the plan selected for the task. `merge` and `verify` use the same code for it (`ReportOwners`). Without such a
+  class the results count for the top-level class as before, so results that nothing explains still fail.
+- With several such classes nothing says whose a result is, so each of them has the results of all of them together.
+  The format of `coverage.json` is the same: the inventory entry of each of these classes has the counts of
+  `p.Base$Cases`, each time for all classes, and `tests` of the entry includes them. The same holds for the counts of
+  a test class in a receipt.
+- The plan selects test classes that share a nested class in a task together (`SHARED_RESULTS` in `testReasons`), so
+  the results of a run are those of the same classes as in the baseline. Only classes that the task can run count:
+  one that the recording proved to be left out by a tag is not selected for it.
+- `verify` compares the results with those of the baseline for each of these classes: a name that ran less often
+  fails with `FEWER_TESTS`, a failure with `TEST_FAILED`, for each class. If the classes are not the ones of the
+  baseline, the counts of the baseline are scaled. A class that is gone (deleted, moved to another task, or without
+  the nested class now) takes its share with it: with three classes and one gone, two thirds have to run, and a moved
+  class has to show its third where it runs now. A new class adds nothing to what has to run, and it is compared
+  with the same counts, also if the baseline does not know it. A test that the baseline skipped for every class and
+  ran for none may be skipped by a new class too; any other additional skip is `NEW_SKIP`.
+- A selected class that has no result of its own has run only if the nested class has at least one result for each
+  selected class that runs it. Else it fails with `TEST_NOT_EXECUTED`, and so does every other such class, because
+  nothing says which one is missing.
+- Known limits. The share of a class that is gone is exact if all classes run the same tests of the nested class.
+  If they do not (a parameterized test whose rows depend on the subclass), it is rounded down and `verify` prints a
+  notice. A new class that does not run the nested class is found by the number of results only: with as many
+  results as selected classes it passes, as long as nothing that the baseline has is missing. A new class that skips
+  an inherited test which the other classes run fails with `NEW_SKIP`, because the skip could be one of theirs.
+- A member class of an interface is static: JUnit runs it on its own, once, and report and recorder both lead to its
+  top-level class. Spock reports an inherited feature under the specification that ran (seen with Spock
+  2.4-groovy-5.0 and Gradle 9.9.4), so nothing is shared there.
+
+Tested with reports of the form of both Gradle versions and real runs of the JUnit Platform for the sources: one
+class without a test of its own, three classes of which one has no test of its own (recording, scoped plan after a
+change that only one of them ran, a missing run, a failure), a deleted class, a new class that runs and one that does
+not, a new class with an inherited disabled test, a base class that runs itself with a subclass, a nested class in a
+nested class, a nested class of an interface, and two tasks that split the classes by tag. The scaling has unit tests
+of its own, which include a class that moved to another task and a baseline that an earlier version recorded.
 
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
