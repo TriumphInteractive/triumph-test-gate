@@ -146,8 +146,8 @@ unless the owner did more at boot than being created (section 6).
   in the recording proves nothing about a run without it. With the same filter, the class stays unexpected, because a
   complete run with that filter would not run it either. A baseline that can be read but may not narrow the run
   (section 5) takes no class out of it (**Changed**): the class is selected, and `verify` does not expect a report
-  of it while its shape digest is unchanged and the task finds its tests in the same way. Else every complete run
-  without the seal key failed in a project whose task leaves a class out by its tag.
+  of it while its family has the same members and shapes and the task finds its tests in the same way. Else
+  every complete run without the seal key failed in a project whose task leaves a class out by its tag.
 - A selected undecided class without a report passes `verify` with a notice, in scoped and full runs, if its task has the
   execution marker of this plan and the baseline inventory does not know the class as a test in any task. Any other selected
   class without a report fails the gate. The `Test` task must therefore finish and write its marker also if it
@@ -792,10 +792,12 @@ No callbacks are:
 - a method that a class of a library between the contract and the project declares again, for a contract of the list
   (**Changed**): `TypeBasedParameterResolver.resolveParameter` is still `ParameterResolver.resolveParameter`, and
   whoever asks through the contract asks each time (`aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary`);
-- the contracts that the project names itself (**New**). The recorder reads the system property
-  `testgate.perCallCallbacks`: entries with commas between them, each `a.b.Type.method` or `a.b.Type.*` with the binary
-  name of the library type that declares the method. An entry that is not of this form makes the recording uncertain
-  (`aProjectAddsContractsThatAreAskedEachTime`). Section 10 describes how the plugin passes this policy.
+- the contracts that the project names itself (**New**), in `policy.perCallCallbacks`. The type of an entry is the
+  library type that declares the method. Section 9 has the form of an entry and how the engine binds the list to
+  the baseline, section 10 how the plugin passes it. The recorder reads it from the system property
+  `testgate.perCallCallbacks`, with commas between the entries, and trims and skips nothing: an entry that is not
+  of that form, an empty one included, makes the recording uncertain
+  (`aProjectAddsContractsThatAreAskedEachTime`, `entriesFollowTheSharedTableOfCases`).
 
 Cost, which is precision only:
 
@@ -981,7 +983,8 @@ Hits between two test classes go to both neighbors, or to the boot set if there 
 classes (parallel execution in one JVM) call `uncertain`.
 
 System properties set by the plugin: `testgate.record=true`, `testgate.shards=<dir>`, `testgate.task=<task path>`,
-`testgate.classes=<text file with one absolute project class directory per line>`.
+`testgate.classes=<text file with one absolute project class directory per line>`, and, if the policy names any,
+`testgate.perCallCallbacks=<entries of policy.perCallCallbacks with commas between them>` (section 6, "Callbacks").
 
 Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test plan and on JVM shutdown, atomically):
 
@@ -1044,7 +1047,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
-| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class nested in one, is now left out or no longer left out |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class of its family (section 4), is now left out or no longer left out, or a task lost a recorded test class to another task (section 9, "Moved tests") |
 | `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
@@ -1152,13 +1155,27 @@ The build sends the same array in the policy of `plan` and in the optional `poli
 The declaration means that callers invoke the callback each time and keep no result for another test.
 Only the recorder acts on it. The engine checks the syntax and cannot tell whether the declaration is true.
 
+**One rule for the names (Changed).** The engine, the plugin, and the recorder each read the entries, and none
+may take what another one refuses. An entry is split at its last dot. The part before it is split at every dot,
+and each of these segments and the method name is an identifier: its first code point can start a Java
+identifier, every other one can be part of one, and it is no keyword of Java 21 and none of `true`, `false`,
+and `null` (`a.b.Type.default` and `a.class.Type.m` are refused, `a.b.Type.record` is not). A character
+outside of the basic plane is one code point, and half of one is refused. No character of the entry may be
+one that an identifier ignores (a zero width space, a soft hyphen), because such a name reads like
+another one. Nothing is trimmed. [`callback-cases.json`](callback-cases.json) lists entries that are
+accepted and entries that are rejected, and the tests of the engine (`RecordingPolicy`), of the plugin
+(`RecordingOptions`), and of the recorder (`Callbacks`) run their check against that table. Known limit: which
+letters there are is asked of the JVM that checks, so a letter of a newer Unicode version than that of one of
+the three JVMs is refused there, which fails the run or the recording.
+
 The engine adds the digest of the recording policy to the toolchain map that the baseline, plan and receipt
 already bind. The reserved key `policy.perCallCallbacks` has the SHA-256 of the canonical JSON array of the
 distinct entries in Java string order, including its final line feed. The engine omits the key for an empty
 set, so older requests and recordings mean the empty set. A different set from the baseline gives
 `TOOLCHAIN_MISMATCH` and a complete run. A different set at verification gives `TOOLCHAIN_CHANGED`.
-The plugin sends the entries, never the reserved key. A malformed entry is a configuration error (exit 4)
-that names `policy.perCallCallbacks` and the entry.
+A build sends the entries, never the reserved key: a toolchain that has it is the configuration error
+`policy.perCallCallbacks` too. A malformed entry is a configuration error (exit 4) that names
+`policy.perCallCallbacks` and the entry, in `plan`, `merge`, and `verify` alike, and leaves no plan.
 
 `merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. The
 setups in `testTasks` are those from before the first test task ran. The directories in `junitXml`, for `merge` and for
@@ -1567,7 +1584,20 @@ named as limits in this section.
   distinct entries in `policy.perCallCallbacks` of `plan`, `merge` and `verify` and, only in the test JVMs
   of a recording, as `-Dtestgate.perCallCallbacks` with commas between the entries. The default empty set
   adds nothing. A separate assignment of this recorder property in the task or the JVM options is refused.
-  An engine without support for binding this policy refuses a nonempty set. It cannot create a baseline.
+  The plugin never sends the toolchain key `policy.perCallCallbacks`, which the engine makes of the entries
+  (section 9); the stub engine of the tests of the plugin refuses a request that has it.
+  Who refuses a malformed entry (**Changed**): in a gate run the engine, when the run is planned and so before
+  any test, with its configuration error. In a recording the engine gets the entries only with `merge`, after
+  the tests, and the recorder gets them as one text in which a comma inside an entry would make two. So the
+  plugin checks each entry with the rule of section 9 when the task graph of a recording is ready, and fails
+  the build before a test runs (`testGate.policy.perCallCallbacks has the entry '...'`).
+  Tested with the engine and the recorder, end to end, on a Spring Boot project whose two test classes share
+  a context (`RealEngineCallbacksTest`): a method of a bean that a type of Spring declares and that is
+  listed is not in the boot set of the baseline, its edit is `SCOPED` with the one test class that called
+  it, and that test fails; another list and no list are `FULL` with `TOOLCHAIN_MISMATCH` alone; an entry
+  that is no name fails `testGatePlan` with the line of the engine and leaves no plan; and recorded without
+  the entry, the same method is in the boot set, the same edit is `FULL` with `BOOT_METHOD_CHANGED`, and a
+  list that is added afterwards is `FULL` with `TOOLCHAIN_MISMATCH`.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
   time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
   argument provider, added directly before the tests start. So it goes before a value in the build script and in
@@ -1634,7 +1664,8 @@ named as limits in this section.
   line for ignored changes and the `SEAL_CHANGED` failure (sections 5 and 9).
   `output` of a request is an absolute, normalized path that no other member of the
   request has; the stub engine of the tests of the plugin refuses every request that breaks this.
-- The toolchain that the engine gets has `gradle`, `os`, `arch`, and `plugin`, and no Java (**Changed**). The Java
+- The toolchain that the engine gets has `gradle`, `os`, `arch`, and `plugin`, and no Java (**Changed**); the engine
+  adds the key of the recording policy itself (section 9). The Java
   that runs the tests of a task, its runtime version and vendor, is the entry `java` of the discovery settings of
   that task, read when the tasks run. So another Java, or another vendor of the same version, has one reason,
   `TEST_DISCOVERY_CHANGED` with the name of the task, and no longer `TOOLCHAIN_MISMATCH` as well. The run is a

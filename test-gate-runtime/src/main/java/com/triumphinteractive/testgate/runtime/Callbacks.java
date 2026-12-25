@@ -107,6 +107,14 @@ final class Callbacks {
     /** The setting with the contracts that the project adds to {@link #EACH_TIME}, as {@code Type.method} with commas. */
     static final String SETTING = "testgate.perCallCallbacks";
 
+    /** The keywords and literals of Java 21. A name segment of an entry cannot be one of them. */
+    private static final Set<String> RESERVED = Set.of("abstract", "assert", "boolean", "break", "byte", "case",
+            "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends",
+            "false", "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int",
+            "interface", "long", "native", "new", "null", "package", "private", "protected", "public", "return",
+            "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient",
+            "true", "try", "void", "volatile", "while", "_");
+
     private static final String OBJECT = "java/lang/Object";
     private static final String TRAIT_BRIDGE = "Lorg/codehaus/groovy/transform/trait/Traits$TraitBridge;";
     private static final String GENERATED = "Lgroovy/transform/Generated;";
@@ -146,30 +154,53 @@ final class Callbacks {
     }
 
     /**
-     * Reads the value of {@link #SETTING}: {@code a.b.Type.method} or {@code a.b.Type.*}, with the binary name of the
-     * type that declares the method.
+     * Reads the value of {@link #SETTING}: entries with commas between them, each {@code a.b.Type.method} or
+     * {@code a.b.Type.*} with the binary name of the type that declares the method. The engine and the Gradle plugin
+     * check each entry with the same rule (docs/callback-cases.json), so nothing is trimmed or skipped here: what
+     * they refuse makes the recording uncertain.
      */
     static List<String> entries(String setting, Consumer<String> uncertain) {
         List<String> result = new ArrayList<>();
-        for (String entry : setting == null ? new String[0] : setting.split(",")) {
-            String text = entry.strip();
-            int dot = text.lastIndexOf('.');
-            if (text.isEmpty()) {
+        if (setting == null) {
+            return result;
+        }
+        for (String entry : setting.split(",", -1)) {
+            if (!isEntry(entry)) {
+                uncertain.accept("The entry '" + entry + "' of " + SETTING + " is not of the form Type.method");
                 continue;
             }
-            String method = text.substring(dot + 1);
-            if (dot <= 0 || !(method.equals("*") || isName(method)) || text.contains("/") || text.contains("#")) {
-                uncertain.accept("The entry '" + text + "' of " + SETTING + " is not of the form Type.method");
-                continue;
-            }
-            result.add(text.substring(0, dot).replace('.', '/') + "#" + method);
+            int dot = entry.lastIndexOf('.');
+            result.add(entry.substring(0, dot).replace('.', '/') + "#" + entry.substring(dot + 1));
         }
         return result;
     }
 
+    /**
+     * A type name, a dot, and a method name or {@code *}. Every segment is a Java identifier, read by code points, that
+     * is no keyword and no literal of Java 21, and no character of the entry is one that an identifier ignores.
+     */
+    static boolean isEntry(String entry) {
+        int dot = entry.lastIndexOf('.');
+        if (dot <= 0 || entry.codePoints().anyMatch(Character::isIdentifierIgnorable)) {
+            return false;
+        }
+        String method = entry.substring(dot + 1);
+        if (!method.equals("*") && !isName(method)) {
+            return false;
+        }
+        for (String segment : entry.substring(0, dot).split("\\.", -1)) {
+            if (!isName(segment)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean isName(String text) {
-        return !text.isEmpty() && Character.isJavaIdentifierStart(text.charAt(0))
-                && text.chars().allMatch(Character::isJavaIdentifierPart);
+        if (text.isEmpty() || RESERVED.contains(text) || !Character.isJavaIdentifierStart(text.codePointAt(0))) {
+            return false;
+        }
+        return text.codePoints().allMatch(Character::isJavaIdentifierPart);
     }
 
     /**

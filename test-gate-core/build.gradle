@@ -23,4 +23,7 @@ dependencies {
 tasks.named('test') {
     // Many tests wait for Git processes. Each test class uses its own temporary repository.
     maxParallelForks = Math.min(6, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
+    // The tables of cases that the engine shares with the plugin and the recorder.
+    inputs.files(rootProject.files('docs/glob-cases.json', 'docs/callback-cases.json'))
+            .withPropertyName('caseTables').withPathSensitivity(PathSensitivity.NONE)
 }

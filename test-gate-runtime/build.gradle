@@ -171,4 +171,7 @@ tasks.named('test') {
     systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'
     systemProperty 'junit.jupiter.execution.parallel.config.strategy', 'fixed'
     systemProperty 'junit.jupiter.execution.parallel.config.fixed.parallelism', '4'
+    // The table of callback names that the recorder shares with the engine and the plugin.
+    inputs.file(rootProject.file('docs/callback-cases.json'))
+            .withPropertyName('callbackCases').withPathSensitivity(PathSensitivity.NONE)
 }

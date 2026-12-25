@@ -29,6 +29,7 @@ public final class Main {
 
     private static final Pattern ATTRIBUTE = Pattern.compile("<testsuite [^>]*>");
     private static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
+    private static final String RESERVED = "policy.perCallCallbacks";
 
     private final Map<String, Object> request;
     private final Path projectDir;
@@ -297,7 +298,12 @@ public final class Main {
             case "modes" -> require(MODES.containsAll(CanonicalJson.strings(value, name)), "modes");
             case "forceFull", "tripOnMissedFailure", "requireSealed" -> CanonicalJson.bool(value, name);
             case "allowDirty" -> require(value == null || value instanceof Boolean, name);
-            case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
+            case "toolchain" -> {
+                Map<String, Object> toolchain = object(value);
+                toolchain.forEach((key, item) -> CanonicalJson.string(item, key));
+                // The engine adds this key itself, from the entries of the policy. A build never sends it.
+                require(!toolchain.containsKey(RESERVED), "toolchain has the key " + RESERVED + " of the engine");
+            }
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
             case "testClasspath" -> object(value).forEach((task, files) ->
                     CanonicalJson.strings(files, task).forEach(Main::absolute));

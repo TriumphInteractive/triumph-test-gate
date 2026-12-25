@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -245,16 +246,49 @@ class CallbacksTest {
     @Test
     void aProjectAddsContractsThatAreAskedEachTime() throws Exception {
         List<String> problems = new ArrayList<>();
-        List<String> entries = Callbacks.entries(" org.junit.jupiter.api.extension.ParameterResolver.supportsParameter,"
-                + ",a.b.Outer$Inner.*, nodot, a.b.Type., a/b/Type.method, a.b.Type.two words", problems::add);
+        List<String> entries = Callbacks.entries("org.junit.jupiter.api.extension.ParameterResolver.supportsParameter,"
+                + "a.b.Outer$Inner.*,nodot,a.b.Type.,a/b/Type.method,a.b.Type.two words, a.b.Type.blank,,",
+                problems::add);
 
         assertEquals(List.of("org/junit/jupiter/api/extension/ParameterResolver#supportsParameter", "a/b/Outer$Inner#*"),
                 entries);
-        assertEquals(4, problems.size(), problems.toString());
+        assertEquals(List.of("nodot", "a.b.Type.", "a/b/Type.method", "a.b.Type.two words", " a.b.Type.blank", "", ""),
+                problems.stream().map(problem -> problem.substring(problem.indexOf('\'') + 1,
+                        problem.lastIndexOf('\''))).toList());
+        problems.clear();
         assertEquals(List.of(), Callbacks.entries(null, problems::add));
+        assertEquals(List.of(), problems);
         try (InputStream in = Resolver.class.getResourceAsStream("CallbacksTest$Resolver.class")) {
             assertEquals(Set.of(RESOLVE), new Callbacks(project(), entries, problems::add).of(in.readAllBytes(),
                     getClass().getClassLoader()));
+        }
+    }
+
+    /**
+     * The engine and the Gradle plugin check the same entries. docs/callback-cases.json is the one table that all
+     * three are tested against, so that the recorder takes no entry that they refuse and refuses none that they take.
+     */
+    @Test
+    void entriesFollowTheSharedTableOfCases() throws Exception {
+        Map<String, Object> cases = CanonicalJson.readFile(Path.of("../docs/callback-cases.json"));
+        List<String> accepted = CanonicalJson.strings(cases.get("accepted"), "accepted");
+        List<String> rejected = CanonicalJson.strings(cases.get("rejected"), "rejected");
+        assertFalse(accepted.isEmpty() || rejected.isEmpty());
+
+        for (String entry : accepted) {
+            List<String> problems = new ArrayList<>();
+            int dot = entry.lastIndexOf('.');
+            assertEquals(List.of(entry.substring(0, dot).replace('.', '/') + "#" + entry.substring(dot + 1)),
+                    Callbacks.entries(entry, problems::add), "'" + entry + "'");
+            assertEquals(List.of(), problems, "'" + entry + "'");
+        }
+        for (String entry : rejected) {
+            assertFalse(Callbacks.isEntry(entry), "'" + entry + "'");
+            List<String> problems = new ArrayList<>();
+            List<String> read = Callbacks.entries("a.b.Type.method," + entry, problems::add);
+            // An entry with a comma is two entries here. The plugin refuses it before it joins the list.
+            assertFalse(problems.isEmpty() && !entry.contains(","), "'" + entry + "'");
+            assertEquals("a/b/Type#method", read.get(0), "'" + entry + "'");
         }
     }
 

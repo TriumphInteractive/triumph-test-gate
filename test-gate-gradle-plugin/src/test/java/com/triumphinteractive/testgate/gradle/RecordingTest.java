@@ -41,6 +41,35 @@ class RecordingTest {
         for (String command : List.of("merge", "verify")) {
             assertEquals(Map.of("perCallCallbacks", names), project.request(command).get("policy"));
         }
+        // The engine makes the toolchain key of the list itself. The stub refuses a request that has it.
+        for (String command : List.of("plan", "merge", "verify")) {
+            assertFalse(((Map<?, ?>) project.request(command).get("toolchain")).containsKey("policy.perCallCallbacks"));
+        }
+    }
+
+    /**
+     * The engine gets the list of a recording only with the merge, after the tests, and the recorder gets it as one
+     * text with commas. So the plugin refuses an entry that the engine would refuse before a test of the recording
+     * runs. A gate run leaves the answer to the engine, which gives it before the tests.
+     */
+    @Test
+    void aMalformedCallbackStopsARecordingBeforeItsTests() {
+        TestProject project = TestProject.java(directory, """
+                testGate.policy.perCallCallbacks = [providers.gradleProperty('contract').get()]
+                """);
+        project.test("test", "CallbacksTest", "");
+        for (String malformed : List.of("a.b.Type.method,x.y.Other.*", "a.b.Type.class", " a.b.Type.method",
+                "method")) {
+            BuildResult failure = project.fail("testGateMergeCoverage", "-PtestGateCollect=true",
+                    "-Pcontract=" + malformed);
+            assertTrue(failure.getOutput().contains("testGate.policy.perCallCallbacks has the entry '" + malformed
+                    + "', which is not the binary name of a type, a dot, and a method name or *"), failure.getOutput());
+            assertNull(failure.task(":test"));
+            assertFalse(project.exists(BASELINE + "coverage.json"));
+        }
+        project.run("testGateVerify", "-Pcontract=a.b.Type.class");
+        assertEquals(List.of("a.b.Type.class"),
+                ((Map<?, ?>) project.request("plan").get("policy")).get("perCallCallbacks"));
     }
 
     @Test

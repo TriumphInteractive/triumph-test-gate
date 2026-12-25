@@ -97,6 +97,10 @@ tasks.named('test') {
     def globCases = rootProject.layout.projectDirectory.file('docs/glob-cases.json')
     inputs.file(globCases).withPropertyName('globCases').withPathSensitivity(PathSensitivity.NONE)
     systemProperty 'testgate.globCases', globCases.asFile.path
+    // And one for the names of policy.perCallCallbacks, which the recorder is tested against as well.
+    def callbackCases = rootProject.layout.projectDirectory.file('docs/callback-cases.json')
+    inputs.file(callbackCases).withPropertyName('callbackCases').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.callbackCases', callbackCases.asFile.path
     systemProperty 'testgate.testKitDir', layout.buildDirectory.dir('testkit').get().asFile.path
     systemProperty 'testgate.group', project.group
     systemProperty 'testgate.version', project.version

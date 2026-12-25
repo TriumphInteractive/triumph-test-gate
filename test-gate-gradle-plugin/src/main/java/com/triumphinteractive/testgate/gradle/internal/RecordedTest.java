@@ -41,6 +41,7 @@ public final class RecordedTest {
          */
         public Recorder(FileCollection runtime, FileCollection classesDirs, Set<File> otherArchives, File shards,
                 File classesList, Set<String> callbacks, TaskRun run) {
+            RecordingOptions.requireCallbacks(callbacks);
             this.runtime = runtime;
             this.classesDirs = classesDirs;
             this.otherArchives = otherArchives;
