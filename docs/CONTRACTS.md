@@ -248,23 +248,26 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    set goes through one place, `ContextLoads.returned`: of a callback, of an object row, and of a container row whose
    method returns an object, also when the window is nested in another one of its thread. A call that is no window
    and is inside of none has no such check: its result is the business of whoever called.
-   - A result of the exact class `java.util.concurrent.CompletableFuture` that is not done keeps a window of the same
-     kind open until it completes, normally or not, on whatever thread. What completes it is in the window. The
-     recorder registers first, so what the library does at the completion runs inside of the window too. A future
-     that never completes keeps its window open to the end of the recording.
+   - A result of the exact class `java.util.concurrent.CompletableFuture` that is not done keeps every enclosing window
+     that can decide its fate open until it completes, normally or not, on whatever thread: a boot or object window
+     dominates everything, while nested containers and callbacks each count on their own (`aFutureFollowsEveryEnclosingWindow`).
+     What completes it is in those windows. The recorder registers first after the return, so what the library attaches
+     after the return runs inside of the window too. A future that never completes keeps its windows open to the end of
+     the recording.
    - Every other asynchronous result cannot be followed. The types are known by name, through the superclasses and
-     interfaces of the result, and no library is needed: `Future`, `CompletionStage`, and `Flow.Publisher` of the JDK,
-     `org.reactivestreams.Publisher` (so `Mono` and `Flux`), `kotlinx.coroutines.Job` (so `Deferred`),
-     `kotlinx.coroutines.flow.Flow`, `kotlin.coroutines.intrinsics.CoroutineSingletons` (what a suspended function
-     returns), `ObservableSource`, `SingleSource`, `MaybeSource`, and `CompletableSource` of RxJava 2 and 3,
-     `io.smallrye.mutiny.Uni`, and `scala.concurrent.Future`. A future of the JDK that says that it is done is fine.
-     No other object is asked anything.
+     interfaces of the result, and no library is needed: `Future` (covering Guava `ListenableFuture`, Netty `Future`,
+     and `grails.async.Promise`), `CompletionStage`, and `Flow.Publisher` (covering SmallRye Mutiny `Multi`) of the JDK,
+     `org.reactivestreams.Publisher` (covering Reactor `Mono`, `Flux`, and `ParallelFlux`), `kotlinx.coroutines.Job`
+     (covering `Deferred`), `kotlinx.coroutines.flow.Flow`, `kotlin.coroutines.intrinsics.CoroutineSingletons` (what a
+     suspended function returns), `ObservableSource`, `SingleSource`, `MaybeSource`, and `CompletableSource` of RxJava
+     2 and 3, `io.smallrye.mutiny.Uni`, and `scala.concurrent.Future`. A future of the JDK that says that it is done is
+     fine. No other object is asked anything.
    - Such a result makes the recording uncertain **only if its window belongs to the boot set**, by the same rule
-     that decides about the hits: at once in a boot and in an object window, for a container if the container is
-     kept, and for a callback if a test class of the window is a context user at the end. The recorder notes the doubt
-     at the segment that runs (`uncertainIfKept`), and the shard lists it if that segment counts for the boot set. A
-     test class without anything that is kept may therefore call a reactive callback, and so may a container that
-     ends with its test class.
+     that decides about the hits: at once in a boot and in an object window, for a container if any enclosing container
+     is kept, and for a callback if a test class of the window or any carried opener of the window is a context user at
+     the end. The recorder notes the doubt at the segment that runs (`uncertainIfKept`, while every enclosing window is
+     still open), and the shard lists it if that segment counts for the boot set. A test class without anything that is
+     kept may therefore call a reactive callback, and so may a container that ends with its test class.
    - Not windows, and so never uncertain for this reason: an `@Async` method, a controller that returns a
      `CompletableFuture` or a `Mono`, a `WebClient` call of a test, a bean that is made for every caller
      (`anAsynchronousMethodStaysWithTheTests`, `controllersWhoseResultsAreMadeLaterStayWithTheTests`,
@@ -279,10 +282,18 @@ A keep window is one call, on any thread, of a method of the table. The rules:
      name the contract in `testgate.perCallCallbacks` if its library asks each time.
    - Tests: `whatCompletesAFutureThatACallbackReturnedBelongsToTheBootSet` (the loader of an asynchronous cache of
      Caffeine, with a value that another thread makes and with one that the test completes),
-     `whatCompletesAFutureThatIsABeanBelongsToTheBootSet`, `aBeanWhoseValueCannotBeFollowedIsUncertain`,
+     `whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet` and
+     `whatCompletesAFutureStartedByAContextUserDuringAPlainTestBelongsToTheBootSet` (boot-warm and lazy-warm futures
+     completing while an unrelated plain test runs between two context tests),
+     `whatCompletesAFutureInAPlainTestStaysWithThatTest` (precision control: a future that completes in its own plain
+     test stays scoped), `whatCompletesAFutureThatIsABeanBelongsToTheBootSet`,
+     `aBeanWhoseValueCannotBeFollowedIsUncertain`,
      `aCallbackWhoseResultCannotBeFollowedIsUncertainWhereSomethingIsKept`,
      `aCallbackWhoseResultCannotBeFollowedIsNoProblemWhereNothingIsKept`,
-     `aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain`, and `AsynchronousTest` for the names. The mutant
+     `aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain`,
+     `aFutureReturnedByACallbackBelongsToTheBootSetEvenDuringAPlainTest`, `aFutureFollowsEveryEnclosingWindow`,
+     `aCallbackThatOutlivesItsTestClassKeepsItsOpeners`, `aFutureThatCompletesInItsOwnPlainTestStaysScoped` in
+     `RecorderStateTest`, and `AsynchronousTest` for the names. The mutant
      `wish-from-another-book` of the Spring sample edits what a delayed executor runs for such a loader, and is a full
      run. The loader is a bean that the cache gets injected, so no reference in the code leads from the cache to
      what the loader runs: of the two test classes that read the wish in one context, only the first one runs it, and
@@ -342,8 +353,9 @@ Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6, t
 - The names of a row without a class are alternatives, and a class may have only some of them (`destroySingletons` and
   `destroyBeans` are in different classes of Spring). A method of such a row that lacks a required call is another
   method with the same signature and is not the operation: `doGetBean` without the question to a scope,
-  `getArgumentResolver` without `supportsParameter`. For the bean factory of a context that the TestContext framework
-  loads, the checks below still require that every class that declares such a method was observed.
+  `getArgumentResolver` without `supportsParameter`. It is left uninstrumented and does not mark its class as observed
+  (`aMethodThatKeepsOnlyAfterACallIsObservedOnlyWithThatCall`). For the bean factory of a context that the TestContext
+  framework loads, the checks below still require that every class that declares such a method was observed.
 
 The rows `SERIALIZER_2`, `DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2`, `JCACHE_RESULT`, `OTHER_ARGUMENT_RESOLVER`,
 and `FORMAT_PARSER` are tested in this way only; the others also have a test with test classes that share what is
@@ -418,8 +430,13 @@ library above any subclass in the project declares it (`aMethodThatASubclassGive
 file of the project whose supertypes cannot be read makes the recording uncertain. Class loaders are told apart by
 identity, since a loader can define `equals` (`loadersAreToldApartByIdentity`).
 
-A callback window goes to the boot set if a test class of the window is a context user at the end of the recording.
-Otherwise the library object is taken to end with the test class that made it, and the hits stay with the test classes.
+A callback window goes to the boot set if a test class of the window, or any test class that opened the window before
+it outlived its class, is a context user at the end of the recording. A callback window that is still open when its
+test class ends (on another thread, or because it returned a `CompletableFuture` that completes later) carries its
+opening test classes forward until all open callback windows close; one opened inside a boot or before the first test
+class belongs to the boot set until then, and one opened in a gap carries the preceding test class. Segments with
+different carried openers are not merged (`aCallbackThatOutlivesItsTestClassKeepsItsOpeners`). Otherwise the library
+object is taken to end with the test class that made it, and the hits stay with the test classes.
 
 No callbacks are:
 
@@ -443,34 +460,65 @@ No callbacks are:
   `getDefaultContentType`, and `getContentLength`, `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the
   callbacks and creators of statements of a `JdbcTemplate` (`ConnectionCallback`, `StatementCallback`,
   `PreparedStatementCallback`, `CallableStatementCallback`, `PreparedStatementCreator`, `CallableStatementCreator`),
-  `TransactionCallback.doInTransaction`, `ValueDeserializer.deserialize` of Jackson 3 and `JsonDeserializer.deserialize`
-  of Jackson 2, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before`
-  and `after` of a Grails interceptor, and of the reactive stack of Spring (**New**) `WebFilter.filter`,
-  `WebHandler.handle`, `WebExceptionHandler.handle`, `HandlerFunction.handle`, `HandlerFilterFunction.filter`, and
-  `ExchangeFilterFunction.filter`. An entry is a claim about a library, with these grounds in its source (Spring
-  Framework 7.0.11): `HandlerMethodReturnValueHandlerComposite.selectHandler` has no cache;
+  `TransactionCallback.doInTransaction` (blocking and reactive), `ValueDeserializer.deserialize` of Jackson 3 and
+  `JsonDeserializer.deserialize` of Jackson 2, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`,
+  `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and of the reactive stack of Spring,
+  Spring Security, and Spring Data: `WebFilter.filter`, `WebHandler.handle`, `WebExceptionHandler.handle`,
+  `HandlerFunction.handle`, `HandlerFilterFunction.filter`, `ExchangeFilterFunction.filter`,
+  `HandlerMethodArgumentResolver.resolveArgument` and `SyncHandlerMethodArgumentResolver.resolveArgumentValue` (both
+  WebFlux and reactive messaging), `HandlerMapping.getHandler`, `HandlerAdapter.supports` and `handle`,
+  `HandlerResultHandler.supports` and `handleResult`, `DispatchExceptionHandler.handleError`,
+  `WebSocketHandler.handle`, the fifteen per-exchange handler and response methods of WebFlux
+  `ResponseEntityExceptionHandler`, `HttpMessageReader.read` and `readMono`, `HttpMessageWriter.write`,
+  `Decoder.decode` and `decodeToMono`, `Encoder.encode` and `encodeValue`, Spring Security's
+  `ServerAuthenticationConverter.convert`, `ServerAuthenticationSuccessHandler.onAuthenticationSuccess`,
+  `ServerAuthenticationFailureHandler.onAuthenticationFailure`, `ServerAuthenticationEntryPoint.commence`,
+  `ServerAccessDeniedHandler.handle`, `ServerLogoutHandler.logout`, `ServerLogoutSuccessHandler.onLogoutSuccess`,
+  `ServerWebExchangeMatcher.matches`, `ReactiveAuthorizationManager.authorize` and `verify`, and Spring Data's
+  `ReactiveAuditorAware.getCurrentAuditor`. An entry is a claim about a library, with these grounds in its bytecode
+  (Spring Framework 7.0.11 and 7.1.0, Spring Boot 4.1.3 and 4.2.0, Spring Security 7.1.1 and 7.2.1, Spring Data
+  Commons 4.1.1): `HandlerMethodReturnValueHandlerComposite.selectHandler` has no cache;
   `AbstractMessageConverterMethodArgumentResolver.readWithMessageConverters` and `writeWithMessageConverters` of its
   subclass ask the converters in a loop for every message; `JdbcTemplate.query` and `execute` return what the
-  extractor or the callback returned; `TransactionTemplate.execute` returns what the callback returned;
-  `DefaultWebFilterChain` calls the next filter and then the handler for every exchange,
-  `ExceptionHandlingWebHandler.handle` asks its exception handlers for every failed exchange,
-  `HandlerFunctionAdapter.handle` calls the handler function for every request, and `HandlerFilterFunction.apply` and
-  `ExchangeFilterFunction.apply` return a function that calls `filter` for every request. The media
-  types of a message converter are not on the list, because a resolver reads them when it is constructed and keeps
-  them. `RecordedBootTest` shows for the entries of Spring, Jackson, and Hibernate Validator that a later test class
-  enters the method and that it is not in the boot set
-  (`whatAJdbcTemplateAndATransactionTemplateAskStaysWithTheTests` for `mapRow`, `extractData`, and `doInTransaction`,
-  `whatSpringAsksAMessageConverterForARequestStaysWithTheTests`, `theChoiceOfAnArgumentResolverBelongsToTheBootSet`
-  for the return value handler, `theConstructionOfADeserializerOfJackson2BelongsToTheBootSet`,
-  `whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests` for the six reactive contracts). These six return a
-  publisher, so without an entry rule 6 would make every recording of a project with such a class and a shared context
-  uncertain. The statement
-  callbacks and creators of a `JdbcTemplate` and `canWrite` are on the list by the source alone. For
+  extractor or the callback returned; `TransactionTemplate.execute` and `TransactionalOperatorImpl.execute` return what
+  the callback returned; `DefaultWebFilterChain` calls the next filter and then the handler for every exchange;
+  `ExceptionHandlingWebHandler.handle` asks its exception handlers for every failed exchange; `DispatcherHandler` holds
+  plain lists with no cache and asks `HandlerMapping`, `HandlerAdapter`, `HandlerResultHandler`, and
+  `DispatchExceptionHandler` for every exchange; `HandlerFunctionAdapter.handle` calls the handler function for every
+  request; `HandlerFilterFunction.apply` and `ExchangeFilterFunction.apply` return a function that calls `filter` for
+  every request; `HandlerMethodArgumentResolverComposite` caches only `supportsParameter` (observed by
+  `OTHER_ARGUMENT_RESOLVER`) and calls `resolveArgument` or `resolveArgumentValue` per invocation;
+  `WebSocketHandlerAdapter.handle` delegates per upgrade; WebFlux `ResponseEntityExceptionHandler` delegates per
+  exception; `HttpMessageReader`, `HttpMessageWriter`, `Decoder`, and `Encoder` read, write, decode, and encode methods
+  are called per message; `AuthenticationWebFilter`, `ExceptionTranslationWebFilter`, `AuthorizationWebFilter`,
+  `LogoutWebFilter`, and `MatcherSecurityWebFilterChain` call their reactive security strategies per exchange with no
+  cache; and `ReactiveAuditingHandler.getAuditor` calls `ReactiveAuditorAware.getCurrentAuditor` on every creation or
+  modification with no cache. Methods that the framework asks once and keeps stay excluded: `supportsParameter`,
+  `WebSocketHandler.getSubProtocols`, `ResponseEntityExceptionHandler.getMessageSource`, the media and MIME type
+  getters of converters, readers, writers, decoders, and encoders (`DecoderHttpMessageReader`, `EncoderHttpMessageWriter`),
+  and `canRead`, `canWrite`, `canDecode`, and `canEncode` on reactive readers, writers, decoders, and encoders (called
+  and kept by `BaseCodecConfigurer.DefaultCustomCodecs` and `HttpMessageWriterView`). `RecordedBootTest` shows for the
+  entries of Spring, Jackson, and Hibernate Validator that a later test class enters the method and that it is not in
+  the boot set (`whatAJdbcTemplateAndATransactionTemplateAskStaysWithTheTests` for `mapRow`, `extractData`, and
+  `doInTransaction`, `whatSpringAsksAMessageConverterForARequestStaysWithTheTests`,
+  `theChoiceOfAnArgumentResolverBelongsToTheBootSet` for the return value handler,
+  `theConstructionOfADeserializerOfJackson2BelongsToTheBootSet`,
+  `whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests`, and
+  `webFluxArgumentResolverExceptionAdviceDecoderAndReactiveTxStayWithTheTests`). Without an entry, a reactive contract
+  returning a publisher would make every recording of a project with such a class and a shared context uncertain under
+  rule 6. The statement callbacks and creators of a `JdbcTemplate`, `canWrite` on `HttpMessageConverter`, and the
+  WebFlux/Security/Data entries not covered by `RecordedBootTest` are on the list by bytecode verification alone. For
   `GenericConverter.convert` the scoped mutant `printed-coupon-in-small-letters` of the Spring sample shows it, for
   `RowMapper.mapRow` the scoped mutant `label-without-the-kind`, and for pages and the interceptors of Grails the
   scoped mutants `leaf-view`, `admin-token-check`, and `admin-checker-name` of the Grails sample do.
-  `UserDetailsService.loadUserByUsername` and `AttributeConverter` are not on the list: caches around both are common
-  (`CachingUserDetailsService`, the second-level cache);
+  `UserDetailsService.loadUserByUsername`, `ReactiveUserDetailsService.findByUsername`,
+  `ReactiveAuthenticationManager.authenticate`, `ServerSecurityContextRepository.load` and `save`,
+  `ReactiveHealthIndicator.health` and `AbstractReactiveHealthIndicator.doHealthCheck`, `GatewayFilter.filter`, and
+  `AttributeConverter` are not on the list: caches around user details, authentication, and JPA converters are common
+  (`CachingUserDetailsService`, the second-level cache), `ServerSecurityContextRepository` persists state across
+  exchanges, Spring Boot Actuator's `CachingOperationInvoker` caches reactive health responses when
+  `management.endpoint.health.cache.time-to-live` is set without a row in `Operation`, and Spring Cloud Gateway is
+  outside the Spring 7.0/7.1 and Boot 4.1/4.2 jars verified here;
 - a method that a class of a library between the contract and the project declares again, for a contract of the list
   (**Changed**): `TypeBasedParameterResolver.resolveParameter` is still `ParameterResolver.resolveParameter`, and
   whoever asks through the contract asks each time (`aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary`);
@@ -511,6 +559,10 @@ Cost, which is precision only:
   container in the test, for example with try-with-resources for a context, removes the cost.
 - A lookup condition and a lookup key of a cached method run for every call and are in the boot set all the same,
   because the window of the cache aspect is one.
+- A callback window that outlives its test class carries its opening test classes as a conservative union until the
+  last overlapping callback window closes. If a plain test opens its own callback while an outliving callback from a
+  context user is still open, hits of that overlapping callback also go to the boot set; once all open callback windows
+  close, later callbacks in the plain test stay scoped again.
 - What an object window records does not end with a container, so a context that a test makes and closes still puts
   the choices of its conversion service into the boot set.
 
@@ -529,10 +581,18 @@ Known limits:
 - A scope object that several bean factories share. Each bean factory counts on its own.
 - A result that gets its value after its window has ended is followed only as a `CompletableFuture` of the JDK. Every
   other asynchronous result of the list of rule 6 makes the recording uncertain where its window is kept, which is a
-  full run each time, and not a miss. Not seen: an asynchronous type that is not on that list; a result that only
-  holds a future or a publisher, in a field or in a collection; a method without a result that starts work on another
-  thread; and a value that is lazy without being asynchronous, for example a `Supplier` that remembers. For all of
-  these, what runs after the window has ended is credited to the test class that runs then, and not to the boot set.
+  full run each time, and not a miss (including `CompletableFuture.completedStage`, whose `MinimalStage` is a
+  `CompletionStage` and not a `Future`). Not seen: asynchronous types outside that list, including
+  `io.vertx.core.Future`, `io.vavr.concurrent.Future`, `kotlinx.coroutines.channels.ReceiveChannel`, and Spring MVC
+  `DeferredResult` and `WebAsyncTask` if returned by a kept bean or callback rather than a controller; a result that
+  only holds a future or a publisher, in a field or in a collection; a method without a result that starts work on
+  another thread; and a value that is lazy without being asynchronous, for example a `Supplier` that remembers. For all
+  of these, what runs after the window has ended is credited to the test class that runs then, and not to the boot set.
+- A `CompletableFuture` completion action (`whenComplete`, `thenApply`, or similar) that project or library code attached
+  before the observed method returned runs after the recorder's own `whenComplete` callback has closed the window, so
+  what it calls is credited to the test running at completion rather than to the boot set. This order cannot be changed
+  because `CompletableFuture` runs completion actions last-in-first-out, and registering after the return is what keeps
+  completion actions attached by the framework after the return inside the window.
 - A future that never completes keeps its window open, so everything that runs after it is in the boot set. That can
   only escalate more.
 - The reason of an uncertain cached result names the cached method only where the thread is inside of the cache
