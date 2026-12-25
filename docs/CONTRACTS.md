@@ -284,7 +284,9 @@ A keep window is one call, on any thread, of a method of the table. The rules:
      `aCallbackWhoseResultCannotBeFollowedIsNoProblemWhereNothingIsKept`,
      `aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain`, and `AsynchronousTest` for the names. The mutant
      `wish-from-another-book` of the Spring sample edits what a delayed executor runs for such a loader, and is a full
-     run.
+     run. The loader is a bean that the cache gets injected, so no reference in the code leads from the cache to
+     what the loader runs: of the two test classes that read the wish in one context, only the first one runs it, and
+     only the boot set says that the second one depends on it.
 
 **The table of observed operations.** `Operation` in `test-gate-runtime` is the only list. `ContextLoadTransformer` reads
 it to add the calls to the recorder, and `ContextLoads` reads it for the checks that an operation could be observed, so

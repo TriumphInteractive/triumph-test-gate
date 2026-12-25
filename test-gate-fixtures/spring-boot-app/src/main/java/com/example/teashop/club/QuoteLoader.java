@@ -5,11 +5,13 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 
 import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
+import org.springframework.stereotype.Component;
 
 /**
  * Promises a wish and returns at once. The cache keeps the promise, and the book is read later, on another thread, when
  * this method has long returned.
  */
+@Component
 class QuoteLoader implements AsyncCacheLoader<String, String> {
 
     @Override
