@@ -5,10 +5,11 @@ A change that requires all tests is called an escalation. `testGatePlan` then pr
 [source,text]
 ----
 > Task :testGatePlan
-FULL: UNMAPPED_FILE: Nothing is known about what depends on notes.txt.
-  also: TEST_WEAKENED: ...
-  and 2 more reasons in selection.json
+FULL: TEST_WEAKENED: An existing test source changed: it was deleted or renamed.
+  also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
 ----
+
+With more than five reasons, a last line says `and N more reasons in selection.json`.
 
 A full run is always correct. This page is for the case that you expected a scoped one: find the code in the table, and read what it means and what to do.
 
@@ -90,7 +91,7 @@ The clone doesn't contain the commit of the baseline.
 [#TOOLCHAIN_MISMATCH]
 === `TOOLCHAIN_MISMATCH`
 
-The operating system, the architecture, the Gradle version, or the version of the gate differs from the recording. The message names what differs. Another Java is not this code but <<TEST_DISCOVERY_CHANGED>>.
+The operating system, the architecture, the Gradle version, or the version of the gate differs from the recording, or the list of xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] does. The message names what differs. Another Java is not this code but <<TEST_DISCOVERY_CHANGED>>.
 
 *What to do:* record one baseline for each system that runs a gate, and a new one after an upgrade of Gradle or of the gate. A developer on another system than CI xref:ci-setup.adoc#developers[records a baseline there].
 
@@ -158,7 +159,7 @@ Either a scanner gave up on the file, for example because it can't be parsed or 
 [#TEST_WEAKENED]
 === `TEST_WEAKENED`
 
-An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted, renamed, or moved. The check is strict on purpose: an edit of a test can make it pass without testing anything.
+An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted, renamed, or moved. This is a full run, not a failure: the edit is allowed, and all tests run because of it. The check is strict on purpose: an edit of a test can make it pass without testing anything.
 
 These edits of an existing test file stay scoped:
 
@@ -175,14 +176,14 @@ Everything else requires all tests. Common cases:
 * a new top-level class in the file, or changed annotations, modifiers, or supertypes of a class
 * an import on demand (`.*`) that was added, removed, or moved, a removed or changed import, and an import of a name that the file already uses
 * in a Spock table: a changed row, a new row that is not at the end, a cell that is not a literal, a second table, or a data pipe
-* a test file that moves, also to the source set of another test task: for the gate, one file was deleted and one was added
+* a test file that moves, including to the source set of another test task: for the gate, one file was deleted and one was added. A class that moves between test tasks must still run in one of them, or the run xref:troubleshooting.adoc#missing-tests[fails with `FEWER_TESTS`]
 
 A new test also requires all tests where the gate can't know what the addition does:
 
 * a new JUnit test in a Java class whose superclass or interface comes from a library, or declares a method with the name of the test
 * a new JUnit test in any Groovy class with a superclass or interface
 * a new test or nested class in an abstract class, or in a class that has a subclass
-* a new test in a class with a fixed order of methods or classes, such as `@TestMethodOrder` or Spock's `@Stepwise`
+* a new test in a class with a fixed order of methods or classes, such as `@TestMethodOrder` or Spock's `@Stepwise`. One case stays scoped: a new feature at the end of such a specification
 * a new Spock feature or row in a class that is not proven to be a specification
 * a test in Kotlin or another language without a verifier: every edit
 * a generated test source that Git does not track and whose classes changed: the gate has no earlier text to compare with
@@ -195,12 +196,16 @@ A new test also requires all tests where the gate can't know what the addition d
 A test task finds its tests in another way than in the recording, or runs them on another Java. The message names the task and the setting or the class. What is compared:
 
 * the include and exclude patterns, the filters, the tags, and the engines
-* the xref:configuration.adoc#junit-options[JUnit options] (`junit.*` system properties), wherever they are set
+* the xref:configuration.adoc#junit-options[JUnit options] (`+junit.*+` system properties), wherever they are set
+* the system properties that you named in xref:configuration.adoc#compared-properties[`comparedSystemProperties`]
 * the Java that runs the tests: its exact version and its vendor
 * `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, and `defaultCharacterEncoding`
 * which test classes, and classes nested in them, a pattern leaves out
+* which test task has a test class: a class of the recording that moved to another task
 
 *What to do:* use the same settings in the recording and in the gate. The typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+
+If the message says `defaultCharacterEncoding was ...`, Gradle derived the character set of the test JVM from the Java that launched it, and that differs between two machines. The plan then prints the remedy: set `defaultCharacterEncoding = 'UTF-8'` on the test tasks, and record a new baseline.
 
 [#TEST_CLASSPATH_CHANGED]
 === `TEST_CLASSPATH_CHANGED`
@@ -280,8 +285,8 @@ For libraries that this table does not know, the gate looks at _callbacks_: meth
 
 [cols="1,3",options="header"]
 |===
-|Stays scoped |Callbacks that a library asks each time and whose result it does not keep: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
-|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` that is written as a class
+|Stays scoped |Callbacks that a library asks each time and whose result it does not keep. The common ones: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
+|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
 |Not a callback |Lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
 |===
 
@@ -303,13 +308,15 @@ The members, hierarchy, or annotations changed in a class that took part in the 
 
 A class that a framework can find without any reference to it was added or deleted, or its shape changed. The message names the type that makes it visible.
 
-A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too. For an annotation of another library, the gate reads from the class path of the tests what the annotation carries. It counts if a framework annotation is behind it, or if it can't be read, for example because the library is on the compile class path only. On a class of the application it counts in any case if the tests share a context, because a library can act on its annotation by name, as an aspect does. Annotations of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations, never count.
+*Application classes.* A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too.
 
-A test class is on the class path of every other test, and component scanning takes it for a bean if it carries a stereotype. So only these count as harmless on a test class:
+For an annotation of another library, the gate reads from the class path of the tests what the annotation carries. It counts if a framework annotation is behind it, or if it can't be read, for example because the library is on the compile class path only. If the tests share a context, it counts on an application class in any case, because a library can act on its annotation by name, as an aspect does. Annotations of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations, never count.
+
+*Test classes.* A test class is on the class path of every other test, and component scanning takes it for a bean if it carries a stereotype. So only these count as harmless on a test class:
 
 * the test support of Spring, Spring Boot, Spring Security, and Grails, such as `@SpringBootTest`, `@WebMvcTest`, `@AutoConfigureMockMvc`, `@ActiveProfiles`, `@DirtiesContext`, and `@MockitoBean`
-* injection points: `@Autowired`, `@Value`, `@Qualifier`, `@Inject`, `@Resource`, `@PersistenceContext`
-* `@Import`, `@Transactional`, `@ServiceConnection`, and `@ImportTestcontainers`
+* injection points: `@Autowired`, `@Value`, `@Qualifier`, `@Inject` and `@Resource` of Jakarta, `@PersistenceContext`, `@PersistenceUnit`
+* `@Import`, `@Transactional` of Spring, Jakarta, and GORM, `@Rollback` of GORM, `@ServiceConnection`, and `@ImportTestcontainers`
 
 Everything else counts on a test class too: `@Component`, `@Configuration`, `@TestConfiguration`, `@TestComponent`, `@Named`, `@EmbeddedKafka`, and a nested configuration class. A new test method changes the shape of its class, so a test class with one of these requires all tests whenever it gains a test.
 
@@ -329,14 +336,14 @@ The views of a controller count if a method of the controller other than constru
 [#BOOT_READS_CLASSES]
 === `BOOT_READS_CLASSES`
 
-A class that reads the compiled classes of the project ran while a shared context started, also if only its constructor did. It may have read every class, so any changed class requires all tests. The gate knows such classes by the library that they use: ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, and xref:configuration.adoc#class-readers[others].
+A class that reads the compiled classes of the project ran while a shared context started, even if only its constructor did. It may have read every class, so any changed class requires all tests. The gate knows such classes by the library that they use: ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, and xref:configuration.adoc#class-readers[others].
 
 *What to do:* if a bean of your application scans the classes of the project, there is no way around this. If the class is a test helper, keep it out of the context.
 
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`
 
-A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or Grails finds it by convention, or no class refers to it at all. In each case a framework can find it without a visible reference, so its effect is not known.
+A class was added or deleted that another class names in a string, as in `@ConditionalOnClass(name = "...")`. That holds for a class of the test sources too. A production class also counts if Grails finds it by convention, or if no class refers to it at all. In each case a framework can find the class without a visible reference, so its effect is not known.
 
 *What to do:* nothing. For a new class that is not used yet, this ends as soon as other code refers to it.
 
