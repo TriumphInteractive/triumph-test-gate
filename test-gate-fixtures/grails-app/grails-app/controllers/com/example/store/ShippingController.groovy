@@ -7,4 +7,8 @@ class ShippingController {
     def show(String zone) {
         render(text: "Shipping: ${shippingService.cost(zone)}")
     }
+
+    def track(String code) {
+        render(text: "Parcel ${code} is on its way")
+    }
 }

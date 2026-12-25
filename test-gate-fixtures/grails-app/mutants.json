@@ -57,6 +57,10 @@
       {"path": "grails-app/controllers/com/example/store/ReportController.groovy", "create": "package com.example.store\n\nclass ReportController {\n\n    def index() {\n        render(text: 'report')\n    }\n}\n"},
       {"path": "src/test/groovy/com/example/store/ReportControllerSpec.groovy", "create": "package com.example.store\n\nimport grails.testing.web.controllers.ControllerUnitTest\nimport spock.lang.Specification\n\nclass ReportControllerSpec extends Specification implements ControllerUnitTest<ReportController> {\n\n    void 'renders text'() {\n        when:\n        controller.index()\n\n        then:\n        response.text == 'report'\n    }\n}\n"}]},
     {"id": "unknown-file", "category": "unknown-file", "expected": "FULL", "killedBy": [], "edits": [
-      {"path": "data/rates.dat", "create": "1.19\n"}]}
+      {"path": "data/rates.dat", "create": "1.19\n"}]},
+    {"id": "tracking-code-rule", "category": "url-mapping-match", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "src/main/groovy/com/example/store/TrackingCodes.groovy", "find": "[A-Z]{2}", "replace": "[A-Z]{3}"}]},
+    {"id": "tracking-text", "category": "controller-behind-a-constraint", "expected": "SCOPED", "killedBy": ["com.example.store.ShippingAbroadSpec", "com.example.store.ShippingSpec"], "edits": [
+      {"path": "grails-app/controllers/com/example/store/ShippingController.groovy", "find": "is on its way", "replace": "has left"}]}
   ]
 }
