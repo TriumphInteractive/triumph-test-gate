@@ -18,7 +18,8 @@ interface BootRecorder {
 
     void bootFinished(String contextId);
 
-    void containerStarted(String container);
+    /** @param handedOut the TestContext framework hands the container to the test classes, so it is known who uses it */
+    void containerStarted(String container, boolean handedOut);
 
     void containerDestroyed(String container);
 

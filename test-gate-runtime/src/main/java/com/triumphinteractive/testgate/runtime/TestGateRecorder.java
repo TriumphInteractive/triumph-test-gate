@@ -58,10 +58,21 @@ public final class TestGateRecorder implements BootRecorder {
      * A container, which is a bean factory or an application context, makes something for the first time. It counts as
      * kept by somebody, and what it makes as part of the boot set, unless {@link #containerDestroyed} follows before a
      * test class ends: then the test class that ran had it for itself. A container that was never announced is kept.
+     *
+     * <p>The TestContext framework hands a context to the test classes that ask for it, and the recorder sees that.
+     * Nothing says who reads another container, for example one in a static field. So while such a container is kept
+     * and has not been destroyed, every test class counts as a user of it.
+     *
+     * @param handedOut the container is part of a context that the TestContext framework loads
      */
     @Override
+    public void containerStarted(String container, boolean handedOut) {
+        run(recorder -> recorder.containerStarted(container, handedOut));
+    }
+
+    /** A container that nothing hands out. */
     public void containerStarted(String container) {
-        run(recorder -> recorder.containerStarted(container));
+        containerStarted(container, false);
     }
 
     @Override

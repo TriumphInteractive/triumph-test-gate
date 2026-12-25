@@ -232,7 +232,7 @@ class RecordedBootTest {
                 + "ConfigurableListableBeanFactory;)V", "processor()Lorg/springframework/beans/factory/config/"
                 + "BeanFactoryPostProcessor;", "shared()Ljava/lang/StringBuilder;"),
                 members(shard, "boot").get("SharedConfiguration"));
-        assertEquals(List.of("SharedFirstRecorded"), strings(shard.get("contextTests")));
+        assertEquals(List.of("SharedFirstRecorded", "SharedSecondRecorded"), strings(shard.get("contextTests")));
         assertStatistics(shard, 0, 0, 0);
     }
 
@@ -242,7 +242,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of(), "RunFirstRecorded", "RunSecondRecorded");
 
         assertMade(shard, "ran");
-        assertEquals(List.of("RunFirstRecorded"), strings(shard.get("contextTests")));
+        assertEquals(List.of("RunFirstRecorded", "RunSecondRecorded"), strings(shard.get("contextTests")));
     }
 
     @Test
@@ -452,6 +452,23 @@ class RecordedBootTest {
         assertUses(shard, "CallbackSecondRecorded", List.of("Memo", "Used"), List.of("OwnKeys", "Chosen"));
         assertUses(shard, "CallbackAloneRecorded", List.of("LoneKeys", "Used"), List.of());
         assertEquals(List.of("CallbackFirstRecorded", "CallbackSecondRecorded"), strings(shard.get("contextTests")));
+    }
+
+    /**
+     * A context in a static field: the classes after the first one start nothing and open no window, and the library
+     * still keeps for the third class what the second one answered.
+     */
+    @Test
+    void aCallbackInAClassThatOnlyReadsASharedContextBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "MemoStartRecorded", "MemoFirstRecorded", "MemoSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "generate(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)"
+                + "Ljava/lang/Object;"), boot.get("OwnKeys"), shard::toString);
+        assertEquals(List.of("key()Ljava/lang/String;"), boot.get("Chosen"), shard::toString);
+        assertUses(shard, "MemoSecondRecorded", List.of("Memo"), List.of("OwnKeys", "Chosen"));
+        assertEquals(List.of("MemoFirstRecorded", "MemoSecondRecorded", "MemoStartRecorded"),
+                strings(shard.get("contextTests")));
     }
 
     /** Hibernate Validator makes and initializes the validator of a constraint once. It asks it each time. */

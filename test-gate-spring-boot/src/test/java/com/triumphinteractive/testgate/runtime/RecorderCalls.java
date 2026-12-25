@@ -39,7 +39,7 @@ public final class RecorderCalls {
         }
 
         @Override
-        public void containerStarted(String container) {
+        public void containerStarted(String container, boolean handedOut) {
         }
 
         @Override

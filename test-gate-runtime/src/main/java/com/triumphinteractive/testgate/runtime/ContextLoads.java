@@ -462,8 +462,10 @@ public final class ContextLoads {
         }
         String id = "container-" + ++containerCount;
         containers.add(new Container(new WeakReference<>(container), id));
+        // What a load of the TestContext framework makes is part of the context that it hands out.
+        boolean handedOut = open.get().calls.stream().anyMatch(call -> call.kind == Kind.MISS);
         // Here, so that no other thread opens a window of this container first.
-        recorder.containerStarted(id);
+        recorder.containerStarted(id, handedOut);
         return new Call(kind, null, id, null);
     }
 

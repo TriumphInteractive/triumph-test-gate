@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.spring.boot.fixtures.recorded;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -61,6 +62,8 @@ import org.springframework.cache.interceptor.KeyGenerator;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationListener;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
@@ -913,6 +916,46 @@ class CallbackAloneRecorded {
     @Test
     void test() {
         assertEquals("alone", new LoneKeys().generate(this, null));
+    }
+}
+
+/** A context that test classes share without the help of Spring: no class but the first one starts anything. */
+final class SharedMemo {
+
+    private static ConfigurableApplicationContext context;
+
+    private SharedMemo() {
+    }
+
+    static synchronized Memo memo() {
+        if (context == null) {
+            context = new AnnotationConfigApplicationContext(CallbackConfiguration.class);
+        }
+        return context.getBean(Memo.class);
+    }
+}
+
+class MemoStartRecorded {
+
+    @Test
+    void test() {
+        assertNotNull(SharedMemo.memo());
+    }
+}
+
+class MemoFirstRecorded {
+
+    @Test
+    void test() {
+        assertEquals("key", SharedMemo.memo().value());
+    }
+}
+
+class MemoSecondRecorded {
+
+    @Test
+    void test() {
+        assertEquals("key", SharedMemo.memo().value());
     }
 }
 

@@ -184,11 +184,14 @@ class RecorderStateTest {
         assertEquals(Set.of(), uncertain());
     }
 
-    /** The next test class reads what the container keeps, although it opened no window itself. */
+    /**
+     * The next test class reads what the container keeps, although it opened no window itself. The container is part of
+     * a context that the TestContext framework hands out, so a test class that does not ask for it does not use it.
+     */
     @Test
     void aTestClassThatStartsInTheWindowOfAKeptContainerUsesIt() {
         recorder.testStarted("a.One");
-        recorder.containerStarted("x");
+        recorder.containerStarted("x", true);
         recorder.keepStarted("x");
         run("a/Made");
         recorder.testFinished("a.One");
@@ -198,6 +201,9 @@ class RecorderStateTest {
         recorder.keepFinished("x");
         recorder.testFinished("a.Two");
         recorder.testStarted("a.Three");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/Asked");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
         recorder.testFinished("a.Three");
 
         assertEquals(Set.of("a/Made", "a/Between", "a/Later"), boot().keySet());
@@ -268,6 +274,32 @@ class RecorderStateTest {
         assertEquals(Set.of("a/Chosen"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Bean", "a/Chosen"), "a.Two", Set.of("a/Used")), shard().get("tests"));
         assertEquals(Set.of("a.One"), shard().get("contextTests"));
+    }
+
+    /** Nothing says who reads a container that no test framework hands out. So every test class may, while it lives. */
+    @Test
+    void aTestClassThatRunsWhileAKeptContainerLivesUsesIt() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Made");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Two");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/Asked");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.Two");
+        recorder.containerDestroyed("x");
+        recorder.testStarted("a.Three");
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/Late");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        recorder.testFinished("a.Three");
+
+        assertEquals(Set.of("a/Made", "a/Asked"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
+        assertEquals(Set.of(), uncertain());
     }
 
     @Test

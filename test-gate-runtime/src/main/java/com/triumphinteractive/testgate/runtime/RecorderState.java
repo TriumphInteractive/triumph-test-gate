@@ -53,6 +53,10 @@ final class RecorderState {
      * a static field, by whatever.
      */
     private final Map<String, List<Segment>> fresh = new HashMap<>();
+    /** The containers that nothing hands out, so that any test class may read them: of these, the fresh ones. */
+    private final Set<String> freshForAll = new HashSet<>();
+    /** Of these, the ones that are kept and have not been destroyed. While there is one, every test class is a user. */
+    private final Set<String> keptForAll = new HashSet<>();
     /** Segments that get no more hits, until the store is told after the next switch. */
     private final List<Segment> closing = new ArrayList<>();
     private String lastTest;
@@ -152,7 +156,7 @@ final class RecorderState {
         }
         openGaps.clear();
         forget(Credit::gap);
-        if (contextUsedInGap) {
+        if (contextUsedInGap || !keptForAll.isEmpty()) {
             contextUsedInGap = false;
             contextTests.add(testClass);
         }
@@ -193,11 +197,15 @@ final class RecorderState {
     }
 
     /** Must come before the first window of the container. A container that is not announced counts as kept. */
-    synchronized void containerStarted(String container) {
+    synchronized void containerStarted(String container, boolean handedOut) {
         fresh.put(container, new ArrayList<>());
+        if (!handedOut) {
+            freshForAll.add(container);
+        }
     }
 
     synchronized void containerDestroyed(String container) {
+        keptForAll.remove(container);
         if (fresh.containsKey(container)) {
             settle(container, false);
             begin();
@@ -212,9 +220,16 @@ final class RecorderState {
         if (!fresh.containsKey(container)) {
             return;
         }
+        if (other != null && !fresh.containsKey(other)) {
+            // The second one is kept, and it says when both end.
+            freshForAll.remove(container);
+        }
         if (other == null || !fresh.containsKey(other)) {
             settle(container, true);
             return;
+        }
+        if (freshForAll.remove(container)) {
+            freshForAll.add(other);
         }
         Arrays.fill(known, null);
         for (Segment segment : fresh.remove(container)) {
@@ -408,6 +423,10 @@ final class RecorderState {
     /** The fate of a container is known, and with it what its segments are. {@link #begin} must follow. */
     private void settle(String container, boolean kept) {
         Arrays.fill(known, null);
+        if (freshForAll.remove(container) && kept) {
+            keptForAll.add(container);
+            contextTests.addAll(openTests.keySet());
+        }
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
             if (kept) {
