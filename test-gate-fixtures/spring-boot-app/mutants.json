@@ -784,6 +784,37 @@
                 "com.example.teashop.club.ClubDeskTest",
                 "com.example.teashop.club.ClubPageTest"
             ]
+        },
+        {
+            "id": "short-name-allows-one-letter",
+            "category": "constraint-validator-initialization",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ShortNameValidator.java",
+                    "find": "max = constraint.max();",
+                    "replace": "max = 1;"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "short-name-must-be-long",
+            "category": "constraint-validator-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ShortNameValidator.java",
+                    "find": "value.length() <= max",
+                    "replace": "value.length() > max"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.club.ClubDeskTest",
+                "com.example.teashop.club.ClubPageTest"
+            ]
         }
     ]
 }

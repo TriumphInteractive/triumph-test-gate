@@ -2,6 +2,8 @@ package com.example.teashop.club;
 
 import java.util.function.Supplier;
 
+import jakarta.validation.Valid;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
@@ -30,7 +32,7 @@ public class ClubController {
     }
 
     @GetMapping("/visit")
-    public String visit(Visitor visitor) {
+    public String visit(@Valid Visitor visitor) {
         return "Welcome, " + visitor.name();
     }
 

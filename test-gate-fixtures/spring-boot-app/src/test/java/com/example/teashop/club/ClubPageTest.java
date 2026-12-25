@@ -9,6 +9,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -20,6 +21,7 @@ class ClubPageTest {
     @Test
     void welcomesAVisitor() throws Exception {
         mvc.perform(get("/club/visit").param("name", "Ada")).andExpect(content().string("Welcome, Ada"));
+        mvc.perform(get("/club/visit").param("name", "Bartholomew the Elder")).andExpect(status().isBadRequest());
     }
 
     @Test
