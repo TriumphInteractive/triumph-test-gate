@@ -3,10 +3,10 @@ package com.triumphinteractive.testgate.core.cli;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
-import java.io.PrintStream;
 import java.util.List;
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.function.Consumer;
 
 /** What a person reads after planning. */
 final class Summary {
@@ -16,20 +16,20 @@ final class Summary {
     private Summary() {
     }
 
-    static void print(Selection selection, int knownTests, PrintStream out) {
+    static void print(Selection selection, int knownTests, Consumer<String> out) {
         String scoped = share(Commands.count(selection.wouldSelect()), knownTests);
         if (selection.decision() == Decision.SCOPED) {
-            out.println("SCOPED: " + scoped);
+            out.accept("SCOPED: " + scoped);
             return;
         }
         List<Reason> reasons = selection.escalations();
-        out.println("FULL: " + line(reasons.getFirst()));
-        reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.println("  also: " + line(reason)));
+        out.accept("FULL: " + line(reasons.getFirst()));
+        reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.accept("  also: " + line(reason)));
         if (reasons.size() > TOP_REASONS) {
-            out.println("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
+            out.accept("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
         }
         if (selection.naturalDecision() == Decision.SCOPED) {
-            out.println("  The selector alone would have chosen " + scoped);
+            out.accept("  The selector alone would have chosen " + scoped);
         }
     }
 

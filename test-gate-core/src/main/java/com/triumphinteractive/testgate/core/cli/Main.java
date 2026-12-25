@@ -55,7 +55,9 @@ public final class Main {
             deleteOutput(args[0], json);
             StrictObject request = new StrictObject(json, "request");
             request.schemaVersion(Request.SCHEMA_VERSION);
-            Commands commands = new Commands(Seal.fromEnvironment(environment), clock, out);
+            // One line for each message, on both streams.
+            Commands commands = new Commands(Seal.fromEnvironment(environment), clock,
+                    line -> out.println(oneLine(line)));
             switch (args[0]) {
                 case "graph" -> commands.graph(request);
                 case "plan" -> commands.plan(request);

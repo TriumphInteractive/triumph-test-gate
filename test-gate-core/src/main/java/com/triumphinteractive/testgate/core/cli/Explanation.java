@@ -6,11 +6,11 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.selection.ImpactGraph;
-import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 /** Prints shortest paths between a file and the tests that depend on it. */
 final class Explanation {
@@ -34,9 +34,9 @@ final class Explanation {
         impact = new ImpactGraph(graphs, coverage);
     }
 
-    void print(String file, String test, PrintStream out) {
+    void print(String file, String test, Consumer<String> out) {
         if (test != null && undecided.contains(test)) {
-            out.println(test + UNDECIDED);
+            out.accept(test + UNDECIDED);
         }
         if (file == null) {
             Set<String> files = new TreeSet<>();
@@ -47,10 +47,10 @@ final class Explanation {
                     files.addAll(sources(node.substring(NodeIds.CLASS.length())));
                 }
             }
-            out.println(test + " depends on " + Summary.number(files.size(), "file"));
-            files.forEach(path -> out.println("  " + path));
+            out.accept(test + " depends on " + Summary.number(files.size(), "file"));
+            files.forEach(path -> out.accept("  " + path));
             if (impact.dependenciesOf(NodeIds.testNode(test)).contains(NodeIds.PROJECT_CLASSES)) {
-                out.println(test + " also reads the classes of the project, so every changed class and every "
+                out.accept(test + " also reads the classes of the project, so every changed class and every "
                         + "changed source file of a class selects it.");
             }
             return;
@@ -69,15 +69,15 @@ final class Explanation {
         ReverseClosure.Reached walk = impact.withOwners(starts);
         if (test != null) {
             String node = NodeIds.testNode(test);
-            out.println(walk.contains(node) ? pathFrom(fileNode, walk, node)
+            out.accept(walk.contains(node) ? pathFrom(fileNode, walk, node)
                     : "No path from " + path + " to " + test);
             return;
         }
         List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
-        out.println(path + " can affect " + Summary.number(tests.size(), "test class"));
-        tests.forEach(node -> out.println("  " + pathFrom(fileNode, walk, node)));
+        out.accept(path + " can affect " + Summary.number(tests.size(), "test class"));
+        tests.forEach(node -> out.accept("  " + pathFrom(fileNode, walk, node)));
         tests.stream().map(node -> node.substring(NodeIds.TEST.length())).filter(undecided::contains)
-                .forEach(name -> out.println(name + UNDECIDED));
+                .forEach(name -> out.accept(name + UNDECIDED));
     }
 
     /** A path that begins at the node of all classes says nothing about the file, so the file goes before it. */

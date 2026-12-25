@@ -38,7 +38,6 @@ import com.triumphinteractive.testgate.core.selection.StrictObject;
 import com.triumphinteractive.testgate.core.selection.TestEdits;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -53,6 +52,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** The six commands. Each one reads its whole request before it does anything. */
@@ -62,9 +62,9 @@ final class Commands {
 
     private final Seal seal;
     private final Clock clock;
-    private final PrintStream out;
+    private final Consumer<String> out;
 
-    Commands(Seal seal, Clock clock, PrintStream out) {
+    Commands(Seal seal, Clock clock, Consumer<String> out) {
         this.seal = seal;
         this.clock = clock;
         this.out = out;
@@ -82,7 +82,7 @@ final class Commands {
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
         GraphJson.writeFile(output, graph);
-        out.println("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
+        out.accept("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
                 + Summary.number(graph.edges().size(), "edge") + ", "
                 + Summary.number(count(graph.tests()), "test class"));
     }
@@ -243,7 +243,7 @@ final class Commands {
                 Files.deleteIfExists(file);
             }
         }
-        out.println("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
+        out.accept("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
                         .anyMatch(tests -> tests.containsKey(test))).toList();
@@ -257,10 +257,10 @@ final class Commands {
 
     private void printWithoutTests(List<String> classes, String one, String many) {
         if (classes.size() == 1) {
-            out.println("No tests ran in 1 " + one + ". The gate does not expect it until it changes: "
+            out.accept("No tests ran in 1 " + one + ". The gate does not expect it until it changes: "
                     + classes.getFirst());
         } else if (!classes.isEmpty()) {
-            out.println("No tests ran in " + classes.size() + " " + many + ". The gate does not expect them until they "
+            out.accept("No tests ran in " + classes.size() + " " + many + ". The gate does not expect them until they "
                     + "change: " + String.join(", ", classes));
         }
     }
@@ -317,13 +317,13 @@ final class Commands {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }
         RunReceipt.write(output, seal, input, result, planFile.sha256());
-        result.notices().forEach(notice -> out.println("Note: " + notice));
+        result.notices().forEach(notice -> out.accept("Note: " + notice));
         if (!result.passed()) {
             throw new GateFailedException(result.problems().stream()
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
         int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
-        out.println("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
+        out.accept("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
                 + plan.selection().decision() + ")");
     }
 
@@ -349,8 +349,8 @@ final class Commands {
             throw new GateFailedException(result.problems().stream()
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
-        out.println("Receipt accepted: " + result.summary());
-        result.notes().forEach(note -> out.println("Note: " + note));
+        out.accept("Receipt accepted: " + result.summary());
+        result.notes().forEach(note -> out.accept("Note: " + note));
     }
 
     void explain(StrictObject request) throws IOException {
@@ -367,7 +367,7 @@ final class Commands {
         GitRepository git = GitRepository.open(layout.repoRoot());
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, new TreeMap<>());
         baseline.problems().stream().filter(problem -> !problem.code().equals("TOOLCHAIN_MISMATCH"))
-                .map(Reason::message).forEach(message -> out.println("Without recorded coverage: " + message));
+                .map(Reason::message).forEach(message -> out.accept("Without recorded coverage: " + message));
         new Explanation(head, baseline).print(file, test, out);
     }
 
@@ -376,7 +376,7 @@ final class Commands {
         String reason = request.string("reason");
         Path auditLog = Request.path(request, "auditLog");
         request.end();
-        out.println(new KillSwitch(killSwitch, clock).clear(reason, auditLog)
+        out.accept(new KillSwitch(killSwitch, clock).clear(reason, auditLog)
                 ? "The kill-switch is cleared." : "The kill-switch was not active.");
     }
 

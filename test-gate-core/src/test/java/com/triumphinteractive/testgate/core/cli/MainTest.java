@@ -1257,6 +1257,23 @@ class MainTest {
         assertEquals(2, lines.size(), project.output);
     }
 
+    /** Stdout is read by line as well: a value of the build with a line break must not start a new message. */
+    @Test
+    void summaryWithALineBreakInAValueStaysOneLine() throws Exception {
+        project.discovery.put("junit.jupiter.displayname.generator.default", "first\r\nsecond\tthird");
+        project.plan();
+        assertEquals(List.of("FULL: TEST_DISCOVERY_CHANGED: :test finds its tests in another way than in the baseline: "
+                + "junit.jupiter.displayname.generator.default was null and is first\\r\\nsecond\\tthird."),
+                project.output.lines().toList());
+
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", "docs/a\nb.md");
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals(List.of("No path from docs/a\\nb.md to p.UpperTest"), project.output.lines().toList());
+    }
+
     @Test
     void configurationMistakeNamesTheOptionAndHasItsOwnExitCode() throws Exception {
         project.plan();
