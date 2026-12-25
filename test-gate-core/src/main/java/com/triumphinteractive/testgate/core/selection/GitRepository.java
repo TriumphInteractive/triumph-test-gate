@@ -123,8 +123,8 @@ public final class GitRepository {
         CompletableFuture<Listing> files = listFiles(sourceDirs);
         Scan scan = null;
         try {
-            scan = new Scan(commit, files, new ConcurrentHashMap<>());
-            confirm(join(files), sourceDirs, head, List.of(scan));
+            scan = new Scan(commit, files, sourceDirs, new ConcurrentHashMap<>());
+            confirm(join(files), head, List.of(scan));
             return scan.changes;
         } finally {
             // No process may still read the index when it is deleted.
@@ -147,15 +147,15 @@ public final class GitRepository {
             // The state of a repository inside this one does not depend on the commit that this one is compared with.
             Map<String, Nested> nested = new ConcurrentHashMap<>();
             CompletableFuture<Scan> sinceBase = baseCommit == null ? null
-                    : start(() -> new Scan(baseCommit, files, nested));
+                    : start(() -> new Scan(baseCommit, files, sourceDirs, nested));
             String head = head();
             Scan own = null;
             Scan base = null;
             try {
-                own = head.equals(baseCommit) ? null : new Scan(head, files, nested);
+                own = head.equals(baseCommit) ? null : new Scan(head, files, sourceDirs, nested);
                 base = sinceBase == null ? null : join(sinceBase);
                 List<Scan> scans = Stream.of(own, base).filter(Objects::nonNull).toList();
-                confirm(join(files), sourceDirs, head, scans);
+                confirm(join(files), head, scans);
                 Changes uncommitted = (own == null ? base : own).changes;
                 Changes since = (base == null ? own : base).changes;
                 return new Comparison(head, uncommitted.files(), since.files(), since.nested(), join(files));
@@ -195,9 +195,14 @@ public final class GitRepository {
         }
     }
 
-    /** The second look. @param head the commit that was checked out at the start, or {@code null} to skip it */
-    private void confirm(Listing first, Collection<String> sourceDirs, String head, List<Scan> scans) {
-        CompletableFuture<Listing> again = listFiles(sourceDirs);
+    /**
+     * The second look. It lists the same source directories as the first: a rule that begins to ignore one of them is
+     * a changed file itself.
+     *
+     * @param head the commit that was checked out at the start, or {@code null} to skip it
+     */
+    private void confirm(Listing first, String head, List<Scan> scans) {
+        CompletableFuture<Listing> again = listFiles(first::visibleDirs);
         CompletableFuture<String> headAgain = head == null ? null : start(this::head);
         List<CompletableFuture<Boolean>> same = scans.stream().map(scan -> start(scan::isUnchanged)).toList();
         if (!join(again).equals(first)) {
@@ -218,18 +223,23 @@ public final class GitRepository {
      * comparisons.
      */
     private CompletableFuture<Listing> listFiles(Collection<String> sourceDirs) {
+        return listFiles(() -> withoutIgnored(sourceDirs));
+    }
+
+    /** @param visibleDirs gives the source directories that Git does not ignore as a whole */
+    private CompletableFuture<Listing> listFiles(Supplier<List<String>> visibleDirs) {
         CompletableFuture<Set<String>> tracked = start(() -> names(run(Map.of(), null, "ls-files", "-z").checked()));
         CompletableFuture<Set<String>> untracked = start(
                 () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
         return start(() -> {
-            List<String> visibleDirs = withoutIgnored(sourceDirs);
+            List<String> dirs = visibleDirs.get();
             Set<String> inSources = Set.of();
-            if (!visibleDirs.isEmpty()) {
+            if (!dirs.isEmpty()) {
                 List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
-                command.addAll(visibleDirs);
+                command.addAll(dirs);
                 inSources = names(run(Map.of(), null, command.toArray(String[]::new)).checked());
             }
-            return new Listing(join(tracked), join(untracked), inSources);
+            return new Listing(join(tracked), join(untracked), inSources, dirs);
         });
     }
 
@@ -265,7 +275,8 @@ public final class GitRepository {
         private final List<String> differences;
         private final Changes changes;
 
-        Scan(String commit, CompletableFuture<Listing> files, Map<String, Nested> nested) {
+        Scan(String commit, CompletableFuture<Listing> files, Collection<String> sourceDirs,
+                Map<String, Nested> nested) {
             this.commit = requireCommit(commit);
             try {
                 scratch = Files.createTempDirectory("test-gate-git");
@@ -282,7 +293,7 @@ public final class GitRepository {
                 // that it is the same. Noting it first leaves one read.
                 run(index, null, "update-index", "-q", "--refresh").checked();
                 differences = differences();
-                changes = changes(join(tree), join(files), nested);
+                changes = changes(join(tree), join(files), sourceDirs, nested);
             } catch (RuntimeException e) {
                 close();
                 throw e;
@@ -299,7 +310,8 @@ public final class GitRepository {
             return differences().equals(differences);
         }
 
-        private Changes changes(List<String> tree, Listing listing, Map<String, Nested> nested) {
+        private Changes changes(List<String> tree, Listing listing, Collection<String> sourceDirs,
+                Map<String, Nested> nested) {
             Set<String> before = new TreeSet<>();
             Map<String, String> links = new TreeMap<>();
             for (String entry : tree) {
@@ -319,7 +331,7 @@ public final class GitRepository {
             add(changes, listing.untracked(), before, Status.ADDED);
             add(changes, listing.inSources(), before, Status.GIT_IGNORED);
             addCaseOnlyRenames(changes, before, listing.tracked());
-            Map<String, String> states = addRepositories(changes, links, nested);
+            Map<String, String> states = addRepositories(changes, links, sourceDirs, nested);
             return new Changes(changes.entrySet().stream()
                     .map(entry -> new ChangedFile(entry.getKey(), entry.getValue())).toList(), states);
         }
@@ -340,7 +352,7 @@ public final class GitRepository {
      * @return state digest of each repository that is a change
      */
     private Map<String, String> addRepositories(TreeMap<String, Status> changes, Map<String, String> links,
-            Map<String, Nested> nested) {
+            Collection<String> sourceDirs, Map<String, Nested> nested) {
         for (String path : List.copyOf(changes.keySet())) {
             if (path.endsWith("/")) {
                 changes.put(path.substring(0, path.length() - 1), changes.remove(path));
@@ -362,7 +374,7 @@ public final class GitRepository {
                             ? Status.MODIFIED : Status.DELETED);
                 }
             } else if (Files.exists(directory.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
-                Nested state = nested.computeIfAbsent(path, this::nestedState);
+                Nested state = nested.computeIfAbsent(path, repository -> nestedState(repository, sourceDirs));
                 if (recorded != null && recorded.equals(state.cleanAt())) {
                     changes.remove(path);
                 } else {
@@ -379,13 +391,16 @@ public final class GitRepository {
     /**
      * Compares the repository in a directory with its own checked-out commit, with an index of our own as for this
      * one, and recursively. A repository that cannot be read (no commit yet, damaged) fails the command with what Git
-     * says about it.
+     * says about it. Source directories inside of it count there as they do here: a file in them that Git ignores is
+     * a change.
      */
-    private Nested nestedState(String path) {
+    private Nested nestedState(String path, Collection<String> sourceDirs) {
         Path directory = root.resolve(path);
         GitRepository inner = open(directory);
         String head = inner.head();
-        Changes changes = inner.consistently(() -> inner.capture(head, List.of(), head));
+        List<String> innerDirs = sourceDirs.stream().filter(dir -> dir.startsWith(path + "/"))
+                .map(dir -> dir.substring(path.length() + 1)).toList();
+        Changes changes = inner.consistently(() -> inner.capture(head, innerDirs, head));
         Map<String, Object> state = new TreeMap<>();
         state.put("commit", head);
         try {
@@ -548,8 +563,11 @@ public final class GitRepository {
         }
     }
 
-    /** @param inSources untracked files below source directories, whether Git ignores them or not */
-    record Listing(Set<String> tracked, Set<String> untracked, Set<String> inSources) {
+    /**
+     * @param inSources   untracked files below source directories, whether Git ignores them or not
+     * @param visibleDirs the source directories that were listed for it
+     */
+    record Listing(Set<String> tracked, Set<String> untracked, Set<String> inSources, List<String> visibleDirs) {
     }
 
     private record Result(String command, int exitCode, byte[] output, String error) {

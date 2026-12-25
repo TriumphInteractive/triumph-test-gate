@@ -182,10 +182,23 @@ class NestedRepositoryTest {
     }
 
     @Test
-    void sourceDirectoryInsideASubmoduleDoesNotBreakTheComparison() throws Exception {
+    void sourceDirectoryInsideASubmoduleCountsThereAsInTheRepositoryItself() throws Exception {
         assertEquals(Map.of(), changes("lib/docs", "src"));
         repo.write("lib/docs/guide.txt", "other\n");
         assertEquals(Map.of("lib", Status.MODIFIED), changes("lib/docs", "src"));
+
+        // A file that Git ignores takes part in the build if it is in a source directory, so it is a change.
+        repo.write("lib/docs/guide.txt", "guide\n");
+        repo.write(".git/modules/lib/info/exclude", "*.local\n");
+        repo.write("lib/docs/secret.local", "1\n");
+        repo.write("lib/other/secret.local", "1\n");
+        assertEquals(Map.of(), changes("src"));
+        assertEquals(Map.of("lib", Status.MODIFIED), changes("lib/docs", "src"));
+        String first = WorkingTree.capture(repo.root, GitRepository.open(repo.root), base, List.of("lib/docs"),
+                path -> false, path -> false).digests().get("lib");
+        repo.write("lib/docs/secret.local", "2\n");
+        assertNotEquals(first, WorkingTree.capture(repo.root, GitRepository.open(repo.root), base, List.of("lib/docs"),
+                path -> false, path -> false).digests().get("lib"));
     }
 
     @Test
