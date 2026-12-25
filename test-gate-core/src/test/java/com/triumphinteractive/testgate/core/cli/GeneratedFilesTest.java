@@ -114,6 +114,19 @@ class GeneratedFilesTest {
     }
 
     @Test
+    void continuedTimestampCanSwallowTheVersion() throws Exception {
+        String before = "build.time=2026-01-01T10\\:00\\:00Z\nbuild.version=1.0\n";
+        project.repo.write(BUILD_INFO, before);
+        recordReadingTheVersion();
+        project.repo.write(BUILD_INFO, before.replace("Z\n", "Z\\\n"));
+        isFull(project.planAfterUpperTestBroke("the version is null"), BUILD_INFO, "core:meta-inf");
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "!one()");
+        project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
+    }
+
+    @Test
     void buildInfoOfSpringBootWithOnlyANewTimeIsNoChange() throws Exception {
         writeBuildInfo("1.0", "2026-01-01T10:00:00Z");
         recordReadingTheVersion();

@@ -36,35 +36,32 @@ class BuildInfoTest {
         assertFalse(BuildInfo.is(Path.of("a", "META-INF", "git.properties")));
     }
 
-    @Test
-    void lineWithTheTimeIsLeftOutWithItsLineEnding() {
-        assertEquals("build.artifact=demo\r\nbuild.version=1\r\n",
-                withoutTime("build.artifact=demo\r\nbuild.time=2026-01-01T10\\:00\\:00Z\r\nbuild.version=1\r\n"));
-        assertEquals("build.artifact=demo\nbuild.version=1\n",
-                withoutTime("build.artifact=demo\nbuild.time=2026-01-01T10\\:00\\:00Z\nbuild.version=1\n"));
-        assertEquals("build.version=1\n", withoutTime("build.version=1\nbuild.time=1"), "without a line ending");
-        assertEquals("", withoutTime("build.time=1\n"));
-        assertEquals("", withoutTime(""));
-        assertEquals("\n\n", withoutTime("\nbuild.time=\n\n"));
-    }
+    private static final String FIRST = "build.time=2026-01-01T10\\:00\\:00Z\n";
+    private static final String SECOND = "build.time=2026-01-02T11\\:30\\:00.123456Z\n";
 
     @Test
-    void everyOtherLineStays() {
-        for (String line : new String[] {"build.timeout=1", " build.time=1", "build.time:1", "build.time 1",
-                "build.time", "Build.time=1", "other.build.time=1", "#build.time=1", "build.time\\=1"}) {
-            assertEquals("a=1\n" + line + "\nb=2\n", withoutTime("a=1\n" + line + "\nb=2\n"), line);
+    void onlyTheValueOfAStandaloneWriterTimestampIsNormalized() {
+        for (String ending : new String[] {"\r\n", "\n"}) {
+            String file = "build.name=demo\n" + FIRST + "build.version=1\n";
+            assertEquals(withoutTime(file.replace("\n", ending)),
+                    withoutTime(file.replace(FIRST, SECOND).replace("\n", ending)));
+            assertNotEquals(withoutTime(file), withoutTime(file.replace(FIRST, "")));
+            assertNotEquals(withoutTime(file), withoutTime(file.replace(FIRST, "build.time=\n")));
         }
-        // Only line feeds end a line here. Without one, the file is one line that begins in another way.
-        assertEquals("a=1\rbuild.time=1\rb=2", withoutTime("a=1\rbuild.time=1\rb=2"));
     }
 
     @Test
-    void restOfAnotherEntryStays() {
-        assertEquals("a=1 \\\nbuild.time=1\nb=2\n", withoutTime("a=1 \\\nbuild.time=1\nb=2\n"));
-        assertEquals("a=1 \\\r\nbuild.time=1\r\n", withoutTime("a=1 \\\r\nbuild.time=1\r\n"));
-        // Fewer lines are left out than could be: two backslashes are one in the value, and the entry ends there.
-        assertEquals("a=1 \\\\\nbuild.time=1\n", withoutTime("a=1 \\\\\nbuild.time=1\n"));
-        assertEquals("a=1 \\\n\\\nbuild.time=1\n", withoutTime("a=1 \\\n\\\nbuild.time=1\nbuild.time=2\n"));
+    void ambiguousFilesKeepEveryByte() {
+        for (String file : new String[] {FIRST.strip(), FIRST + SECOND, FIRST.replace("\\:", ":"),
+                FIRST.replace("01-01", "02-30"), FIRST.replace("Z", "Z "), FIRST.replace("Z", "Z\\uZZZZ"),
+                FIRST.replace("Z", "Z\\") + "build.version=1\n", FIRST.replace("Z", "Z\rbuild.version=2\r#"),
+                FIRST.replace("\n", "\r"), "a=1\\\n" + FIRST, FIRST + "b=2\\\nc=3\n", FIRST + "b=\\uZ\n",
+                FIRST + "b=\\q\n", FIRST + "a=1\r\n", "build.time=1\n", "build.time=\n", "build.time:1\n",
+                " " + FIRST, "#" + FIRST, "other." + FIRST, ""}) {
+            assertEquals(file, withoutTime(file), file);
+        }
+        String manyEscapes = "build.name=" + "\\:".repeat(20000) + "\n";
+        assertEquals(withoutTime(manyEscapes + FIRST), withoutTime(manyEscapes + SECOND));
     }
 
     @Test
@@ -81,27 +78,17 @@ class BuildInfoTest {
     }
 
     @Test
-    void contentOfTheFileIsThatOfItsOtherLines() throws IOException {
-        String first = "build.name=demo\nbuild.time=1\n";
-        String second = "build.name=demo\nbuild.time=2\n";
+    void sizeLimitAppliesBeforeNormalization() throws IOException {
         Path info = Files.createDirectories(temp.resolve("META-INF")).resolve("build-info.properties");
         Path other = temp.resolve("META-INF/other.properties");
-        FileContent infoFirst = FileContent.of(Files.writeString(info, first));
-        FileContent otherFirst = FileContent.of(Files.writeString(other, first));
-        assertEquals(infoFirst, FileContent.of(Files.writeString(info, second)));
-        assertNotEquals(otherFirst, FileContent.of(Files.writeString(other, second)));
-        assertEquals(infoFirst, FileContent.of(Files.writeString(other, "build.name=demo\n")));
-        assertNotEquals(infoFirst, FileContent.of(Files.writeString(info, "build.name=other\nbuild.time=1\n")));
-        // A file of this size is none that a build writes with its time.
-        String large = "build.name=" + "x".repeat(BuildInfo.MAX_SIZE - 25) + "\n";
-        assertEquals(FileContent.of(Files.writeString(info, large + "build.time=1\n")),
-                FileContent.of(Files.writeString(info, large + "build.time=2\n")), "of the largest size");
-        assertNotEquals(FileContent.of(Files.writeString(info, large + "build.time=10\n")),
-                FileContent.of(Files.writeString(info, large + "build.time=20\n")), "one byte more");
-        assertEquals(FileContent.of(Files.writeString(other, large + "build.time=10\n")),
-                FileContent.of(Files.writeString(info, large + "build.time=10\n")), "all bytes count");
-        // The line ending of the file is that of the lines that count.
-        assertEquals(LineEnding.CRLF, FileContent.of(Files.writeString(info, "build.name=demo\r\nbuild.time=1\n"))
-                .ending());
+        String second = FIRST.replace("2026", "2027");
+        String large = "build.name=" + "x".repeat(BuildInfo.MAX_SIZE - FIRST.length() - 12) + "\n";
+        assertEquals(BuildInfo.MAX_SIZE, (large + FIRST).length());
+        assertEquals(FileContent.of(Files.writeString(info, large + FIRST)),
+                FileContent.of(Files.writeString(info, large + second)));
+        assertNotEquals(FileContent.of(Files.writeString(info, large + FIRST + "\n")),
+                FileContent.of(Files.writeString(info, large + second + "\n")));
+        assertNotEquals(FileContent.of(Files.writeString(other, FIRST)), FileContent.of(Files.writeString(other, second)));
+        assertEquals(LineEnding.CRLF, FileContent.of(Files.writeString(info, FIRST.replace("\n", "\r\n"))).ending());
     }
 }
