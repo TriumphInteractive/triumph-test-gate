@@ -36,6 +36,11 @@ class ClubPageTest {
     }
 
     @Test
+    void countsTheSamples() throws Exception {
+        mvc.perform(get("/club/samples").param("tea", "mint")).andExpect(content().string("Samples of mint: 3"));
+    }
+
+    @Test
     void makesTheOfferOfTheShift() throws Exception {
         mvc.perform(get("/club/offer")).andExpect(content().string("Today: Oolong"));
     }

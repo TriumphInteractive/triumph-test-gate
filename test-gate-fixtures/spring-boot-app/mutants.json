@@ -831,6 +831,36 @@
                 "com.example.teashop.club.ClubDeskTest",
                 "com.example.teashop.club.ClubPageTest"
             ]
+        },
+        {
+            "id": "samples-run-low-sooner",
+            "category": "cache-veto",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/club/ClubRules.java",
+                    "find": "left < 3",
+                    "replace": "left < 4"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "label-without-the-kind",
+            "category": "row-mapper-use",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/catalog/TeaLabels.java",
+                    "find": " + \" (\" + row.getString(\"kind\") + \")\"",
+                    "replace": ""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.catalog.TeaRepositoryTest"
+            ]
         }
     ]
 }

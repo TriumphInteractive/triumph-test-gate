@@ -15,7 +15,7 @@ public class ClubConfiguration {
 
     @Bean
     CacheManager cacheManager() {
-        return new ConcurrentMapCacheManager("rates");
+        return new ConcurrentMapCacheManager("rates", "samples");
     }
 
     @Bean

@@ -22,13 +22,15 @@ public class ClubController {
     private final ObjectProvider<Offer> offer;
     private final ApplicationEventPublisher events;
     private final ClubNotes notes;
+    private final ClubSamples samples;
 
     public ClubController(@Qualifier("clubRate") Supplier<Integer> rate, ObjectProvider<Offer> offer,
-            ApplicationEventPublisher events, ClubNotes notes) {
+            ApplicationEventPublisher events, ClubNotes notes, ClubSamples samples) {
         this.rate = rate;
         this.offer = offer;
         this.events = events;
         this.notes = notes;
+        this.samples = samples;
     }
 
     @GetMapping("/visit")
@@ -44,6 +46,11 @@ public class ClubController {
     @GetMapping("/rate")
     public String rate() {
         return "Members save " + rate.get() + "%";
+    }
+
+    @GetMapping("/samples")
+    public String samples(@RequestParam String tea) {
+        return "Samples of " + tea + ": " + samples.left(tea);
     }
 
     @GetMapping("/offer")

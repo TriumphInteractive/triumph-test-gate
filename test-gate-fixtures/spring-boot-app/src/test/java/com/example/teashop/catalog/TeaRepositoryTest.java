@@ -23,6 +23,12 @@ class TeaRepositoryTest {
     }
 
     @Test
+    void labelsEachTea() {
+        assertEquals(List.of("Assam (black)", "Dragon Well (green)", "Gunpowder (green)", "Sencha (green)",
+                "Silver Needle (white)"), teas.labels());
+    }
+
+    @Test
     void sortsAKindByPrice() {
         assertEquals(List.of(480, 850, 1200), teas.findByKind("green").stream().map(Tea::priceCents).toList());
     }
