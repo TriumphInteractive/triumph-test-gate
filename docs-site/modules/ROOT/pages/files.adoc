@@ -29,7 +29,7 @@ The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#ba
 |===
 |Member |Meaning
 |`decision` |`SCOPED` or `FULL`: what this run does
-|`naturalDecision` |What the selector decided before the mode was applied. In shadow mode `decision` is `FULL` while this can be `SCOPED`
+|`naturalDecision` |What the selector decided before shadow mode, a forced full run, or the kill-switch was applied. In shadow mode `decision` is `FULL` while this can be `SCOPED`
 |`mode` |The xref:how-it-works.adoc#modes[mode] of the run
 |`escalations` |The reasons for a full run. Each has a xref:escalations.adoc[`code`], a `message`, a `subject` (the file, class, or test), and a `path`
 |`selectedTests` |The test classes that this run executes, by test task
