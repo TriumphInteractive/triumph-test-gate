@@ -190,8 +190,9 @@ made it: a `@Lazy` bean behind an `ObjectProvider`, the object of a factory bean
 each other in a static field. The rule has three parts.
 
 1. A keep window is one call, on any thread and in any class, of `getSingleton(String, ObjectFactory)Object`, of
-   `getObjectFromFactoryBean(FactoryBean, ...)Object`, of `refresh()V` on a `ConfigurableApplicationContext`, or of
-   `run(String[])ConfigurableApplicationContext`. The receiver is the container.
+   `getObjectFromFactoryBean(FactoryBean, ...)Object`, of a `getTypeForFactoryBean` with any parameters, of
+   `isSingleton(String)Z` or `isPrototype(String)Z` on a `BeanFactory`, of `refresh()V` on a
+   `ConfigurableApplicationContext`, or of `run(String[])ConfigurableApplicationContext`. The receiver is the container.
 2. While a keep window is open anywhere, every hit of every thread goes to the running test classes as always and to
    the boot set as well. Open windows are counted. No thread and no context is matched to a test.
 3. The exception is a container that provably served one test class: no test class ended between its first window and
@@ -206,6 +207,10 @@ Details that follow from the rule:
   `containsSingleton(String)`. The transformer passes each of these two results on (`objectKept(boolean)`), and a `false`
   ends the window at once. So an object that is made for every caller stays with its test, also for a factory bean that
   is a prototype itself, and the recorder never asks a factory bean anything.
+- To match types, a bean factory asks a factory bean what it makes and whether that is a singleton, creates a factory
+  bean that it does not have yet, and remembers the names of the beans of a type. The three questions of the rule
+  contain all of that, so a factory bean that does its work in `getObjectType()`, in `isSingleton()`, or in its
+  constructor is covered like one that does it in `getObject()`.
 - What a Spring Boot application made in `run` shares the fate of the context that `run` returned. A failed start counts
   as kept.
 - A container that is destroyed inside its own window, for example by a failed refresh, is decided at that point. What
@@ -226,20 +231,18 @@ Known limits:
 - A bean of another scope is credited to the test class that created it. That is right for scopes that end with a
   request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope of
   Spring Cloud, when only the code that created the bean changes.
-- Spring calls `getObjectType()` and `isSingleton()` of a factory bean also when it matches types, outside of every
-  window, and keeps the names of the beans of a type once the configuration is frozen. These two methods are in the
-  boot set only if the boot matched types, which injection by type does.
-- Other things that a framework remembers about a decision of the application, for example which listeners support an
-  event type or which argument resolver supports a parameter, are credited to the test that caused the decision.
-  Section 7 names the general limit.
+- Other things that a framework remembers about a decision of the application are credited to the test that caused
+  the decision: which listeners support an event type, which argument resolver supports a parameter, what a
+  `SmartFactoryBean` answers to `supportsType`, what a post processor predicts as the type of a bean. Section 7 names
+  the general limit.
 - With `escalateOnBootSetTouch = false`, the users of a container that is not a context of the TestContext framework
   are only the test classes of its windows. A test class that reads such a container without creating anything in it
   is missing there.
 
 `uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
 delegate's `loadContext` was not observed, if the class that declares `restart()` or `pause()` of a loaded context was not
-observed, if `getBeanFactory()` of a loaded context is not declared by Spring, or the class that declares one of the two
-creating methods of its bean factory was not observed, if a context booted during a load that began as a hit, if a
+observed, if `getBeanFactory()` of a loaded context is not declared by Spring, or a class that declares one of the
+methods of the keep windows of its bean factory was not observed, if a context booted during a load that began as a hit, if a
 window ends that never began, if a class whose observed method names a type of Spring cannot call the recorder, and in
 Spring AOT mode. "Observed" means the class of this name and this class loader, so another delegate says nothing about
 the one in use. Hidden classes cannot be observed. A method that only has the name of an observed one, with other

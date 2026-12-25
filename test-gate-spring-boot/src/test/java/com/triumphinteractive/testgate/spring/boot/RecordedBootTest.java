@@ -190,6 +190,14 @@ class RecordedBootTest {
         assertMade(shard, "asked");
     }
 
+    /** To match types, the bean factory asks a factory bean what it makes, and creates one that it does not have yet. */
+    @Test
+    void whatAFactoryBeanDoesForAQuestionAboutTypesBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "TypedFirstRecorded", "TypedSecondRecorded");
+
+        assertMade(shard, "typed", "single", "early");
+    }
+
     @Test
     void aContextThatABeanStartsOnAnotherThreadKeepsWhatItCreatesToo() throws Exception {
         Map<String, Object> shard = record(List.of(), "ChildFirstRecorded", "ChildSecondRecorded");

@@ -90,7 +90,7 @@ The recorder puts the start of a context into a window of its own. It observes S
 
 - Spring's own cache is the authority. If it does not have the context when the load begins, everything until the load ends goes to the boot set: evictions, parent contexts, startup runners, and a failed start.
 - An ordinary cache hit opens no window. Spring 7 pauses unused contexts and restarts them on access, and only the pause and the restart are windows then.
-- What a context, a bean factory, or a Spring Boot application makes after its start and keeps, for example a lazy bean, is added to the boot set and stays with the running test as well. The exception is a context that is closed before the test class ends that made it.
+- What a context, a bean factory, or a Spring Boot application makes or learns after its start and keeps, for example a lazy bean, is added to the boot set and stays with the running test as well. The exception is a context that is closed before the test class ends that made it.
 - Closing a context because of `@DirtiesContext` belongs to the test. The reboot is the window of the next load.
 - It does not matter who asks for the context: a listener, constructor injection, a `@BeforeAll` parameter, or the test itself.
 

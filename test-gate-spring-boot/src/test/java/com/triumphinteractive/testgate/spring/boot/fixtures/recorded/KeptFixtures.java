@@ -82,6 +82,18 @@ class Made {
         return "background";
     }
 
+    static String typed() {
+        return "typed";
+    }
+
+    static String single() {
+        return "single";
+    }
+
+    static String early() {
+        return "early";
+    }
+
     static String supplied() {
         return "supplied";
     }
@@ -283,6 +295,89 @@ class AskedSecondRecorded {
     @Test
     void test() {
         assertEquals("asked", context.getBean("asked").toString());
+    }
+}
+
+/** Does its work when the bean factory asks it something else than its object, as it does to match types. */
+class TypedFactory implements FactoryBean<StringBuilder> {
+
+    private StringBuilder product;
+    private boolean asked;
+
+    @Override
+    public boolean isSingleton() {
+        if (!asked) {
+            asked = true;
+            Made.single();
+        }
+        return true;
+    }
+
+    @Override
+    public StringBuilder getObject() {
+        return product;
+    }
+
+    @Override
+    public Class<?> getObjectType() {
+        if (product == null) {
+            product = new StringBuilder(Made.typed());
+        }
+        return StringBuilder.class;
+    }
+}
+
+/** Does its work in the constructor, which runs when the bean factory wants to know the type. */
+class EarlyFactory implements FactoryBean<Object> {
+
+    private final String product = Made.early();
+
+    @Override
+    public Object getObject() {
+        return product;
+    }
+
+    @Override
+    public Class<?> getObjectType() {
+        return String.class;
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class TypedConfiguration {
+
+    @Bean
+    @Lazy
+    TypedFactory typed() {
+        return new TypedFactory();
+    }
+}
+
+@SpringJUnitConfig(TypedConfiguration.class)
+class TypedFirstRecorded {
+
+    @Autowired
+    GenericApplicationContext context;
+
+    @Test
+    void test() {
+        context.getBean("&typed");
+        assertEquals(1, context.getBeansOfType(CharSequence.class, false, true).size());
+        context.registerBean("early", EarlyFactory.class, definition -> definition.setLazyInit(true));
+        assertEquals(String.class, context.getType("early"));
+    }
+}
+
+@SpringJUnitConfig(TypedConfiguration.class)
+class TypedSecondRecorded {
+
+    @Autowired
+    ApplicationContext context;
+
+    @Test
+    void test() {
+        assertEquals("typed", context.getBean("typed").toString());
+        assertEquals("early", context.getBean("early"));
     }
 }
 

@@ -18,8 +18,9 @@ import org.objectweb.asm.Type;
 
 /**
  * Brackets the methods through which the Spring TestContext framework gets a context, and those through which a bean
- * factory or a context makes what it keeps, so that {@link ContextLoads} sees every load, hit, restart, creation, and
- * refresh when it happens and on the thread that does it. Nothing is visible to Spring.
+ * factory or a context makes what it keeps, so that {@link ContextLoads} sees every load, hit, restart, creation,
+ * question about a factory bean, and refresh when it happens and on the thread that does it. Nothing is visible to
+ * Spring.
  *
  * <p>Methods are found by signature, so that delegates, bean factories, and contexts of other libraries and of the
  * project count too, also where a class names no type of Spring. Other classes have methods with these signatures as
@@ -34,6 +35,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
     private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
     private static final String FACTORY_BEAN = "org/springframework/beans/factory/FactoryBean";
+    /** With whatever parameters: for a factory bean that exists, and for one that may have to be created first. */
+    private static final String TYPE_OF_OBJECT = "getTypeForFactoryBean";
+    private static final String ABOUT_BEAN = "(Ljava/lang/String;)Z";
     /** Of the method that starts a Spring Boot application. */
     private static final String RUN = "([Ljava/lang/String;)Lorg/springframework/context/ConfigurableApplicationContext;";
     /**
@@ -41,7 +45,8 @@ final class ContextLoadTransformer implements ClassFileTransformer {
      * that every other class has, so there it is the descriptor.
      */
     private static final List<byte[]> CONSTANTS = Stream.of("loadContext", "restart", "pause", "getSingleton",
-            CREATE_OBJECT, "refresh", "destroySingletons", "destroyBeans", RUN).map(ContextLoadTransformer::bytes).toList();
+            CREATE_OBJECT, TYPE_OF_OBJECT, "isSingleton", "isPrototype", "refresh", "destroySingletons", "destroyBeans", RUN)
+            .map(ContextLoadTransformer::bytes).toList();
 
     private final Consumer<String> uncertain;
 
@@ -75,7 +80,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             if (!ProjectClassTransformer.seesRecorder(loader)) {
                 // The other methods name no type of Spring, and classes of the JDK have such methods too. A context
                 // without brackets is found when a test uses it, and one that is never seen to end counts as kept.
-                if (brackets.load || brackets.creation || brackets.manager) {
+                if (brackets.namesSpring) {
                     uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
                 }
                 return null;
@@ -87,7 +92,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             if (brackets.switches) {
                 ContextLoads.switchObserved(loader, binaryName);
             }
-            if (brackets.creation) {
+            if (brackets.keeps) {
                 ContextLoads.creationObserved(loader, binaryName);
             }
             return writer.toByteArray();
@@ -150,12 +155,19 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 && descriptor.endsWith(")Ljava/lang/Object;");
     }
 
+    /** Whether a method with this name and descriptor finds out what the object of a factory bean is. */
+    static boolean asksTypeOfObject(String name, String descriptor) {
+        return name.equals(TYPE_OF_OBJECT) && descriptor.contains("Lorg/springframework/");
+    }
+
     private static final class Brackets extends ClassVisitor {
 
         private boolean changed;
         private boolean load;
         private boolean switches;
-        private boolean creation;
+        private boolean keeps;
+        /** A method with such a signature is one of Spring, so its class must be able to call the recorder. */
+        private boolean namesSpring;
         private boolean manager;
 
         private Brackets(ClassVisitor next) {
@@ -178,19 +190,27 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             if (name.equals("loadContext") && descriptor.equals(LOAD)) {
                 changed = true;
                 load = true;
+                namesSpring = true;
                 return new Bracket(next, Kind.LOAD);
             } else if ((name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
                 changed = true;
                 switches = true;
                 return new Bracket(next, Kind.SWITCH);
-            } else if (name.equals("getSingleton") && descriptor.equals(CREATE_SINGLETON)) {
+            } else if (name.equals("getSingleton") && descriptor.equals(CREATE_SINGLETON)
+                    || asksTypeOfObject(name, descriptor)) {
                 changed = true;
-                creation = true;
-                return new Bracket(next, Kind.SINGLETON);
+                keeps = true;
+                namesSpring = true;
+                return new Bracket(next, Kind.KEEP);
             } else if (asksFactoryBean(name, descriptor)) {
                 changed = true;
-                creation = true;
+                keeps = true;
+                namesSpring = true;
                 return new Bracket(next, Kind.OBJECT);
+            } else if ((name.equals("isSingleton") || name.equals("isPrototype")) && descriptor.equals(ABOUT_BEAN)) {
+                changed = true;
+                keeps = true;
+                return new Bracket(next, Kind.QUESTION);
             } else if (name.equals("refresh") && descriptor.equals("()V")) {
                 changed = true;
                 return new Bracket(next, Kind.REFRESH);
@@ -202,6 +222,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 return new After(next, "destroyed");
             } else if (manager && name.equals("<init>")) {
                 changed = true;
+                namesSpring = true;
                 return new After(next, "managerCreated");
             }
             return next;
@@ -233,10 +254,12 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         LOAD("loadStarted", 2, "loadFinished"),
         SWITCH("switchStarted", 0, "switchFinished"),
         /** Passes the bean factory. */
-        SINGLETON("keepStarted", 1, "keepFinished"),
+        KEEP("keepStarted", 1, "keepFinished"),
         /** Passes the bean factory, and what Spring finds out inside about the object: whether it will keep it. */
         OBJECT("objectStarted", 1, "keepFinished"),
-        /** Passes the context. */
+        /** Passes the object, which is a bean factory or something else. */
+        QUESTION("questionStarted", 1, "keepFinished"),
+        /** Passes the object, which is a context or something else. */
         REFRESH("refreshStarted", 1, "keepFinished"),
         /** Passes the application, and at the end the context or null. */
         RUN("keepStarted", 1, "runFinished");
@@ -289,7 +312,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
 
         @Override
         public void visitInsn(int opcode) {
-            if (opcode == Opcodes.ARETURN || opcode == Opcodes.RETURN) {
+            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
                 if (kind.passesResult()) {
                     super.visitInsn(Opcodes.DUP);
                 }

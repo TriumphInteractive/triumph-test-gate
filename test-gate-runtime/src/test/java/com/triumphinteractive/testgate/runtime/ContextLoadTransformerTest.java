@@ -24,6 +24,10 @@ class ContextLoadTransformerTest {
     private static final String OBJECT =
             "(Lorg/springframework/beans/factory/FactoryBean;Ljava/lang/String;Z)Ljava/lang/Object;";
 
+    private static final String TYPE = "(Lorg/springframework/beans/factory/FactoryBean;)Ljava/lang/Class;";
+    private static final String EARLY_TYPE = "(Ljava/lang/String;Lorg/springframework/beans/factory/support/RootBeanDefinition;Z)"
+            + "Lorg/springframework/core/ResolvableType;";
+
     private final List<String> uncertain = new ArrayList<>();
     private final ContextLoadTransformer transformer = new ContextLoadTransformer(uncertain::add);
 
@@ -33,6 +37,11 @@ class ContextLoadTransformerTest {
         assertNotNull(transform(declaring("a/Singletons", "getSingleton", SINGLETON)));
         assertNotNull(transform(declaring("a/Objects", "getObjectFromFactoryBean", OBJECT)));
         assertNotNull(transform(declaring("a/Objects", "getObjectFromFactoryBean", OBJECT.replace(";Z)", ";Ljava/lang/Class;Z)"))));
+        assertNotNull(transform(declaring("a/Types", "getTypeForFactoryBean", TYPE)));
+        assertNotNull(transform(declaring("a/Types", "getTypeForFactoryBean", EARLY_TYPE)));
+        for (String name : List.of("isSingleton", "isPrototype")) {
+            assertNotNull(transform(declaring("a/Scopes", name, "(Ljava/lang/String;)Z")), name);
+        }
         for (String name : List.of("restart", "pause", "refresh", "destroySingletons", "destroyBeans")) {
             assertNotNull(transform(declaring("a/Context", name, "()V")), name);
         }
@@ -72,6 +81,9 @@ class ContextLoadTransformerTest {
         assertNull(transform(declaring("a/Other", "run", "()V")));
         assertNull(transform(declaring("a/Other", "start", RUN)));
         assertNull(transform(declaring("a/Other", "pause", "()Z")));
+        assertNull(transform(declaring("a/Other", "getTypeForFactoryBean", "(Ljava/lang/String;)Ljava/lang/Class;")));
+        assertNull(transform(declaring("a/Other", "isSingleton", "()Z")));
+        assertNull(transform(declaring("a/Other", "isPrototype", "(Ljava/lang/Object;)Z")));
         ClassWriter caller = classFile("a/Caller");
         caller.newMethod("a/Delegate", "loadContext", LOAD, false);
         caller.newMethod("a/Singletons", "getSingleton", SINGLETON, false);
@@ -91,13 +103,17 @@ class ContextLoadTransformerTest {
         for (String name : List.of("restart", "pause", "refresh", "destroySingletons", "destroyBeans")) {
             assertNull(transformer.transform(platform, "a/Event", null, null, declaring("a/Event", name, "()V").toByteArray()));
         }
+        assertNull(transformer.transform(platform, "a/Registry", null, null,
+                declaring("a/Registry", "isSingleton", "(Ljava/lang/String;)Z").toByteArray()));
         assertEquals(List.of(), uncertain);
 
         assertNull(transformer.transform(platform, "a/Delegate", null, null,
                 declaring("a/Delegate", "loadContext", LOAD).toByteArray()));
         assertNull(transformer.transform(platform, "a/Singletons", null, null,
                 declaring("a/Singletons", "getSingleton", SINGLETON).toByteArray()));
-        assertEquals(2, uncertain.size(), uncertain.toString());
+        assertNull(transformer.transform(platform, "a/Types", null, null,
+                declaring("a/Types", "getTypeForFactoryBean", TYPE).toByteArray()));
+        assertEquals(3, uncertain.size(), uncertain.toString());
     }
 
     @Test
@@ -129,6 +145,9 @@ class ContextLoadTransformerTest {
         method.visitCode();
         if (descriptor.endsWith("V")) {
             method.visitInsn(Opcodes.RETURN);
+        } else if (descriptor.endsWith("Z")) {
+            method.visitInsn(Opcodes.ICONST_0);
+            method.visitInsn(Opcodes.IRETURN);
         } else {
             method.visitInsn(Opcodes.ACONST_NULL);
             method.visitInsn(Opcodes.ARETURN);

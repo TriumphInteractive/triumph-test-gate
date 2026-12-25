@@ -29,9 +29,9 @@ import java.util.Set;
  * outside of a load, for example because of {@code @DirtiesContext}, belongs to the running test.
  *
  * <p><b>Keep windows.</b> A container, which is a bean factory or an application context, keeps what it makes: singletons,
- * the objects of factory beans, and what a refresh sets up. Later users get that from the container and enter none of
- * the methods that made it. So each such step is a window, on whatever thread, in whatever container, and the recorder
- * adds its hits to the boot set. Who owns a container is not asked, with one exception that needs no guess: a container
+ * the objects of factory beans, what it learns from a factory bean about its object, and what a refresh sets up. Later
+ * users get that from the container and enter none of the methods that made it. So each such step is a window, on
+ * whatever thread, in whatever container, and the recorder adds its hits to the boot set. Who owns a container is not asked, with one exception that needs no guess: a container
  * that is destroyed before a test class ends cannot have served a later one.
  */
 public final class ContextLoads {
@@ -41,21 +41,15 @@ public final class ContextLoads {
     private static final String CONFIGURATION = "org.springframework.test.context.MergedContextConfiguration";
     private static final String CONTEXT = "org.springframework.context.ConfigurableApplicationContext";
     private static final String OBJECT_FACTORY = "org.springframework.beans.factory.ObjectFactory";
+    private static final String BEAN_FACTORY = "org.springframework.beans.factory.BeanFactory";
 
     private static final ObservedClasses LOADS = new ObservedClasses();
     private static final ObservedClasses SWITCHES = new ObservedClasses();
     private static final ObservedClasses CREATIONS = new ObservedClasses();
     /** Other classes than contexts have a method with the name and the descriptor of {@code refresh}. */
-    private static final ClassValue<Boolean> IS_CONTEXT = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                return Class.forName(CONTEXT, false, type.getClassLoader()).isAssignableFrom(type);
-            } catch (ClassNotFoundException | LinkageError e) {
-                return false;
-            }
-        }
-    };
+    private static final ClassValue<Boolean> IS_CONTEXT = subtypesOf(CONTEXT);
+    /** The same for the questions about the scope of a bean. */
+    private static final ClassValue<Boolean> IS_BEAN_FACTORY = subtypesOf(BEAN_FACTORY);
 
     static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
 
@@ -163,6 +157,15 @@ public final class ContextLoads {
         }
     }
 
+    /**
+     * {@code isSingleton} or {@code isPrototype} begins, of a bean factory or of something else. A bean factory asks a
+     * factory bean for the answer, creates it for that if it has to, and remembers which beans of a type are singletons.
+     */
+    public static void questionStarted(Object beanFactory) {
+        ContextLoads loads = current;
+        loads.push(() -> IS_BEAN_FACTORY.get(beanFactory.getClass()) ? loads.startKeep(Kind.KEEP, beanFactory) : Call.IGNORED);
+    }
+
     /** {@code refresh} begins, of a context or of something else. */
     public static void refreshStarted(Object context) {
         ContextLoads loads = current;
@@ -236,6 +239,19 @@ public final class ContextLoads {
                 }
             }
         }
+    }
+
+    private static ClassValue<Boolean> subtypesOf(String name) {
+        return new ClassValue<>() {
+            @Override
+            protected Boolean computeValue(Class<?> type) {
+                try {
+                    return Class.forName(name, false, type.getClassLoader()).isAssignableFrom(type);
+                } catch (ClassNotFoundException | LinkageError e) {
+                    return false;
+                }
+            }
+        };
     }
 
     private interface Start {
@@ -455,37 +471,49 @@ public final class ContextLoads {
                 return;
             }
         }
-        Class<?> singletons = null;
-        Class<?> objects = null;
+        boolean observed = false;
         if (type != null) {
             try {
-                singletons = type.getMethod("getSingleton", String.class, Class.forName(OBJECT_FACTORY, false, loader))
-                        .getDeclaringClass();
+                observed = CREATIONS.contains(type.getMethod("getSingleton", String.class,
+                        Class.forName(OBJECT_FACTORY, false, loader)).getDeclaringClass())
+                        && CREATIONS.contains(type.getMethod("isSingleton", String.class).getDeclaringClass())
+                        && CREATIONS.contains(type.getMethod("isPrototype", String.class).getDeclaringClass())
+                        && allObserved(type, ContextLoadTransformer::asksFactoryBean)
+                        && allObserved(type, ContextLoadTransformer::asksTypeOfObject);
             } catch (NoSuchMethodException e) {
                 // Not a bean factory of Spring.
             }
-            objects = declaringObjectMethod(type);
         }
-        if (singletons == null || objects == null || !CREATIONS.contains(singletons) || !CREATIONS.contains(objects)) {
+        if (!observed) {
             recorder.uncertain("Beans that the bean factory of the application context class "
                     + context.getClass().getName() + " creates after the start of the context cannot be observed");
         }
     }
 
+    private interface Signature {
+        boolean matches(String name, String descriptor);
+    }
+
     /**
-     * The class whose method runs when a bean factory of this type asks a factory bean for its object. The parameters
-     * differ between the versions of Spring, and a method with the same name and other parameters is not it.
+     * Whether a bean factory of this type has methods with such a signature, and the classes that declare them were all
+     * observed. These methods are not public, their parameters differ between the versions of Spring, and a method with
+     * the same name and other parameters is none of them.
      */
-    private static Class<?> declaringObjectMethod(Class<?> beanFactory) {
+    private static boolean allObserved(Class<?> beanFactory, Signature signature) {
+        boolean found = false;
         for (Class<?> type = beanFactory; type != null; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
-                if (!Modifier.isStatic(method.getModifiers()) && ContextLoadTransformer.asksFactoryBean(method.getName(),
-                        MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString())) {
-                    return type;
+                if (!Modifier.isStatic(method.getModifiers()) && !Modifier.isAbstract(method.getModifiers())
+                        && signature.matches(method.getName(), MethodType.methodType(method.getReturnType(),
+                                method.getParameterTypes()).toMethodDescriptorString())) {
+                    if (!CREATIONS.contains(type)) {
+                        return false;
+                    }
+                    found = true;
                 }
             }
         }
-        return null;
+        return found;
     }
 
     private synchronized String id(Object key) {

@@ -49,12 +49,11 @@ class BootIsolationTest {
         assertEquals(List.of(1, 0, 0), spring.statistics());
     }
 
-    /** The window ends when Spring knows that it will not keep the object. */
+    /** The window ends when Spring knows that it will not keep the object. The log leaves out a window with nothing in it. */
     @Test
     void objectThatAFactoryBeanMakesForEachUserIsMadeAfterItsWindow() {
         expect("""
-                [ EachUser | context test EachUser | -> context-1 | <- context-1
-                +> container-2 | <+ container-2 | create each | EachUser.a | ] EachUser
+                [ EachUser | context test EachUser | -> context-1 | <- context-1 | create each | EachUser.a | ] EachUser
                 """, "EachUser");
     }
 
