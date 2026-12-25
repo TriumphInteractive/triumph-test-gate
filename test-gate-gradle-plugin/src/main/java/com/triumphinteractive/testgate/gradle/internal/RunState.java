@@ -107,8 +107,10 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
             }
             throw new GradleException("The class path of " + path + " changed while the build ran: "
                     + (changes.isEmpty() ? "its order is different" : String.join(", ", changes)) + "." + ADVICE
-                    + " Tests may write into the class and resource directories of the project, but not into "
-                    + "another directory on their class path: let them write below the build directory instead.");
+                    + " A task that writes a file of the class path must run before the plan: say that it builds the "
+                    + "file (builtBy), or let testGatePlan and testGatePrepareRecording depend on it. Tests may write "
+                    + "into the class and resource directories of the project, but not into another directory on "
+                    + "their class path: let them write below the build directory instead.");
         }
     }
 

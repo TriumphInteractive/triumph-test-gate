@@ -57,6 +57,8 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         // A disabled or skipped testGatePlan leaves the plan of an earlier build, and its tests with it.
         getCurrentBuild().get().requireRun(
                 PlannedTests.planId(getSelectionFile().get().getAsFile()), getName(), "testGatePlan");
+        // Also of a task without selected tests: the plan was made before the task had its turn.
+        getCurrentBuild().get().requireSetupsCompared(getName(), executions().keySet());
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));

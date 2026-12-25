@@ -547,7 +547,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     }
                 }
             }
-            rejectExclusions(taskGraph, planned, gating);
+            rejectExclusions(taskGraph, planned);
             if (isPlanned(taskGraph, graph)) {
                 observeProducers(taskGraph);
             }
@@ -602,7 +602,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         // Without a compile task the engine would compare old class files with new sources and see no change.
-        private void rejectExclusions(TaskExecutionGraph taskGraph, List<Test> planned, boolean gating) {
+        private void rejectExclusions(TaskExecutionGraph taskGraph, List<Test> planned) {
             if (project.getGradle().getStartParameter().getExcludedTaskNames().isEmpty()) {
                 return;
             }
@@ -621,8 +621,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     }
                     if (isScheduled(dependency)) {
                         open.add(dependency);
-                    } else if (!(gating && dependency instanceof Test)) {
-                        // An excluded test task is left to testGateVerify, which misses its reports.
+                    } else {
+                        // Also a test task: one that is left out cannot show that the plan was right about it.
                         throw new GradleException("The test gate needs " + taskName(dependency)
                                 + ", which -x excludes.");
                     }

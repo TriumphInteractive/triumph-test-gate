@@ -23,8 +23,9 @@ public final class GatedTest {
         test.getFailOnNoDiscoveredTests().set(false);
         TestChecks.check(test);
         test.usesService(build);
-        test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path, run));
-        AroundTests.add(test, new ApplySelection(selection, path, run), new WriteMarker(selection, path, run, build));
+        test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path, run, build));
+        AroundTests.add(test, new ApplySelection(selection, path, run, build),
+                new WriteMarker(selection, path, run, build));
     }
 
     // Plain classes, because the configuration cache of older Gradle versions cannot restore records.
@@ -33,18 +34,28 @@ public final class GatedTest {
         private final File selection;
         private final String path;
         private final TaskRun run;
+        private final Provider<CurrentBuild> build;
 
-        HasTests(File selection, String path, TaskRun run) {
+        HasTests(File selection, String path, TaskRun run, Provider<CurrentBuild> build) {
             this.selection = selection;
             this.path = path;
             this.run = run;
+            this.build = build;
         }
 
         @Override
         public boolean isSatisfiedBy(Task task) {
-            // First: a plan that knew other options than the task has may be wrong to select nothing.
-            run.beforeDecision((Test) task);
-            return !PlannedTests.read(selection, path).nothingToRun();
+            try {
+                // First: a plan that knew another task than the one that is there now may be wrong to select nothing.
+                // Everything that the task depends on has run by now.
+                run.beforeDecision((Test) task);
+                return !PlannedTests.read(selection, path).nothingToRun();
+            } catch (RuntimeException e) {
+                // Gradle says of a condition that fails only that it failed. So the task goes on to the first action
+                // of the gate, and that one fails with the reason.
+                build.get().stopped(path, e);
+                return true;
+            }
         }
     }
 
@@ -53,16 +64,19 @@ public final class GatedTest {
         private final File selection;
         private final String path;
         private final TaskRun run;
+        private final Provider<CurrentBuild> build;
 
-        ApplySelection(File selection, String path, TaskRun run) {
+        ApplySelection(File selection, String path, TaskRun run, Provider<CurrentBuild> build) {
             this.selection = selection;
             this.path = path;
             this.run = run;
+            this.build = build;
         }
 
         @Override
         public void execute(Task task) {
             Test test = (Test) task;
+            build.get().failIfStopped(path);
             run.beforeTests(test);
             // testGateVerify reads the reports and fails the build. It must also run after a failure.
             test.setIgnoreFailures(true);

@@ -58,7 +58,8 @@ class RealEngineTest {
                 .getOutput().contains("CircleTest"));
 
         BuildResult excluded = project.fail("testGateVerify", "-x", "test");
-        assertTrue(excluded.getOutput().contains("TASK_NOT_EXECUTED"), excluded.getOutput());
+        assertTrue(excluded.getOutput().contains("The test gate needs :test, which -x excludes."),
+                excluded.getOutput());
 
         project.append("build.gradle", "\n// changed\n");
         project.run("testGateVerify");

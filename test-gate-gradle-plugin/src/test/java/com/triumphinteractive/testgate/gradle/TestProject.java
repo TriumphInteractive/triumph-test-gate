@@ -223,6 +223,18 @@ final class TestProject {
                 """.formatted(group, module, VERSION));
     }
 
+    /** What Gradle says went wrong, for each failure of the build. A build without --stacktrace shows no more. */
+    static String failure(BuildResult result) {
+        String output = result.getOutput();
+        StringBuilder failures = new StringBuilder();
+        for (int start = output.indexOf("* What went wrong:"); start >= 0;
+                start = output.indexOf("* What went wrong:", start + 1)) {
+            int end = output.indexOf("* Try:", start);
+            failures.append(output, start, end < 0 ? output.length() : end);
+        }
+        return failures.toString();
+    }
+
     static List<String> names(List<?> paths) {
         return paths.stream().map(path -> ((String) path).replaceAll(".*/", "")).collect(Collectors.toList());
     }

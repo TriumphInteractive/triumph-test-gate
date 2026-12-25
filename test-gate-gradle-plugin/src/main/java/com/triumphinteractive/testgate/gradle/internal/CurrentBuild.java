@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
@@ -69,6 +70,8 @@ public abstract class CurrentBuild
     private boolean receiptRemoved;
     private final Digests digests = new Digests();
     private final Map<String, Map<String, String>> reportsBefore = new ConcurrentHashMap<>();
+    private final Set<String> comparedSetups = ConcurrentHashMap.newKeySet();
+    private final Map<String, RuntimeException> stopped = new ConcurrentHashMap<>();
     private final Set<String> gatedTests = ConcurrentHashMap.newKeySet();
     private volatile boolean verdict;
     private volatile boolean taskFailed;
@@ -286,6 +289,44 @@ public abstract class CurrentBuild
                     + "tests. Did a plugin remove an action of the task?");
         }
         return reports;
+    }
+
+    /** The task has compared its complete setup with the plan, after everything that it depends on. */
+    void setupCompared(String taskPath) {
+        comparedSetups.add(taskPath);
+    }
+
+    /**
+     * Each participating test task must have compared itself with the plan in this build, also one that the plan
+     * gives nothing to do: the plan was made before the task had its turn, and may be wrong about it. A task that is
+     * disabled, or that a condition of the build script skips, never gets as far.
+     *
+     * @param step  the task that asks
+     * @param tasks paths of the participating test tasks
+     */
+    public void requireSetupsCompared(String step, Collection<String> tasks) {
+        List<String> missing = tasks.stream().filter(task -> !comparedSetups.contains(task)).sorted().toList();
+        if (!missing.isEmpty()) {
+            throw new GradleException(step + " cannot accept this run: " + String.join(", ", missing) + " did not "
+                    + "compare itself with the plan in this build. The task is disabled, or a condition skipped it "
+                    + "before the test gate was asked. Every task of testGate.testTasks must get its turn, also if the "
+                    + "plan selects none of its tests: only then is it known that its filters, its options, and its "
+                    + "class path are those of the plan. Leave a task that should not take part out of "
+                    + "testGate.testTasks.");
+        }
+    }
+
+    /** @param reason why the task must not go on, found where Gradle would not show it */
+    void stopped(String taskPath, RuntimeException reason) {
+        stopped.put(taskPath, reason);
+    }
+
+    /** Fails with the reason that {@link #stopped} was given for the task. */
+    void failIfStopped(String taskPath) {
+        RuntimeException reason = stopped.get(taskPath);
+        if (reason != null) {
+            throw reason;
+        }
     }
 
     /** The tests of this task ran without the power to fail the build. */

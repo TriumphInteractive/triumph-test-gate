@@ -36,11 +36,14 @@ public final class TaskRun {
     }
 
     /**
-     * When Gradle asks the conditions of the task, which it also does for a task without planned tests: its filters
-     * and options must be those that the plan was made with.
+     * When Gradle asks the conditions of the task, which it also does for a task without planned tests, and after
+     * everything that the task depends on: the task must be the one that the plan was made for, with its filters, its
+     * options, the classes that it looks at, and its class path. Only then may the plan give it nothing to do, and
+     * {@code testGateVerify} asks whether this happened.
      */
     void beforeDecision(Test test) {
-        RunState.read(state).requireSameSettings(test, projectDir);
+        requireSameSetup(test, classFile -> true);
+        build.get().setupCompared(test.getPath());
     }
 
     /** The id of the recording, or nothing that means something in a gate run. */

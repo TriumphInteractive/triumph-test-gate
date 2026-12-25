@@ -103,9 +103,7 @@ class GateRunTest {
             "test { filter { excludeTestsMatching '*Alpha*' } }",
             "test { filter { includeTestsMatching '*Beta*' } }",
             "test { exclude '**/Alpha*' }",
-            "test { include '**/Beta*' }",
-            "test { enabled = false }",
-            "test { onlyIf { false } }"})
+            "test { include '**/Beta*' }"})
     void userSettingsThatHideASelectedTestFailTheGate(String script) {
         TestProject project = TestProject.java(directory, script);
         project.plan(Map.of(":test", List.of("demo.AlphaTest", "demo.BetaTest")));
@@ -165,23 +163,8 @@ class GateRunTest {
         assertTrue(project.exists(".test-gate/baseline/receipt.json"));
     }
 
-    @Test
-    void excludedTestTaskFailsAndItsOldReportsAreDeleted() {
-        TestProject project = TestProject.java(directory, "");
-        project.plan(Map.of(":test", List.of("demo.AlphaTest")));
-        project.run("testGateVerify");
-        assertTrue(project.passed());
-
-        BuildResult result = project.fail("testGateVerify", "-x", "test");
-        assertNull(result.task(":test"));
-        assertTrue(result.getOutput().contains("not executed: demo.AlphaTest"), result.getOutput());
-        assertEquals(Set.of(), project.reports("test"));
-        assertFalse(project.exists("build/test-gate/executions/test.txt"));
-        assertFalse(project.passed());
-    }
-
     @ParameterizedTest
-    @ValueSource(strings = {"compileJava", "compileTestJava", "testGatePlan", "testGateGraph"})
+    @ValueSource(strings = {"compileJava", "compileTestJava", "testGatePlan", "testGateGraph", "test"})
     void rejectsExclusionOfTasksThatThePlanNeeds(String task) {
         BuildResult result = TestProject.java(directory, "").fail("testGateVerify", "-x", task);
         assertTrue(result.getOutput().contains("The test gate needs :" + task + ", which -x excludes."),
