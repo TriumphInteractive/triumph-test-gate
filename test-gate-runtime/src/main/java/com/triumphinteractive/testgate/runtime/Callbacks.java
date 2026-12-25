@@ -138,14 +138,15 @@ final class Callbacks {
             "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#createResponseEntity",
             "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler#createProblemDetail",
             // Reactive codecs and readers/writers: reading, writing, decoding, and encoding run per message. Not canRead,
-            // canWrite, canDecode, canEncode, or media/mime type getters, which configurers and constructors keep.
+            // canWrite, canDecode, canEncode, or media/mime type getters, which configurers and constructors keep. And
+            // not Encoder.encodeValue: an RSocket requester asks it for the data of its setup frame when it connects,
+            // once for a connection that later test classes go on using.
             "org/springframework/http/codec/HttpMessageReader#read",
             "org/springframework/http/codec/HttpMessageReader#readMono",
             "org/springframework/http/codec/HttpMessageWriter#write",
             "org/springframework/core/codec/Decoder#decode",
             "org/springframework/core/codec/Decoder#decodeToMono",
             "org/springframework/core/codec/Encoder#encode",
-            "org/springframework/core/codec/Encoder#encodeValue",
             // Spring Security WebFlux filters ask these per exchange and keep no result.
             "org/springframework/security/web/server/authentication/ServerAuthenticationConverter#convert",
             "org/springframework/security/web/server/authentication/ServerAuthenticationSuccessHandler#onAuthenticationSuccess",
@@ -157,6 +158,13 @@ final class Callbacks {
             "org/springframework/security/web/server/util/matcher/ServerWebExchangeMatcher#matches",
             "org/springframework/security/authorization/ReactiveAuthorizationManager#authorize",
             "org/springframework/security/authorization/ReactiveAuthorizationManager#verify",
+            // The authentication managers and filters of Spring Security ask these for every sign-in and for every
+            // exchange. What Spring Security keeps of a sign-in is in the session of the client that signed in. Not
+            // the servlet UserDetailsService: CachingUserDetailsService keeps its users by name.
+            "org/springframework/security/core/userdetails/ReactiveUserDetailsService#findByUsername",
+            "org/springframework/security/authentication/ReactiveAuthenticationManager#authenticate",
+            "org/springframework/security/web/server/context/ServerSecurityContextRepository#load",
+            "org/springframework/security/web/server/context/ServerSecurityContextRepository#save",
             // ReactiveAuditingHandler asks ReactiveAuditorAware on every markCreated/markModified without caching.
             "org/springframework/data/domain/ReactiveAuditorAware#getCurrentAuditor",
             // Asked for every request.

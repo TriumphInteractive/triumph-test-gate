@@ -780,6 +780,44 @@ class RecordedBootTest {
                 List.of("Later", "BadgeResolver", "GlobalReactiveErrors", "TicketDecoder", "ReactiveTxWork"), List.of());
     }
 
+    /**
+     * A reactive application with Spring Security and its own class for each contract: the users, the paths that are
+     * guarded, who may pass, the sign-in with a token and what follows it, the store of the security context, and the
+     * sign-out. Spring Security asks all of them for an exchange, so the recording is certain, the boot set has only
+     * their constructors, and the second test class enters them again.
+     */
+    @Test
+    void whatSpringSecurityAsksAReactiveApplicationForAnExchangeStaysWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "SecuredFirstRecorded", "SecuredSecondRecorded");
+
+        List<String> contracts = List.of("Accounts", "ApiPaths", "OwnersOnly", "PlainEntryPoint", "PlainDenied",
+                "HeaderToken", "TokenManager", "Welcome", "Rejected", "Contexts", "Farewell", "SignedOut");
+        Map<String, List<String>> boot = members(shard, "boot");
+        for (String contract : contracts) {
+            assertEquals(List.of("<init>"), names(boot.get(contract)), contract + " in " + shard);
+        }
+        assertEquals(List.of("<init>"), names(boot.get("SecuredController")), shard::toString);
+        assertUses(shard, "SecuredFirstRecorded", contracts, List.of());
+        assertUses(shard, "SecuredSecondRecorded", contracts, List.of());
+    }
+
+    /**
+     * A known limit, written down here: a cache that the project writes by hand around a contract of the list. The
+     * second test class gets the users from the cache and never enters the class that knows them, and the recorder
+     * has no window for a contract that is asked each time. Only the graph of the engine can lead from the cache to
+     * that class, and it does so where the code of the cache, or of what makes it, names the class.
+     */
+    @Test
+    void aCacheThatTheProjectWritesAroundAContractThatIsAskedEachTimeIsNotSeen() throws Exception {
+        Map<String, Object> shard = record(List.of(), "KnownAccountsFirstRecorded", "KnownAccountsSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>"), names(boot.get("Accounts")), shard::toString);
+        assertEquals(List.of("<init>"), names(boot.get("KnownAccounts")), shard::toString);
+        assertUses(shard, "KnownAccountsFirstRecorded", List.of("Accounts", "KnownAccounts"), List.of());
+        assertUses(shard, "KnownAccountsSecondRecorded", List.of("KnownAccounts"), List.of("Accounts"));
+    }
+
     /** A context keeps a bean that is a future, and with it the value that the future gets after the boot. */
     @Test
     void whatCompletesAFutureThatIsABeanBelongsToTheBootSet() throws Exception {

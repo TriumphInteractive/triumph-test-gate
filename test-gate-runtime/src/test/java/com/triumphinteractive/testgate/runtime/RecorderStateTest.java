@@ -582,6 +582,73 @@ class RecorderStateTest {
         }
     }
 
+    /**
+     * The same outside of a test class: before the first one, while a context boots, and between two test classes.
+     * What such a window means for the test classes after it is decided when the next one starts, and not at each
+     * window.
+     */
+    @Test
+    void aCallbackWindowOutsideOfATestClassAllocatesNothing() {
+        assertEquals(0, id("a/Called"));
+        withWindows(() -> {
+            Map<String, Long> bytes = new java.util.TreeMap<>();
+            bytes.put("before the first test class", allocatedByWindows());
+            recorder.testStarted("a.One");
+            recorder.contextUsed();
+            recorder.bootStarted("load-1");
+            bytes.put("while a context boots", allocatedByWindows());
+            recorder.bootFinished("load-1");
+            recorder.testFinished("a.One");
+            bytes.put("between two test classes", allocatedByWindows());
+            recorder.testStarted("a.Two");
+            recorder.testFinished("a.Two");
+
+            bytes.forEach((where, allocated) -> assertTrue(allocated < 100_000,
+                    "bytes for 100,000 windows " + where + ": " + bytes));
+            assertEquals(Set.of("a/Called"), boot().keySet());
+            assertEquals(Map.of("a.One", Set.of("a/Called"), "a.Two", Set.of("a/Called")), shard().get("tests"));
+            assertEquals(Set.of(), uncertain());
+        });
+    }
+
+    private long allocatedByWindows() {
+        long bytes = 0;
+        for (int round = 0; round < 3; round++) {
+            bytes = allocatedBy(() -> {
+                for (int i = 0; i < 100_000; i++) {
+                    ContextLoads.callbackStarted();
+                    MethodEntry.hit(0);
+                    ContextLoads.callbackReturned("value", "a.Called.run");
+                }
+            });
+        }
+        return bytes;
+    }
+
+    /** A stream of a build may block, or call code that needs the recorder. The note is written without the lock. */
+    @Test
+    void theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder() {
+        List<Boolean> locked = new java.util.ArrayList<>();
+        java.io.PrintStream before = System.err;
+        System.setErr(new java.io.PrintStream(java.io.OutputStream.nullOutputStream()) {
+            @Override
+            public void println(String line) {
+                locked.add(Thread.holdsLock(state));
+            }
+        });
+        try {
+            recorder.testStarted("a.One");
+            recorder.containerStarted("x");
+            recorder.keepStarted("x");
+            recorder.keepFinished("x");
+            recorder.testFinished("a.One");
+        } finally {
+            System.setErr(before);
+        }
+
+        assertEquals(List.of(false), locked);
+    }
+
     /** The value of a future is made after the callback has returned, by whoever completes it. */
     @Test
     void aFutureThatAWindowReturnsKeepsTheWindowOpenUntilItIsComplete() {

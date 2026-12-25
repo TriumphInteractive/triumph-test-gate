@@ -256,6 +256,8 @@ class CallbacksTest {
         assertFalse(callbacks.isEachTime("org/springframework/core/codec/Decoder", "getDecodableMimeTypes"));
         assertFalse(callbacks.isEachTime("org/springframework/core/codec/Decoder", "canDecode"));
         assertTrue(callbacks.isEachTime("org/springframework/core/codec/Encoder", "encode"));
+        // An RSocket requester asks it once for a connection, for the data of its setup frame.
+        assertFalse(callbacks.isEachTime("org/springframework/core/codec/Encoder", "encodeValue"));
         assertFalse(callbacks.isEachTime("org/springframework/core/codec/Encoder", "getEncodableMimeTypes"));
         assertFalse(callbacks.isEachTime("org/springframework/core/codec/Encoder", "canEncode"));
         assertTrue(callbacks.isEachTime("org/springframework/http/codec/HttpMessageReader", "readMono"));
@@ -266,8 +268,20 @@ class CallbacksTest {
         assertFalse(callbacks.isEachTime("org/springframework/web/reactive/socket/WebSocketHandler", "getSubProtocols"));
         assertTrue(callbacks.isEachTime("org/springframework/transaction/reactive/TransactionCallback", "doInTransaction"));
         assertFalse(callbacks.isEachTime("org/springframework/boot/health/contributor/ReactiveHealthIndicator", "health"));
-        assertFalse(callbacks.isEachTime("org/springframework/security/core/userdetails/ReactiveUserDetailsService",
+        // The reactive contracts of an authentication are asked for each one. The servlet contract can have a cache
+        // of users before it.
+        assertTrue(callbacks.isEachTime("org/springframework/security/core/userdetails/ReactiveUserDetailsService",
                 "findByUsername"));
+        assertTrue(callbacks.isEachTime("org/springframework/security/authentication/ReactiveAuthenticationManager",
+                "authenticate"));
+        assertTrue(callbacks.isEachTime(
+                "org/springframework/security/web/server/context/ServerSecurityContextRepository", "load"));
+        assertTrue(callbacks.isEachTime(
+                "org/springframework/security/web/server/context/ServerSecurityContextRepository", "save"));
+        assertFalse(callbacks.isEachTime("org/springframework/security/core/userdetails/UserDetailsService",
+                "loadUserByUsername"));
+        assertFalse(callbacks.isEachTime("org/springframework/security/core/userdetails/ReactiveUserDetailsPasswordService",
+                "updatePassword"));
     }
 
     /** A project names the contracts of its libraries that are asked each time, as the policy has them. */
