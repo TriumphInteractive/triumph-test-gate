@@ -63,37 +63,37 @@ class JunitOptionsTest {
                 """);
         String here = project.directory.toString().replace('\\', '/');
         project.write("arguments.txt", "-Djunit.f=file -Dline.secret=hunter5\n-Dfile.secret=hunter3\n"
-                + "# -Djunit.g=comment\n-Djunit.f=file\n\"-Dj\\unit.i=escaped\"\n");
-        project.write("vm.options", "-Djunit.h=options\n");
+                + "# -Djunit.g=comment\n-Djunit.f=file\n\"-Dj\\unit.i=escaped\"\n"
+                + "\"-Dju\\\r\n   nit.j=one, \\\n    two\" -Dsecret=\"-Djunit.fake=hunter6\"\n");
+        project.write("vm.options", "-Djunit.h='vm options' -Dsecret=hunter7\n");
         project.write("jdk.args", "-Djunit.e=jdk\n");
-        String tool = "-Djunit.c=tool -Dtool.secret=hunter4";
+        String tool = "\"-Djunit.c=tool options\" -Dtool.secret=hunter4";
         String jdk = "-Djunit.d=\"j d k\" @" + here + "/jdk.args";
         project.environment("JAVA_TOOL_OPTIONS", tool);
         project.environment("JDK_JAVA_OPTIONS", jdk);
-        project.environment("_JAVA_OPTIONS", "-Djunit.a=last");
+        project.environment("_JAVA_OPTIONS", "-Djunit.a='last value'");
         project.test("test", "AlphaTest", WRITE_SEEN);
 
         project.runTwice(VERIFY);
 
-        // In a fixed order, with the line that looks like a comment and with the line that is there twice. Nothing
-        // says which value the tests get: any difference of this list counts. Of a variable and of a line, the
-        // words that mention such a property stand as they are, and of the other words only their quotes.
+        // In a fixed order, with both occurrences of f. Only options that actually set a property count.
         List<String> expected = List.of(
-                "environment JAVA_TOOL_OPTIONS: -Djunit.c=tool",
-                "environment JDK_JAVA_OPTIONS: -Djunit.d=\"j *\"",
+                "environment JAVA_TOOL_OPTIONS: -Djunit.c=tool options",
+                "environment JDK_JAVA_OPTIONS: -Djunit.d=j d k",
                 "file jdk.args: -Djunit.e=jdk",
                 "systemProperty: junit.a=system property",
                 "systemProperty: junit.b=jvm argument",
                 "file arguments.txt: -Djunit.f=file",
-                "file arguments.txt: # -Djunit.g=comment",
                 "file arguments.txt: -Djunit.f=file",
-                "file arguments.txt: \"-Dj\\unit.i=escaped\"",
-                "file vm.options: -Djunit.h=options",
-                "environment _JAVA_OPTIONS: -Djunit.a=last");
+                "file arguments.txt: -Djunit.i=escaped",
+                "file arguments.txt: -Djunit.j=one, two",
+                "file vm.options: -Djunit.h=vm options",
+                "environment _JAVA_OPTIONS: -Djunit.a=last value");
         assertEquals(expected, options(project, "plan"));
         // Each property that the tests see is mentioned.
-        assertEquals("junit.a=last\njunit.b=jvm argument\njunit.c=tool\njunit.d=j d k\njunit.e=jdk\njunit.f=file\n"
-                + "junit.h=options\njunit.i=escaped", project.read("build/seen.txt"));
+        assertEquals("junit.a=last value\njunit.b=jvm argument\njunit.c=tool options\njunit.d=j d k\n"
+                + "junit.e=jdk\njunit.f=file\njunit.h=vm options\njunit.i=escaped\njunit.j=one, two",
+                project.read("build/seen.txt"));
         assertFalse(project.read("build/stub/plan.json").contains("hunter"));
         assertFalse(project.read("build/test-gate/run.json").contains("hunter"));
 
@@ -105,7 +105,16 @@ class JunitOptionsTest {
         assertTrue(project.read("build/seen.txt").contains("junit.jupiter.execution.parallel.enabled=false"));
     }
 
-    /** A task without such options has no entry for them, so a baseline from before this rule still fits. */
+    @Test
+    void engineMessagesDoNotRepeatTheJvmStartupBanner() {
+        TestProject project = TestProject.java(directory, "");
+        project.environment("JAVA_TOOL_OPTIONS", "-Dsecret=synthetic-private -Djunit.x=ok");
+        project.environment("JDK_JAVA_OPTIONS", "-Dother=synthetic-private");
+        project.environment("_JAVA_OPTIONS", "-Dlast=synthetic-private");
+        String output = project.runTwice("testGatePlan").getOutput();
+        assertFalse(output.contains("synthetic-private"), output);
+    }
+
     @Test
     void aTaskWithoutJunitOptionsHasNoEntry() {
         TestProject project = TestProject.java(directory, """
@@ -206,14 +215,13 @@ class JunitOptionsTest {
         }
     }
 
-    /** Whether a line is a comment is not for the test gate to say: it lists the line, and any change of it counts. */
     @Test
-    void aLineThatLooksLikeACommentIsListedAndItsChangeCounts() {
+    void removingACommentSignAddsTheOption() {
         TestProject project = TestProject.java(directory, "test.jvmArgs '@extra.args'");
         project.plan(Map.of());
         project.write("extra.args", "# " + ALL + "\n");
         project.run(VERIFY);
-        assertEquals(List.of("file extra.args: # " + ALL), options(project, "plan"));
+        assertEquals(List.of(), options(project, "plan"));
 
         project.write("extra.args", ALL + "\n");
         BuildResult result = project.run(VERIFY);

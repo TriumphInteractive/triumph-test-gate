@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
+import com.triumphinteractive.testgate.gradle.internal.JunitOptions;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -56,7 +57,7 @@ public abstract class EngineTask extends DefaultTask {
             spec.setErrorOutput(errors);
             spec.setIgnoreExitValue(true);
         });
-        String message = errors.toString(StandardCharsets.UTF_8).strip();
+        String message = engineMessage(errors);
         int exit = result.getExitValue();
         if (exit == GATE_FAILED) {
             throw new GradleException("The test gate failed (" + command + "):\n"
@@ -74,6 +75,20 @@ public abstract class EngineTask extends DefaultTask {
         if (!message.isEmpty()) {
             getLogger().warn(message);
         }
+    }
+
+    // The Java launcher and HotSpot echo whole variables to stderr, even on success. They can contain
+    // unrelated secrets. Keep the options in force, but never forward the startup banners as engine messages.
+    private static String engineMessage(ByteArrayOutputStream errors) {
+        String message = errors.toString(StandardCharsets.UTF_8);
+        for (String variable : JunitOptions.VARIABLES) {
+            String value = System.getenv(variable);
+            if (value != null) {
+                String prefix = variable.equals("JDK_JAVA_OPTIONS") ? "NOTE: Picked up " : "Picked up ";
+                message = message.replace(prefix + variable + ": " + value, "");
+            }
+        }
+        return message.strip();
     }
 
     /** Where to look next after a failed gate, as lines that follow the reasons of the engine. */

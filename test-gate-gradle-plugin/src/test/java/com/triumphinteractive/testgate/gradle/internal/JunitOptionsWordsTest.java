@@ -57,34 +57,38 @@ class JunitOptionsWordsTest {
         assertNotEquals(kept, ofVariable(OPTION + "x"));
     }
 
-    /** A comment sign or a quote before the option decides whether the JVM gets it. Their place in a word counts. */
     @Test
-    void whatCanChangeTheMeaningOfTheOptionIsKeptWithoutTheTextAroundIt() throws IOException {
-        assertEquals(List.of("file extra.args: # " + OPTION), ofFile("# " + OPTION + "\n"));
-        assertEquals(List.of("file extra.args: #* " + OPTION), ofFile("#secret " + OPTION + "\n"));
-        assertEquals(List.of("file extra.args: *#* " + OPTION), ofFile("sec#ret " + OPTION + "\n"));
-        assertEquals(List.of("file extra.args: *\"* " + OPTION + "\""), ofFile("-Dsecret=\"a b " + OPTION + "\"\n"));
-        assertEquals(List.of("file extra.args: *'* *\\*'"), ofFile("-Dsecret='a b\\c'\n" + OPTION + "\n").subList(0, 1));
-        assertEquals(List.of("environment JAVA_TOOL_OPTIONS: *\"* *\" " + OPTION),
-                ofVariable("-Dsecret=\"a b c\" " + OPTION));
-    }
-
-    /** A quoted text can go on in the next line, so a line with a quote is listed in a file that has such options. */
-    @Test
-    void aQuoteInAnotherLineOfTheFileIsADifference() throws IOException {
-        assertEquals(List.of("file extra.args: *\"*", "file extra.args: " + OPTION + "\""),
-                ofFile("-Dsecret=\"a\n" + OPTION + "\"\n-Dplain=1\n"));
-        assertEquals(List.of(), ofFile("-Dsecret=\"a b\"\n# don't\n"));
+    void onlyTheCompleteLogicalArgumentCounts() throws IOException {
+        String value = OPTION + ",  OtherCondition";
+        List<String> expected = List.of("file extra.args: " + value);
+        assertEquals(expected, ofFile("\"" + value + "\" -Dsecret=\"-Djunit.x=private\""));
+        assertEquals(expected, ofFile("-Dtoken=private" + OPTION + " '" + value + "' # -Djunit.y=private"));
+        assertEquals(expected, ofFile("\"" + OPTION + ",  \\\r\n   OtherCondition\""));
+        assertNotEquals(expected, ofFile("\"" + OPTION + ", OtherCondition\""));
+        assertEquals(List.of("environment JAVA_TOOL_OPTIONS: " + value),
+                ofVariable("-Dtoken='a " + OPTION + "' \"" + value + "\""));
+        assertEquals(List.of("jvmArgs: " + value), JunitOptions.read(":test", Map.of(),
+                List.of("-Dsecret=" + OPTION, value), directory.toFile(), directory.toFile(), name -> null));
     }
 
     @Test
-    void anOptionThatGoesOnInTheNextLineIsRefused() throws IOException {
-        GradleException refused = assertThrows(GradleException.class,
-                () -> ofFile("\"-Dju\\\n  nit.jupiter.conditions.deactivate=* -Ddemo.password=synthetic-only\"\n"));
+    void aQuotedFileNameIsOneArgumentAndOptionsStayInOrder() throws IOException {
+        Files.writeString(directory.resolve("extra options"), "-Djunit.x='a b'");
+        assertEquals(List.of("file extra.args: -Djunit.x=one", "file extra options: -Djunit.x=a b",
+                "file extra.args: -Djunit.x=two"),
+                ofFile("-Djunit.x=one -XX:VMOptionsFile=\"extra options\" -Djunit.x=two"));
+    }
 
-        assertTrue(refused.getMessage().contains("extra.args, which jvmArgs of :test names, has a junit.* option "
-                + "that goes on in the next line"), refused.getMessage());
-        assertFalse(refused.getMessage().contains("synthetic"), refused.getMessage());
-        assertEquals(List.of(), ofFile("-Dpath=C:\\dir\\\n-Dother=1\n"));
+    @Test
+    void unreliableInputIsRefusedWithoutRepeatingIt() {
+        for (String text : List.of("\"" + OPTION + "\n-Dtoken=private", OPTION + "#private",
+                "-Dsecret=private\0 " + OPTION, "\"" + OPTION + " private\\")) {
+            GradleException failure = assertThrows(GradleException.class, () -> ofFile(text));
+            assertTrue(failure.getMessage().contains("systemProperty"));
+            assertFalse(failure.getMessage().contains("private"));
+        }
+        GradleException environment = assertThrows(GradleException.class, () -> ofVariable(OPTION + " 'private"));
+        assertTrue(environment.getMessage().contains("systemProperty"));
+        assertFalse(environment.getMessage().contains("private"));
     }
 }

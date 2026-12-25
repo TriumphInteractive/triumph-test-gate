@@ -13,37 +13,19 @@ import java.util.function.UnaryOperator;
 import org.gradle.api.GradleException;
 
 /**
- * The places from which the JVM of a test task can get {@code junit.*} system properties, which the JUnit Platform
- * reads its configuration from: they decide which tests are found and run.
- *
- * <p>Nothing here knows which value wins or what a comment is. Each place is searched as text, in a fixed order, and
- * everything that mentions such a property is listed, twice if it is there twice. A run compares the lists, so any
- * difference counts. The places: the variables from which a JVM takes options, the system properties of the task,
- * its JVM arguments, and the argument files that one of these names ({@code @file}, or {@code -XX:VMOptionsFile=}).
- *
- * <p>The lists are written into the files of a run and into the baseline, and a variable or a line of a file can hold
- * the secret of another option. So only the words that mention such a property are kept as they stand. Of any other
- * word, {@link #kept} leaves what can change the meaning of the words after it, and nothing that the word could be
- * guessed from: no digest either, which a short secret would not survive.
- *
- * <p>Files are read when this is called. A plan calls it in its task action, after the tasks that it depends on, and
- * a test task when Gradle asks its conditions and directly before and after its tests.
+ * List each argument that sets a JUnit property in source order, including duplicates. Do not decide which wins.
+ * Nothing of a different argument, even one that contains the text "-Djunit.", belongs in a run or a baseline.
  */
 public final class JunitOptions {
 
-    /** The name of the list among the settings of a test task. */
     static final String NAME = "junitOptions";
-
     private static final String PROPERTY = "junit.";
     private static final String OPTION = "-D" + PROPERTY;
     private static final String VM_OPTIONS_FILE = "-XX:VMOptionsFile=";
-    /** The java command reads argument files only from here and from its command line. */
-    private static final String WITH_ARGUMENT_FILES = "JDK_JAVA_OPTIONS";
-    private static final List<String> BEFORE_COMMAND_LINE = List.of("JAVA_TOOL_OPTIONS", WITH_ARGUMENT_FILES);
-    private static final String AFTER_COMMAND_LINE = "_JAVA_OPTIONS";
-
-    /** Environment variables from which a JVM takes options. */
-    public static final List<String> VARIABLES = List.of("JAVA_TOOL_OPTIONS", WITH_ARGUMENT_FILES, AFTER_COMMAND_LINE);
+    private static final String JDK = "JDK_JAVA_OPTIONS";
+    private static final String TOOL = "JAVA_TOOL_OPTIONS";
+    private static final String LAST = "_JAVA_OPTIONS";
+    public static final List<String> VARIABLES = List.of(TOOL, JDK, LAST);
 
     private final String task;
     private final File workingDir;
@@ -56,45 +38,34 @@ public final class JunitOptions {
         this.projectDir = projectDir.toPath();
     }
 
-    /**
-     * @param task             path of the test task, for messages
-     * @param systemProperties the system properties of the task whose names start with {@code junit.}
-     * @param jvmArgs          the JVM arguments of the task, or at least those that {@link #argumentMatters}
-     * @param workingDir       where the test JVM starts, which a relative name of an argument file refers to
-     * @param environment      gives the value of an environment variable of the test JVM, or null
-     * @throws GradleException if an argument file that the JVM would read is not there or cannot be read
-     */
+    /** Read at execution time, after the tasks that can write argument files, and again around the tests. */
     public static List<String> read(String task, Map<String, String> systemProperties, List<String> jvmArgs,
             File workingDir, File projectDir, UnaryOperator<String> environment) {
         JunitOptions options = new JunitOptions(task, workingDir, projectDir);
-        for (String variable : BEFORE_COMMAND_LINE) {
-            options.variable(variable, environment.apply(variable));
-        }
+        options.variable(TOOL, environment.apply(TOOL));
+        options.variable(JDK, environment.apply(JDK));
         new TreeMap<>(systemProperties).forEach((name, value) -> options.found.add("systemProperty: " + name + "="
                 + value));
-        for (String argument : jvmArgs) {
-            if (mentionsProperty(argument)) {
-                options.found.add("jvmArgs: " + kept(argument));
-            }
-            // One argument is one word, whatever is in it.
-            options.follow(argument, true, "jvmArgs", true);
-        }
-        options.variable(AFTER_COMMAND_LINE, environment.apply(AFTER_COMMAND_LINE));
+        // Gradle already gives us one argument at a time, including any spaces in its value.
+        options.arguments(jvmArgs, "jvmArgs", true, true);
+        options.variable(LAST, environment.apply(LAST));
         return options.found;
     }
 
-    /** Whether a JVM argument can set such a property or names a file. */
     public static boolean argumentMatters(String argument) {
-        return mentionsProperty(argument) || file(argument, true) != null;
+        return argument.startsWith(OPTION) || argument.startsWith(VM_OPTIONS_FILE) || argumentFile(argument)
+                || argument.equals("--disable-@files");
     }
 
-    /** Whether the value of one of the variables can set such a property or names a file. */
+    private static boolean argumentFile(String argument) {
+        return argument.startsWith("@") && !argument.startsWith("@@") && argument.length() > 1;
+    }
+
     static boolean variableMatters(String value) {
-        return value != null
-                && (mentionsProperty(value) || words(value).stream().anyMatch(word -> file(word, true) != null));
+        return value != null && split(value, false, "the test environment").stream()
+                .anyMatch(JunitOptions::argumentMatters);
     }
 
-    /** The system properties of a task that belong to the JUnit Platform, as text. */
     static Map<String, String> ofPlatform(Map<String, Object> systemProperties) {
         Map<String, String> result = new TreeMap<>();
         systemProperties.forEach((name, value) -> {
@@ -106,126 +77,126 @@ public final class JunitOptions {
     }
 
     private void variable(String name, String value) {
-        if (value == null) {
-            return;
-        }
-        String source = "environment " + name;
-        if (mentionsProperty(value)) {
-            found.add(source + ": " + kept(value));
-        }
-        for (String word : words(value)) {
-            follow(word, name.equals(WITH_ARGUMENT_FILES), source, true);
+        if (value != null) {
+            String source = "environment " + name;
+            arguments(split(value, false, source), source, name.equals(JDK), true);
         }
     }
 
-    /**
-     * What is kept of a text that mentions such a property. A word that mentions it stands as it is. Of any other
-     * word only the characters are kept with which the JVM makes a comment or one text of several words (a number
-     * sign, quotes, a backslash), with a star for the characters between them: such a word can decide whether the
-     * JVM gets the option. A word without them is left out.
-     */
-    static String kept(String text) {
-        List<String> result = new ArrayList<>();
-        for (String word : words(text)) {
-            String shape = mentionsProperty(word) ? word : word.replaceAll("[^#\"'\\\\]+", "*");
-            if (!shape.isEmpty() && !shape.equals("*")) {
-                result.add(shape);
-            }
-        }
-        return String.join(" ", result);
-    }
-
-    /**
-     * The lines of an argument file that mention such a property, and the files that it names. A quoted text can go
-     * on in the next line, so a line with a quote is listed as well, if the file has such an option at all.
-     *
-     * @param named what names the file, for a message
-     */
-    private void lines(String text, File file, String named) {
-        String source = "file " + shown(file);
-        List<String> lines = List.of(text.split("\\R"));
-        int mentions = lines.stream().mapToInt(JunitOptions::mentions).sum();
-        // The JVM joins a line that ends with a backslash, inside of quotes, with the next one.
-        if (mentions(text.replaceAll("\\\\\\R\\s*", "")) > mentions) {
-            throw new GradleException("The argument file " + file + ", which " + named + " of " + task + " names, has "
-                    + "a junit.* option that goes on in the next line, after a backslash at the end of a line. The "
-                    + "test gate reads these options line by line: write the option in one line.");
-        }
-        for (String line : lines) {
-            if (mentions > 0 && (mentionsProperty(line) || line.contains("\"") || line.contains("'"))) {
-                found.add(source + ": " + kept(line));
-            }
-            for (String word : words(line)) {
-                // An argument file can name a file with options of the JVM, which cannot name another one.
-                follow(word, false, source, false);
+    private void arguments(List<String> arguments, String source, boolean launcher, boolean vm) {
+        for (String argument : arguments) {
+            if (argument.startsWith(OPTION)) {
+                found.add(source + ": " + argument);
+            } else if (launcher && argumentFile(argument)) {
+                follow(argument.substring(1), source, true);
+            } else if (argument.startsWith(VM_OPTIONS_FILE)) {
+                if (!vm) {
+                    throw unreadable(source);
+                }
+                follow(argument.substring(VM_OPTIONS_FILE.length()), source, false);
+            } else if (argument.equals("--disable-@files")) {
+                throw unreadable(source);
             }
         }
     }
 
-    private void follow(String word, boolean argumentFiles, String source, boolean direct) {
-        String name = file(word, argumentFiles);
-        if (name == null) {
-            return;
-        }
+    private void follow(String name, String source, boolean launcherFile) {
         File file = new File(name).isAbsolute() ? new File(name) : new File(workingDir, name);
         if (!file.isFile()) {
-            if (direct) {
-                // The JVM would not start either. And a file that a task writes later could say anything.
-                throw new GradleException("The test gate cannot read the argument file " + file + ", which " + source
-                        + " of " + task + " names: there is no such file. It must know the junit.* options in that "
-                        + "file before the tests are planned. If a task writes the file, let testGatePlan and "
-                        + "testGatePrepareRecording depend on that task. A name with a space in it is not understood.");
-            }
-            // A line in a file can be a comment, so nothing fails here. The file counts once it is there.
-            return;
+            throw new GradleException("The test gate cannot read the argument file " + file + ", which " + source
+                    + " of " + task + " names: there is no such file. It must know the junit.* options in that "
+                    + "file before the tests are planned. If a task writes the file, let testGatePlan and "
+                    + "testGatePrepareRecording depend on that task. Otherwise use systemProperty.");
         }
         String content;
         try {
-            // One byte is one character, so that a file in any encoding can be read and compared.
+            // Preserve each byte for comparison, independently of the charset of the build JVM.
             content = Files.readString(file.toPath(), StandardCharsets.ISO_8859_1);
         } catch (IOException e) {
             throw new GradleException("The test gate cannot read the argument file " + file + ", which " + source
-                    + " of " + task + " names and which may set junit.* system properties.", e);
+                    + " of " + task + " names. Set junit.* options with systemProperty.", e);
         }
-        lines(content, file, source);
-    }
-
-    /** The same on every machine for a file of the project. */
-    private String shown(File file) {
         Path path = file.toPath().toAbsolutePath().normalize();
-        return path.startsWith(projectDir) ? projectDir.relativize(path).toString().replace(File.separatorChar, '/')
-                : file.getName();
+        String shown = path.startsWith(projectDir)
+                ? projectDir.relativize(path).toString().replace(File.separatorChar, '/') : file.getName();
+        String origin = "file " + shown;
+        // An @file can name a VMOptionsFile. The launcher does not recursively expand @files.
+        arguments(split(content, launcherFile, origin), origin, false, launcherFile);
     }
 
-    /** With quotes and escapes or without: the JVM takes them away before it reads the option. */
-    private static boolean mentionsProperty(String text) {
-        return mentions(text) > 0;
-    }
-
-    private static int mentions(String text) {
-        String plain = unquoted(text).replace("\\", "");
-        int count = 0;
-        for (int at = plain.indexOf(OPTION); at >= 0; at = plain.indexOf(OPTION, at + 1)) {
-            count++;
+    /**
+     * The launcher (@file) and VM (environment and VMOptionsFile) both join adjacent quoted and unquoted
+     * parts. Only @files have comments, escapes inside quotes, and continued lines. Reject ambiguous syntax
+     * without quoting any input in the error: a nearby option may contain a secret.
+     */
+    private static List<String> split(String text, boolean launcherFile, String source) {
+        if (text.indexOf(0) >= 0) {
+            throw unreadable(source);
         }
-        return count;
-    }
-
-    /** The name of the file that a word of the options names, or null. */
-    private static String file(String word, boolean argumentFiles) {
-        String plain = unquoted(word);
-        if (plain.startsWith(VM_OPTIONS_FILE)) {
-            return plain.substring(VM_OPTIONS_FILE.length());
+        List<String> result = new ArrayList<>();
+        StringBuilder argument = new StringBuilder();
+        char quote = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                } else if (launcherFile && (c == '\n' || c == '\r')) {
+                    throw unreadable(source);
+                } else if (launcherFile && c == '\\') {
+                    if (++i == text.length()) {
+                        throw unreadable(source);
+                    }
+                    char next = text.charAt(i);
+                    if (next == '\n' || next == '\r') {
+                        while (i + 1 < text.length() && space(text.charAt(i + 1), true)) {
+                            i++;
+                        }
+                    } else {
+                        argument.append(switch (next) {
+                            case 'n' -> '\n';
+                            case 'r' -> '\r';
+                            case 'f' -> '\f';
+                            case 't' -> '\t';
+                            default -> next;
+                        });
+                    }
+                } else {
+                    argument.append(c);
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (launcherFile && c == '#') {
+                if (!argument.isEmpty()) {
+                    throw unreadable(source);
+                }
+                while (i + 1 < text.length() && text.charAt(i + 1) != '\n' && text.charAt(i + 1) != '\r') {
+                    i++;
+                }
+            } else if (space(c, launcherFile)) {
+                if (!argument.isEmpty()) {
+                    result.add(argument.toString());
+                    argument.setLength(0);
+                }
+            } else {
+                argument.append(c);
+            }
         }
-        return argumentFiles && plain.startsWith("@") && !plain.startsWith("@@") && plain.length() > 1
-                ? plain.substring(1) : null;
+        if (quote != 0) {
+            throw unreadable(source);
+        }
+        if (!argument.isEmpty()) {
+            result.add(argument.toString());
+        }
+        return result;
     }
 
-    private static List<String> words(String text) {
-        return List.of(text.strip().split("\\s+"));
+    private static boolean space(char c, boolean launcherFile) {
+        return " \t\n\r\f".indexOf(c) >= 0 || !launcherFile && c == 11;
     }
 
-    private static String unquoted(String text) {
-        return text.replace("\"", "").replace("'", "");
+    private static GradleException unreadable(String source) {
+        return new GradleException("The test gate cannot reliably read the JVM options in " + source
+                + ". Set junit.* properties with systemProperty instead.");
     }
 }
