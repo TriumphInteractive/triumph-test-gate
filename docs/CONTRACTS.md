@@ -528,7 +528,8 @@ named as limits in this section.
   one changes. An argument provider that cannot answer when the run is planned fails the build with the name of its
   class; one that answers differently when the tests start fails the task before its tests.
   Not read: comments and escapes in an argument file (a commented option counts, which can only cause a needless
-  full run), and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
+  full run), what a launcher script (`executable`) or a Java agent of the project sets inside the JVM, and
+  `junit-platform.properties`. That file is on the class path: in a resource directory of the project
   an edit is a changed file that no test is known to read (a full run, tested with the engine), in a library it
   changes the digest of the library, and which of two such files wins is the order of the class path.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
