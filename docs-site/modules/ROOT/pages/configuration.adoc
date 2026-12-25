@@ -2,7 +2,7 @@
 
 Every option has a default, so an empty `testGate` block is a complete configuration. The defaults run everything when something is uncertain. The few options that trade full runs for risk say so in their description.
 
-On this page: <<complete,all options at a glance>>, <<general,general options>>, <<baseline,`baseline`>>, <<policy,`policy`>> with <<globs,globs>>, <<source-reading-tests,tests that read files>>, <<rules,built-in rules>>, and <<ignored,ignored files>>, <<shadow,`shadow`>>, <<tasks,tasks>>, <<properties,properties>>, and <<test-tasks,what changes for test tasks>>.
+On this page: <<complete,all options at a glance>>, <<general,general options>> and <<mode-property,the mode>>, <<baseline,`baseline`>>, <<policy,`policy`>> with <<globs,globs>>, <<source-reading-tests,tests that read files>>, <<class-readers,tests that read classes>>, <<rules,built-in rules>>, and <<ignored,ignored files>>, <<shadow,`shadow`>>, <<tasks,tasks>>, <<properties,properties>>, and <<test-tasks,what the gate expects of the build>>.
 
 [IMPORTANT]
 ====
@@ -19,7 +19,7 @@ All options with their defaults. The commented lines are examples, not defaults.
 def gateDir = layout.projectDirectory.dir('.test-gate')
 
 testGate {
-    mode = 'authoritative'
+    // mode: leave it out, and choose it with -PtestGateMode=...
     baseRef = 'origin/main'
     // testTasks = ['test', 'integrationTest']
 
@@ -38,7 +38,7 @@ testGate {
         }
         // canaries = ['com.example.LoginFlowSpec']
         // sourceReadingTests = [
-        //     'com.example.ArchitectureSpec': ['src/main/java/**']
+        //     'com.example.LicenseHeaderSpec': ['src/main/java/**']
         // ]
         // ignored = ['design/**']
         // disabledRules = ['spring-boot:layout-file']
@@ -59,24 +59,24 @@ testGate {
 [cols="1,1,3",options="header"]
 |===
 |Option |Default |Meaning
-|`mode` |`authoritative` |`preflight`, `shadow`, or `authoritative`. See xref:how-it-works.adoc#modes[modes]. To choose it on the command line, see <<mode-property>>
+|`mode` |The Gradle property `testGateMode`, and without it `authoritative` |`preflight`, `shadow`, or `authoritative`. See xref:how-it-works.adoc#modes[modes]. Don't set it here: see <<mode-property>>
 |`baseRef` |`origin/main` |Copied to the receipt for information. The diff always starts at the commit of the baseline, never at this reference
-|`testTasks` |All `Test` tasks of the project |Names of the `Test` tasks that the gate controls. A task outside this set is neither recorded nor checked, and a name that is not a `Test` task is an error
+|`testTasks` |All `Test` tasks of the project |Names of the `Test` tasks that take part. A task outside this set is neither recorded nor checked. Every task in it <<test-tasks,takes part in every run>>. A name that is not a `Test` task is an error, and so are two names that differ only in upper and lower case
 |===
 
 The extension also has an `adapters` set, which the adapter plugins fill in. Don't set it yourself.
 
 [#mode-property]
-=== Choose the Mode on the Command Line
+=== The Mode
 
-[source,groovy]
+[source,bash]
 ----
-testGate {
-    mode = providers.gradleProperty('testGateMode').orElse('shadow')
-}
+./gradlew testGateVerify -PtestGateMode=shadow
 ----
 
-`./gradlew testGateVerify -PtestGateMode=preflight` then runs in another mode without an edit of the build file. Any other value than the three modes fails the build.
+The mode is the value of the Gradle property `testGateMode`, and `authoritative` without it. The environment variable `ORG_GRADLE_PROJECT_testGateMode` sets the same property. Any other value than the three modes fails the build.
+
+Leave `mode` out of the build file. An edit of a build file requires all tests until the next baseline, and a build file that sets another mode than the property fails the build with `-PtestGateMode=... has no effect`.
 
 [#baseline]
 == `baseline`
@@ -99,7 +99,7 @@ testGate {
 |`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not require all tests. A weakened test can then pass a scoped run
 |`canaries` |None |Test classes that are part of every selection. A name that does not exist is an error
 |`sourceReadingTests` |None |Tests that read files of the repository. See <<source-reading-tests>>
-|`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>. A wrong entry here causes missed tests
+|`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>, and of files that your build writes anew each time. A wrong entry here causes missed tests
 |`disabledRules` |None |Ids of <<rules,built-in rules>> to turn off. An unknown id is an error that lists all ids
 |===
 
@@ -108,19 +108,19 @@ testGate {
 
 Globs are relative to the root of the Git repository, also in a project below it, and use forward slashes. `+*+` stays within a directory, and `+**+` crosses directories, including none, so `+docs/**+` also matches `docs` itself. Everything else is literal and case-sensitive.
 
-These patterns fail the build, because read as literal text they would silently match nothing: other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading `/`, `./`, or `../`, a trailing `/`, a double slash, and an empty pattern.
+These patterns fail the build with `Configuration error (<option>): ...`, because read as literal text they would silently match nothing: other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading or trailing `/`, a double slash, a path segment that is `.` or `..`, white space at the beginning or the end, and an empty pattern.
 
 [#source-reading-tests]
 === Tests That Read Files
 
-A test that reads files of the repository, for example an architecture test or a test that checks a template, has no connection to those files in the graph. `sourceReadingTests` maps the test class to globs. A matching change selects the test, in addition to everything else.
+A test that reads the text of files of the repository, for example a test that checks the license header of every source file or the content of a template, has no connection to those files in the graph. `sourceReadingTests` maps the test class to globs. A matching change selects the test, in addition to everything else.
 
 [source,groovy]
 ----
 testGate {
     policy {
         sourceReadingTests = [
-            'com.example.ArchitectureSpec': ['src/main/java/**'],
+            'com.example.LicenseHeaderSpec': ['src/main/java/**'],
             'com.example.PriceListTest': ['data/**']
         ]
         ignored = ['data/**']
@@ -132,6 +132,17 @@ testGate {
 * For files that nothing else knows, such as `data/prices.txt`, the entry selects the test, but the change still requires all tests as xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`]. Adding such files to `ignored` too makes the run scoped. That is safe only if *every* test that reads them is declared here and no production code reads them. A reader that you forget is a missed test. When you are not sure, leave `ignored` out and keep the full run.
 
 A test class that does not exist is an error.
+
+[#class-readers]
+=== Tests That Read Compiled Classes Need No Entry
+
+An architecture test reads class files, not sources. The gate recognizes a class that uses one of these libraries and selects it whenever a class of the project changes, is added, or is deleted, and whenever the source file of a class changes, also if only its formatting did:
+
+ArchUnit, jMolecules, Taikai, Spring Modulith (its `core`, `docs`, and `test` packages), ClassGraph, Reflections, Guava's `ClassPath`, Spring's class path scanners and metadata readers, ASM, BCEL, Javassist, JDepend, Jandex, the class file API of the JDK, and OpenPojo. In tests, `forPackage` of EqualsVerifier, `findAllClassesIn...` of the JUnit Platform, and Spring's `PathMatchingResourcePatternResolver` count too.
+
+ArchUnit and Spring's scanner are proven with the real library in the fixture application of this project, and ASM and the JUnit Platform in tests. The other names are recognized, but not tried with the real library.
+
+Declare a test in `sourceReadingTests` if it finds class files in another way: with `ApplicationContext.getResources`, with code of your own that lists files, or through a library that scans on behalf of its caller.
 
 [#rules]
 === Built-In Rules
@@ -170,18 +181,25 @@ The rules do not apply to the configured baseline files, the kill-switch, and it
 A disabled rule only removes that one reason. The file can still require all tests for another one, for example as xref:escalations.adoc#UNMAPPED_FILE[an unknown file].
 
 [#ignored]
-=== Built-In Ignored Files
+=== Ignored Files
 
-A change to one of these files affects no test:
+A change to one of these files affects no test, without any setting:
 
 * `+*.md+` and `+*.adoc+` files in every directory
-* `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig` in the root of the repository
+* `LICENSE`, `NOTICE`, `.gitignore`, and `.editorconfig` in the root of the repository
 
 Two exceptions: a file below a source or resource directory is not ignored, and if a test class contains the name of such a file in a string, a change to the file selects that test.
 
-Every other file that the gate knows nothing about requires all tests, also one that has nothing to do with tests.
+Every other file that the gate knows nothing about requires all tests, also one that has nothing to do with tests. A `.gitattributes` file always does, and no option changes that: it decides which bytes a checkout writes for other files.
 
-`ignored` is the option with the most risk: the gate can't check an entry. Name single files or narrow directories that you know, such as `design/**` or `.github/CODEOWNERS`. Don't ignore a directory that contains files which a build, a test, or production code reads, such as all of `.github/`. A file that Git ignores but that is below a source directory does not belong here either: track it or move it. When you are not sure, keep the full run.
+`ignored` is the option with the most risk: the gate can't check an entry. It has two uses:
+
+* *A file that affects no test.* Name single files or narrow directories that you know, such as `design/**` or `.github/CODEOWNERS`. Don't ignore a directory that contains files which a build, a test, or production code reads, such as all of `.github/`.
+* *A file that your build writes with other bytes each time*, in a source or resource directory, and that Git does not track. For such a file the entry also leaves out the built-in rules. See xref:escalations.adoc#generated[files that Git does not track], which also says which files need no entry.
+
+For a committed file, an entry here does not turn off a <<rules,rule>>. `alwaysFullRun` and `sourceReadingTests` always win over `ignored`.
+
+The plan shows what an entry left out: `ignoredChanges` in `selection.json` lists the changed files that are no reason for a full run because of it, and the output of `testGatePlan` names up to five of them. When you are not sure about an entry, keep the full run.
 
 [#shadow]
 == `shadow`
@@ -205,9 +223,10 @@ These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
 |Task |Purpose
 |`testGateMergeCoverage` |With `-PtestGateCollect=true`: runs all controlled tests with the recorder and writes a new baseline
 |`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `build/test-gate/receipt.json`
-|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision, without running tests. It first xref:troubleshooting.adoc#deleted[deletes the receipt, the plan, and the JUnit XML reports] of the run before it
+|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision. Alone it is a preview: it runs no test and deletes nothing else. As a part of `testGateVerify` it first xref:troubleshooting.adoc#deleted[deletes the receipt and the JUnit XML reports] of the run before it
 |`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
 |`testGateExplain` |xref:troubleshooting.adoc#explain[Explains a connection]. Needs `--file`, `--test`, or both
+|`testGateCheckReceipt` |xref:ci-setup.adoc#receipts[Checks that a receipt covers a release]: passed, for this commit, in an accepted mode, with an intact seal. It reads two files and runs nothing
 |`testGateClearKillSwitch` |xref:troubleshooting.adoc#kill-switch[Clears the kill-switch]. Needs `--reason`. It compiles nothing and needs no baseline
 |===
 
@@ -219,27 +238,88 @@ All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[F
 [cols="2,3",options="header"]
 |===
 |Name |Effect
+|`-PtestGateMode=...` |The <<mode-property,mode>>. Default `authoritative`
 |`-PtestGateCollect=true` |Records. `testGateMergeCoverage` needs it, and `testGateVerify` rejects it
 |`-PtestGateForceFull=true` |Requests a full run, with the reason `FORCED`
-|`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. See xref:ci-setup.adoc#hmac[HMAC]
+|`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. A recording, a gate run, and the check of a receipt need the same value. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
-Both properties are `false` if they are absent. A property without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
+The last two properties are `false` if they are absent. A property without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
 
 [#test-tasks]
-== What the Gate Does to Test Tasks
+== What the Gate Expects of the Build
 
-A plain `./gradlew test` is not changed. While `testGateVerify` is part of the build, or while a recording runs, each controlled test task
+A plain `./gradlew test` is not changed. The rules of this section hold while `testGateVerify` is part of the build, or while a recording runs. Each of them fails the build with a message that names the task and the remedy. xref:troubleshooting.adoc#build[Troubleshooting] lists the messages.
+
+=== Test Tasks
+
+Each test task of `testTasks`
 
 * always runs, and never comes from the build cache
-* must use the JUnit Platform and write its JUnit XML report to a directory of its own. The gate turns that report on and deletes the XML files of the run before
-* must not change its filters, its options, the classes that it looks at, or its libraries while it runs, for example in `doFirst`. xref:troubleshooting.adoc#test-task[It fails after its tests] if it does
-* is skipped in a gate if the plan selected none of its tests
-* does not fail the build by itself in a gate: `testGateVerify` reads the reports and fails instead. In a recording, a failing test fails the task
+* must use the JUnit Platform and write its JUnit XML report. Several tasks may share a report directory: the gate keeps its own copy of the reports of each task
+* must get its turn in every run, also if the plan selects none of its tests. `enabled = false`, a condition (`onlyIf`) that skips it, and `-x` on it fail the gate, because only a task that had its turn is known to have the filters, the options, and the class path of the plan. To leave a task out, take it out of `testTasks`
+* must not change its filters, its options, the classes that it looks at, or its class path while the build runs, for example in `doFirst`. The gate compares them before and after the tests, and xref:troubleshooting.adoc#test-task[the task fails] if they differ
+* is skipped by the gate itself if the plan selected none of its tests
+* does not fail the build by itself in a gate run: `testGateVerify` reads the reports and fails instead. In a recording, a failing test fails the task
 
-The options `--tests` and `--test-dry-run` and an excluded task that the gate needs (`-x`) fail the build, because the result would not match the plan.
+The options `--tests` and `--test-dry-run` on such a task fail the build, because the result would not match the plan. On a `Test` task that does not take part they work as always.
 
-While recording, the gate adds its recorder as a Java agent and as the last entry of the test class path. `forkEvery` and `maxParallelForks` stay as they are.
+While recording, the gate adds its recorder as a Java agent and as the last entry of the test class path, and turns the parallel execution of JUnit Jupiter off for that run, because the recorder can't tell apart test classes that run at the same time in one JVM. `forkEvery` and `maxParallelForks` stay as they are. Parallel execution of Spock (`runner.parallel`) is not turned off for you: the recording fails and says how to do it.
+
+The `org.gradle.test-retry` plugin is tried in version 1.6.6: its retries run within the selection. Test executers of products that need an account, such as test distribution, are not tried.
+
+[#junit-options]
+=== JUnit Options
+
+A `junit.*` system property can turn tests on and off, so the gate stores each one in the baseline and compares it in every run. A difference requires all tests, with xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]. The gate reads them from every place from which the test JVM gets them:
+
+* `systemProperty` and `systemProperties` of the task
+* `jvmArgs` of the task
+* the environment variables `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and `_JAVA_OPTIONS` of the build
+* argument files that one of these names (`@file`, `-XX:VMOptionsFile=`)
+
+Set such a property with `systemProperty`. That is the form that always works (the property below is only an example):
+
+[source,groovy]
+----
+tasks.named('test') {
+    systemProperty 'junit.jupiter.conditions.deactivate', 'org.junit.*DisabledCondition'
+}
+----
+
+Refused, because the plan can't know the value in time: a `jvmArgumentProviders` entry that sets a `junit.*` property or names an argument file, and an own value of one of the three variables in `environment` of the task if it has such an option. Not read: `junit-platform.properties`, which is a resource file and so a xref:escalations.adoc#UNMAPPED_FILE[changed file] when you edit it, and what a launcher script or a Java agent sets inside the JVM.
+
+No other option is stored or compared: not the other system properties, not the other `jvmArgs`, not environment variables. They can be secrets, and they differ between machines. xref:known-limitations.adoc#outside[Known limitations] says what follows from that. The stored JUnit properties are in the baseline and in the plan as text, so don't put a secret into one.
+
+[#project-jar]
+=== The Jar of the Project
+
+A test suite of Gradle (`JvmTestSuite`) runs its tests against the jar of the project, not against the class directories. The gate allows that, in a recording and in a gate run, under one condition: the classes in the jar are exactly the compiled classes of its source set. A jar with another class, a missing class, a class with other bytes, or classes below `META-INF/versions/` fails the run, because the tests would run other code than the gate reasons about.
+
+Everything else in the jar is allowed and is compared with the baseline: the manifest, `LICENSE`, `NOTICE`, an index, a filtered resource. Files that stay the same change nothing. A value that is new in every build xref:escalations.adoc#TEST_CLASSPATH_CHANGED[makes every run a full run].
+
+Any other archive that the build makes of the project fails a recording if it is on the class path of a recorded task.
+
+[#producers]
+=== Tasks That Build What the Tests Use
+
+The gate compares what the tests run against with the baseline. Old output of a task that did not run would be compared, found unchanged, and tested in the place of the current code. So:
+
+* A task that writes into a class or resource directory of the project must do its work. A condition (`onlyIf`, `enabled = false`) that skips `compileJava`, `processResources`, or a generator that writes there fails the build. Up to date, from the build cache, and without source are fine. A compiler with `failOnError = false` fails the build too.
+* Any other task that builds something for the class path of the tests, such as the jar or a generator of another project, may be skipped by a condition as long as nothing uses a file that it left from an earlier build. If the class path has such a file, or a task that ran read one, the build fails with `A condition skipped ..., and ... reads what it left from an earlier build`.
+* A task that writes a file of the class path must run before the plan. Declare it with the file collection:
++
+[source,groovy]
+----
+dependencies {
+    testRuntimeOnly files(layout.buildDirectory.dir('generated-data')).builtBy(tasks.named('generateData'))
+}
+----
++
+With a plain `dependsOn` on the test task, the gate still checks the outputs of that task that are on the class path. The failure says what to declare. The lines above show the form and were not run by this project.
+* `-x` on a task that the plan or the recording needs fails the build.
+
+With Gradle's isolated projects, the gate can't see the tasks of other projects. It says so in one line of its output and does not check them.
 
 == Class Paths of the Gate
 
