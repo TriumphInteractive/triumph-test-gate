@@ -1,18 +1,29 @@
 = Configuration
 
-Every option has a default. This is the complete block, with the defaults, except for the example entries in the comments:
+Every option has a default, so an empty `testGate` block is a complete configuration. There is no option to continue without a full run when something is uncertain.
+
+[IMPORTANT]
+====
+The `testGate` block is part of a build file, and a changed build file means a full run until a baseline contains it. After a change of the configuration, commit and xref:getting-started.adoc#record[record a new baseline].
+====
+
+== The Complete Block
+
+All options with their defaults. The commented lines are examples, not defaults.
 
 [source,groovy]
 ----
+def gateDir = layout.projectDirectory.dir('.test-gate')
+
 testGate {
     mode = 'authoritative'
     baseRef = 'origin/main'
-    // testTasks = ['test', 'integrationTest']   default: all Test tasks of the project
+    // testTasks = ['test', 'integrationTest']
 
     baseline {
-        coverageFile = layout.projectDirectory.file('.test-gate/baseline/coverage.json')
-        graphFile = layout.projectDirectory.file('.test-gate/baseline/graph.json')
-        receiptFile = layout.projectDirectory.file('.test-gate/baseline/receipt.json')
+        coverageFile = gateDir.file('baseline/coverage.json')
+        graphFile = gateDir.file('baseline/graph.json')
+        receiptFile = gateDir.file('baseline/receipt.json')
         requireSealed = true
     }
 
@@ -23,61 +34,177 @@ testGate {
             enforceAppendOnlyTestEdits = true
         }
         // canaries = ['com.example.LoginFlowSpec']
-        // sourceReadingTests = ['com.example.ArchitectureSpec': ['src/main/java/**']]
+        // sourceReadingTests = [
+        //     'com.example.ArchitectureSpec': ['src/main/java/**']
+        // ]
         // ignored = ['design/**']
         // disabledRules = ['spring-boot:layout-file']
     }
 
     shadow {
-        killSwitchFile = layout.projectDirectory.file('.test-gate/killswitch.json')
-        auditLogFile = layout.projectDirectory.file('.test-gate/killswitch-audit.log')
+        killSwitchFile = gateDir.file('killswitch.json')
+        auditLogFile = gateDir.file('killswitch-audit.log')
         tripOnMissedFailure = true
         // infrastructureFailures = ['com.example.ExternalServiceSpec']
     }
 }
 ----
 
-There is no option to continue without a full run when something is uncertain.
-
 == General
 
-`mode`:: `preflight`, `shadow`, or `authoritative`. See xref:how-it-works.adoc#modes[modes].
-`baseRef`:: For information in the receipt only. The diff always starts at the commit of the baseline.
-`testTasks`:: Names of the `Test` tasks that the gate controls. A task outside this set is neither recorded nor checked.
+[cols="1,1,3",options="header"]
+|===
+|Option |Default |Meaning
+|`mode` |`authoritative` |`preflight`, `shadow`, or `authoritative`. See xref:how-it-works.adoc#modes[modes]. To choose it on the command line, see <<mode-property>>
+|`baseRef` |`origin/main` |Copied to the receipt for information. The diff always starts at the commit of the baseline, never at this reference
+|`testTasks` |All `Test` tasks of the project |Names of the `Test` tasks that the gate controls. A task outside this set is neither recorded nor checked, and a name that is not a `Test` task is an error
+|===
 
+The extension also has an `adapters` set, which the adapter plugins fill in. Don't set it yourself.
+
+[#mode-property]
+=== Choose the Mode on the Command Line
+
+[source,groovy]
+----
+testGate {
+    mode = providers.gradleProperty('testGateMode').orElse('shadow')
+}
+----
+
+`./gradlew testGateVerify -PtestGateMode=preflight` then runs in another mode without an edit of the build file. Any other value than the three modes fails the build.
+
+[#baseline]
 == `baseline`
 
-`coverageFile`, `graphFile`, `receiptFile`:: Where a recording writes the baseline, and where the plan reads it. The three files belong together.
-`requireSealed`:: Whether a baseline without a valid seal escalates. Leave it on. See {repo-url}/SECURITY.md[what the seal proves].
+[cols="1,1,3",options="header"]
+|===
+|Option |Default |Meaning
+|`coverageFile`, `graphFile`, `receiptFile` |In `.test-gate/baseline/` of the project |Where a recording writes the baseline, and where the plan reads it. The three files belong together
+|`requireSealed` |`true` |Whether a baseline without a receipt escalates. Leave it on. A receipt that is there must always be valid. See {repo-url}/SECURITY.md[what the seal proves]
+|===
 
+[#policy]
 == `policy`
 
-Globs are relative to the root of the Git repository. `+*+` stays within a directory, and `+**+` crosses directories, including none.
+[cols="2,1,3",options="header"]
+|===
+|Option |Default |Meaning
+|`alwaysFullRun.paths` |None |<<globs,Globs>> of files whose change always means a full run, in addition to the <<rules,built-in rules>>. Call `paths` with one or more globs
+|`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of everything
+|`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not escalate. A weakened test can then pass a scoped run
+|`canaries` |None |Test classes that are part of every selection. A name that does not exist is an error
+|`sourceReadingTests` |None |Tests that read files of the repository. See <<source-reading-tests>>
+|`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>. A wrong entry here causes missed tests
+|`disabledRules` |None |Ids of <<rules,built-in rules>> to turn off. An unknown id is an error that lists all ids
+|===
 
-`alwaysFullRun.paths`:: Files whose change always means a full run, in addition to the built-in rules.
-`alwaysFullRun.escalateOnBootSetTouch`:: If `false`, a change to startup code selects all tests that use a Spring context, instead of everything.
-`alwaysFullRun.enforceAppendOnlyTestEdits`:: If `false`, a changed existing test is only selected and does not escalate. A weakened test can then pass a scoped run.
-`canaries`:: Test classes that are part of every selection. A name that does not exist is an error.
-`sourceReadingTests`:: Tests that read files of the repository, for example architecture tests or tests that check a template. Maps the test class to globs. A matching change selects the test, in addition to everything else.
-`ignored`:: Files that can't affect any test, in addition to the built-in list. A wrong entry here causes missed tests.
-`disabledRules`:: Ids of built-in rules to turn off. A disabled rule only removes that one escalation; the file can still escalate as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
+[#globs]
+=== Globs
 
+Globs are relative to the root of the Git repository, also in a project below it, and use forward slashes. `+*+` stays within a directory, and `+**+` crosses directories, including none, so `+docs/**+` also matches `docs` itself. Everything else is literal and case-sensitive.
+
+Other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading `/` or `./`, and a trailing `/` fail the build. Read as literal text, such a pattern would silently match nothing.
+
+[#source-reading-tests]
+=== Tests That Read Files
+
+A test that reads files of the repository, for example an architecture test or a test that checks a template, has no connection to those files in the graph. `sourceReadingTests` maps the test class to globs. A matching change selects the test, in addition to everything else.
+
+[source,groovy]
+----
+testGate {
+    policy {
+        sourceReadingTests = [
+            'com.example.ArchitectureSpec': ['src/main/java/**'],
+            'com.example.PriceListTest': ['data/**']
+        ]
+        ignored = ['data/**']
+    }
+}
+----
+
+* For files that the gate maps anyway, such as Java sources, the entry is enough. A changed comment then selects the test, although no class changed.
+* For files that nothing else knows, such as `data/prices.txt`, the entry selects the test, but the change still escalates as xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`]. Add such files to `ignored` too, if you are sure that only the declared tests read them.
+
+A test class that does not exist is an error.
+
+[#rules]
 === Built-In Rules
 
-Always active: Gradle build and settings files, `+gradle/**+`, `+buildSrc/**+`, `+build-logic/**+`, lock files, `gradle.properties`, `+**/META-INF/**+`, and `+.test-gate/**+`. The baseline files, the kill-switch, and its audit log are exempt.
+A changed file that matches one of these globs escalates with xref:escalations.adoc#POLICY_PATH[`POLICY_PATH`]. The sentence of the escalation names the id.
 
-The Spring Boot adapter adds application and bootstrap configuration, logging configuration, auto-configuration lists, migrations and SQL files, security code, and layouts. The Grails adapter adds rules for `grails-app/conf`, `grails-app/init`, `grails-app/i18n`, `grails-app/utils`, migrations, layouts, URL mappings, and interceptors. The id of a rule, such as `spring-boot:sql` or `grails:i18n`, is in the message of the escalation. An unknown id in `disabledRules` is an error that lists all ids.
+[cols="2,3",options="header"]
+|===
+|Id |Matches
+2+|*Every project*
+|`core:gradle-files` |`+**/*.gradle+`, `+**/*.gradle.*+`, `+**/gradlew+`, `+**/gradlew.bat+`
+|`core:gradle-properties` |`+**/gradle.properties+`
+|`core:gradle-directory` |`+gradle/**+` in the repository root and in the project
+|`core:build-logic` |`+buildSrc/**+` and `+build-logic/**+` in the repository root and in the project
+|`core:lock-files` |`+**/*.lockfile+`, `+**/*.lock+`
+|`core:meta-inf` |`+**/META-INF/**+`
+|`core:test-gate-files` |`+.test-gate/**+` in the repository root and in the project
+2+|*Spring Boot adapter, also with the Grails adapter*
+|`spring-boot:application-properties`, `spring-boot:application-yml`, `spring-boot:application-yaml` |`+**/application*.properties+`, `.yml`, `.yaml`
+|`spring-boot:bootstrap-properties`, `spring-boot:bootstrap-yml`, `spring-boot:bootstrap-yaml` |`+**/bootstrap*.properties+`, `.yml`, `.yaml`
+|`spring-boot:logback`, `spring-boot:logback-groovy`, `spring-boot:log4j2` |`+**/logback*.xml+`, `+**/logback*.groovy+`, `+**/log4j2*+`
+|`spring-boot:meta-inf-spring`, `spring-boot:spring-factories` |`+**/META-INF/spring/**+`, `+**/META-INF/spring.factories+`
+|`spring-boot:flyway-migrations`, `spring-boot:liquibase-changelogs`, `spring-boot:sql` |`+**/db/migration/**+`, `+**/db/changelog/**+`, `+**/*.sql+`
+|`spring-boot:security-package` |`+**/security/**+`, which includes tests in such a package
+|`spring-boot:security-config-java`, `spring-boot:security-config-groovy`, `spring-boot:security-config-kt` |`+**/*SecurityConfig*.java+`, `.groovy`, `.kt`
+|`spring-boot:layout-directory`, `spring-boot:layouts-directory`, `spring-boot:layout-file` |`+**/templates/layout/**+`, `+**/templates/layouts/**+`, `+**/templates/**/layout.*+`
+2+|*Grails adapter*
+|`grails:conf`, `grails:init`, `grails:i18n`, `grails:utils` |`+**/grails-app/conf/**+`, `+**/grails-app/init/**+`, `+**/grails-app/i18n/**+`, `+**/grails-app/utils/**+`
+|`grails:migrations` |`+**/grails-app/migrations/**+`
+|`grails:layouts` |`+**/grails-app/views/layouts/**+`
+|`grails:url-mappings`, `grails:interceptors` |`+**/grails-app/controllers/**/*UrlMappings.*+`, `+**/grails-app/controllers/**/*Interceptor.*+`
+|===
 
+The configured baseline files, the kill-switch, and its audit log are exempt from every rule, so a baseline in the repository doesn't escalate.
+
+A disabled rule only removes that one escalation. The file can still escalate for another reason, for example as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
+
+[#ignored]
 === Built-In Ignored Files
 
-`+*.md+`, `+*.adoc+`, `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig`, unless they are in a source or resource directory. If a test class contains the name of such a file as a string, a change to the file selects that test.
+A change to one of these files affects no test:
 
+* `+*.md+` and `+*.adoc+` files in every directory
+* `LICENSE`, `NOTICE`, `.gitignore`, `.gitattributes`, and `.editorconfig` in the root of the repository
+
+Two exceptions: a file below a source or resource directory is not ignored, and if a test class contains the name of such a file in a string, a change to the file selects that test.
+
+Everything else that the gate can't map escalates, including files that have nothing to do with tests, such as CI workflows or front-end sources. List them in `ignored` if you are sure.
+
+[#shadow]
 == `shadow`
 
-`killSwitchFile`:: Must survive between builds. Don't put it below `build`: `clean` would reset a tripped switch.
-`auditLogFile`:: Receives the reason for each time the switch was cleared.
-`tripOnMissedFailure`:: Whether a missed failure trips the switch.
-`infrastructureFailures`:: Test classes whose failures are known to come from the environment. They don't trip the switch, but they still fail the gate.
+These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
+
+[cols="1,1,3",options="header"]
+|===
+|Option |Default |Meaning
+|`killSwitchFile` |`.test-gate/killswitch.json` |Must survive between builds. Don't put it below `build`: `clean` would reset a tripped switch
+|`auditLogFile` |Next to the kill-switch, with `-audit.log` in place of `.json` |Receives one line for each time the switch was cleared, with the reason
+|`tripOnMissedFailure` |`true` |Whether a missed failure trips the switch. The gate fails with `MISSED_FAILURE` in both cases
+|`infrastructureFailures` |None |Test classes whose failures are known to come from the environment. They don't trip the switch, but they still fail the gate
+|===
+
+== Tasks
+
+[cols="2,3",options="header"]
+|===
+|Task |Purpose
+|`testGateMergeCoverage` |With `-PtestGateCollect=true`: runs all controlled tests with the recorder and writes a new baseline
+|`testGateVerify` |Plans, runs the tests, checks that exactly the planned tests ran and passed, and writes `build/test-gate/receipt.json`
+|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision, without running tests
+|`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
+|`testGateExplain` |xref:troubleshooting.adoc#explain[Explains a connection]. Needs `--file`, `--test`, or both
+|`testGateClearKillSwitch` |xref:troubleshooting.adoc#kill-switch[Clears the kill-switch]. Needs `--reason`
+|===
+
+All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[Files] lists what they write.
 
 == Gradle Properties and Environment
 
@@ -86,20 +213,35 @@ The Spring Boot adapter adds application and bootstrap configuration, logging co
 |Name |Effect
 |`-PtestGateCollect=true` |Records. `testGateMergeCoverage` needs it, and `testGateVerify` rejects it
 |`-PtestGateForceFull=true` |Requests a full run, with the reason `FORCED`
-|`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. See xref:ci-setup.adoc#hmac[CI setup]
+|`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
-== Tasks
+Both properties accept only `true` and `false`.
 
-[cols="2,3",options="header"]
+[#test-tasks]
+== What the Gate Does to Test Tasks
+
+A plain `./gradlew test` is not changed. While `testGateVerify` is part of the build, or while a recording runs, each controlled test task
+
+* always runs, and never comes from the build cache
+* must use the JUnit Platform and write its JUnit XML report to a directory of its own
+* must not change its filters or options while it runs, for example in `doFirst`
+* is skipped in a gate if the plan selected none of its tests
+* does not fail the build by itself in a gate: `testGateVerify` reads the reports and fails instead. In a recording, a failing test fails the task
+
+The options `--tests` and `--test-dry-run` and an excluded task that the gate needs (`-x`) fail the build, because the result would not match the plan.
+
+While recording, the gate adds its recorder as a Java agent and as the last entry of the test class path. `forkEvery` and `maxParallelForks` stay as they are.
+
+== Class Paths of the Gate
+
+The plugin adds two dependency configurations and nothing else. Production configurations and archives are the same with and without it.
+
+[cols="1,3",options="header"]
 |===
-|Task |Purpose
-|`testGateMergeCoverage` |Runs all tests with the recorder and creates a baseline
-|`testGateVerify` |Plans, runs the tests, verifies, and writes `build/test-gate/receipt.json`
-|`testGatePlan` |Writes `build/test-gate/selection.json` and prints a summary, without running tests
-|`testGateGraph` |Writes the static graph
-|`testGateExplain` |Explains a connection. Needs `--file`, `--test`, or both
-|`testGateClearKillSwitch` |Clears the kill-switch. Needs `--reason`
+|Configuration |Content
+|`testGateTools` |The engine and the enabled adapters, with their libraries. Only the engine process uses it
+|`testGateRuntime` |The recorder, without any library. It is added to test tasks only while they record
 |===
 
-While the gate or a recording is active, test tasks always run, and never come from the build cache. The options `--tests` and `--test-dry-run` and an excluded compile task (`-x`) fail the build, because the result would not match the plan. A participating test task must use the JUnit Platform, write its JUnit XML report to a directory of its own, and not change its filters while it runs.
+Both are resolved from the `repositories` of the project, in the version of the plugin. Don't add `com.triumphinteractive.testgate` dependencies yourself.
