@@ -18,8 +18,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A class path names the class directories of the project without a digest: their content is the business of the
- * graph. So a file there that is replaced under its name after the graph was made would be code that the plan knows
- * nothing about. Every step after the graph compares the bytes with those that the engine read.
+ * graph. So a class file there that is replaced under its name after the graph was made would be code that the plan
+ * knows nothing about. Every step after the graph compares the bytes with those that the engine read.
  */
 class ClassBytesTest {
 
@@ -27,7 +27,7 @@ class ClassBytesTest {
     private static final String[] RECORD = {"testGateMergeCoverage", "-PtestGateCollect=true"};
     private static final String RECEIPT = "build/test-gate/receipt.json";
     private static final String BASELINE = ".test-gate/baseline/receipt.json";
-    private static final String CHANGED = "The class directories of the project changed after testGateGraph had read "
+    private static final String CHANGED = "The compiled classes of the project changed after testGateGraph had read "
             + "them: demo/Calculator.class has other content. ";
 
     /** {@code -Pwhen} says at which moment the compiled class gets other bytes under its name. */
@@ -141,7 +141,7 @@ class ClassBytesTest {
 
         BuildResult result = project.fail(VERIFY, "-Padd");
 
-        assertTrue(TestProject.failure(result).contains("The class directories of the project changed after "
+        assertTrue(TestProject.failure(result).contains("The compiled classes of the project changed after "
                 + "testGateGraph had read them: demo/Added.class is new. testGatePlan cannot go on"),
                 result.getOutput());
         assertNull(result.task(":test"));
