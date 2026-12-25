@@ -237,6 +237,95 @@ class MainTest {
                 + "source file of a class selects it.", project.output.lines().toList().getLast());
     }
 
+    /** Scans the package of the project with Spring, as a test with a context of the application does. */
+    private static final String COMPONENT_SCAN = EngineProject.test("Upper", "one", """
+            new Upper().of("x");
+            try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext("p")) {
+                var beans = java.util.Arrays.stream(context.getBeanDefinitionNames())
+                        .filter(name -> !name.startsWith("org.springframework.")).sorted().toList();
+                if (!beans.isEmpty()) {
+                    throw new AssertionError("Spring found the beans " + beans);
+                }
+            }""");
+
+    private void scanFindsABean(String failure, String visibleThrough) throws Exception {
+        Map<String, Object> selection = planAfterUpperTestBroke(failure);
+        assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), codes(selection), project.output);
+        assertEquals("FULL", selection.get("decision"));
+        assertTrue(project.output.contains("frameworks can see it through " + visibleThrough + "."), project.output);
+        project.restoreSources();
+        assertEquals(null, project.runTest("UpperTest"));
+    }
+
+    /**
+     * A test class is on the class path of every other test. Spring takes it for a bean if it carries a stereotype,
+     * which breaks a test that the new class does not refer to.
+     */
+    @Test
+    void testClassThatComponentScanningTakesForABeanEscalates() throws Exception {
+        recordUpperTest(COMPONENT_SCAN);
+
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                @jakarta.inject.Named("extra")
+                class ExtraTest {
+                    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager manager;
+                    @org.junit.jupiter.api.Test void one() { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extra]", "jakarta.inject.Named");
+
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                @jakarta.inject.Named
+                class ExtraTest {
+                    @org.junit.jupiter.api.Test void one() { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extraTest]", "jakarta.inject.Named");
+
+        // A configuration inside of a test: a scan without the filter of Spring Boot takes it.
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                class ExtraTest {
+                    @org.junit.jupiter.api.Test void one() { }
+                    @org.springframework.boot.test.context.TestConfiguration
+                    static class Beans { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extraTest.Beans]",
+                "org.springframework.boot.test.context.TestConfiguration");
+    }
+
+    /** The other side: what only configures a test does not make it a bean, and the scan proves it. */
+    @Test
+    void testClassThatOnlyConfiguresItselfIsNoBeanAndStaysScoped() throws Exception {
+        recordUpperTest(COMPONENT_SCAN);
+        project.repo.write("src/test/java/p/WiredTest.java", """
+                package p;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.api.Test;
+                import org.springframework.beans.factory.annotation.Autowired;
+                @org.springframework.context.annotation.Import(Upper.class)
+                @org.springframework.boot.test.context.SpringBootTest
+                class WiredTest {
+                    @Autowired Upper upper;
+                    @jakarta.inject.Inject Adder adder;
+                    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager manager;
+                    @Test void one() { }
+                    @Nested class More {
+                        @Autowired Upper upper;
+                        @Test void two() { new Object() { @Autowired Upper inner; }.toString(); }
+                    }
+                }
+                """);
+        project.graph();
+        assertEquals(null, project.runTest("UpperTest"));
+        Map<String, Object> selection = project.plan();
+        assertEquals("SCOPED", selection.get("decision"), project.output);
+        assertEquals(Map.of(":test", List.of("p.WiredTest")), selection.get("selectedTests"));
+    }
+
     private void refusesReceipt(Map<String, Object> request, String code) throws Exception {
         project.expect(2, "check-receipt", request);
         assertTrue(project.errors.startsWith(code + ": "), project.errors);

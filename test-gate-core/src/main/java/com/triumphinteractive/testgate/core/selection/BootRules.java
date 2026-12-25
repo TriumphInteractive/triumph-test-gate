@@ -25,6 +25,7 @@ final class BootRules {
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
+    private static final String JUNIT_NESTED = "org/junit/jupiter/api/Nested";
 
     /**
      * Runs on every bean while it is created: constructors, plain setters, and generated Groovy methods, among them the
@@ -242,13 +243,44 @@ final class BootRules {
     }
 
     private void frameworkClassChanged(ChangedClass changed, List<Reason> reasons) {
-        String type = frameworkTypes.visibleThrough(changed,
-                testClasses.contains(ImpactGraph.topLevel(changed.name())));
+        String type = frameworkTypes.visibleThrough(changed, isTestContainer(changed.name()));
         if (type != null) {
             reasons.add(reason("FRAMEWORK_CLASS_CHANGED", changed, dotted(changed.name())
                     + " was added, was deleted, or changed its shape, and frameworks can see it through "
                     + dotted(type) + ".", null));
         }
+    }
+
+    /**
+     * Whether the class holds tests: a test class, a class in it that JUnit runs as a part of it ({@code @Nested}), or
+     * an anonymous or local class of these, which no scanner takes because it needs its outer instance. Any other class
+     * inside a test, such as a static helper or a nested configuration, is a class like any other: a scanner can
+     * take it.
+     */
+    boolean isTestContainer(String name) {
+        String top = ImpactGraph.topLevel(name);
+        if (!testClasses.contains(top)) {
+            return false;
+        }
+        for (int at = name.indexOf('$', top.length()); at >= 0; at = name.indexOf('$', at + 1)) {
+            int end = name.indexOf('$', at + 1);
+            String nested = end < 0 ? name : name.substring(0, end);
+            boolean anonymousOrLocal = at + 1 < name.length() && Character.isDigit(name.charAt(at + 1));
+            if (!anonymousOrLocal && !isJUnitNested(nested)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isJUnitNested(String name) {
+        for (DependencyGraph graph : graphs) {
+            ClassInfo info = graph.classes().get(name);
+            if (info != null && info.annotations().contains(JUNIT_NESTED)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void discoverableClass(ChangedClass changed, List<Reason> reasons) {

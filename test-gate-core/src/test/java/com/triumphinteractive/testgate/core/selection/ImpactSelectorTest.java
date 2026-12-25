@@ -636,25 +636,94 @@ class ImpactSelectorTest {
 
     @Test
     void typesThatOnlyConfigureATestDoNotMakeItVisible() {
-        for (String type : List.of("org/springframework/security/test/context/support/WithMockUser",
-                "org/springframework/kafka/test/context/EmbeddedKafka",
-                "org/springframework/modulith/test/ApplicationModuleTest",
+        for (String type : List.of("org/springframework/test/annotation/DirtiesContext",
+                "org/springframework/boot/webmvc/test/autoconfigure/WebMvcTest",
+                "org/springframework/security/test/context/support/WithMockUser",
                 "org/springframework/boot/testcontainers/service/connection/ServiceConnection",
-                "jakarta/persistence/PersistenceContext")) {
+                "org/springframework/boot/testcontainers/context/ImportTestcontainers",
+                "org/springframework/context/annotation/Import",
+                "org/springframework/transaction/annotation/Transactional",
+                "jakarta/inject/Inject", "jakarta/annotation/Resource", "jakarta/persistence/PersistenceContext",
+                "grails/testing/mixin/integration/Integration", "grails/gorm/transactions/Rollback")) {
             head = null;
             head().test(":it", "p/NewWebTest").annotate("p/NewWebTest", type);
+            assertEquals(set(), codes(select()), type);
             scoped("p.NewWebTest");
             head().put("p/FakeClock", "src/test/java/p/FakeClock.java", true).annotate("p/FakeClock", type);
             assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
         }
-        for (String type : List.of("grails/test/hibernate/HibernateSpec", "grails/plugin/geb/ContainerGebSpec")) {
+        for (String type : List.of("grails/testing/web/controllers/ControllerUnitTest",
+                "grails/plugin/geb/ContainerGebSpec",
+                "org/springframework/test/context/junit4/AbstractJUnit4SpringContextTests")) {
             head = null;
             head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);
-            scoped("p.NewWebTest");
+            assertEquals(set(), codes(select()), type);
+        }
+    }
+
+    /**
+     * Component scanning takes a test class that carries a stereotype, and a test can leave something behind for the
+     * whole JVM. Only types that are known to do neither are exempt.
+     */
+    @Test
+    void registeringTypesStayVisibleOnATestClass() {
+        for (String type : List.of("jakarta/inject/Named", "jakarta/annotation/ManagedBean",
+                "org/springframework/stereotype/Component",
+                "org/springframework/context/annotation/Configuration",
+                "org/springframework/boot/test/context/TestConfiguration",
+                "org/springframework/boot/test/context/TestComponent",
+                "org/springframework/boot/testcontainers/properties/TestcontainersPropertySource",
+                "org/springframework/kafka/test/context/EmbeddedKafka",
+                "org/springframework/modulith/test/ApplicationModuleTest")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").annotate("p/NewWebTest", type,
+                    "org/springframework/boot/test/context/SpringBootTest", "jakarta/persistence/PersistenceContext");
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+            assertEquals("p.NewWebTest was added, was deleted, or changed its shape, and frameworks can see it "
+                    + "through " + type.replace('/', '.') + ".", select().escalations().getFirst().message());
+        }
+        for (String type : List.of("grails/test/hibernate/HibernateSpec", "grails/artefact/Controller")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+        }
+    }
+
+    /**
+     * The exemption is for the class that holds the tests: the test class, a class that JUnit runs as a part of it, and
+     * their anonymous and local classes, which no scanner takes. A helper class inside a test is a class like any other.
+     */
+    @Test
+    void helperClassInsideATestIsNoTestContainer() {
+        String injected = "org/springframework/beans/factory/annotation/Autowired";
+        String nested = "org/junit/jupiter/api/Nested";
+        for (String name : List.of("p/ATest$Inner", "p/ATest$1", "p/ATest$1Local", "p/ATest$Inner$1",
+                "p/ATest$Inner$Deeper")) {
+            head = null;
+            head().put("p/ATest$Inner", "src/test/java/p/ATest.java", true).annotate("p/ATest$Inner", nested);
+            head().put(name, "src/test/java/p/ATest.java", true);
+            if (name.endsWith("Inner") || name.endsWith("Deeper")) {
+                head().annotate(name, nested, injected);
+            } else {
+                head().annotate(name, injected);
+            }
+            assertEquals(set(), codes(select()), name);
+            scoped("p.ATest");
+        }
+        for (String name : List.of("p/ATest$Helper", "p/ATest$Helper$1", "p/ATest$Inner$Helper",
+                "p/ATest$_closure1")) {
+            head = null;
+            head().put("p/ATest$Inner", "src/test/java/p/ATest.java", true).annotate("p/ATest$Inner", nested);
+            head().put("p/ATest$Helper", "src/test/java/p/ATest.java", true);
+            head().put(name, "src/test/java/p/ATest.java", true).annotate(name, injected);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), name);
         }
         head = null;
-        head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", "grails/artefact/Controller");
+        head().put("p/ATest$Config", "src/test/java/p/ATest.java", true)
+                .annotate("p/ATest$Config", "com/example/lib/Handler");
         full("FRAMEWORK_CLASS_CHANGED");
+        contextTests.clear();
+        scoped("p.ATest");
     }
 
     @Test

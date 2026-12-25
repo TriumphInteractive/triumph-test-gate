@@ -21,17 +21,34 @@ final class FrameworkTypes {
             "com/google/errorprone/", "org/apiguardian/", "org/junit/", "spock/", "org/spockframework/");
 
     /**
-     * Configure one test class and are not candidates for component scanning: the test packages of the Spring projects
-     * (framework, Boot, Security, Kafka, Modulith, and so on), injection, and the test support of Grails.
+     * Types that cannot make a test class matter to another test: they register it nowhere, and leave nothing behind
+     * that is meant for the rest of the JVM. Component scanning takes a class only for a stereotype, and none of these
+     * is one.
+     * <ul>
+     * <li>The test support of Spring Framework ({@code org.springframework.test}), of Spring Boot (the {@code test}
+     * packages of its modules), and of Spring Security: they configure the context of the annotated class or the
+     * security context of its methods. {@code @TestConfiguration} and {@code @TestComponent} are stereotypes, which a
+     * scan without the filter of Spring Boot takes, so they are not in the list.</li>
+     * <li>{@code @ServiceConnection} and {@code @ImportTestcontainers}: they connect the context of the class with
+     * a container. The container itself is a static field, whose initializer the rule for static state watches.</li>
+     * <li>Injection points and {@code @Import}, which act on the class that carries them only if it is a bean or a
+     * test, and {@code @Transactional}.</li>
+     * <li>The test support of Grails: traits and base classes of specifications, and {@code @Integration}.</li>
+     * </ul>
+     * Not in the list, among others: {@code jakarta.inject.Named}, which is a stereotype for component scanning, and
+     * the test packages of other Spring projects, such as {@code @EmbeddedKafka}, which sets system properties.
      */
-    private static final Pattern TEST_ONLY = Pattern.compile("org/springframework/([a-z]+/)*test/.*"
-            + "|org/springframework/boot/testcontainers/.*"
+    private static final Pattern TEST_ONLY = Pattern.compile("org/springframework/test/.*"
+            + "|org/springframework/boot/([a-z]+/)*test/(?!context/Test(Configuration|Component)$).*"
+            + "|org/springframework/boot/testcontainers/(service/connection/ServiceConnection"
+            + "|context/ImportTestcontainers)"
+            + "|org/springframework/security/test/context/support/.*"
             + "|org/springframework/beans/factory/annotation/(Autowired|Value|Qualifier)"
             + "|org/springframework/context/annotation/Import"
             + "|org/springframework/transaction/annotation/Transactional"
-            + "|jakarta/inject/(Inject|Named)|jakarta/annotation/Resource|jakarta/transaction/Transactional"
+            + "|jakarta/inject/Inject|jakarta/annotation/Resource|jakarta/transaction/Transactional"
             + "|jakarta/persistence/Persistence(Context|Unit)"
-            + "|grails/testing/.*|grails/test/.*|grails/plugin/geb/.*|grails/gorm/transactions/(Rollback|Transactional)");
+            + "|grails/testing/.*|grails/plugin/geb/.*|grails/gorm/transactions/(Rollback|Transactional)");
 
     private final List<Map<String, ClassInfo>> project;
     private final boolean hasBoot;
@@ -42,7 +59,10 @@ final class FrameworkTypes {
         this.hasBoot = hasBoot;
     }
 
-    /** @return the framework type that makes the class visible, or {@code null} */
+    /**
+     * @param test the class holds tests, see {@link BootRules#isTestContainer}
+     * @return the framework type that makes the class visible, or {@code null}
+     */
     String visibleThrough(ChangedClass changed, boolean test) {
         String annotation = search(changed.annotations(), test, true, new HashSet<>());
         return annotation != null ? annotation : search(changed.supertypes(), test, false, new HashSet<>());

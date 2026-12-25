@@ -332,14 +332,18 @@ class GraphBuilderTest {
                 .write("src/main/java/p/Mappers.java", """
                         package p;
                         class Mappers {
-                            Object[] xml = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
-                                    .getResources("classpath:mapper/*.xml");
+                            Object[] xml() throws Exception {
+                                return new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                                        .getResources("classpath:mapper/*.xml");
+                            }
                         }""")
                 .write("src/test/java/p/NamesTest.java", """
                         package p;
                         class NamesTest {
-                            Object[] all = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
-                                    .getResources("classpath*:p/**/*.class");
+                            Object[] all() throws Exception {
+                                return new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                                        .getResources("classpath*:p/**/*.class");
+                            }
                         }""")
                 .compile();
         assertEquals(Set.of(new Edge("class:p/NamesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
