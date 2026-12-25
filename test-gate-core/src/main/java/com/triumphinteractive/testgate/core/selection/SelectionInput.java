@@ -37,27 +37,4 @@ public record SelectionInput(
         boolean forceFull,
         boolean shadow,
         LibraryAnnotations libraries) {
-
-    /**
-     * For the tests of the adapters, which the engine cannot change: without libraries and with the append-only check.
-     *
-     * @param sourceDirs not used. Whether a file is a source comes from the inventories of the tree and the baseline
-     */
-    public SelectionInput(
-            CoverageBaseline baseline,
-            DependencyGraph base,
-            DependencyGraph head,
-            List<Reason> baselineProblems,
-            SortedMap<String, TestTaskSetup> testTasks,
-            String baseCommit,
-            WorkingTree tree,
-            SortedMap<String, String> weakenedTests,
-            List<String> sourceDirs,
-            SelectionPolicy policy,
-            String killSwitch,
-            boolean forceFull,
-            boolean shadow) {
-        this(baseline, base, head, baselineProblems, testTasks, baseCommit, tree, weakenedTests, true, policy,
-                killSwitch, forceFull, shadow, LibraryAnnotations.none());
-    }
 }
