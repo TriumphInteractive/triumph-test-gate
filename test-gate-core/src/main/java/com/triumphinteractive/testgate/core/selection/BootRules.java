@@ -24,6 +24,8 @@ final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     static final String MODULE_CHANGED = "MODULE_CHANGED";
+    private static final String SHARED = "ran while a shared context booted or helped compute a result that a "
+            + "framework keeps";
     private static final String STATIC_INITIALIZER = "<clinit>()V";
     private static final String JUNIT_NESTED = "org/junit/jupiter/api/Nested";
 
@@ -129,7 +131,7 @@ final class BootRules {
                     String name = edge.source().substring(NodeIds.CLASS.length());
                     if (isBoot(name)) {
                         reasons.put(name, new Reason("BOOT_READS_CLASSES", edge.source(), dotted(name)
-                                + " reads the classes of the project and ran while a shared context booted. "
+                                + " reads the classes of the project and " + SHARED + ". "
                                 + NodeIds.describe(seen) + " changed.",
                                 List.of(seen, NodeIds.PROJECT_CLASSES, edge.source())));
                     }
@@ -176,7 +178,7 @@ final class BootRules {
             String name = node.substring(NodeIds.CLASS.length());
             if (isBoot(name) && (isView(name) || moreThanWiring(baseline.bootMethods().get(name)))) {
                 reasons.put(name, new Reason("BOOT_VIEW_CHANGED", node,
-                        dotted(name) + " depends on a changed file and ran while a shared context booted.",
+                        dotted(name) + " depends on a changed file and " + SHARED + ".",
                         ImpactGraph.path(fromFiles, node)));
             }
         }
@@ -195,13 +197,13 @@ final class BootRules {
         }
         if (methods.isEmpty() || methods.contains(CoverageBaseline.ALL_METHODS)) {
             reasons.add(reason("BOOT_METHOD_CHANGED", changed, dotted(changed.name())
-                    + " ran while a shared context booted, and it is unknown which of its methods did.", null));
+                    + " " + SHARED + ". The recording does not identify the method.", null));
             return;
         }
         for (String method : methods) {
             if (!changed.sameBody(method)) {
                 reasons.add(reason("BOOT_METHOD_CHANGED", changed, dotted(changed.name()) + "." + method
-                        + " ran while a shared context booted and is different now.", null));
+                        + " changed. It " + SHARED + ".", null));
                 return;
             }
         }
@@ -213,7 +215,7 @@ final class BootRules {
             if (isBoot(name)) {
                 reasons.add(reason("BOOT_SHAPE_CHANGED", changed, "The members, hierarchy, or annotations of "
                         + dotted(changed.name()) + " changed, and " + dotted(name)
-                        + " ran while a shared context booted.", ImpactGraph.path(below, name)));
+                        + " " + SHARED + ".", ImpactGraph.path(below, name)));
                 return;
             }
         }
@@ -235,7 +237,7 @@ final class BootRules {
                         path.add(user);
                     }
                     reasons.add(reason("BOOT_SHAPE_CHANGED", changed, dotted(changed.name()) + " changed, and "
-                            + dotted(user) + ", which uses it, ran while a shared context booted.", path));
+                            + dotted(user) + ", which uses it, " + SHARED + ".", path));
                     return;
                 }
             }

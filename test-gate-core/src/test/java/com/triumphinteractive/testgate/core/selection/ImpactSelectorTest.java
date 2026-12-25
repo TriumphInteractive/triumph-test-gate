@@ -409,7 +409,8 @@ class ImpactSelectorTest {
         changed("src/main/java/p/B.java");
         Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
         assertEquals("class:p/A", reason.subject());
-        assertEquals("p.A reads the classes of the project and ran while a shared context booted. p.B changed.",
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. p.B changed.",
                 reason.message());
         assertEquals(List.of("class:p/B", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
 
@@ -426,7 +427,8 @@ class ImpactSelectorTest {
         boot.put("p/A", set("<init>()V"));
         changed("src/main/java/p/B.java");
         Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
-        assertEquals("p.A reads the classes of the project and ran while a shared context booted. "
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. "
                 + "src/main/java/p/B.java changed.", reason.message());
         assertEquals(List.of("file:src/main/java/p/B.java", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
     }
@@ -627,6 +629,7 @@ class ImpactSelectorTest {
         scoped("p.ATest");
         head().body("p/A", "boot()V", "2");
         Reason reason = full("BOOT_METHOD_CHANGED").escalations().getFirst();
+        assertTrue(reason.message().contains("framework keeps"), reason.message());
         assertEquals(List.of("file:" + A, "class:p/A"), reason.path());
     }
 
@@ -634,7 +637,7 @@ class ImpactSelectorTest {
     void unknownBootMethodsEscalateOnAnyChange() {
         boot.put("p/A", set("*"));
         head().body("p/A", "run()V", "2");
-        full("BOOT_METHOD_CHANGED");
+        assertTrue(full("BOOT_METHOD_CHANGED").escalations().getFirst().message().contains("framework keeps"));
     }
 
     @Test
