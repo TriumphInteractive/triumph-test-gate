@@ -87,7 +87,7 @@ class IsolationTest {
         assertEquals(SUCCESS, project.runTwice("testGateCheckReceipt", "--accept-mode", "authoritative")
                 .task(":testGateCheckReceipt").getOutcome());
         assertTrue(project.fail("testGateVerify", "test", "--tests", "*Beta*").getOutput()
-                .contains("--tests does not work together"));
+                .contains("does not work together with the test gate: :test would run only [*Beta*]"));
     }
 
     @Test

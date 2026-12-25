@@ -416,6 +416,8 @@ named as limits in this section.
   `selection.json` in an action directly before the action of Gradle that runs the tests, and check themselves and write
   their execution marker in an action directly after it (**Changed**: not `doFirst` and `doLast`). The same holds for the two
   actions of a recording. Gradle's own action is found by its class; a task that does not have exactly one fails.
+  Not prevented, because only a script that means it does this: an action that is put into the list by index, between
+  ours and Gradle's.
 - Every step of a run needs the step before it from the same build (**Changed**). One build service per project knows
   what this build has done: `testGateGraph` asks it for the tasks that write classes, `testGatePlan` and the start of a
   recording for the graph, `testGateVerify` for the plan, and `testGateMergeCoverage` for the start of the recording. A
