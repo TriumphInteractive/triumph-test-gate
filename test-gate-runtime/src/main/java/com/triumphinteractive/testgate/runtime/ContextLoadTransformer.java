@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.runtime;
 import java.lang.instrument.ClassFileTransformer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -31,8 +32,11 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
     private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
     private static final String FACTORY_BEAN = "(Lorg/springframework/beans/factory/FactoryBean;";
-    private static final List<byte[]> MARKERS = List.of(bytes("L" + CONFIGURATION + ";"),
-            bytes("org/springframework/context/"), bytes(CREATE_SINGLETON), bytes(CREATE_OBJECT));
+    /** A class that declares one of the observed methods has its name as a constant. */
+    private static final List<byte[]> NAMES = List.of(bytes("loadContext"), bytes("restart"), bytes("pause"),
+            bytes("getSingleton"), bytes(CREATE_OBJECT));
+    /** Other classes than contexts have methods with the names of the two that switch a context. */
+    private static final byte[] SPRING_CONTEXT = bytes("org/springframework/context/");
 
     private final Consumer<String> uncertain;
 
@@ -52,13 +56,13 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 // The caller of defineClass may leave the name out.
                 className = EntryInstrumenter.className(classFile);
             }
-            if (!className.equals(MANAGER) && MARKERS.stream().noneMatch(marker -> contains(classFile, marker))) {
+            if (!className.equals(MANAGER) && !hasConstant(classFile, NAMES)) {
                 return null;
             }
             ClassReader reader = new ClassReader(classFile);
             // Without a common superclass lookup, which would load classes: existing frames stay, and ours name no type.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-            Brackets brackets = new Brackets(writer);
+            Brackets brackets = new Brackets(writer, contains(classFile, SPRING_CONTEXT));
             reader.accept(brackets, 0);
             if (!brackets.changed) {
                 return null;
@@ -88,6 +92,49 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * Whether the constant pool has one of the texts as a whole constant. Every class that the JVM loads comes through
+     * here, so this reads only the pool, and of its texts only those of the right length.
+     */
+    static boolean hasConstant(byte[] classFile, List<byte[]> texts) {
+        try {
+            int count = unsignedShort(classFile, 8);
+            int offset = 10;
+            for (int index = 1; index < count; index++) {
+                switch (classFile[offset]) {
+                    case 1 -> {
+                        int length = unsignedShort(classFile, offset + 1);
+                        int start = offset + 3;
+                        for (byte[] text : texts) {
+                            if (text.length == length && Arrays.equals(classFile, start, start + length, text, 0, length)) {
+                                return true;
+                            }
+                        }
+                        offset = start + length;
+                    }
+                    case 7, 8, 16, 19, 20 -> offset += 3;
+                    case 15 -> offset += 4;
+                    case 3, 4, 9, 10, 11, 12, 17, 18 -> offset += 5;
+                    case 5, 6 -> {
+                        offset += 9;
+                        index++;
+                    }
+                    default -> {
+                        // A kind of constant that came after Java 25: the reader decides.
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (ArrayIndexOutOfBoundsException e) {
+            return true;
+        }
+    }
+
+    private static int unsignedShort(byte[] bytes, int offset) {
+        return (bytes[offset] & 0xff) << 8 | bytes[offset + 1] & 0xff;
+    }
+
     private static boolean contains(byte[] all, byte[] part) {
         outer:
         for (int start = 0; start <= all.length - part.length; start++) {
@@ -108,9 +155,11 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         private boolean restart;
         private boolean creation;
         private boolean manager;
+        private final boolean springContext;
 
-        private Brackets(ClassVisitor next) {
+        private Brackets(ClassVisitor next, boolean springContext) {
             super(Opcodes.ASM9, next);
+            this.springContext = springContext;
         }
 
         @Override
@@ -130,7 +179,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 changed = true;
                 load = true;
                 return new Bracket(next, Kind.LOAD);
-            } else if ((name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
+            } else if (springContext && (name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
                 changed = true;
                 restart |= name.equals("restart");
                 return new Bracket(next, Kind.SWITCH);
