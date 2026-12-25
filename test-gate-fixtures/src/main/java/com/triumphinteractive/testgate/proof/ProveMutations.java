@@ -335,21 +335,30 @@ public final class ProveMutations {
 
     /**
      * A build can fail for other reasons than its tests, and the reports are red all the same. A mutant counts as
-     * killed only if the gate itself said so, and for no other reason: its receipt belongs to this plan, has failed,
-     * and names the same tests, every selected class of every task has a report, and the receipt has no problem that
-     * is not a failed test. A test task that did not run, or a selected class without a result, fails the gate as
-     * well, and must not pass for a kill next to a test that happens to fail.
+     * killed only if a test that the plan selected is red, in the task that it was selected for, and the gate itself
+     * said so, and for no other reason: its receipt belongs to this plan, has failed, and names the same tests as
+     * failed, every selected class of every task has a report, and the receipt has no problem that is not a failed
+     * test. A test task that did not run, or a selected class without a result, fails the gate as well, and must not
+     * pass for a kill next to a test that happens to fail. Each of these is asked here, whatever the caller asks.
      *
      * @return what is wrong, or null
      */
     static String unreported(Workspace workspace, Map<String, Object> selection, Reports reports)
             throws IOException {
         SortedSet<String> red = reports.red();
+        if (red.isEmpty()) {
+            return "the build failed, but no report of a test is red";
+        }
+        // Not from the receipt: the proof reads the plan and the reports itself.
+        SortedSet<String> selected = tests(selection, "selectedTests");
+        SortedSet<String> unselected = without(red, selected);
+        if (!unselected.isEmpty()) {
+            return "tests failed that the plan did not select: " + unselected;
+        }
         if (!Files.exists(workspace.file(RECEIPT))) {
             return "the build failed, but the gate wrote no receipt";
         }
-        // Not from the receipt: the proof reads the plan and the reports itself.
-        SortedSet<String> notRun = without(tests(selection, "selectedTests"), reports.all());
+        SortedSet<String> notRun = without(selected, reports.all());
         notRun.removeAll(tests(selection, "mayNotRun"));
         if (!notRun.isEmpty()) {
             return "the plan selected " + notRun + ", but they have no report";
@@ -369,13 +378,21 @@ public final class ProveMutations {
             return "the gate reported " + reported + " as failed, but the reports say " + red;
         }
         SortedSet<String> others = new TreeSet<>();
+        SortedSet<String> failed = new TreeSet<>();
         for (Object problem : CanonicalJson.array(receipt.get("problems"), "problems")) {
             Map<String, Object> entry = CanonicalJson.object(problem, "problems");
-            if (!"TEST_FAILED".equals(entry.get("code"))) {
+            if ("TEST_FAILED".equals(entry.get("code"))) {
+                failed.add(String.valueOf(entry.get("subject")));
+            } else {
                 others.add(entry.get("code") + " (" + entry.get("subject") + ")");
             }
         }
-        return others.isEmpty() ? null : "the gate failed for more than failed tests: " + others;
+        if (!others.isEmpty()) {
+            return "the gate failed for more than failed tests: " + others;
+        }
+        // The problem names the class. The task is in the inventory above.
+        return failed.equals(classes(red)) ? null
+                : "the receipt has TEST_FAILED for " + failed + ", but the reports are red for " + classes(red);
     }
 
     private static Map<String, Object> inventory(Workspace workspace) throws IOException {
