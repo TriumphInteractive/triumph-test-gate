@@ -1,21 +1,13 @@
 * xref:index.adoc[Introduction]
-
-.Use
 * xref:getting-started.adoc[Getting started]
 * xref:ci-setup.adoc[CI setup]
 * xref:troubleshooting.adoc[Troubleshooting]
-
-.Reference
-* xref:configuration.adoc[Configuration]
 * xref:escalations.adoc[Escalations]
+* xref:configuration.adoc[Configuration]
 * xref:files.adoc[Files and receipts]
 * xref:known-limitations.adoc[Known limitations]
 * xref:compatibility.adoc[Compatibility]
-
-.Background
 * xref:how-it-works.adoc[How it works]
 * xref:comparison.adoc[Comparison]
-
-.Project
 * xref:contributing.adoc[Contributing and releasing]
 * xref:changelog.adoc[Changelog]
