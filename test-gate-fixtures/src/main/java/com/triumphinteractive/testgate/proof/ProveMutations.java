@@ -44,8 +44,11 @@ public final class ProveMutations {
         }
     }
 
-    /** All test classes with a report, and those of them with a failure. Nested classes count as their outer class. */
-    private record Reports(SortedSet<String> all, SortedSet<String> red) {
+    /**
+     * All test classes with a report, and those of them with a failure, each with its task: the same class can pass in one
+     * task and fail in another. Nested classes count as their outer class.
+     */
+    record Reports(SortedSet<String> all, SortedSet<String> red) {
     }
 
     private final Options options;
@@ -232,8 +235,8 @@ public final class ProveMutations {
             return new Result(mutant, Outcome.ESCAPED, "the gate passed with failed tests, see " + log, data);
         } else if (gated && selected.size() >= total) {
             problem = "selected everything";
-        } else if (gated && !would.containsAll(mutant.killedBy())) {
-            problem = "does not select every test that the mutant breaks: " + without(mutant.killedBy(), would);
+        } else if (gated && !classes(would).containsAll(mutant.killedBy())) {
+            problem = "does not select every test that the mutant breaks: " + without(mutant.killedBy(), classes(would));
         }
         if (problem == null && decision.equals("SCOPED") && (generated || options.crossCheck())) {
             return crossCheck(workspace, mutant, would, name + ".full.log", data);
@@ -256,7 +259,8 @@ public final class ProveMutations {
         data.put("fullRunFailedTests", reports.red());
 
         SortedSet<String> known = new TreeSet<>();
-        inventory.values().forEach(tests -> known.addAll(CanonicalJson.object(tests, "inventory").keySet()));
+        inventory.forEach((task, tests) ->
+                CanonicalJson.object(tests, "inventory").keySet().forEach(test -> known.add(id(task, test))));
         SortedSet<String> missing = without(known, reports.all());
         SortedSet<String> escaped = without(reports.red(), would);
         data.put("escapedTests", escaped);
@@ -276,6 +280,16 @@ public final class ProveMutations {
     private static SortedSet<String> without(SortedSet<String> names, SortedSet<String> removed) {
         SortedSet<String> result = new TreeSet<>(names);
         result.removeAll(removed);
+        return result;
+    }
+
+    private static String id(String task, String test) {
+        return task + " " + test;
+    }
+
+    private static SortedSet<String> classes(SortedSet<String> ids) {
+        SortedSet<String> result = new TreeSet<>();
+        ids.forEach(id -> result.add(id.substring(id.indexOf(' ') + 1)));
         return result;
     }
 
@@ -304,10 +318,11 @@ public final class ProveMutations {
         return CanonicalJson.readFile(workspace.file("build/test-gate/selection.json"));
     }
 
-    private static SortedSet<String> tests(Map<String, Object> selection, String member) {
+    static SortedSet<String> tests(Map<String, Object> selection, String member) {
         SortedSet<String> result = new TreeSet<>();
         CanonicalJson.object(selection.get(member), member)
-                .forEach((task, tests) -> result.addAll(CanonicalJson.strings(tests, member)));
+                .forEach((task, tests) ->
+                        CanonicalJson.strings(tests, member).forEach(test -> result.add(id(task, test))));
         return result;
     }
 
@@ -321,8 +336,11 @@ public final class ProveMutations {
                 .mapToInt(tests -> CanonicalJson.object(tests, "inventory").size()).sum();
     }
 
-    /** Read independently of the engine, so that the proof does not depend on the code that it checks. */
-    private static Reports reports(Workspace workspace) throws IOException {
+    /**
+     * Read independently of the engine, so that the proof does not depend on the code that it checks. The fixtures have one
+     * project, and Gradle gives each test task a directory with its name.
+     */
+    static Reports reports(Workspace workspace) throws IOException {
         Reports result = new Reports(new TreeSet<>(), new TreeSet<>());
         Path directory = workspace.file("build/test-results");
         if (!Files.exists(directory)) {
@@ -335,9 +353,10 @@ public final class ProveMutations {
                     String name = matcher.group(1);
                     int nested = name.indexOf('$');
                     name = nested < 0 ? name : name.substring(0, nested);
-                    result.all().add(name);
+                    String id = id(":" + directory.relativize(file).getName(0), name);
+                    result.all().add(id);
                     if (!(matcher.group(2).equals("0") && matcher.group(3).equals("0"))) {
-                        result.red().add(name);
+                        result.red().add(id);
                     }
                 }
             }

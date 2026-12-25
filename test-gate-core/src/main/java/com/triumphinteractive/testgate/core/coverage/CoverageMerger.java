@@ -191,7 +191,7 @@ public final class CoverageMerger {
                 try (Stream<Path> files = Files.walk(directory)) {
                     if (files.map(file -> directory.relativize(file).toString().replace('\\', '/'))
                             .filter(name -> name.endsWith(".class"))
-                            .map(name -> name.replaceFirst("(\\$.*)?\\.class$", "").replace('/', '.'))
+                            .map(name -> name.replaceFirst("\\.class$", "").replace('/', '.'))
                             .anyMatch(name -> !excluded.contains(name))) {
                         return true;
                     }

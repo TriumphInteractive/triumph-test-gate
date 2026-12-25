@@ -256,6 +256,8 @@ class MainTest {
         assertTrue(project.output.contains("p.UpperTest"), project.output);
         project.excluded.clear();
         project.excluded.add("p.Unknown");
+        // A new helper that the patterns leave out.
+        project.excluded.add("p.UpperTest$New");
         assertEquals("SCOPED", project.plan().get("decision"));
 
         project.classpath.set(1, "library.jar 3");

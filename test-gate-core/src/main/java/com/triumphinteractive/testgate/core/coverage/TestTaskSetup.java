@@ -13,7 +13,7 @@ import java.util.TreeSet;
  * What decides, apart from the code of the project, which tests a test task finds and what they run against.
  *
  * @param discovery patterns, filters, tags, and similar settings by name
- * @param excluded  top-level classes in the class directories of the task that the task does not look at
+ * @param excluded  classes in the class directories of the task that the task does not look at, nested ones on their own
  * @param classpath files of the runtime class path that the project does not build, in order, each as its name and its
  *                  digest
  */
