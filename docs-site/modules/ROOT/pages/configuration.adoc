@@ -2,11 +2,14 @@
 
 Every option has a default, so an empty `testGate` block is a complete configuration. The defaults run everything when something is uncertain. The few options that trade full runs for risk say so in their description.
 
+On this page: <<complete,all options at a glance>>, <<general,general options>>, <<baseline,`baseline`>>, <<policy,`policy`>> with <<globs,globs>>, <<source-reading-tests,tests that read files>>, <<rules,built-in rules>>, and <<ignored,ignored files>>, <<shadow,`shadow`>>, <<tasks,tasks>>, <<properties,properties>>, and <<test-tasks,what changes for test tasks>>.
+
 [IMPORTANT]
 ====
-The `testGate` block is part of a build file, and a changed build file means a full run until a baseline contains it. After a change of the configuration, commit and xref:getting-started.adoc#record[record a new baseline].
+The `testGate` block is part of a build file, and a changed build file requires all tests until a baseline contains it. After a change of the configuration, commit and xref:getting-started.adoc#record[record a new baseline].
 ====
 
+[#complete]
 == The Complete Block
 
 All options with their defaults. The commented lines are examples, not defaults.
@@ -50,6 +53,7 @@ testGate {
 }
 ----
 
+[#general]
 == General
 
 [cols="1,1,3",options="header"]
@@ -81,7 +85,7 @@ testGate {
 |===
 |Option |Default |Meaning
 |`coverageFile`, `graphFile`, `receiptFile` |In `.test-gate/baseline/` of the project |Where a recording writes the baseline, and where the plan reads it. The three files belong together
-|`requireSealed` |`true` |Whether a baseline without a receipt escalates. Leave it on. A receipt that is there must always be valid. See {repo-url}/SECURITY.md[what the seal proves]
+|`requireSealed` |`true` |Whether a baseline without a receipt requires all tests. Leave it on. A receipt that is there must always be valid. See {repo-url}/SECURITY.md[what the seal proves]
 |===
 
 [#policy]
@@ -92,7 +96,7 @@ testGate {
 |Option |Default |Meaning
 |`alwaysFullRun.paths` |None |<<globs,Globs>> of files whose change always means a full run, in addition to the <<rules,built-in rules>>. Call `paths` with one or more globs
 |`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of everything
-|`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not escalate. A weakened test can then pass a scoped run
+|`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not require all tests. A weakened test can then pass a scoped run
 |`canaries` |None |Test classes that are part of every selection. A name that does not exist is an error
 |`sourceReadingTests` |None |Tests that read files of the repository. See <<source-reading-tests>>
 |`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>. A wrong entry here causes missed tests
@@ -104,7 +108,7 @@ testGate {
 
 Globs are relative to the root of the Git repository, also in a project below it, and use forward slashes. `+*+` stays within a directory, and `+**+` crosses directories, including none, so `+docs/**+` also matches `docs` itself. Everything else is literal and case-sensitive.
 
-Other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading `/` or `./`, and a trailing `/` fail the build. Read as literal text, such a pattern would silently match nothing.
+These patterns fail the build, because read as literal text they would silently match nothing: other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading `/`, `./`, or `../`, a trailing `/`, a double slash, and an empty pattern.
 
 [#source-reading-tests]
 === Tests That Read Files
@@ -125,14 +129,14 @@ testGate {
 ----
 
 * For files that the gate maps anyway, such as Java sources, the entry is enough. A changed comment then selects the test, although no class changed.
-* For files that nothing else knows, such as `data/prices.txt`, the entry selects the test, but the change still escalates as xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`]. Add such files to `ignored` too, if you are sure that only the declared tests read them.
+* For files that nothing else knows, such as `data/prices.txt`, the entry selects the test, but the change still requires all tests as xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`]. Adding such files to `ignored` too makes the run scoped. That is safe only if *every* test that reads them is declared here and no production code reads them. A reader that you forget is a missed test. When you are not sure, leave `ignored` out and keep the full run.
 
 A test class that does not exist is an error.
 
 [#rules]
 === Built-In Rules
 
-A changed file that matches one of these globs escalates with xref:escalations.adoc#POLICY_PATH[`POLICY_PATH`]. The sentence of the escalation names the id.
+A changed file that matches one of these globs requires all tests, with the code xref:escalations.adoc#POLICY_PATH[`POLICY_PATH`]. The message names the id of the rule. If several rules match a file, it names only the first. Your own `alwaysFullRun` paths have the id `user:always-full-run`.
 
 [cols="2,3",options="header"]
 |===
@@ -161,9 +165,9 @@ A changed file that matches one of these globs escalates with xref:escalations.a
 |`grails:url-mappings`, `grails:interceptors` |`+**/grails-app/controllers/**/*UrlMappings.*+`, `+**/grails-app/controllers/**/*Interceptor.*+`
 |===
 
-The configured baseline files, the kill-switch, and its audit log are exempt from every rule, so a baseline in the repository doesn't escalate.
+The rules do not apply to the configured baseline files, the kill-switch, and its audit log, so a baseline in the repository does not require all tests.
 
-A disabled rule only removes that one escalation. The file can still escalate for another reason, for example as xref:escalations.adoc#UNMAPPED_FILE[unmapped].
+A disabled rule only removes that one reason. The file can still require all tests for another one, for example as xref:escalations.adoc#UNMAPPED_FILE[an unknown file].
 
 [#ignored]
 === Built-In Ignored Files
@@ -175,7 +179,9 @@ A change to one of these files affects no test:
 
 Two exceptions: a file below a source or resource directory is not ignored, and if a test class contains the name of such a file in a string, a change to the file selects that test.
 
-Everything else that the gate can't map escalates, including files that have nothing to do with tests, such as CI workflows or front-end sources. List them in `ignored` if you are sure.
+Every other file that the gate knows nothing about requires all tests, also one that has nothing to do with tests.
+
+`ignored` is the option with the most risk: the gate can't check an entry. Name single files or narrow directories that you know, such as `design/**` or `.github/CODEOWNERS`. Don't ignore a directory that contains files which a build, a test, or production code reads, such as all of `.github/`. A file that Git ignores but that is below a source directory does not belong here either: track it or move it. When you are not sure, keep the full run.
 
 [#shadow]
 == `shadow`
@@ -191,21 +197,23 @@ These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
 |`infrastructureFailures` |None |Test classes whose failures are known to come from the environment. They don't trip the switch, but they still fail the gate
 |===
 
+[#tasks]
 == Tasks
 
 [cols="2,3",options="header"]
 |===
 |Task |Purpose
 |`testGateMergeCoverage` |With `-PtestGateCollect=true`: runs all controlled tests with the recorder and writes a new baseline
-|`testGateVerify` |Plans, runs the tests, checks that exactly the planned tests ran and passed, and writes `build/test-gate/receipt.json`
-|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision, without running tests
+|`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `build/test-gate/receipt.json`
+|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision, without running tests. It first xref:troubleshooting.adoc#deleted[deletes the receipt, the plan, and the JUnit XML reports] of the run before it
 |`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
 |`testGateExplain` |xref:troubleshooting.adoc#explain[Explains a connection]. Needs `--file`, `--test`, or both
-|`testGateClearKillSwitch` |xref:troubleshooting.adoc#kill-switch[Clears the kill-switch]. Needs `--reason`
+|`testGateClearKillSwitch` |xref:troubleshooting.adoc#kill-switch[Clears the kill-switch]. Needs `--reason`. It compiles nothing and needs no baseline
 |===
 
-All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[Files] lists what they write.
+All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[Files] lists what they write. The output of a recording also shows `testGatePrepareRecording`, a helper task that deletes old reports and notes the setup of the test tasks.
 
+[#properties]
 == Gradle Properties and Environment
 
 [cols="2,3",options="header"]
@@ -216,7 +224,7 @@ All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[F
 |`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
-Both properties accept only `true` and `false`.
+Both properties are `false` if they are absent. A property without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
 
 [#test-tasks]
 == What the Gate Does to Test Tasks
@@ -224,8 +232,8 @@ Both properties accept only `true` and `false`.
 A plain `./gradlew test` is not changed. While `testGateVerify` is part of the build, or while a recording runs, each controlled test task
 
 * always runs, and never comes from the build cache
-* must use the JUnit Platform and write its JUnit XML report to a directory of its own
-* must not change its filters or options while it runs, for example in `doFirst`
+* must use the JUnit Platform and write its JUnit XML report to a directory of its own. The gate turns that report on and deletes the XML files of the run before
+* must not change its filters, its options, the classes that it looks at, or its libraries while it runs, for example in `doFirst`. xref:troubleshooting.adoc#test-task[It fails after its tests] if it does
 * is skipped in a gate if the plan selected none of its tests
 * does not fail the build by itself in a gate: `testGateVerify` reads the reports and fails instead. In a recording, a failing test fails the task
 
