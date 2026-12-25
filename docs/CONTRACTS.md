@@ -75,9 +75,13 @@ unless the owner did more at boot than being created (section 6).
   a call of a method `forPackage*` of EqualsVerifier (`nl/jqno/equalsverifier/`), a call of `findAllClassesIn*` or
   `streamAllClassesIn*` of `ReflectionSupport` or `ReflectionUtils` of the JUnit Platform, and any use of Spring's
   `PathMatchingResourcePatternResolver` in a class of a test source set. Production code mostly uses that resolver for
-  other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. A dynamic Groovy
-  call has no owner: it counts if the name fits and the class also refers to the type. These three are tested with
-  stand-ins and with the real `ReflectionSupport`.
+  other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. A call is every
+  way in which bytecode names the method with its owner (**Changed**): an invocation, a method reference
+  (`ReflectionSupport::findAllClassesInPackage`), a method handle as a constant, and the bootstrap method of a dynamic
+  call or constant with its arguments. A name without an owner counts if the class also refers to the type: a string
+  constant (reflection with `getMethod("forPackage", ...)`), a dynamic call of Groovy, a method pointer or method
+  reference of Groovy, and an entry of a call site table of Groovy. Not found: a type that is itself only named in a
+  string (`Class.forName`). These three are tested with stand-ins and with the real `ReflectionSupport`.
   Known limits: `ApplicationContext.getResources` and other resolvers with a pattern for class files, the resolver in
   production code, a Groovy class compiled with call site arrays instead of `invokedynamic`, code of the project that lists
   class files itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
@@ -155,17 +159,43 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   and the tree is dirty if that holds against `HEAD`. Its digest in `selection.json` stands for the checked-out commit
   and the content of every file that differs from it, so `verify` sees a later edit inside it. A repository that the
   compared commit does not record (not yet committed as a submodule, or not a submodule at all) counts as added in the
-  same way. A source directory inside such a repository counts there as in the repository itself: a file in it that
-  Git ignores is a change. A submodule that is not checked out does not have the files of its commit and counts as deleted: check
-  the submodules out for the baseline and for every run, or the run is `FULL` and dirty. A repository inside the tree
-  that Git cannot read (no commit yet, damaged) fails the command with what Git says about it.
+  same way. The files that Git ignores in the source directories are listed for such a repository as for the
+  repository itself (next item but one), and are not a part of its digest. A source directory can be below the
+  repository, be the repository, or contain it: the last two make the whole repository a source directory, and so on
+  for repositories inside of it (**Changed**: such a source directory lost its ignored files).
+  A submodule that is not checked out does not have the files of its commit and counts as deleted: check
+  the submodules out for the baseline and for every run, or the run is `FULL` and dirty. A submodule directory that
+  has files but no repository (no `.git` in it) says nothing about a commit: it is a change whose digest stands for its
+  files (**Changed**: it counted as deleted, with the same digest whatever the files were). A repository inside the
+  tree that Git cannot read (no commit yet, damaged) fails the command with what Git says about it.
 - **Edits while the engine compares (Changed).** The names of the files, the differences, and the checked-out commit are
-  read at slightly different times. A capture counts only if a second look at its end finds the same names, the same
-  differences against each compared commit, and the same checked-out commit. Otherwise it is repeated, and after three
-  attempts the command fails (exit code 3) and says that the files keep changing. This rules out a result that
-  combines a listing from before an edit with differences from after it. Not seen: an edit after the second look
-  (`verify` compares the digests of the plan with the files again and fails on a difference), and an edit and its
-  exact reversal between two looks.
+  read at slightly different times, and so is each repository inside the working tree. One look therefore covers the
+  whole tree: the repository and every repository inside it, with the checked-out commits, the differences against
+  each compared commit, the SHA-256 of every file that differs, and the files that Git ignores in the source
+  directories with theirs. A capture counts only if two looks in a row are equal. Otherwise the later look is compared
+  with one more, and after three unequal pairs the command fails (exit code 3) and names a path that changed. This
+  rules out a result that combines a listing from before an edit with differences from after it, or one repository
+  from before an edit with another one from after it. A later look uses the indexes of the first one, so it reads only
+  the files whose size or time changed since, as Git does. Not seen: an edit after the last look (`verify` compares
+  the digests of the plan with the files again and fails on a difference), an edit and its exact reversal between two
+  looks, and an edit between two looks that keeps size and time of a file that equals its commit.
+- **Files that Git ignores (Changed).** A file in a source or resource directory takes part in the build also if Git
+  ignores it, for example local settings in `src/test/resources`, and no commit says what it was. So the baseline
+  says it: `coverage.json` has `ignoredFiles`, the repository-relative path of each such file to the SHA-256 of its
+  content, as it was when the recording was merged. Files in repositories inside the tree have the path of the
+  repository in front; a repository that Git ignores as a whole is one entry with the digest of its state. A source
+  directory that Git ignores as a whole is left out, because it holds generated sources. The plan compares the files
+  on disk with this inventory. One that was added, changed, or deleted is a changed file like any other: it is in
+  `changedFiles`, the policy rules, `policy.ignored`, and `sourceReadingTests` apply to it, and if nothing models it,
+  it is an `UNMAPPED_FILE` whose message says that Git ignores it and what happened to it. One that is as in the
+  baseline is no change. `selection.json` has the inventory of the plan in `ignoredFiles`, and `verify` compares it
+  with the files again (`WORKING_TREE_CHANGED`). These files never make the tree dirty: `dirty` says whether the
+  files differ from the commit, and the commit does not have them. The receipt has `ignoredFilesSha256`, the SHA-256
+  of the canonical JSON of the inventory of the plan (of `{}` if there is none), and `check-receipt` adds a `Note:`
+  line that names up to ten of the files: the commit alone does not say everything that was tested. Without a usable
+  baseline nothing is compared, and the run is `FULL` anyway. A baseline without `ignoredFiles` is `BASELINE_INVALID`.
+  Cost: every such file is read at each look, so twice per command. The baseline holds digests, never content; the
+  digest of a file with few possible contents can be guessed, which matters if the baseline is committed.
 - `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
@@ -227,6 +257,29 @@ Escalate a changed class `C` when one of these holds:
    `@ActiveProfiles`, `@MockitoBean`, `@Autowired`, `@Import`, and the unit and integration support of Grails.
    Cost: adding a test method changes the shape of its class, so a test class with a type that is not in the list
    (a nested `@Configuration`, `@EmbeddedKafka`, `@ApplicationModuleTest`) runs everything when it gains a test.
+   **Annotations of libraries (Changed).** The name of an annotation of a library says nothing: a stereotype can be
+   behind it (`@interface SharedComponent` that carries `@Component`), and component scanning then takes the class,
+   a test class included. So the engine reads what such an annotation is composed of. The plan request can have
+   `testClasspath`: test task path to the absolute paths of the files and class directories of its runtime class
+   path, in order. For an annotation type that occurs on a changed class and belongs neither to the project, nor to a
+   framework (Spring, Jakarta, `javax.inject`, Grails, AspectJ, Hibernate), nor to a library that is known to
+   register nothing (the JDK, Groovy, Kotlin, Lombok, JetBrains and JSpecify annotations, Jackson, Checker Framework,
+   SpotBugs, Error Prone, API Guardian, JUnit, Spock), the class file of the type is read from these entries, of all
+   test tasks together, first hit first, and so are the annotations that it carries, recursively. Nothing else of the
+   class path is read. The annotation makes the class visible if a framework type is behind it (on a test container
+   one that is not in the list above), with a message that names both, and if its class file is not found or cannot
+   be read, with a message that says so. Without `testClasspath` nothing can be read, so every such annotation counts:
+   a build should always send it. On a class of the application the annotation counts in any case if the recording
+   saw a shared context, as before: a library can act on its annotation by name, as an aspect does, and a class of
+   the application can be a bean of that context. Without a shared context its composition decides (**Changed**: it
+   did not count there at all). The lists of types above cannot become shorter through this: a framework type acts
+   by its name, through registration files, or through a listener, and not through what it is composed of
+   (`@Entity`, `@EmbeddedKafka`). Tested with a real library and the real component scanning of Spring: a new test
+   class with a library annotation that carries `@Component`, directly or through a second library annotation, from
+   a class directory and from a jar, becomes a bean, breaks a test that scans the package, and the plan is `FULL`; a
+   library annotation that carries nothing of a framework leaves the plan scoped; without the class path, or without
+   the library on it, the plan is `FULL`. Not covered: a stereotype that a test class inherits from a library
+   superclass through an `@Inherited` annotation; the supertypes of library types are not read.
    **Not modeled:** what one test leaves behind for another in the same JVM or outside of it: rows in a shared
    database or container, static fields, system properties, a broker, a context that two tests share through the
    context cache, or a context that a new test adds to the cache and that evicts or blocks the port of another. Such
@@ -243,8 +296,12 @@ Escalate a changed class `C` when one of these holds:
    method, also if that is only a constructor (code `BOOT_READS_CLASSES`). It may have read every class file while the
    context booted.
 
-A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
-the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
+A change that hits none of these changed no method body that the recorded boot executed, and no shape, annotation, or
+name that these rules connect with a boot. That is what the rules cover, not a proof that the boot is the same: the
+boot of the changed code can take another path than the recorded one for reasons that no rule sees, for example a
+class that a library finds in a way that is not listed in section 4, a name that is put together at run time, or a
+value that the recording did not read because a condition was different. With `escalateOnBootSetTouch = false`, select
+all `contextTests` instead.
 
 For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
 static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access, accessors of trait
@@ -451,7 +508,11 @@ whose classes all have equal digests (comments, formatting) affects nothing but 
 `BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
-are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+**Skipped classes (Changed).** A test class whose tests were all skipped in the baseline ran no code, so its coverage
+cannot tell which change lets the tests run. It is selected whenever any file differs from the baseline (reason
+`NO_COVERAGE`). If its tests are skipped again, that costs nothing. A class in which only some tests were skipped is
+selected through what the others and its conditions ran; what a skipped test alone would have run is not known.
 
 **Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
 use, and literal rows at the end of the only table of a Spock feature. Everything else is `TEST_WEAKENED`. The rules
@@ -483,6 +544,13 @@ audit log paths are exempt from every rule, tracked or not; a similar name is no
 
 `sourceReadingTests`: test class to globs; a changed path that matches selects the test, in addition to everything else.
 
+**Globs (Changed).** A glob is a path relative to the repository root with forward slashes. `*` stays within a segment,
+`**` crosses segments, everything else is literal and case-sensitive. Rejected as the configuration error of its
+option: an empty or blank pattern, a leading or trailing slash, `//`, white space at the beginning or the end, a
+segment that is `.` or `..` (paths of the repository are in their normal form, so such a pattern would silently match
+nothing), and the characters `?`, `{`, `}`, `[`, `]`, `\`, and `!`. `docs/glob-cases.json` lists accepted and rejected
+patterns; the engine is tested against it, and so is the plugin, so that both decide the same.
+
 **Shadow check (Changed).** The kill-switch trips when a complete run has a failing test outside `wouldSelect` and
 `naturalDecision` is `SCOPED`. If the selector itself said `FULL`, it did not miss anything.
 
@@ -496,10 +564,10 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
-| `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes] | nothing; verdict on stdout or stderr |
+| `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
@@ -514,6 +582,24 @@ setups in `testTasks` are those from before the first test task ran.
 unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
 It also needs one execution marker per `Test` task with selected tests (`"executions": {task: file}` in the request; the file
 holds the `planId`), so that reports of an earlier run cannot be used. The receipt names the digest of the change set.
+
+**One plan, one project (Changed).** `selection.json` and the receipt have `project`: the directory of the project
+relative to the repository root, with forward slashes, empty for the root directory. It comes from `project.projectDir`
+and `project.repoRoot` of the request, so a build sends nothing new. The projects of one build share commit and working
+tree, and only this member tells their plans and receipts apart. `verify` fails with `WRONG_PROJECT` if the plan is for
+another project than its request, and `check-receipt` with `RECEIPT_PROJECT` if the receipt is.
+
+**Files are read once (Changed).** `plan`, `verify`, and `check-receipt` read the head graph, the baseline files, and
+the plan file once each, and parse and hash the same bytes. A file that something replaces while the command runs
+therefore cannot give a receipt for a plan that was not verified: the receipt has the `planId` and the SHA-256 of the
+plan that `verify` read, and `check-receipt` refuses it if another plan is in the file by then.
+
+**Renamed test task (Changed).** The baseline has no results under a new task name. `verify` compares a task that the
+baseline does not know with every task of the baseline that the plan does not have any more, class by class, so a
+known test that is disabled or lost on the way fails with `NEW_SKIP`, `FEWER_TESTS`, or `TEST_NOT_EXECUTED` as in a
+task that kept its name. A task that was added while all tasks of the baseline are still there has nothing to compare
+with; the tasks of the baseline are checked as always. The plan of such a change is `FULL` in both cases
+(`NEW_TEST_TASK`, `TEST_TASK_MISSING`).
 
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
@@ -532,18 +618,20 @@ reads the receipt of a run and the plan, nothing else: not the working tree, not
 commit as the full id; `null` or absent means the commit that is checked out in `project.repoRoot`), `allowDirty` (`null`
 or absent means `false`), and `modes` (the accepted modes, at least one of `preflight`, `shadow`, `authoritative`; anything
 else is the configuration error `modes`). Exit code 0 prints `Receipt accepted: <outcome>, mode <mode>, commit <id>,
-decision <decision>, seal <algorithm>` and, for a plain seal, a `Note:` line. Exit code 2 prints one line
+decision <decision>, seal <algorithm>` and `Note:` lines: one for a plain seal, and one if the run had files that Git
+ignores in the source directories (section 5), which names up to ten of them. Exit code 2 prints one line
 `<CODE>: <sentence>` per problem on stderr and nothing on stdout:
 
 | Code | When |
 |---|---|
 | `RECEIPT_MISSING` | there is no file; nothing else is checked |
-| `RECEIPT_UNREADABLE` | it is not a JSON object, or `outcome`, `commitSha`, `mode`, `selectionSha256`, or `dirty` is absent or has the wrong JSON type |
+| `RECEIPT_UNREADABLE` | it is not a JSON object, or `outcome`, `commitSha`, `mode`, `project`, `selectionSha256`, or `dirty` is absent or has the wrong JSON type |
 | `RECEIPT_TYPE` | `type` is not `RUN`, for example the receipt of a baseline; nothing else is checked |
 | `RECEIPT_NOT_KEYED` | `requireSealed` is true and the receipt does not name the seal `hmac-sha256` |
 | `RECEIPT_SEAL` | the rule of section 5 for seals: no seal, the content does not match it, sealed with a key but `TEST_GATE_SEAL_KEY` is not set, or sealed without a key although it is set |
-| `PLAN_MISMATCH` | the plan file is absent, cannot be read, or its SHA-256 is not `selectionSha256` of the receipt |
+| `PLAN_MISMATCH` | the plan file is absent, cannot be read, or its SHA-256 is not `selectionSha256` of the receipt; or (**Changed**) the plan with that digest is no valid plan, or says something else than the receipt in `planId`, `decision`, `mode`, `commitSha` (`headCommit` of the plan), `dirty`, `project`, or `ignoredFilesSha256`. The message names each such member with both values |
 | `RECEIPT_NOT_PASSED` | `outcome` is not `PASSED` |
+| `RECEIPT_PROJECT` | (**Changed**: new) `project` of the receipt is not the project of the request |
 | `RECEIPT_COMMIT` | `commitSha` is not the expected commit |
 | `RECEIPT_DIRTY` | the run had uncommitted changes and `allowDirty` is not true |
 | `RECEIPT_MODE` | `mode` is not among `modes` |
@@ -564,16 +652,21 @@ and `policy.sourceReadingTests` (a class that is not a test of the project), `po
 adapter that is not on the class path), or `repository` (no Git working tree, which includes a bare repository and a
 `.git` directory, no checked-out commit, or no `git` executable).
 
-**One line per message (Changed).** Every message on stderr is one line, for all exit codes. A line break, a tab, or
-another control character in it, which can come from a glob or a file name of the user, is written as in a Java string
-(`\n`, `\t`, `\u001b`).
+**One line per message (Changed).** Every message on stderr and every line that a command writes to stdout (summary,
+notes, explanation) is one line, for all exit codes. A line break, a tab, or another control character in it, which
+can come from a glob, a file name, or a setting of a test task, is written as in a Java string (`\n`, `\t`,
+`\u001b`).
 
 **No result of an earlier run (Changed).** `graph`, `plan`, and `verify` delete the file named by `output` as the
 first thing after the request was read as JSON, before the schema version or any other member is looked at. So a
 request with a wrong or missing member, and every later failure, leaves no graph, selection, or receipt of an earlier
-run behind. If the old file cannot be deleted (a directory, or on Windows a file that another program holds open), the
-command fails with exit code 3 and names it. A request that is no JSON object, or has no usable `output`, names no
-file to delete. `merge` is the exception on purpose: it keeps the old baseline until the new one is complete.
+run behind. Only what can be such a result is deleted: a regular file at an absolute path (a relative path, a
+directory, and a link are left alone; the command then fails where it checks or writes the member). If any other
+string of the request, at any depth, is the same path, the command deletes nothing and fails with exit code 3: it
+would read what it has just deleted, or overwrite one of its inputs. If the old file cannot be deleted (on Windows a
+file that another program holds open), the command fails with exit code 3 and names it. A request that is no JSON
+object, or has no usable `output`, names no file to delete. `merge` is the exception on purpose: it keeps the old
+baseline until the new one is complete.
 
 **Modes.** `preflight` and `authoritative` are the same to the engine: both select, escalate, and verify in the same way.
 The mode is only written to `selection.json` and to the receipt, so that whoever accepts a receipt as evidence can
