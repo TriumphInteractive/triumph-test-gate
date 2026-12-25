@@ -401,6 +401,17 @@ class MainTest {
         project.report("AdderTest", "one()");
         project.report("UpperTest", "one()");
         project.expect(0, "verify", project.verifyRequest());
+        // The same results with another key, or with none, belong to no plan.
+        project.environment.put(Seal.KEY_VARIABLE, "another key");
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has another one. Both need "
+                + "the same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.clear();
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has none. Both need the "
+                + "same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+        project.expect(0, "verify", project.verifyRequest());
         project.expect(0, "check-receipt", request);
         assertEquals("Receipt accepted: PASSED, mode authoritative, commit " + head
                 + ", decision FULL, seal hmac-sha256", project.output.strip());
