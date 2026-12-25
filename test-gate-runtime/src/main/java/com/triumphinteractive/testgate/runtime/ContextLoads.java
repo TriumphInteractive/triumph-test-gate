@@ -638,8 +638,8 @@ public final class ContextLoads {
         recorder.uncertainIfKept(source(where, callback) + (callback ? "" : subject(thread, call))
                 + " returned a " + type + " of the class " + Asynchronous.className(result.getClass())
                 + ", whose value may be made after the method has returned: the recorder cannot follow that"
-                + (callback ? ". If its library asks the method each time and keeps nothing, name the contract in "
-                        + Callbacks.SETTING : ""));
+                + (callback ? ". If its library asks the method each time and keeps nothing, name the contract as "
+                        + "a.b.Type.method in " + Callbacks.POLICY_OPTION : ""));
     }
 
     /**

@@ -708,7 +708,7 @@ class RecordedBootTest {
         assertEquals(List.of("The callback LazyKeys.generate returned a org.reactivestreams.Publisher of the class "
                 + "reactor.core.publisher.MonoSupplier, whose value may be made after the method has returned: the "
                 + "recorder cannot follow that. If its library asks the method each time and keeps nothing, name the "
-                + "contract in testgate.perCallCallbacks"), uncertain);
+                + "contract as a.b.Type.method in testGate.policy.perCallCallbacks"), uncertain);
     }
 
     /** The same callback in a test class that uses nothing that is kept: the library ends with the class. */

@@ -167,6 +167,8 @@ final class Callbacks {
 
     /** The setting with the contracts that the project adds to {@link #EACH_TIME}, as {@code Type.method} with commas. */
     static final String SETTING = "testgate.perCallCallbacks";
+    /** The Gradle DSL option that feeds {@link #SETTING}, named in user-facing uncertainty hints. */
+    static final String POLICY_OPTION = "testGate.policy.perCallCallbacks";
 
     private static final String OBJECT = "java/lang/Object";
     private static final String TRAIT_BRIDGE = "Lorg/codehaus/groovy/transform/trait/Traits$TraitBridge;";

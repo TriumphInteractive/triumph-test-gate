@@ -279,7 +279,7 @@ A keep window is one call, on any thread, of a method of the table. The rules:
      org.springframework.cache.interceptor.CacheAspectSupport.invokeOperation, for the cached method a.b.Streams.reactive,
      returned a org.reactivestreams.Publisher of the class reactor.core.publisher.MonoSupplier, whose value may be made
      after the method has returned: the recorder cannot follow that`. The reason of a callback ends with the hint to
-     name the contract in `testgate.perCallCallbacks` if its library asks each time.
+     name the contract as `a.b.Type.method` in `testGate.policy.perCallCallbacks` if its library asks each time.
    - Tests: `whatCompletesAFutureThatACallbackReturnedBelongsToTheBootSet` (the loader of an asynchronous cache of
      Caffeine, with a value that another thread makes and with one that the test completes),
      `whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet` and
@@ -545,8 +545,8 @@ Cost, which is precision only:
 - A callback that is not on the list and returns a publisher or a future that cannot be followed makes the recording
   of a project with a shared context uncertain, which is a full run each time (rule 6): a
   `ReactiveUserDetailsService`, a `ReactiveAuthenticationManager`, a `GatewayFilter`. The reason names the callback. If
-  its library asks each time and keeps nothing, the contract belongs into `testgate.perCallCallbacks`, which is no
-  supported option yet (above). The same holds for a singleton that is itself a publisher or such a future, for
+  its library asks each time and keeps nothing, the contract belongs in `testGate.policy.perCallCallbacks` (passed to
+  the recorder through `testgate.perCallCallbacks`). The same holds for a singleton that is itself a publisher or such a future, for
   example a `FluxMessageChannel`; there is no setting for that.
 - A project with a context in a static field, or with an application that a test starts and leaves open, has every
   later test class as a context user, so the callbacks of all of them are in the boot set. The same holds for a bean

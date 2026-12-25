@@ -846,7 +846,8 @@ class RecorderStateTest {
             ContextLoads.callbackReturned(pending, "a.Kept.load");
             recorder.testFinished("a.Kept");
             assertEquals(Set.of("The callback a.Kept.load" + text + ". If its library asks the method each time and "
-                    + "keeps nothing, name the contract in testgate.perCallCallbacks"), uncertain());
+                    + "keeps nothing, name the contract as a.b.Type.method in testGate.policy.perCallCallbacks"),
+                    uncertain());
         });
     }
 
