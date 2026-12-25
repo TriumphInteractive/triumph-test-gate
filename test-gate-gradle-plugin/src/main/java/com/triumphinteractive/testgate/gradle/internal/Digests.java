@@ -209,10 +209,7 @@ public final class Digests {
         return Collections.unmodifiableList(result);
     }
 
-    /** The SHA-256 of a text, in hexadecimal digits. */
-    static String ofText(String text) {
-        return HexFormat.of().formatHex(sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
-    }
+
 
     private static MessageDigest sha256() {
         try {

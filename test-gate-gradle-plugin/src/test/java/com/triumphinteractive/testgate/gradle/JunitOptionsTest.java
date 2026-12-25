@@ -7,11 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
@@ -46,14 +42,7 @@ class JunitOptionsTest {
         return (Map<?, ?>) ((Map<?, ?>) tasks.get(":test")).get("discovery");
     }
 
-    private static String sha256(String text) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
+
 
     /** The options as the engine gets them, or an empty list if the task has none. */
     private static List<?> options(TestProject project, String command) {
@@ -73,8 +62,8 @@ class JunitOptionsTest {
                 }
                 """);
         String here = project.directory.toString().replace('\\', '/');
-        project.write("arguments.txt", "-Djunit.f=file\n-Dfile.secret=hunter3\n# -Djunit.g=comment\n-Djunit.f=file\n"
-                + "\"-Dj\\unit.i=escaped\"\n");
+        project.write("arguments.txt", "-Djunit.f=file -Dline.secret=hunter5\n-Dfile.secret=hunter3\n"
+                + "# -Djunit.g=comment\n-Djunit.f=file\n\"-Dj\\unit.i=escaped\"\n");
         project.write("vm.options", "-Djunit.h=options\n");
         project.write("jdk.args", "-Djunit.e=jdk\n");
         String tool = "-Djunit.c=tool -Dtool.secret=hunter4";
@@ -87,11 +76,11 @@ class JunitOptionsTest {
         project.runTwice(VERIFY);
 
         // In a fixed order, with the line that looks like a comment and with the line that is there twice. Nothing
-        // says which value the tests get: any difference of this list counts. Of a variable, the words that mention
-        // such a property are shown, and the digest of its value is what counts.
+        // says which value the tests get: any difference of this list counts. Of a variable and of a line, the
+        // words that mention such a property stand as they are, and of the other words only their quotes.
         List<String> expected = List.of(
-                "environment JAVA_TOOL_OPTIONS: -Djunit.c=tool (SHA-256 of the value: " + sha256(tool) + ")",
-                "environment JDK_JAVA_OPTIONS: -Djunit.d=\"j (SHA-256 of the value: " + sha256(jdk) + ")",
+                "environment JAVA_TOOL_OPTIONS: -Djunit.c=tool",
+                "environment JDK_JAVA_OPTIONS: -Djunit.d=\"j *\"",
                 "file jdk.args: -Djunit.e=jdk",
                 "systemProperty: junit.a=system property",
                 "systemProperty: junit.b=jvm argument",
@@ -100,7 +89,7 @@ class JunitOptionsTest {
                 "file arguments.txt: -Djunit.f=file",
                 "file arguments.txt: \"-Dj\\unit.i=escaped\"",
                 "file vm.options: -Djunit.h=options",
-                "environment _JAVA_OPTIONS: -Djunit.a=last (SHA-256 of the value: " + sha256("-Djunit.a=last") + ")");
+                "environment _JAVA_OPTIONS: -Djunit.a=last");
         assertEquals(expected, options(project, "plan"));
         // Each property that the tests see is mentioned.
         assertEquals("junit.a=last\njunit.b=jvm argument\njunit.c=tool\njunit.d=j d k\njunit.e=jdk\njunit.f=file\n"
@@ -111,6 +100,8 @@ class JunitOptionsTest {
         // A recording tells the engine the same, although it adds an argument of its own to the task.
         project.run(MERGE, COLLECT);
         assertEquals(expected, options(project, "merge"));
+        assertFalse(project.read("build/stub/merge.json").contains("hunter"));
+        assertFalse(project.read("build/test-gate/run.json").contains("hunter"));
         assertTrue(project.read("build/seen.txt").contains("junit.jupiter.execution.parallel.enabled=false"));
     }
 
@@ -291,8 +282,7 @@ class JunitOptionsTest {
         project.environment("JAVA_TOOL_OPTIONS", ALL);
         BuildResult result = project.run(VERIFY);
         assertFalse(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
-        assertEquals(List.of("environment JAVA_TOOL_OPTIONS: " + ALL + " (SHA-256 of the value: " + sha256(ALL) + ")"),
-                options(project, "plan"));
+        assertEquals(List.of("environment JAVA_TOOL_OPTIONS: " + ALL), options(project, "plan"));
         assertEquals("junit.jupiter.conditions.deactivate=*", project.read("build/seen.txt"));
     }
 

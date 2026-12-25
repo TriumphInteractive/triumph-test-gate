@@ -17,11 +17,14 @@ import org.gradle.api.GradleException;
  * reads its configuration from: they decide which tests are found and run.
  *
  * <p>Nothing here knows which value wins or what a comment is. Each place is searched as text, in a fixed order, and
- * everything that mentions such a property is listed as it stands, twice if it is there twice. A run compares the
- * lists, so any difference counts. The places: the variables from which a JVM takes options, the system properties of
- * the task, its JVM arguments, and the argument files that one of these names ({@code @file}, or
- * {@code -XX:VMOptionsFile=}). Of a file, each line that mentions such a property is kept whole, and no other line.
- * Of a variable that mentions one, the words that do and the digest of its value are kept.
+ * everything that mentions such a property is listed, twice if it is there twice. A run compares the lists, so any
+ * difference counts. The places: the variables from which a JVM takes options, the system properties of the task,
+ * its JVM arguments, and the argument files that one of these names ({@code @file}, or {@code -XX:VMOptionsFile=}).
+ *
+ * <p>The lists are written into the files of a run and into the baseline, and a variable or a line of a file can hold
+ * the secret of another option. So only the words that mention such a property are kept as they stand. Of any other
+ * word, {@link #kept} leaves what can change the meaning of the words after it, and nothing that the word could be
+ * guessed from: no digest either, which a short secret would not survive.
  *
  * <p>Files are read when this is called. A plan calls it in its task action, after the tasks that it depends on, and
  * a test task when Gradle asks its conditions and directly before and after its tests.
@@ -71,7 +74,7 @@ public final class JunitOptions {
                 + value));
         for (String argument : jvmArgs) {
             if (mentionsProperty(argument)) {
-                options.found.add("jvmArgs: " + argument);
+                options.found.add("jvmArgs: " + kept(argument));
             }
             // One argument is one word, whatever is in it.
             options.follow(argument, true, "jvmArgs", true);
@@ -102,31 +105,55 @@ public final class JunitOptions {
         return result;
     }
 
-    /**
-     * A variable can hold anything, so its value is not kept: only the words that mention such a property, for the
-     * reader, and the digest of the value, for the comparison. Where an option ends is not looked for, so any other
-     * value of a variable that mentions such a property counts.
-     */
     private void variable(String name, String value) {
         if (value == null) {
             return;
         }
         String source = "environment " + name;
         if (mentionsProperty(value)) {
-            List<String> mentions = words(value).stream().filter(JunitOptions::mentionsProperty).toList();
-            found.add(source + ": " + String.join(" ", mentions) + " (SHA-256 of the value: "
-                    + Digests.ofText(value) + ")");
+            found.add(source + ": " + kept(value));
         }
         for (String word : words(value)) {
             follow(word, name.equals(WITH_ARGUMENT_FILES), source, true);
         }
     }
 
-    /** The lines of an argument file that mention such a property, and the files that it names. */
-    private void lines(String text, String source) {
-        for (String line : text.split("\\R")) {
-            if (mentionsProperty(line)) {
-                found.add(source + ": " + line.strip());
+    /**
+     * What is kept of a text that mentions such a property. A word that mentions it stands as it is. Of any other
+     * word only the characters are kept with which the JVM makes a comment or one text of several words (a number
+     * sign, quotes, a backslash), with a star for the characters between them: such a word can decide whether the
+     * JVM gets the option. A word without them is left out.
+     */
+    static String kept(String text) {
+        List<String> result = new ArrayList<>();
+        for (String word : words(text)) {
+            String shape = mentionsProperty(word) ? word : word.replaceAll("[^#\"'\\\\]+", "*");
+            if (!shape.isEmpty() && !shape.equals("*")) {
+                result.add(shape);
+            }
+        }
+        return String.join(" ", result);
+    }
+
+    /**
+     * The lines of an argument file that mention such a property, and the files that it names. A quoted text can go
+     * on in the next line, so a line with a quote is listed as well, if the file has such an option at all.
+     *
+     * @param named what names the file, for a message
+     */
+    private void lines(String text, File file, String named) {
+        String source = "file " + shown(file);
+        List<String> lines = List.of(text.split("\\R"));
+        int mentions = lines.stream().mapToInt(JunitOptions::mentions).sum();
+        // The JVM joins a line that ends with a backslash, inside of quotes, with the next one.
+        if (mentions(text.replaceAll("\\\\\\R\\s*", "")) > mentions) {
+            throw new GradleException("The argument file " + file + ", which " + named + " of " + task + " names, has "
+                    + "a junit.* option that goes on in the next line, after a backslash at the end of a line. The "
+                    + "test gate reads these options line by line: write the option in one line.");
+        }
+        for (String line : lines) {
+            if (mentions > 0 && (mentionsProperty(line) || line.contains("\"") || line.contains("'"))) {
+                found.add(source + ": " + kept(line));
             }
             for (String word : words(line)) {
                 // An argument file can name a file with options of the JVM, which cannot name another one.
@@ -160,7 +187,7 @@ public final class JunitOptions {
             throw new GradleException("The test gate cannot read the argument file " + file + ", which " + source
                     + " of " + task + " names and which may set junit.* system properties.", e);
         }
-        lines(content, "file " + shown(file));
+        lines(content, file, source);
     }
 
     /** The same on every machine for a file of the project. */
@@ -172,7 +199,16 @@ public final class JunitOptions {
 
     /** With quotes and escapes or without: the JVM takes them away before it reads the option. */
     private static boolean mentionsProperty(String text) {
-        return unquoted(text).replace("\\", "").contains(OPTION);
+        return mentions(text) > 0;
+    }
+
+    private static int mentions(String text) {
+        String plain = unquoted(text).replace("\\", "");
+        int count = 0;
+        for (int at = plain.indexOf(OPTION); at >= 0; at = plain.indexOf(OPTION, at + 1)) {
+            count++;
+        }
+        return count;
     }
 
     /** The name of the file that a word of the options names, or null. */
