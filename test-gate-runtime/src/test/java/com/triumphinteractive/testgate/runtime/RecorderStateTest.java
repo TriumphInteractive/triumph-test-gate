@@ -628,25 +628,44 @@ class RecorderStateTest {
     /** A stream of a build may block, or call code that needs the recorder. The note is written without the lock. */
     @Test
     void theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder() {
-        List<Boolean> locked = new java.util.ArrayList<>();
-        java.io.PrintStream before = System.err;
-        System.setErr(new java.io.PrintStream(java.io.OutputStream.nullOutputStream()) {
-            @Override
-            public void println(String line) {
-                locked.add(Thread.holdsLock(state));
-            }
-        });
-        try {
+        assertEquals(List.of(false), lockedWhilePrinting(state, () -> {
             recorder.testStarted("a.One");
             recorder.containerStarted("x");
             recorder.keepStarted("x");
             recorder.keepFinished("x");
             recorder.testFinished("a.One");
+        }));
+    }
+
+    @Test
+    void theNoteAboutAShardThatCannotBeWrittenIsWrittenWithoutTheLockOfTheRecorder() throws Exception {
+        Path file = Files.writeString(directory.resolve("file"), "");
+        RecorderState recording = new RecorderState(":test", new ShardFile(file, 7));
+
+        assertEquals(List.of(false, false, false), lockedWhilePrinting(recording, () -> {
+            recording.planStarted();
+            recording.testStarted("a.One");
+            recording.planFinished();
+            recording.shutdown();
+        }));
+    }
+
+    /** For each line on the standard error stream, whether the thread had the lock. */
+    private static List<Boolean> lockedWhilePrinting(RecorderState recording, Runnable work) {
+        List<Boolean> locked = new java.util.ArrayList<>();
+        java.io.PrintStream before = System.err;
+        System.setErr(new java.io.PrintStream(java.io.OutputStream.nullOutputStream()) {
+            @Override
+            public void println(String line) {
+                locked.add(Thread.holdsLock(recording));
+            }
+        });
+        try {
+            work.run();
         } finally {
             System.setErr(before);
         }
-
-        assertEquals(List.of(false), locked);
+        return locked;
     }
 
     /** The value of a future is made after the callback has returned, by whoever completes it. */
@@ -706,7 +725,50 @@ class RecorderStateTest {
     }
 
     /**
-     * A returned future and an unfollowable asynchronous result follow every enclosing window: a boot dominates all,
+     * A boot, and the restart of a context, may use a container of their own that ends with them or with the test
+     * class. What it made is for the context, so the container does not decide about the future that it returned.
+     */
+    @Test
+    void whatCompletesAFutureOfATemporaryContainerOfABootBelongsToTheBootSet() {
+        withWindows(() -> {
+            Object delegate = fakeDelegate();
+            Object context = new Object();
+            Object inBoot = new Object();
+            CompletableFuture<String> ofBoot = new CompletableFuture<>();
+            recorder.testStarted("a.Boots");
+            ContextLoads.loadStarted(delegate, new Object(), false, "LOAD a.Delegate.loadContext");
+            ContextLoads.singletonStarted(inBoot, "temporary", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(ofBoot, "SINGLETON a.BF.getSingleton");
+            ContextLoads.loadFinished(context, "LOAD a.Delegate.loadContext");
+            run("a/AfterTheBoot");
+            ContextLoads.destroyed(inBoot, "DESTROY a.BF.destroySingletons");
+            run("a/AfterTheContainer");
+            ofBoot.complete("value");
+            run("a/AfterTheFuture");
+            recorder.testFinished("a.Boots");
+
+            Object inRestart = new Object();
+            CompletableFuture<String> ofRestart = new CompletableFuture<>();
+            recorder.testStarted("a.Restarts");
+            ContextLoads.loadStarted(delegate, new Object(), true, "LOAD a.Delegate.loadContext");
+            ContextLoads.cacheAnswered(context);
+            ContextLoads.switchStarted("SWITCH a.Context.restart");
+            ContextLoads.singletonStarted(inRestart, "temporary", "SINGLETON a.BF.getSingleton");
+            ContextLoads.keepFinished(ofRestart, "SINGLETON a.BF.getSingleton");
+            ContextLoads.switchFinished("SWITCH a.Context.restart");
+            ContextLoads.loadFinished(context, "LOAD a.Delegate.loadContext");
+            run("a/AfterTheRestart");
+            ContextLoads.destroyed(inRestart, "DESTROY a.BF.destroySingletons");
+            ofRestart.complete("value");
+            recorder.testFinished("a.Restarts");
+
+            assertEquals(Set.of("a/AfterTheBoot", "a/AfterTheContainer", "a/AfterTheRestart"), boot().keySet());
+            assertEquals(Set.of(), uncertain());
+        });
+    }
+
+    /**
+     * A returned future and an unfollowable asynchronous result follow every enclosing window: a boot stands for all,
      * and nested containers with different fates each count on their own.
      */
     @Test
@@ -822,6 +884,10 @@ class RecorderStateTest {
         recorder.keepStarted(BootRecorder.CALLBACKS);
         recorder.testStarted("a.PlainAfterGap");
         run("a/GapCallbackInPlain");
+        recorder.keepFinished(BootRecorder.CALLBACKS);
+        // The openers end with the window: another callback of this class has only the class itself.
+        recorder.keepStarted(BootRecorder.CALLBACKS);
+        run("a/OwnCallbackOfPlain");
         recorder.keepFinished(BootRecorder.CALLBACKS);
         recorder.testFinished("a.PlainAfterGap");
 

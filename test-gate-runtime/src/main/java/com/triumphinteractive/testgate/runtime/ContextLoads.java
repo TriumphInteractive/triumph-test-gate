@@ -600,8 +600,8 @@ public final class ContextLoads {
      * nothing: its result is the business of whoever called.
      *
      * <p>A future of the JDK that is not complete keeps every enclosing window that can decide its fate open until it
-     * completes, on whatever thread: an object window stands for all, while nested containers and callbacks each count
-     * on their own. Only such a future is asked and told anything. Every other object whose value
+     * completes, on whatever thread: a boot or an object window stands for all, while nested containers and callbacks
+     * each count on their own. Only such a future is asked and told anything. Every other object whose value
      * may come later, see {@link Asynchronous}, cannot be followed, and what makes its value would be missing. That
      * makes the recording uncertain if the running segment (which still has every enclosing window open) belongs to
      * the boot set, and only then: the same object in a window that keeps nothing is ordinary.
@@ -644,12 +644,9 @@ public final class ContextLoads {
 
     /**
      * The windows that govern a future returned by {@code ended}, considering {@code ended} and every enclosing call
-     * still open on this thread. An object window puts everything into the boot set and stands for all; otherwise
-     * every distinct enclosing container and callback window counts, because each may have a different fate.
-     *
-     * <p>A boot that the thread is in needs no window of its own here. Its test class uses a context, so what a
-     * callback of the boot opens is carried by {@link RecorderState} as the window of a context user, and the
-     * container of a boot is kept.
+     * still open on this thread. A boot or an object window puts everything into the boot set and stands for all;
+     * otherwise every distinct enclosing container and callback window counts, because each may have a different fate.
+     * The boot has to be looked for: a container that is made in it may be gone before the future completes.
      */
     private static List<String> enclosingWindows(Open thread, Call ended) {
         if (thread.kept > 0 || ended.kind == Kind.KEPT) {
@@ -662,6 +659,9 @@ public final class ContextLoads {
             single = ended.window;
         }
         for (Call outer : thread.calls) {
+            if (outer.kind == Kind.MISS || outer.kind == Kind.SWITCH) {
+                return List.of(BootRecorder.KEPT);
+            }
             if (outer.keeps() && !BootRecorder.CALLBACKS.equals(outer.window)) {
                 if (single == null) {
                     single = outer.window;

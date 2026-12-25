@@ -23,7 +23,9 @@ import org.junit.jupiter.api.Test;
  * neighbors between two test classes) is one.
  *
  * <p>Precision: a hit with no token open must not be in the boot set, unless it ran before the first test class or in
- * a boot.
+ * a boot. A hit with a token open must not be either, if no test class that ran since the last moment without an open
+ * token uses a context, and none of the tokens since then is from before the first test class: what is carried ends
+ * with the last token.
  */
 class CallbackWindowModelTest {
 
@@ -39,9 +41,11 @@ class CallbackWindowModelTest {
      * @param guarded a token was open
      * @param free    no test class had run yet, or a context booted
      * @param runners the test class that ran, or the neighbors of the gap; the later neighbor is added when it starts
+     * @param since   the test classes that ran, or were the last one, since no token was open
+     * @param early   a token since then is from before the first test class
      */
     private record Hit(String method, Set<String> owners, boolean always, boolean guarded, boolean free,
-            Set<String> runners) {
+            Set<String> runners, Set<String> since, boolean early) {
     }
 
     @Test
@@ -50,6 +54,7 @@ class CallbackWindowModelTest {
         int hits = 0;
         int mustBeInBoot = 0;
         int mustNotBeInBoot = 0;
+        int guardedAndNotInBoot = 0;
         for (int seed = 1; seed <= RUNS; seed++) {
             StringBuilder log = new StringBuilder();
             RecorderState state = new RecorderState(":test", null);
@@ -75,14 +80,21 @@ class CallbackWindowModelTest {
                         failures.add("In the boot set without a window, seed " + seed + ": " + hit + ", users " + users
                                 + "\n  " + log);
                     }
+                } else if (hit.guarded && !hit.free && !hit.early && hit.since.stream().noneMatch(users::contains)) {
+                    guardedAndNotInBoot++;
+                    if (inBoot) {
+                        failures.add("In the boot set without a user of a context, seed " + seed + ": " + hit
+                                + ", users " + users + "\n  " + log);
+                    }
                 }
             }
         }
 
         assertEquals(List.of(), failures.stream().limit(5).toList(), failures.size() + " failures");
         // The runs reach both statements, and not only a few times.
-        assertTrue(hits > 50_000 && mustBeInBoot > 5_000 && mustNotBeInBoot > 5_000,
-                hits + " hits, " + mustBeInBoot + " that must be in the boot set, " + mustNotBeInBoot + " that must not");
+        assertTrue(hits > 50_000 && mustBeInBoot > 5_000 && mustNotBeInBoot > 5_000 && guardedAndNotInBoot > 1_000,
+                hits + " hits, " + mustBeInBoot + " that must be in the boot set, " + mustNotBeInBoot + " that must "
+                        + "not without a window, " + guardedAndNotInBoot + " that must not in one");
     }
 
     private static List<Hit> play(Random random, RecorderState state, StringBuilder log) {
@@ -90,6 +102,8 @@ class CallbackWindowModelTest {
         List<Token> open = new ArrayList<>();
         List<Hit> made = new ArrayList<>();
         List<Hit> inGap = new ArrayList<>();
+        Set<String> since = new HashSet<>();
+        boolean early = false;
         String running = null;
         String last = null;
         String booting = null;
@@ -99,6 +113,9 @@ class CallbackWindowModelTest {
             int what = random.nextInt(100);
             if (what < 14 && running == null) {
                 running = "t.C" + classes++;
+                if (!open.isEmpty()) {
+                    since.add(running);
+                }
                 recorder.testStarted(running);
                 log.append("start ").append(running).append("; ");
                 // A hit between two test classes also belongs to the later one.
@@ -134,9 +151,15 @@ class CallbackWindowModelTest {
                 boolean always = booting != null || running == null && last == null;
                 recorder.keepStarted(BootRecorder.CALLBACKS);
                 open.add(new Token(openers, always));
+                since.addAll(openers);
+                early |= running == null && last == null;
                 log.append("open").append(openers).append(always ? "!" : "").append("; ");
             } else if (what < 76 && !open.isEmpty()) {
                 open.remove(random.nextInt(open.size()));
+                if (open.isEmpty()) {
+                    since.clear();
+                    early = false;
+                }
                 recorder.keepFinished(BootRecorder.CALLBACKS);
                 log.append("close; ");
             } else {
@@ -156,7 +179,7 @@ class CallbackWindowModelTest {
                     runners.add(last);
                 }
                 Hit hit = new Hit(method, owners, always, !open.isEmpty(), booting != null || running == null
-                        && last == null, runners);
+                        && last == null, runners, new HashSet<>(since), early);
                 made.add(hit);
                 if (running == null) {
                     inGap.add(hit);

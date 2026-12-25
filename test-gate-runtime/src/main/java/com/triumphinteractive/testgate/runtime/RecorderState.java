@@ -109,7 +109,7 @@ final class RecorderState {
             System.err.println("Test Gate: testgate.shards is missing, the recording is lost");
         }
         // A JVM that dies without running the shutdown hook leaves this incomplete shard behind.
-        state.write(false);
+        print(state.write(false));
         Runtime.getRuntime().addShutdownHook(new Thread(state::shutdown, "test-gate-shard"));
         return state;
     }
@@ -135,30 +135,49 @@ final class RecorderState {
         agentAttached = true;
     }
 
-    synchronized void planStarted() {
-        if (!agentAttached) {
-            uncertain("The recording agent is not attached");
+    void planStarted() {
+        String note;
+        synchronized (this) {
+            if (!agentAttached) {
+                uncertain("The recording agent is not attached");
+            }
+            if (runningPlans++ > 0) {
+                uncertain("Two test plans ran at the same time");
+            }
+            finished = false;
+            note = write(false);
         }
-        if (runningPlans++ > 0) {
-            uncertain("Two test plans ran at the same time");
-        }
-        finished = false;
-        write(false);
+        print(note);
     }
 
-    synchronized void planFinished() {
-        runningPlans--;
-        finished = isIdle();
-        write(finished);
+    void planFinished() {
+        String note;
+        synchronized (this) {
+            runningPlans--;
+            finished = isIdle();
+            note = write(finished);
+        }
+        print(note);
     }
 
     /**
      * Every test has its result when the last plan has finished. What the JVM does after that, for example the hooks
      * that close contexts while this one runs, would change the shard by chance.
      */
-    synchronized void shutdown() {
-        if (!finished) {
-            write(isIdle());
+    void shutdown() {
+        String note = null;
+        synchronized (this) {
+            if (!finished) {
+                note = write(isIdle());
+            }
+        }
+        print(note);
+    }
+
+    /** Never with the lock: the stream belongs to the build. */
+    private static void print(String note) {
+        if (note != null) {
+            System.err.println(note);
         }
     }
 
@@ -194,11 +213,7 @@ final class RecorderState {
     }
 
     void testFinished(String testClass) {
-        String note = finished(testClass);
-        if (note != null) {
-            // Without the lock: the stream belongs to the build.
-            System.err.println(note);
-        }
+        print(finished(testClass));
     }
 
     /** @return a note for the build, or null */
@@ -537,16 +552,19 @@ final class RecorderState {
         return runningPlans == 0 && openTests.isEmpty() && openBoots.isEmpty();
     }
 
-    private void write(boolean complete) {
+    /** @return a note for the build, or null */
+    private String write(boolean complete) {
         if (shard == null) {
-            return;
+            return null;
         }
         try {
             shard.write(ShardJson.write(toShard(complete)));
+            return null;
         } catch (Throwable e) {
             uncertain("The shard could not be written: " + Failures.text(e));
-            System.err.println("Test Gate: the shard could not be written: " + Failures.text(e));
-            shard.invalidate();
+            String more = shard.invalidate();
+            return "Test Gate: the shard could not be written: " + Failures.text(e)
+                    + (more == null ? "" : System.lineSeparator() + more);
         }
     }
 
