@@ -93,8 +93,6 @@ The gate compares every run, scoped or full and in every mode, with the tests of
 
 *Without a usable baseline commit.* If the plan says xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`], xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for its receipt, the gate cannot compare the sources with the baseline, so it knows no edit. Then also a deleted or edited test fails with `FEWER_TESTS`, and the message ends with that reason and what to do: fetch the history, or let the run decide that has the seal key, normally the one of CI.
 
-The rules for moved tests and for nested tests that a class inherits are still being changed in the engine. This section describes commit `73a20c3`.
-
 [#tree-changed]
 === A File Changed During the Run
 
