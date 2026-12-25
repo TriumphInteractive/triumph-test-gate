@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Files that Git ignores but that lie in a source or resource directory take part in the build. The baseline records
- * them, and the plan compares them with it.
+ * Files that Git ignores but that lie in a source or resource directory take part in the build. They are in the
+ * inventory of these directories as every other file: the baseline records them, and the plan compares them with it.
  */
 class IgnoredFilesTest {
 
@@ -72,19 +72,19 @@ class IgnoredFilesTest {
         assertEquals("SCOPED: 0 of 2 test classes (0.0%)", project.output.strip());
         assertEquals(false, selection.get("dirty"));
         assertFalse(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles").contains(LOCAL));
-        assertEquals(Map.of(LOCAL, Digests.sha256("dev")), project.json(".test-gate/baseline/coverage.json")
-                .get("ignoredFiles"));
+        Map<String, Object> coverage = project.json(".test-gate/baseline/coverage.json");
+        assertEquals(Digests.sha256("dev"), CanonicalJson.object(coverage.get("sourceFiles"), "sourceFiles").get(LOCAL));
+        assertEquals(List.of(LOCAL), coverage.get("filesNotFromCheckout"));
     }
 
     @Test
     void deletedChangedAndAddedIgnoredFilesAreChanges() throws Exception {
         project.repo.delete(LOCAL);
-        isFull("the setting is missing", LOCAL + " is ignored by Git, but it is in a source directory and was "
-                + "deleted since the baseline. Nothing is known about what depends on it.");
+        isFull("the setting is missing", "Nothing is known about what depends on " + LOCAL + ".");
 
         project.repo.write(LOCAL, "prod");
-        isFull("the setting is prod", LOCAL + " is ignored by Git, but it is in a source directory and was "
-                + "changed since the baseline. Nothing is known about what depends on it.");
+        isFull("the setting is prod", "Nothing is known about what depends on " + LOCAL + ". Git does not track it, "
+                + "so it is compared with what the baseline recorded.");
 
         project.repo.write(LOCAL, "dev");
         assertEquals(null, project.runTest("UpperTest"));
@@ -92,9 +92,8 @@ class IgnoredFilesTest {
 
         project.repo.write("src/main/resources/more.local", "x");
         Map<String, Object> selection = plan();
-        assertEquals("FULL: UNMAPPED_FILE: src/main/resources/more.local is ignored by Git, but it is in a source "
-                + "directory and was added since the baseline. Nothing is known about what depends on it.",
-                project.output.strip());
+        assertEquals("FULL: UNMAPPED_FILE: Nothing is known about what depends on src/main/resources/more.local. Git "
+                + "does not track it, so it is compared with what the baseline recorded.", project.output.strip());
         assertTrue(CanonicalJson.strings(selection.get("changedFiles"), "changedFiles")
                 .contains("src/main/resources/more.local"));
 
@@ -125,16 +124,17 @@ class IgnoredFilesTest {
     @Test
     void planAndReceiptNameTheIgnoredFilesAndVerifySeesALaterEdit() throws Exception {
         Map<String, Object> selection = plan();
-        assertEquals(Map.of(LOCAL, Digests.sha256("dev")), selection.get("ignoredFiles"));
+        Map<String, Object> sources = CanonicalJson.object(selection.get("sourceFiles"), "sourceFiles");
+        assertEquals(Digests.sha256("dev"), sources.get(LOCAL));
+        assertEquals(List.of(LOCAL), selection.get("localFiles"));
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
         Map<String, Object> receipt = project.json("build/receipt.json");
         assertEquals(false, receipt.get("dirty"));
-        assertEquals(Digests.sha256(CanonicalJson.write(Map.of(LOCAL, Digests.sha256("dev")))),
-                receipt.get("ignoredFilesSha256"));
+        assertEquals(Digests.sha256(CanonicalJson.write(sources)), receipt.get("sourceFilesSha256"));
         project.expect(0, "check-receipt", project.checkReceiptRequest());
-        assertTrue(project.output.lines().toList().contains("Note: The run had 1 file that Git ignores in the source "
-                + "directories, which the commit does not contain: " + LOCAL), project.output);
+        assertTrue(project.output.lines().toList().contains("Note: The run had 1 file in the source directories that "
+                + "the commit does not contain: " + LOCAL), project.output);
 
         for (Runnable edit : List.<Runnable>of(() -> write(LOCAL, "prod"), () -> delete(LOCAL),
                 () -> write("src/main/resources/more.local", "x"))) {
@@ -144,8 +144,7 @@ class IgnoredFilesTest {
             edit.run();
             project.expect(2, "verify", project.verifyRequest());
             assertTrue(project.errors.startsWith("WORKING_TREE_CHANGED: "), project.errors);
-            assertTrue(project.errors.contains(".local, which Git ignores, changed after the tests were selected."),
-                    project.errors);
+            assertTrue(project.errors.contains(".local changed after the tests were selected."), project.errors);
             assertEquals("FAILED", project.json("build/receipt.json").get("outcome"));
             if (project.root.resolve("src/main/resources/more.local").toFile().exists()) {
                 delete("src/main/resources/more.local");

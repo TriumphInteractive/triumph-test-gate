@@ -70,8 +70,8 @@ public class UndecidedClassesTest {
         project.graph();
         Map<String, Object> unread = project.plan();
         assertEquals("FULL", unread.get("decision"), unread.toString());
-        assertTrue(unread.get("escalations").toString().contains("LibraryTest, which is not on the class path of the "
-                + "tests that the gate was given"), unread.toString());
+        assertTrue(unread.get("escalations").toString().contains("LibraryTest, which cannot be read from the class "
+                + "path of the tests that the gate was given"), unread.toString());
 
         // With the class path, the gate reads that the annotation is composed of a test annotation and no stereotype.
         project.testClasspath = Stream.of(System.getProperty("java.class.path").split(File.pathSeparator))

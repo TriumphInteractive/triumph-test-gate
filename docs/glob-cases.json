@@ -16,7 +16,8 @@
     "a/b.",
     "a/b..",
     "src/main/**",
-    "src/main/resources/db/migration/V*__*.sql"
+    "src/main/resources/db/migration/V*__*.sql",
+    "test/\ud83d\udce6/*.md"
   ],
   "rejected": [
     "",

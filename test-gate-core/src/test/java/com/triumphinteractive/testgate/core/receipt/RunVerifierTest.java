@@ -41,8 +41,8 @@ class RunVerifierTest {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, String> plannedFiles = new TreeMap<>();
     private final SortedMap<String, String> files = new TreeMap<>();
-    private final SortedMap<String, String> plannedIgnored = new TreeMap<>();
-    private final SortedMap<String, String> ignored = new TreeMap<>();
+    private final SortedMap<String, String> plannedSources = new TreeMap<>();
+    private final SortedMap<String, String> sources = new TreeMap<>();
     private String project = "app";
     private final SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
     private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
@@ -53,6 +53,7 @@ class RunVerifierTest {
     private boolean appendOnly = true;
     private boolean killSwitch;
     private String head = "h";
+    private String base = "b";
     private String graphDigest = "g";
     private String baselineDigest = "c";
     @TempDir
@@ -96,14 +97,15 @@ class RunVerifierTest {
     }
 
     private RunVerifier.Result verify() {
-        Selection selection = new Selection(decision, natural, "b", "h", false, List.copyOf(plannedFiles.keySet()),
+        Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app", plannedIgnored);
+                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app", plannedSources,
+                new TreeSet<>());
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
-        return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files, ignored),
-                graph.data(null), graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure,
+        return RunVerifier.verify(new RunInput(plan, project,
+                new WorkingTree(head, false, List.of(), files, sources, new TreeSet<>()), graph.data(null), graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure,
                 killSwitch));
     }
 
@@ -256,6 +258,44 @@ class RunVerifierTest {
         escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
     }
 
+    /** The plan names a baseline that it could not compare the sources with, so it knows no edit of a test. */
+    @Test
+    void editDoesNotExplainAMissingTestWithoutACommitToCompareWith() {
+        weakened();
+        report("p.ATest", counts(0, "one()"));
+        problems();
+        base = null;
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        assertEquals("p.ATest ran 'two()' 0 times in :test, and 1 times in the baseline. The plan could not compare "
+                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: see the "
+                + "reasons for the complete run.", verify().problems().getFirst().message());
+        report("p.ATest", counts(0, "one()", "two()", "three()"));
+        problems();
+    }
+
+    /** A test in the source set of another task is the same test, so its counts in the earlier task still bind it. */
+    @Test
+    void testThatMovedToAnotherTaskIsComparedWithItsEarlierCounts() {
+        fullRun();
+        problems();
+        graph.tests.get(":test").remove("p.BTest");
+        graph.test(":it", "p/BTest");
+        selected.put(":test", set("p.ATest"));
+        selected.put(":it", set("p.BTest"));
+        markers.put(":it", "plan");
+        reports.get(":test").remove("p.BTest");
+        report(":it", "p.BTest", counts(0, "x()"));
+        problems();
+        report(":it", "p.BTest", counts(0, "~x()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+        report(":it", "p.BTest", counts(0, "y()"));
+        problems("FEWER_TESTS");
+
+        // A class that the earlier task still has is not moved: the new task runs it with its own tests.
+        graph.test(":test", "p/BTest");
+        problems();
+    }
+
     @Test
     void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
         report("p.ATest", counts(0, "one()", "two()", "~three()"));
@@ -373,19 +413,24 @@ class RunVerifierTest {
     }
 
     @Test
-    void ignoredFileThatChangedAfterThePlanFails() {
-        plannedIgnored.put("src/x.local", "1");
-        ignored.put("src/x.local", "1");
+    void fileOfASourceDirectoryThatChangedAfterThePlanFails() {
+        plannedSources.put("src/x.local", "1");
+        sources.put("src/x.local", "1");
         problems();
-        ignored.put("src/x.local", "2");
+        sources.put("src/x.local", "2");
         problems("WORKING_TREE_CHANGED");
-        assertEquals("src/x.local, which Git ignores, changed after the tests were selected.",
-                verify().problems().getFirst().message());
-        ignored.clear();
+        assertEquals("src/x.local changed after the tests were selected.", verify().problems().getFirst().message());
+        sources.clear();
         problems("WORKING_TREE_CHANGED");
-        plannedIgnored.clear();
-        ignored.put("src/y.local", "1");
+        plannedSources.clear();
+        sources.put("src/y.local", "1");
         problems("WORKING_TREE_CHANGED");
+
+        // Once for a file that Git also reports.
+        plannedSources.put("src/y.local", "0");
+        plannedFiles.put("src/y.local", "0");
+        files.put("src/y.local", "1");
+        assertEquals(1, verify().problems().size());
     }
 
     @Test

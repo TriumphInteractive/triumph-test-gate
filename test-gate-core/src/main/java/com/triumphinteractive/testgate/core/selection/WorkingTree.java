@@ -7,49 +7,55 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * State of the checkout at one moment.
  *
- * @param headCommit   checked-out commit
- * @param dirty        the files on disk differ from {@code headCommit}. Files that Git ignores never do
- * @param changes      differences from the baseline commit, or from {@code headCommit} without a baseline
- * @param digests      path of each change to the SHA-256 of its content, {@code null} for a deleted file
- * @param ignoredFiles files in the source directories that Git ignores, each with the SHA-256 of its content. No
- *                     commit says anything about them, so they are compared with what the baseline recorded
+ * @param headCommit  checked-out commit
+ * @param dirty       Git sees a difference between the files on disk and {@code headCommit}
+ * @param changes     every file that differs from the baseline, or from {@code headCommit} without a baseline: what
+ *                    Git reports, and after {@link #comparedWith} also what the source directories show
+ * @param digests     path of each change that Git reports to the SHA-256 of its content, {@code null} for a deleted
+ *                    file
+ * @param sourceFiles every file of the source and resource directories with the SHA-256 of its bytes
+ * @param localFiles  those of {@code sourceFiles} that {@code headCommit} does not contain
  */
 public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> changes,
-        SortedMap<String, String> digests, SortedMap<String, String> ignoredFiles) {
+        SortedMap<String, String> digests, SortedMap<String, String> sourceFiles, SortedSet<String> localFiles) {
 
     private static final Pattern BUILD_OUTPUT = Pattern.compile("^(?:[^/]+/)*?(?:\\.gradle|build)/");
 
-    /** A tree without files that Git ignores. */
+    /** A tree of which only the answers of Git are known. */
     public WorkingTree(String headCommit, boolean dirty, List<ChangedFile> changes,
             SortedMap<String, String> digests) {
-        this(headCommit, dirty, changes, digests, new TreeMap<>());
+        this(headCommit, dirty, changes, digests, new TreeMap<>(), new TreeSet<>());
     }
 
     /**
-     * @param baseCommit available commit, or {@code null} to compare with HEAD
-     * @param sourceDirs repository-relative source and resource directories
-     * @param excluded   files that the gate itself writes while it runs
-     * @param gateFiles  files that do not make the working tree dirty
+     * @param baseCommit  available commit, or {@code null} to compare with HEAD
+     * @param sourceFiles the files of the source and resource directories, each with the SHA-256 of its bytes
+     * @param excluded    files that the gate itself writes while it runs
+     * @param gateFiles   files that do not make the working tree dirty
      */
-    public static WorkingTree capture(GitRepository git, String baseCommit, Collection<String> sourceDirs,
+    public static WorkingTree capture(GitRepository git, String baseCommit, SortedMap<String, String> sourceFiles,
             Predicate<String> excluded, Predicate<String> gateFiles) throws IOException {
+        SortedMap<String, String> files = new TreeMap<>(sourceFiles);
+        files.keySet().removeIf(excluded);
         GitRepository.State state;
         try {
-            state = git.capture(baseCommit, sourceDirs);
+            state = git.capture(baseCommit, files.keySet());
         } catch (GitRepository.UnreadableFile e) {
-            throw new IOException(e.getMessage() + (e.untracked() ? advice(e.path(), sourceDirs) : ""), e);
+            throw new IOException(e.getMessage() + (e.untracked() ? advice(e.path()) : ""), e);
         }
         List<ChangedFile> changes = new ArrayList<>();
         SortedMap<String, String> digests = new TreeMap<>();
@@ -61,33 +67,76 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
         });
         boolean dirty = state.uncommitted().keySet().stream()
                 .anyMatch(path -> !excluded.test(path) && !gateFiles.test(path));
-        SortedMap<String, String> ignored = new TreeMap<>(state.ignored());
-        ignored.keySet().removeIf(excluded);
-        return new WorkingTree(state.head(), dirty, List.copyOf(changes), digests, ignored);
+        return new WorkingTree(state.head(), dirty, List.copyOf(changes), digests, files, state.local());
     }
 
     /**
-     * What happened to the files that Git ignores since their content was recorded: one that is new, one that is
-     * gone, and one with other content.
+     * Adds what the source directories show to what Git reports. Git compares a file with a commit, after its own
+     * conversions, and says nothing about a file that it ignores. A test reads bytes. So each file of the source
+     * directories is compared with the bytes that it had when the baseline was recorded.
+     *
+     * <p>One difference is no change: a checkout on another system writes other line endings, and both the recorded
+     * file and this one are what a checkout of the same content writes where they are.
+     *
+     * <p>Git calls a file added if the commit of the baseline does not have it. The baseline can still have had it,
+     * as a file that Git ignored. Then it is the file of the baseline, changed or not, and no new one: a test in it
+     * existed before.
+     *
+     * @param recorded   the files of the source directories at the baseline, each with its digest in the form in
+     *                   which the baseline keeps it
+     * @param byBytes    those of {@code recorded} that were not what a checkout writes; only equal bytes are the same
+     * @param stored     converts the SHA-256 of a file to the form of {@code recorded}
+     * @param checkedOut the SHA-256 of what a checkout of the baseline commit writes here for each of the given
+     *                   paths that it can decide on
      */
-    public List<ChangedFile> ignoredChanges(Map<String, String> recorded) {
+    public WorkingTree comparedWith(Map<String, String> recorded, Set<String> byBytes, UnaryOperator<String> stored,
+            Function<Collection<String>, Map<String, String>> checkedOut) {
+        SortedMap<String, ChangedFile.Status> statuses = new TreeMap<>();
+        changes.forEach(change -> statuses.put(change.path(), change.status()));
         Set<String> paths = new TreeSet<>(recorded.keySet());
-        paths.addAll(ignoredFiles.keySet());
-        List<ChangedFile> changes = new ArrayList<>();
+        paths.addAll(sourceFiles.keySet());
+        List<String> converted = new ArrayList<>();
         for (String path : paths) {
             String before = recorded.get(path);
-            String now = ignoredFiles.get(path);
-            if (!Objects.equals(before, now)) {
-                changes.add(new ChangedFile(path, before == null ? ChangedFile.Status.ADDED
-                        : now == null ? ChangedFile.Status.DELETED : ChangedFile.Status.MODIFIED));
+            String now = sourceFiles.get(path);
+            ChangedFile.Status reported = statuses.get(path);
+            if (reported != null) {
+                if (reported == ChangedFile.Status.ADDED && before != null && now != null) {
+                    if (stored.apply(now).equals(before)) {
+                        statuses.remove(path);
+                    } else {
+                        statuses.put(path, ChangedFile.Status.MODIFIED);
+                    }
+                }
+            } else if (before == null) {
+                statuses.put(path, ChangedFile.Status.ADDED);
+            } else if (now == null) {
+                statuses.put(path, ChangedFile.Status.DELETED);
+            } else if (!stored.apply(now).equals(before)) {
+                // Git reports no change, so the content is that of the commit after the conversions.
+                if (byBytes.contains(path)) {
+                    statuses.put(path, ChangedFile.Status.MODIFIED);
+                } else {
+                    converted.add(path);
+                }
             }
         }
-        return changes;
+        if (!converted.isEmpty()) {
+            Map<String, String> written = checkedOut.apply(converted);
+            for (String path : converted) {
+                if (!sourceFiles.get(path).equals(written.get(path))) {
+                    statuses.put(path, ChangedFile.Status.MODIFIED);
+                }
+            }
+        }
+        List<ChangedFile> all = new ArrayList<>();
+        statuses.forEach((path, status) -> all.add(new ChangedFile(path, status)));
+        return new WorkingTree(headCommit, dirty, List.copyOf(all), digests, sourceFiles, localFiles);
     }
 
-    /** One digest for the files that Git ignores, as a receipt names them. */
-    public static String ignoredFilesDigest(SortedMap<String, String> ignoredFiles) {
-        return Digests.sha256(CanonicalJson.write(ignoredFiles));
+    /** One digest for the files of the source directories, as a receipt names them. */
+    public static String sourceFilesDigest(SortedMap<String, String> sourceFiles) {
+        return Digests.sha256(CanonicalJson.write(sourceFiles));
     }
 
     /** One digest for the whole change set. */
@@ -95,11 +144,8 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
         return Digests.sha256(CanonicalJson.write(digests));
     }
 
-    /** An untracked file in the way is mostly output of the build. Below a source directory it is not. */
-    private static String advice(String path, Collection<String> sourceDirs) {
-        if (sourceDirs.stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"))) {
-            return "";
-        }
+    /** An untracked file in the way is mostly output of the build. */
+    private static String advice(String path) {
         Matcher output = BUILD_OUTPUT.matcher(path);
         return output.find() ? " Add " + output.group() + " to .gitignore."
                 : " If a build writes it, add it to .gitignore.";

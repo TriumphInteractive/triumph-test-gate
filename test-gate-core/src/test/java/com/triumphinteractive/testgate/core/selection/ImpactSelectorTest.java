@@ -52,8 +52,7 @@ class ImpactSelectorTest {
     private final SortedMap<String, String> weakened = new TreeMap<>();
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
-    private final SortedMap<String, String> recordedIgnored = new TreeMap<>();
-    private final SortedMap<String, String> ignoredNow = new TreeMap<>();
+    private final SortedSet<String> localFiles = new TreeSet<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
     @TempDir
@@ -91,10 +90,11 @@ class ImpactSelectorTest {
 
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
-                contextTests, inventory, new TreeMap<>(), recordedIgnored);
+                contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), "b",
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), ignoredNow), weakened,
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), new TreeMap<>(), localFiles),
+                weakened,
                 List.of("src/main/java", "src/test/java", "src/main/resources"),
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
@@ -257,28 +257,24 @@ class ImpactSelectorTest {
         full("UNMAPPED_FILE");
     }
 
-    /** No commit has a file that Git ignores, so the baseline says what it was. */
+    /** No listing of Git shows a file that it ignores, so the message says where the change comes from. */
     @Test
-    void gitIgnoredFileInSourceDirectoryIsComparedWithTheBaseline() {
+    void changedFileThatNoCommitContainsSaysWhatItWasComparedWith() {
         String local = "src/main/resources/x.local";
-        recordedIgnored.put(local, "1");
-        ignoredNow.put(local, "1");
+        localFiles.add(local);
         assertEquals(List.of(), scoped().changedFiles());
 
-        ignoredNow.put(local, "2");
+        changed(local);
         Selection changed = full("UNMAPPED_FILE");
-        assertEquals(local + " is ignored by Git, but it is in a source directory and was changed since the "
-                + "baseline. Nothing is known about what depends on it.", changed.escalations().getFirst().message());
+        assertEquals("Nothing is known about what depends on " + local + ". Git does not track it, so it is compared "
+                + "with what the baseline recorded.", changed.escalations().getFirst().message());
         assertEquals(List.of(local), changed.changedFiles());
-        ignoredNow.clear();
-        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("was deleted since"));
-        ignoredNow.put(local, "1");
-        ignoredNow.put("src/main/resources/y.local", "1");
-        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("y.local is ignored by Git, "
-                + "but it is in a source directory and was added since"));
+        localFiles.clear();
+        assertEquals("Nothing is known about what depends on " + local + ".",
+                full("UNMAPPED_FILE").escalations().getFirst().message());
 
         ignored.add("**/*.local");
-        assertEquals(List.of("src/main/resources/y.local"), scoped().changedFiles());
+        assertEquals(List.of(local), scoped().changedFiles());
     }
 
     /** Skipped tests ran no code, so nothing says which change lets them run. */
@@ -674,7 +670,8 @@ class ImpactSelectorTest {
 
         Files.delete(libraries.resolve("com/example/lib/Handler.class"));
         assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
-                + "com.example.lib.Handler, which is not on the class path of the tests that the gate was given.",
+                + "com.example.lib.Handler, which cannot be read from the class path of the tests that the gate was "
+                + "given.",
                 full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
 
         library("com/example/lib/Handler", "com/example/lib/Role");
@@ -689,16 +686,16 @@ class ImpactSelectorTest {
     void annotationOfALibraryOnATestClassCountsByWhatItIsComposedOf() throws IOException {
         head().test(":test", "p/NewTest").annotate("p/NewTest", "com/example/lib/Marker");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
-                .endsWith("through com.example.lib.Marker, which is not on the class path of the tests that the gate "
-                        + "was given."));
+                .endsWith("through com.example.lib.Marker, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
         library("com/example/lib/Marker", "org/junit/jupiter/api/Tag", "java/lang/annotation/Documented");
         scoped("p.NewTest");
         library("com/example/lib/Marker", "org/springframework/boot/test/context/SpringBootTest");
         scoped("p.NewTest");
         library("com/example/lib/Marker", "com/example/lib/Unknown");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
-                .endsWith("through com.example.lib.Unknown, which is not on the class path of the tests that the gate "
-                        + "was given."));
+                .endsWith("through com.example.lib.Unknown, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
         library("com/example/lib/Marker", "org/springframework/stereotype/Service");
         assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
                 .endsWith("through org.springframework.stereotype.Service, which com.example.lib.Marker is composed "

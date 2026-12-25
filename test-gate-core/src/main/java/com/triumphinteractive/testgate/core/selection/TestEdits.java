@@ -42,6 +42,12 @@ public final class TestEdits {
             }
         }
         ProjectClasses classes = ProjectClasses.of(base, head);
+        List<ChangedClass> changedClasses = ChangedClass.between(base, head);
+        Set<String> sourcesOfChangedClasses = new HashSet<>();
+        changedClasses.forEach(changed -> sourcesOfChangedClasses.addAll(changed.sources()));
+        // A changed class whose source is unknown may come from any file.
+        boolean allSourcesKnown = changedClasses.stream().noneMatch(changed -> changed.sources().isEmpty());
+        Set<String> sourcesOfClasses = ImpactGraph.sources(head);
         SortedMap<String, String> result = new TreeMap<>();
         for (ChangedFile change : changes) {
             String path = change.path();
@@ -61,9 +67,16 @@ public final class TestEdits {
             } else if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 result.put(path, "it is not a regular file any more.");
             } else {
-                byte[] before = git.content(baseCommit, path)
-                        .orElseThrow(() -> new GitException(path + " does not exist at " + baseCommit));
-                verify(path, before, Files.readAllBytes(file), verifier.get()).ifPresent(why -> result.put(path, why));
+                Optional<byte[]> before = git.content(baseCommit, path);
+                if (before.isPresent()) {
+                    verify(path, before.get(), Files.readAllBytes(file), verifier.get())
+                            .ifPresent(why -> result.put(path, why));
+                } else if (!allSourcesKnown || sourcesOfChangedClasses.contains(path)
+                        || !sourcesOfClasses.contains(path)) {
+                    // Generated sources are an everyday case. With the same classes, no test is another one.
+                    result.put(path, "Git does not track it, so its earlier text is unknown, and its classes are not "
+                            + "the same.");
+                }
             }
         }
         return result;

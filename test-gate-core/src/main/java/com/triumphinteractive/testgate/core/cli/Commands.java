@@ -45,6 +45,7 @@ import java.time.Clock;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.SequencedMap;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -78,10 +79,13 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
-                path -> false, paths.files(gateFiles));
+        GitRepository git = GitRepository.open(layout.repoRoot());
+        // Before the classes are read, so that an edit during the scan is noticed later.
+        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        WorkingTree tree = WorkingTree.capture(git, null, sourceFiles, path -> false, paths.files(gateFiles));
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
-                ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
+                ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList(),
+                SourcesDigest.of(sourceFiles));
         GraphJson.writeFile(output, graph);
         out.accept("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
                 + Summary.number(graph.edges().size(), "edge") + ", "
@@ -98,7 +102,7 @@ final class Commands {
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
-        List<Path> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
+        SortedMap<String, List<Path>> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
@@ -128,9 +132,15 @@ final class Commands {
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
-        WorkingTree tree = WorkingTree.capture(git, baseline.commit(), paths.sourceDirs(), switchFiles, gateFiles);
-        // After the working tree was read: an edit since then changes this digest, and a later one is found by verify.
-        requireCurrent(head, layout);
+        // The plan names these files, so the verification finds an edit that comes after this line.
+        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        requireCurrent(head, sourceFiles);
+        WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, switchFiles, gateFiles);
+        // Once, before any rule looks at a change: what Git reports and what the source directories show.
+        WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
+                withoutFiles(baseline.coverage().sourceFiles(), switchFiles),
+                baseline.coverage().filesNotFromCheckout(), seal::fileDigest,
+                files -> git.checkoutDigests(baseline.commit(), files));
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
@@ -146,9 +156,15 @@ final class Commands {
                     killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow"), libraries));
         }
         new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
-                baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
-                enforceAppendOnly, toolchain, tree.digests(), paths.project(), tree.ignoredFiles()).write(output);
+                baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, toolchain, tree.digests(),
+                paths.project(), tree.sourceFiles(), tree.localFiles()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+    }
+
+    private static SortedMap<String, String> withoutFiles(SortedMap<String, String> files, Predicate<String> left) {
+        SortedMap<String, String> rest = new TreeMap<>(files);
+        rest.keySet().removeIf(left);
+        return rest;
     }
 
     private static void requireGlobs(String option, Collection<String> globs) {
@@ -171,14 +187,14 @@ final class Commands {
     }
 
     /**
-     * The files that the tests run with, of all test tasks together. A build that does not send them gets a selection
-     * that knows nothing about the libraries.
+     * The files that the tests of each task run with. A build that does not send them gets a selection that knows
+     * nothing about the libraries.
      *
      * @param value test task path to the absolute paths of its runtime class path in order, or {@code null}
      */
-    private static List<Path> testClasspath(Object value, ProjectLayout layout) {
+    private static SortedMap<String, List<Path>> testClasspath(Object value, ProjectLayout layout) {
         if (value == null) {
-            return List.of();
+            return new TreeMap<>();
         }
         SortedMap<String, List<Path>> ofTasks = new TreeMap<>();
         CanonicalJson.object(value, "testClasspath")
@@ -187,7 +203,7 @@ final class Commands {
             throw new JsonException("'testClasspath' has " + ofTasks.keySet() + ", but the project has "
                     + layout.testClassDirs().keySet());
         }
-        return ofTasks.values().stream().flatMap(List::stream).distinct().toList();
+        return ofTasks;
     }
 
     private static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {
@@ -201,8 +217,8 @@ final class Commands {
     }
 
     /** The classes behind the graph must come from the sources on disk. */
-    private static void requireCurrent(DependencyGraph head, ProjectLayout layout) throws IOException {
-        if (!SourcesDigest.of(layout).equals(head.sourcesDigest())) {
+    private static void requireCurrent(DependencyGraph head, SortedMap<String, String> sourceFiles) {
+        if (!SourcesDigest.of(sourceFiles).equals(head.sourcesDigest())) {
             throw new IllegalStateException("The sources changed after the graph was built. Compile and build the graph "
                     + "again.");
         }
@@ -224,21 +240,29 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
-                path -> false, paths.files(gateFiles));
+        GitRepository git = GitRepository.open(layout.repoRoot());
+        SortedMap<String, String> sourceFiles = SourcesDigest.files(layout);
+        WorkingTree tree = WorkingTree.capture(git, null, sourceFiles, path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
             throw new GateFailedException(List.of("A baseline needs a clean working tree at one commit. HEAD is "
                     + tree.headCommit() + (tree.dirty() ? " with uncommitted changes" : "") + ", and the graph is from "
                     + (head.commitSha() == null ? "a dirty working tree" : head.commitSha()) + "."));
         }
-        requireCurrent(head, layout);
+        requireCurrent(head, sourceFiles);
         SortedMap<String, String> finished = markers(executions);
         finished.values().removeIf(id -> !id.equals(recordingId));
+        // A later checkout on another system writes other bytes for the same content. That is no change only for a
+        // file that is what a checkout writes here.
+        Map<String, String> checkedOut = git.checkoutDigests(tree.headCommit(), sourceFiles.keySet());
+        SortedSet<String> notFromCheckout = new TreeSet<>(sourceFiles.keySet());
+        notFromCheckout.removeIf(path -> sourceFiles.get(path).equals(checkedOut.get(path)));
+        SortedMap<String, String> recorded = new TreeMap<>();
+        sourceFiles.forEach((path, digest) -> recorded.put(path, seal.fileDigest(digest)));
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
-                    tree.headCommit(), toolchain).withIgnoredFiles(tree.ignoredFiles());
+                    tree.headCommit(), toolchain).withSourceFiles(recorded, notFromCheckout);
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
@@ -315,7 +339,7 @@ final class Commands {
         CoverageBaseline coverage = null;
         String coverageSha256 = null;
         if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
-            Snapshot coverageFile = Snapshot.read(baselineCoverage);
+            Snapshot coverageFile = Snapshot.read(baselineCoverage).withUnixLineEndings();
             coverageSha256 = coverageFile.sha256();
             if (plan.baselineCoverageSha256().equals(coverageSha256)) {
                 coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
@@ -333,7 +357,7 @@ final class Commands {
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
-                plan.selection().baseCommit(), paths.sourceDirs(), switchFiles, path -> false);
+                plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
         RunInput input = new RunInput(plan, paths.project(), tree, GraphJson.parse(headGraphFile.text()),
                 headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers(executions), reports,
                 infrastructureFailures, killSwitch.active());

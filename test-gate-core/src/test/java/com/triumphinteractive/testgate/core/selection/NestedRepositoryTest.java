@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -125,7 +126,7 @@ class NestedRepositoryTest {
         repo.git("clone", "-q", repo.root.toUri().toString(), clone.toString());
         GitRepository cloned = GitRepository.open(clone);
         assertEquals(Map.of("lib", Status.DELETED), GitRepositoryTest.statuses(GitRepositoryTest.state(clone, base)));
-        WorkingTree tree = WorkingTree.capture(cloned, base, List.of(), path -> false, path -> false);
+        WorkingTree tree = WorkingTree.capture(cloned, base, new TreeMap<>(), path -> false, path -> false);
         assertTrue(tree.dirty());
         assertTrue(tree.digests().containsKey("lib"));
         assertEquals(null, tree.digests().get("lib"));
@@ -181,39 +182,29 @@ class NestedRepositoryTest {
     }
 
     /**
-     * A file that Git ignores takes part in the build if it is in a source directory, also inside a submodule. The
-     * source directory can be below the submodule, the submodule itself, or a directory around it.
+     * A file of a submodule is in no commit of this repository. It is still not a local file if the commit of the
+     * submodule contains it.
      */
     @Test
-    void ignoredFilesOfASubmoduleAreListedWhereverTheSourceDirectoryIs() throws Exception {
-        assertEquals(Map.of(), changes("lib/docs", "src"));
-        repo.write("lib/docs/guide.txt", "other\n");
-        assertEquals(Map.of("lib", Status.MODIFIED), changes("lib/docs", "src"));
-        repo.write("lib/docs/guide.txt", "guide\n");
-
+    void fileOfASubmoduleIsLocalOnlyIfTheCommitOfTheSubmoduleDoesNotContainIt() throws Exception {
         repo.write(".git/modules/lib/info/exclude", "*.local\n");
         repo.write("lib/docs/secret.local", "1\n");
         repo.write("lib/other/secret.local", "1\n");
-        String one = Digests.sha256("1\n");
-        assertEquals(Map.of(), ignored("src"));
-        assertEquals(Map.of("lib/docs/secret.local", one), ignored("lib/docs", "src"), "below the submodule");
-        assertEquals(Map.of("lib/docs/secret.local", one, "lib/other/secret.local", one), ignored("lib"),
-                "the submodule itself");
-        assertEquals(Map.of("lib/docs/secret.local", one, "lib/other/secret.local", one), ignored(""),
-                "a directory around the submodule");
-        assertEquals(Map.of(), changes("lib"), "the submodule is as its commit");
-        assertFalse(WorkingTree.capture(GitRepository.open(repo.root), base, List.of("lib"), path -> false,
-                path -> false).dirty());
+        String[] files = {"lib/docs/guide.txt", "lib/docs/secret.local", "lib/lib.txt", "lib/other/secret.local",
+                "src/a.txt"};
+        assertEquals(Set.of("lib/docs/secret.local", "lib/other/secret.local"), local(files));
+        assertEquals(Set.of("lib/docs/secret.local"), local("lib/docs/guide.txt", "lib/docs/secret.local"),
+                "only the files that the caller names");
+        assertEquals(Map.of(), changes(files), "the submodule is as its commit");
+        assertFalse(capture().dirty());
 
-        repo.write("lib/docs/secret.local", "2\n");
-        assertEquals(Map.of("lib/docs/secret.local", Digests.sha256("2\n")), ignored("lib/docs"));
-        assertEquals(List.of(""), GitRepository.inside("a/b", List.of("x", "a")));
-        assertEquals(List.of("c", "d/e"), GitRepository.inside("a/b", List.of("a/b/c", "a/bc", "a/b/d/e", "b")));
+        repo.write("lib/new.txt", "1\n");
+        assertEquals(Set.of("lib/new.txt"), local("lib/new.txt", "lib/lib.txt"), "new in the submodule");
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
     }
 
-    /** A source directory around a submodule that has a submodule of its own. */
     @Test
-    void ignoredFilesOfASubmoduleInASubmoduleAreListed() throws Exception {
+    void fileOfASubmoduleInASubmoduleIsLocalOnlyIfNoCommitContainsIt() throws Exception {
         TemporaryRepository deepest = new TemporaryRepository(temp.resolve("deepest"));
         deepest.write(".gitignore", "*.local\n");
         deepest.write("deep.txt", "1\n");
@@ -223,26 +214,21 @@ class NestedRepositoryTest {
         base = repo.commit();
         repo.write("lib/deep/down/secret.local", "1\n");
 
-        assertEquals(Map.of(), changes("lib"));
-        assertEquals(Map.of("lib/deep/down/secret.local", Digests.sha256("1\n")), ignored("lib"));
-        assertEquals(Map.of("lib/deep/down/secret.local", Digests.sha256("1\n")), ignored("lib/deep/down"));
-        assertEquals(Map.of(), ignored("lib/docs"));
+        assertEquals(Map.of(), changes());
+        assertEquals(Set.of("lib/deep/down/secret.local"),
+                local("lib/deep/down/secret.local", "lib/deep/deep.txt", "lib/lib.txt"));
     }
 
-    /** A repository that Git ignores, in a source directory: its state stands for its files. */
+    /** A repository that Git ignores: none of its files is in a commit of this one. */
     @Test
-    void ignoredRepositoryInASourceDirectoryIsListedWithItsState() throws Exception {
+    void filesOfAnIgnoredRepositoryAreLocal() throws Exception {
         repo.write(".gitignore", "src/tool/\n");
         base = repo.commit();
         TemporaryRepository tool = new TemporaryRepository(repo.root.resolve("src/tool"));
         tool.write("tool.txt", "1\n");
         tool.commit();
-        assertEquals(Map.of(), changes("src"));
-        Map<String, String> first = ignored("src");
-        assertEquals(Set.of("src/tool"), first.keySet());
-        tool.write("tool.txt", "2\n");
-        assertNotEquals(first, ignored("src"));
-        assertEquals(Map.of(), ignored("other"));
+        assertEquals(Map.of(), changes("src/tool/tool.txt", "src/a.txt"));
+        assertEquals(Set.of("src/tool/tool.txt"), local("src/tool/tool.txt", "src/a.txt"));
     }
 
     /**
@@ -297,16 +283,17 @@ class NestedRepositoryTest {
                 failure.getMessage());
     }
 
-    private Map<String, Status> changes(String... sourceDirs) {
-        return GitRepositoryTest.statuses(GitRepositoryTest.state(repo.root, base, sourceDirs));
+    /** @param files what the caller found on disk */
+    private Map<String, Status> changes(String... files) {
+        return GitRepositoryTest.statuses(GitRepositoryTest.state(repo.root, base, files));
     }
 
-    private Map<String, String> ignored(String... sourceDirs) {
-        return GitRepositoryTest.state(repo.root, base, sourceDirs).ignored();
+    private Set<String> local(String... files) {
+        return GitRepositoryTest.state(repo.root, base, files).local();
     }
 
     private WorkingTree capture() throws IOException {
-        return WorkingTree.capture(GitRepository.open(repo.root), base, List.of("src"), path -> false,
+        return WorkingTree.capture(GitRepository.open(repo.root), base, new TreeMap<>(), path -> false,
                 path -> false);
     }
 

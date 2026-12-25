@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,8 +26,10 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,9 +55,9 @@ public final class GitRepository {
             "core.splitIndex=false", "core.safecrlf=false", "core.hooksPath=/dev/null", "diff.autoRefreshIndex=true");
 
     private static final String GITLINK_MODE = "160000";
-    /** As a source directory. */
-    private static final String WHOLE_REPOSITORY = "";
     private static final int ATTEMPTS = 3;
+    private static final int CHECKOUT_PROCESSES = 4;
+    private static final int CHECKOUT_FILES_PER_PROCESS = 200;
 
     private static final Executor THREADS = call -> Thread.ofPlatform().daemon().name("test-gate-git").start(call);
 
@@ -121,16 +124,15 @@ public final class GitRepository {
      * its commit which keeps size and time, and whatever happens after the last look.
      *
      * @param baseCommit {@code null} to compare with the checked-out commit only
-     * @param sourceDirs repository-relative source and resource directories. Files in them take part in the build
-     *                   even if Git ignores them, so the ignored ones are listed with their content, unless the whole
-     *                   directory is ignored (generated sources). The empty path stands for the whole repository
+     * @param files      repository-relative paths of files on disk, as the caller found them. The state says which
+     *                   of them no commit contains
      * @throws UnreadableFile if a file that differs cannot be read
      */
-    public State capture(String baseCommit, Collection<String> sourceDirs) throws IOException {
+    public State capture(String baseCommit, Collection<String> files) throws IOException {
         try (Capture capture = new Capture()) {
-            State last = look(baseCommit, sourceDirs, capture);
+            State last = look(baseCommit, files, capture);
             for (int attempt = 1;; attempt++) {
-                State again = look(baseCommit, sourceDirs, capture);
+                State again = look(baseCommit, files, capture);
                 if (again.equals(last)) {
                     return again;
                 }
@@ -145,43 +147,28 @@ public final class GitRepository {
     }
 
     /** One look at this repository and at those inside it. It leaves no process behind. */
-    private State look(String baseCommit, Collection<String> sourceDirs, Capture capture) throws IOException {
+    private State look(String baseCommit, Collection<String> files, Capture capture) throws IOException {
         try {
-            CompletableFuture<Listing> listing = listFiles(sourceDirs, capture);
+            // The names of the files on disk do not depend on a commit.
+            CompletableFuture<Set<String>> tracked = start(
+                    () -> names(run(Map.of(), null, "ls-files", "-z").checked()));
+            CompletableFuture<Set<String>> untracked = start(
+                    () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
             String head = head();
             // The two comparisons run side by side.
             CompletableFuture<Differences> base = baseCommit == null || baseCommit.equals(head) ? null
                     : start(() -> capture.index(this, baseCommit).differences());
             Differences own = capture.index(this, head).differences();
-            Assembly assembly = new Assembly(join(listing), sourceDirs, capture);
-            SortedMap<String, Change> uncommitted = assembly.changes(own);
-            SortedMap<String, Change> sinceBase = base == null ? uncommitted : assembly.changes(join(base));
-            return new State(head, uncommitted, sinceBase, assembly.ignored);
+            Assembly assembly = new Assembly(new Listing(join(tracked), join(untracked)), files, capture);
+            Tree checkedOut = Tree.of(own.tree());
+            SortedMap<String, Change> uncommitted = assembly.changes(checkedOut, own.diff());
+            SortedMap<String, Change> sinceBase = base == null ? uncommitted
+                    : assembly.changes(Tree.of(join(base).tree()), join(base).diff());
+            return new State(head, uncommitted, sinceBase, assembly.local(checkedOut));
         } finally {
             // No process may still read an index when it is deleted.
             settle();
         }
-    }
-
-    /** Starts to list the names of the files on disk. They do not depend on a commit. */
-    private CompletableFuture<Listing> listFiles(Collection<String> sourceDirs, Capture capture) {
-        CompletableFuture<Set<String>> tracked = start(() -> names(run(Map.of(), null, "ls-files", "-z").checked()));
-        CompletableFuture<Set<String>> untracked = start(
-                () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
-        return start(() -> {
-            // The same directories for every look: a rule that begins to ignore one of them is a changed file itself.
-            List<String> dirs = capture.visibleDirs.computeIfAbsent(root, unused -> withoutIgnored(sourceDirs));
-            Set<String> ignored = Set.of();
-            if (!dirs.isEmpty()) {
-                List<String> command = new ArrayList<>(
-                        List.of("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"));
-                if (!dirs.contains(WHOLE_REPOSITORY)) {
-                    command.addAll(dirs);
-                }
-                ignored = names(run(Map.of(), null, command.toArray(String[]::new)).checked());
-            }
-            return new Listing(join(tracked), join(untracked), ignored);
-        });
     }
 
     /** Runs next to the caller. Git waits for its pipes, so each call has a thread of its own. */
@@ -214,7 +201,6 @@ public final class GitRepository {
     private static final class Capture implements AutoCloseable {
 
         private final Map<String, Index> indexes = new ConcurrentHashMap<>();
-        private final Map<Path, List<String>> visibleDirs = new ConcurrentHashMap<>();
 
         Index index(GitRepository repository, String commit) {
             return indexes.computeIfAbsent(repository.root + "\n" + commit, unused -> repository.new Index(commit));
@@ -286,48 +272,33 @@ public final class GitRepository {
     private final class Assembly {
 
         private final Listing listing;
-        private final Collection<String> sourceDirs;
+        private final Collection<String> files;
         private final Capture capture;
         private final Map<String, Nested> nested = new HashMap<>();
         private final Map<String, String> digests = new HashMap<>();
-        private final SortedMap<String, String> ignored = new TreeMap<>();
+        /** The files that the commit of a repository inside this one does not contain, with the path of it. */
+        private final Set<String> nestedLocal = new HashSet<>();
 
-        Assembly(Listing listing, Collection<String> sourceDirs, Capture capture) throws IOException {
+        Assembly(Listing listing, Collection<String> files, Capture capture) {
             this.listing = listing;
-            this.sourceDirs = sourceDirs;
+            this.files = files;
             this.capture = capture;
-            for (String path : listing.ignored()) {
-                if (path.endsWith("/")) {
-                    // Git lists a repository that it does not track with a slash at the end.
-                    String repository = path.substring(0, path.length() - 1);
-                    ignored.put(repository, nested(repository).digest());
-                } else if (Files.exists(root.resolve(path), LinkOption.NOFOLLOW_LINKS)) {
-                    ignored.put(path, digest(path));
-                }
-            }
         }
 
-        SortedMap<String, Change> changes(Differences found) throws IOException {
-            Set<String> before = new TreeSet<>();
-            Map<String, String> links = new TreeMap<>();
-            for (String entry : found.tree()) {
-                // <mode> <type> <object>, a tab, and the path
-                int tab = entry.indexOf('\t');
-                String path = entry.substring(tab + 1);
-                before.add(path);
-                if (entry.startsWith(GITLINK_MODE + " ")) {
-                    links.put(path, entry.substring(0, tab).substring(entry.lastIndexOf(' ', tab) + 1));
-                }
-            }
+        /**
+         * @param tree the compared commit
+         * @param diff status and path in turn, as {@code diff --name-status} prints them
+         */
+        SortedMap<String, Change> changes(Tree tree, List<String> diff) throws IOException {
+            Set<String> before = tree.paths();
             TreeMap<String, Status> statuses = new TreeMap<>();
-            for (int i = 0; i < found.diff().size(); i += 2) {
-                statuses.put(found.diff().get(i + 1),
-                        found.diff().get(i).equals("D") ? Status.DELETED : Status.MODIFIED);
+            for (int i = 0; i < diff.size(); i += 2) {
+                statuses.put(diff.get(i + 1), diff.get(i).equals("D") ? Status.DELETED : Status.MODIFIED);
             }
             add(statuses, listing.tracked(), before, Status.ADDED);
             add(statuses, listing.untracked(), before, Status.ADDED);
             addCaseOnlyRenames(statuses, before, listing.tracked());
-            Map<String, String> states = addRepositories(statuses, links);
+            Map<String, String> states = addRepositories(statuses, tree.links());
             SortedMap<String, Change> changes = new TreeMap<>();
             for (Map.Entry<String, Status> entry : statuses.entrySet()) {
                 String path = entry.getKey();
@@ -336,6 +307,26 @@ public final class GitRepository {
                         : status == Status.DELETED ? null : digest(path)));
             }
             return changes;
+        }
+
+        /**
+         * The given files that the checked-out commit does not contain: Git ignores them, they are new, or their
+         * name is spelled in another way than in the commit. A file of a submodule is contained if the commit of the
+         * submodule contains it. Call it after {@link #changes}, which looks into the submodules.
+         */
+        SortedSet<String> local(Tree checkedOut) {
+            SortedSet<String> local = new TreeSet<>();
+            for (String file : files) {
+                if (checkedOut.paths().contains(file)) {
+                    continue;
+                }
+                Optional<String> submodule = checkedOut.links().keySet().stream()
+                        .filter(link -> file.startsWith(link + "/") && nested.containsKey(link)).findFirst();
+                if (submodule.isEmpty() || nestedLocal.contains(file)) {
+                    local.add(file);
+                }
+            }
+            return local;
         }
 
         /**
@@ -391,17 +382,20 @@ public final class GitRepository {
         /**
          * Looks at the repository in a directory as at this one, compared with the commit that is checked out in it,
          * and so on for repositories inside of it. One that cannot be read (no commit yet, damaged) fails the command
-         * with what Git says about it. The files that it ignores in the source directories join those of this one.
+         * with what Git says about it.
          */
         private Nested nested(String path) throws IOException {
             Nested known = nested.get(path);
             if (known == null) {
-                State state = open(root.resolve(path)).look(null, inside(path, sourceDirs), capture);
+                String prefix = path + "/";
+                List<String> inside = files.stream().filter(file -> file.startsWith(prefix))
+                        .map(file -> file.substring(prefix.length())).toList();
+                State state = open(root.resolve(path)).look(null, inside, capture);
                 Map<String, Object> content = new TreeMap<>();
                 content.put("commit", state.head());
                 state.uncommitted().forEach((file, change) -> content.put("file " + file,
                         String.valueOf(change.digest())));
-                state.ignored().forEach((file, digest) -> ignored.put(path + "/" + file, digest));
+                state.local().forEach(file -> nestedLocal.add(prefix + file));
                 known = new Nested(state.uncommitted().isEmpty() ? state.head() : null,
                         Digests.sha256(CanonicalJson.write(content)));
                 nested.put(path, known);
@@ -424,20 +418,80 @@ public final class GitRepository {
     }
 
     /**
-     * The source directories as a repository in {@code path} sees them. One that is the repository or contains it
-     * makes the whole repository a source directory.
+     * What a checkout of a commit writes for files of it: the content after the conversions that this working tree
+     * is configured with, such as line endings. Git compares a file with a commit before these conversions, so two
+     * files that it calls equal can still differ in their bytes.
+     *
+     * @param paths repository-relative
+     * @return path to the SHA-256 of what Git would write, for each path that is a regular file of the commit. Not for
+     *         a file of a repository inside this one, and not for a path that Git cannot take on one line
      */
-    static List<String> inside(String path, Collection<String> sourceDirs) {
-        List<String> inner = new ArrayList<>();
-        for (String dir : sourceDirs) {
-            if (dir.equals(WHOLE_REPOSITORY) || dir.equals(path) || path.startsWith(dir + "/")) {
-                return List.of(WHOLE_REPOSITORY);
-            }
-            if (dir.startsWith(path + "/")) {
-                inner.add(dir.substring(path.length() + 1));
+    public Map<String, String> checkoutDigests(String commit, Collection<String> paths) {
+        Map<String, String> blobs = new HashMap<>();
+        for (String entry : split(run(Map.of(), null, "ls-tree", "-r", "-z", "--full-tree", requireCommit(commit))
+                .checked())) {
+            // <mode> <type> <object>, a tab, and the path
+            int tab = entry.indexOf('\t');
+            if (entry.startsWith("100")) {
+                blobs.put(entry.substring(tab + 1), entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
             }
         }
-        return inner;
+        List<String> wanted = paths.stream().filter(path -> blobs.containsKey(path) && path.indexOf('\n') < 0
+                && !path.startsWith(" ") && !path.startsWith("\t")).sorted().toList();
+        // Git converts one file after the other, so a large number of them is split among several processes.
+        int parts = Math.max(1, Math.min(CHECKOUT_PROCESSES, wanted.size() / CHECKOUT_FILES_PER_PROCESS));
+        List<CompletableFuture<Map<String, String>>> answers = new ArrayList<>();
+        for (int part = 0; part < parts; part++) {
+            List<String> files = wanted.subList(part * wanted.size() / parts, (part + 1) * wanted.size() / parts);
+            answers.add(start(() -> checkoutDigests(commit, files, blobs)));
+        }
+        Map<String, String> digests = new HashMap<>();
+        try {
+            for (CompletableFuture<Map<String, String>> answer : answers) {
+                digests.putAll(join(answer));
+            }
+        } finally {
+            settle();
+        }
+        return digests;
+    }
+
+    /** @param blobs path to the object of each file of the commit */
+    private Map<String, String> checkoutDigests(String commit, List<String> files, Map<String, String> blobs) {
+        Map<String, String> digests = new HashMap<>();
+        if (files.isEmpty()) {
+            return digests;
+        }
+        // Git prints the size of the object and not of what it writes, so a line that cannot be an object marks the
+        // end of each file.
+        String mark = "end-" + UUID.randomUUID();
+        StringBuilder input = new StringBuilder();
+        for (String path : files) {
+            input.append(blobs.get(path)).append(' ').append(path).append('\n').append(mark).append('\n');
+        }
+        byte[] output = run(Map.of(), input.toString().getBytes(StandardCharsets.UTF_8), "cat-file", "--batch",
+                "--filters").checked();
+        byte[] end = ("\n" + mark + " missing\n").getBytes(StandardCharsets.UTF_8);
+        int at = 0;
+        for (String path : files) {
+            int content = indexOf(output, new byte[] {'\n'}, at) + 1;
+            int stop = content == 0 ? -1 : indexOf(output, end, content);
+            if (stop < 0) {
+                throw new GitException("git cat-file did not print " + path + " of " + commit + " as expected");
+            }
+            digests.put(path, Digests.sha256(Arrays.copyOfRange(output, content, stop)));
+            at = stop + end.length;
+        }
+        return digests;
+    }
+
+    private static int indexOf(byte[] bytes, byte[] wanted, int from) {
+        for (int i = Math.max(from, 0); i <= bytes.length - wanted.length; i++) {
+            if (Arrays.equals(bytes, i, i + wanted.length, wanted, 0, wanted.length)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static String contentDigest(Path file) throws IOException {
@@ -482,24 +536,6 @@ public final class GitRepository {
         }
     }
 
-    /** The source directories that Git does not ignore as a whole. */
-    private List<String> withoutIgnored(Collection<String> dirs) {
-        if (dirs.contains(WHOLE_REPOSITORY)) {
-            return List.of(WHOLE_REPOSITORY);
-        }
-        List<String> candidates = dirs.stream().distinct().sorted().toList();
-        if (candidates.isEmpty()) {
-            return candidates;
-        }
-        byte[] input = (String.join("\0", candidates) + "\0").getBytes(StandardCharsets.UTF_8);
-        Result result = run(Map.of(), input, "check-ignore", "-z", "--stdin", "--no-index");
-        if (result.exitCode() != 0 && result.exitCode() != 1) {
-            result.checked();
-        }
-        Set<String> ignored = names(result.output());
-        return candidates.stream().filter(dir -> !ignored.contains(dir)).toList();
-    }
-
     private static String requireCommit(String commit) {
         if (!COMMIT.matcher(commit).matches()) {
             throw new GitException("Not a full commit id: " + commit);
@@ -525,10 +561,7 @@ public final class GitRepository {
     }
 
     private Result run(Map<String, String> environment, byte[] input, String... arguments) {
-        List<String> command = new ArrayList<>(List.of("git", "--no-pager"));
-        if (!arguments[0].equals("check-ignore")) {
-            command.add("--literal-pathspecs");
-        }
+        List<String> command = new ArrayList<>(List.of("git", "--no-pager", "--literal-pathspecs"));
         for (String setting : SETTINGS) {
             command.add("-c");
             command.add(setting);
@@ -542,14 +575,21 @@ public final class GitRepository {
         try {
             Process process = builder.start();
             CompletableFuture<byte[]> error = start(() -> readAll(process.getErrorStream()));
+            // Git answers while it still reads, so the answer is read while the input is written.
+            CompletableFuture<byte[]> output = input == null ? null : start(() -> readAll(process.getInputStream()));
             try (OutputStream stdin = process.getOutputStream()) {
                 if (input != null) {
                     stdin.write(input);
                 }
+            } catch (IOException e) {
+                // Git ended before it read everything. Its exit code and its message say why.
+                if (input == null) {
+                    throw e;
+                }
             }
-            byte[] output = readAll(process.getInputStream());
+            byte[] answer = output == null ? readAll(process.getInputStream()) : join(output);
             int exitCode = process.waitFor();
-            return new Result(arguments[0], exitCode, output,
+            return new Result(arguments[0], exitCode, answer,
                     new String(join(error), StandardCharsets.UTF_8).strip());
         } catch (IOException e) {
             throw new ConfigurationException(REPOSITORY, "Cannot run git, which the gate needs on the PATH: "
@@ -572,11 +612,10 @@ public final class GitRepository {
      * @param head        the commit that is checked out
      * @param uncommitted what differs from {@code head}, by path
      * @param sinceBase   what differs from the base commit, or {@code uncommitted} without one
-     * @param ignored     the files that Git ignores in the source directories, also of the repositories inside this
-     *                    one, each with the SHA-256 of its content
+     * @param local       those of the files that the caller named which the checked-out commit does not contain
      */
     public record State(String head, SortedMap<String, Change> uncommitted, SortedMap<String, Change> sinceBase,
-            SortedMap<String, String> ignored) {
+            SortedSet<String> local) {
 
         /** Names the first thing that another look found different. */
         private String differenceFrom(State other) {
@@ -585,7 +624,8 @@ public final class GitRepository {
             }
             return firstDifference(uncommitted, other.uncommitted)
                     .or(() -> firstDifference(sinceBase, other.sinceBase))
-                    .or(() -> firstDifference(ignored, other.ignored))
+                    .or(() -> Stream.concat(local.stream().filter(file -> !other.local.contains(file)),
+                            other.local.stream().filter(file -> !local.contains(file))).sorted().findFirst())
                     .orElse("nothing");
         }
 
@@ -636,8 +676,31 @@ public final class GitRepository {
     private record Nested(String cleanAt, String digest) {
     }
 
-    /** @param ignored untracked files in the source directories that Git ignores */
-    private record Listing(Set<String> tracked, Set<String> untracked, Set<String> ignored) {
+    private record Listing(Set<String> tracked, Set<String> untracked) {
+    }
+
+    /**
+     * The files of a commit.
+     *
+     * @param links submodules with the commit that is recorded for each
+     */
+    private record Tree(Set<String> paths, Map<String, String> links) {
+
+        /** @param entries as {@code ls-tree} prints them */
+        static Tree of(List<String> entries) {
+            Set<String> paths = new HashSet<>();
+            Map<String, String> links = new TreeMap<>();
+            for (String entry : entries) {
+                // <mode> <type> <object>, a tab, and the path
+                int tab = entry.indexOf('\t');
+                String path = entry.substring(tab + 1);
+                paths.add(path);
+                if (entry.startsWith(GITLINK_MODE + " ")) {
+                    links.put(path, entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
+                }
+            }
+            return new Tree(paths, links);
+        }
     }
 
     /**

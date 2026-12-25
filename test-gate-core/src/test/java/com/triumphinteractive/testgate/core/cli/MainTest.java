@@ -992,22 +992,36 @@ class MainTest {
 
     @Test
     void testWithUnknownSourceIsVerified() throws Exception {
-        project.repo.write(ADDER, EngineProject.adder("b + a"));
-        project.graph();
-        Map<String, Object> request = project.graphRequest();
-        Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
+        Map<String, Object> layout = new TreeMap<>(
+                CanonicalJson.object(project.graphRequest().get("project"), "project"));
         // Without the directory, the test class has no source file.
         layout.put("testSourceDirs", List.of());
-        request.put("project", layout);
-        project.expect(0, "graph", request);
-        Map<String, Object> plan = project.planRequest();
-        plan.put("project", layout);
-        project.expect(0, "plan", plan);
+        // The baseline says which files the source directories had, so it is recorded without the directory too.
+        project.expect(0, "graph", in(layout, project.graphRequest()));
+        project.expect(0, "merge", in(layout, project.mergeRequest()));
+
+        project.repo.write(ADDER, EngineProject.adder("b + a"));
+        project.graph();
+        project.expect(0, "graph", in(layout, project.graphRequest()));
+        project.expect(0, "plan", in(layout, project.planRequest()));
+        assertEquals(Map.of(":test", List.of("p.AdderTest")),
+                project.json("build/selection.json").get("selectedTests"), project.output);
         project.clearResults();
         project.report("AdderTest", "one()");
-        project.expect(0, "verify", project.verifyRequest());
+        project.expect(0, "verify", in(layout, project.verifyRequest()));
         project.report("AdderTest", "other()");
-        failsVerification("FEWER_TESTS");
+        project.expect(2, "verify", in(layout, project.verifyRequest()));
+        assertTrue(project.errors.contains("FEWER_TESTS: "), project.errors);
+
+        // The same run with other source directories is not the run that was planned.
+        project.expect(2, "verify", project.verifyRequest());
+        assertTrue(project.errors.startsWith("WORKING_TREE_CHANGED: src/test/java/p/AdderTest.java changed after the "
+                + "tests were selected."), project.errors);
+    }
+
+    private static Map<String, Object> in(Map<String, Object> layout, Map<String, Object> request) {
+        request.put("project", layout);
+        return request;
     }
 
     @Test

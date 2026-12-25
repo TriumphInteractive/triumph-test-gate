@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,8 @@ class ReceiptCheckTest {
     private String head = "c1";
     private SortedSet<String> modes = set("authoritative");
     private String project = "app";
-    private final SortedMap<String, String> ignoredFiles = new TreeMap<>();
+    private final SortedMap<String, String> sourceFiles = new TreeMap<>();
+    private final SortedSet<String> localFiles = new TreeSet<>();
 
     @BeforeEach
     void locateFiles() {
@@ -57,10 +59,10 @@ class ReceiptCheckTest {
                 (boolean) content.get("dirty"), List.of(), List.of(), new TreeMap<>(), new TreeMap<>(),
                 new TreeMap<>(), new TreeMap<>());
         new SelectionDocument(planned, (String) content.get("planId"), (String) content.get("mode"), null, "g", "c",
-                "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), ignoredFiles)
-                .write(selection);
+                "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), sourceFiles,
+                localFiles).write(selection);
         content.put("selectionSha256", Digests.sha256(selection));
-        content.put("ignoredFilesSha256", WorkingTree.ignoredFilesDigest(ignoredFiles));
+        content.put("sourceFilesSha256", WorkingTree.sourceFilesDigest(sourceFiles));
         seal(seal);
     }
 
@@ -104,25 +106,28 @@ class ReceiptCheckTest {
 
     @Test
     void acceptedReceiptNamesTheFilesThatNoCommitContains() throws IOException {
-        ignoredFiles.put("src/main/resources/a.local", "1");
+        sourceFiles.put("src/main/resources/a.local", "1");
+        sourceFiles.put("src/main/resources/a.txt", "1");
+        localFiles.add("src/main/resources/a.local");
         write(KEYED);
-        assertEquals(List.of("The run had 1 file that Git ignores in the source directories, which the commit does "
-                + "not contain: src/main/resources/a.local"), check(KEYED).notes());
+        assertEquals(List.of("The run had 1 file in the source directories that the commit does not contain: "
+                + "src/main/resources/a.local"), check(KEYED).notes());
         for (int i = 0; i < 11; i++) {
-            ignoredFiles.put("src/main/resources/b" + i + ".local", "1");
+            sourceFiles.put("src/main/resources/b" + i + ".local", "1");
+            localFiles.add("src/main/resources/b" + i + ".local");
         }
         write(KEYED);
         List<String> notes = check(KEYED).notes();
         assertEquals(1, notes.size());
-        assertTrue(notes.getFirst().startsWith("The run had 12 files that Git ignores in the source directories, "
-                + "which the commit does not contain: src/main/resources/a.local, "), notes.getFirst());
+        assertTrue(notes.getFirst().startsWith("The run had 12 files in the source directories that the commit does "
+                + "not contain: src/main/resources/a.local, "), notes.getFirst());
         assertTrue(notes.getFirst().endsWith("src/main/resources/b7.local, and 2 more"), notes.getFirst());
     }
 
     @Test
     void receiptMustSayWhatItsPlanSays() throws IOException {
         for (Map.Entry<String, Object> other : Map.<String, Object>of("planId", "q", "decision", "FULL", "mode",
-                "shadow", "commitSha", "c2", "dirty", true, "project", "lib", "ignoredFilesSha256", "x").entrySet()) {
+                "shadow", "commitSha", "c2", "dirty", true, "project", "lib", "sourceFilesSha256", "x").entrySet()) {
             write(PLAIN);
             Object planned = content.put(other.getKey(), other.getValue());
             seal(PLAIN);

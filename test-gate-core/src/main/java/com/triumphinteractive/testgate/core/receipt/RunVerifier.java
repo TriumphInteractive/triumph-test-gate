@@ -77,11 +77,12 @@ public final class RunVerifier {
             problem("HEAD_CHANGED", input.tree().headCommit(), "HEAD was " + selection.headCommit()
                     + " when the tests were selected.");
         }
-        differences(input.plan().fileDigests(), input.tree().digests()).forEach(path -> problem(
-                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path + " changed after the tests were selected."));
-        differences(input.plan().ignoredFiles(), input.tree().ignoredFiles()).forEach(path -> problem(
-                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
-                        + ", which Git ignores, changed after the tests were selected."));
+        // What Git reports covers the whole repository, and the bytes of the source directories cover what Git calls
+        // equal or does not look at.
+        SortedSet<String> changed = differences(input.plan().fileDigests(), input.tree().digests());
+        changed.addAll(differences(input.plan().sourceFiles(), input.tree().sourceFiles()));
+        changed.forEach(path -> problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
+                + " changed after the tests were selected."));
         if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
             problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
         }
@@ -184,14 +185,32 @@ public final class RunVerifier {
         if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
         }
-        if (baselineTasks(task).isEmpty()) {
+        if (input.baseline() == null) {
             return;
         }
         List<TestCounts> known = baselineCounts(task, test);
         if (known.isEmpty()) {
+            known = countsBeforeMove(test);
+        }
+        if (known.isEmpty() && !baselineTasks(task).isEmpty()) {
             compare(task, test, counts, null);
         }
         known.forEach(before -> compare(task, test, counts, before));
+    }
+
+    /**
+     * What the baseline counted for a class in the tasks that do not have it as a test any more. A test that moved to
+     * the source set of another task is the same test, and the move must not hide that it lost one or skips one.
+     */
+    private List<TestCounts> countsBeforeMove(String test) {
+        List<TestCounts> counts = new ArrayList<>();
+        input.baseline().inventory().forEach((task, tests) -> {
+            if (tests.containsKey(test) && !input.head().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                    && input.head().tests().values().stream().anyMatch(of -> of.contains(test))) {
+                counts.add(tests.get(test));
+            }
+        });
+        return counts;
     }
 
     /** @param before what the baseline counted for the class, or {@code null} */
@@ -210,12 +229,12 @@ public final class RunVerifier {
             int now = count(counts.methods(), reportedClass, method);
             if (now < then) {
                 problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times in " + task
-                        + ", and " + then + " times in the baseline.");
+                        + ", and " + then + " times in the baseline." + withoutComparison());
             }
         }));
         if (counts.tests() < before.tests()) {
             problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
-                    + before.tests() + " in the baseline.");
+                    + before.tests() + " in the baseline." + withoutComparison());
         }
         if (sourceChanged(test) && before.methods().values().stream().flatMap(methods -> methods.keySet().stream())
                 .anyMatch(name -> UNNAMED.matcher(name).find())) {
@@ -308,6 +327,10 @@ public final class RunVerifier {
      * Neither can a class whose source is unknown.
      */
     private boolean mayLoseTests(String test) {
+        if (selection.baseCommit() == null) {
+            // The plan could not compare the sources with those of the baseline, so no edit is known.
+            return false;
+        }
         Set<String> editedSources = new HashSet<>();
         if (input.plan().appendOnlyEnforced()) {
             selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
@@ -317,6 +340,12 @@ public final class RunVerifier {
         }
         return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
                 .filter(Objects::nonNull).map(NodeIds::fileNode).anyMatch(editedSources::contains);
+    }
+
+    /** Why an edit of the test does not excuse a missing test, as the end of a message. */
+    private String withoutComparison() {
+        return selection.baseCommit() != null ? "" : " The plan could not compare the sources with the commit of "
+                + "the baseline, so an edit of the test cannot explain it: see the reasons for the complete run.";
     }
 
     private SortedMap<String, SortedSet<String>> missedFailures() {
