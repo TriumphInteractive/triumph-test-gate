@@ -4,10 +4,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -39,8 +39,7 @@ import org.objectweb.asm.Type;
  * An entry that cannot be opened counts as not there, as for a class loader.
  *
  * <p>A class loader also follows the references in the manifest of an archive, before it goes on to the next entry.
- * The build names what they lead to in the class path, in that order. A reference to a file that the class path of
- * the task does not have is a part of it that is not known here, so a type that was not found before is unknown.
+ * The build names what they lead to in that order. A missing or misplaced reference makes a later answer unknown.
  */
 public final class LibraryAnnotations implements AutoCloseable {
 
@@ -48,8 +47,6 @@ public final class LibraryAnnotations implements AutoCloseable {
 
     private final SortedMap<String, List<Path>> classPaths;
     private final Map<Path, Archive> archives = new HashMap<>();
-    /** The files that a class path has, without links. Filled for a class path with an archive that has references. */
-    private final Map<List<Path>, Set<Path>> files = new IdentityHashMap<>();
     private final Map<String, Optional<Set<SortedSet<String>>>> known = new HashMap<>();
 
     /**
@@ -103,7 +100,11 @@ public final class LibraryAnnotations implements AutoCloseable {
      * @throws IOException if the file cannot be read, or if it is not certain which one the tests load
      */
     private Optional<byte[]> first(List<Path> classPath, String name) throws IOException {
+        ArrayDeque<Path> expected = new ArrayDeque<>();
         for (Path entry : classPath) {
+            if (!expected.isEmpty() && !expected.removeFirst().equals(entry.toRealPath())) {
+                throw new IOException("Unexpected class path entry after a manifest reference: " + entry);
+            }
             if (Files.isDirectory(entry)) {
                 Path file = entry.resolve(name);
                 if (Files.isRegularFile(file)) {
@@ -124,25 +125,17 @@ public final class LibraryAnnotations implements AutoCloseable {
                     return Optional.of(in.readAllBytes());
                 }
             }
-            if (archive.references() == null || !filesOf(classPath).containsAll(archive.references())) {
-                throw new IOException("The manifest of " + entry + " refers to a file that the class path lacks");
+            if (archive.references() == null) {
+                throw new IOException("Unknown manifest reference in " + entry);
             }
+            // A referenced archive is expanded before the next sibling. If the build collapsed a duplicate
+            // or a cycle, a later lookup is conservatively unknown too.
+            archive.references().reversed().forEach(expected::addFirst);
+        }
+        if (!expected.isEmpty()) {
+            throw new IOException("Missing class path entry from a manifest: " + expected.getFirst());
         }
         return Optional.empty();
-    }
-
-    private Set<Path> filesOf(List<Path> classPath) {
-        return files.computeIfAbsent(classPath, entries -> {
-            Set<Path> real = new HashSet<>();
-            for (Path entry : entries) {
-                try {
-                    real.add(entry.toRealPath());
-                } catch (IOException e) {
-                    // Not there, so no reference leads to it.
-                }
-            }
-            return real;
-        });
     }
 
     /** @return {@code null} for a file that is not there or is no archive */
@@ -173,10 +166,10 @@ public final class LibraryAnnotations implements AutoCloseable {
     private static List<Path> references(Path entry, Manifest manifest) {
         String value = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.CLASS_PATH);
         List<Path> files = new ArrayList<>();
-        for (String reference : value == null ? new String[0] : value.trim().split(" +")) {
+        for (String reference : value == null || value.isBlank() ? new String[0] : value.trim().split("\\s+")) {
             try {
                 Path file = Path.of(entry.toUri().resolve(reference));
-                if (Files.exists(file)) {
+                if (!Files.notExists(file)) {
                     files.add(file.toRealPath());
                 }
             } catch (IOException | RuntimeException e) {

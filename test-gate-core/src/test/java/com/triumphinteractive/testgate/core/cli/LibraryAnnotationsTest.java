@@ -182,8 +182,21 @@ class LibraryAnnotationsTest {
 
         project.testClasspath = List.of(facade.toString(), harmless.toString());
         escalates(unknown);
+        project.testClasspath = List.of(facade.toString(), harmless.toString(), stereotype.toString());
+        escalates(unknown);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("ExtraTest", "one()");
+        project.report("UpperTest", "!one()");
+        project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
         project.testClasspath = List.of(facade.toString(), stereotype.toString(), harmless.toString());
         escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+
+        Path outer = jar("outer", null, "facade.jar harmless.jar");
+        project.testClasspath = List.of(outer.toString(), facade.toString(), stereotype.toString(), harmless.toString());
+        escalates("org.springframework.stereotype.Component, which library.SharedComponent is composed of");
+        project.testClasspath = List.of(outer.toString(), facade.toString(), harmless.toString(), stereotype.toString());
+        escalates(unknown);
 
         // A reference that is no file: nothing says what a class loader finds there.
         Path remote = jar("remote", null, "ftp://localhost/stereotype.jar");
