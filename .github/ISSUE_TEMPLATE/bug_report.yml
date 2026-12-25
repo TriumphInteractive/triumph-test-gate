@@ -28,7 +28,7 @@ body:
     id: toolchain
     attributes:
       label: Gradle and Java versions
-      description: Name both if Gradle and the test JVM use different Java versions. The "toolchain" member of build/test-gate/selection.json has the exact values.
+      description: Paste the output of "./gradlew --version". If the test JVM uses another Java version, name it too. The "toolchain" member of build/test-gate/selection.json has the exact values of the test JVM.
     validations:
       required: true
   - type: input
@@ -61,5 +61,5 @@ body:
     id: selection
     attributes:
       label: Output of the build, selection.json, receipt.json, and testGateExplain output
-      description: Include the lines of the build output from "> Task :testGatePlan" on, the files from build/test-gate (sanitized), and the test configuration (forks, parallel execution). After a tripped kill-switch, add .test-gate/killswitch.json.
+      description: Include the lines of the build output from "> Task :testGatePlan" on, build/test-gate/selection.json and build/test-gate/receipt.json, and the test configuration (forks, parallel execution). After a tripped kill-switch, add .test-gate/killswitch.json. Read each file before you attach it. They contain class names, file paths, and commit ids of your project.
       render: text

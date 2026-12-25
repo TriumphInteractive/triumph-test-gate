@@ -98,4 +98,3 @@ The results are in `test-gate-fixtures/build/measure`: `result.json` has every s
 Design documents: {repo-url}/docs/ARCHITECTURE.md[architecture], {repo-url}/docs/CONTRACTS.md[contracts], {repo-url}/docs/IMPLEMENTATION-PLAN.md[plan].
 
 Releases are cut by hand. {repo-url}/RELEASING.md[RELEASING.md] is the maintainer checklist.
-
