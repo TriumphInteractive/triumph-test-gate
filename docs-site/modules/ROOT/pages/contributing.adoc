@@ -1,6 +1,6 @@
 = Contributing and Releasing
 
-{repo-url}/CONTRIBUTING.md[CONTRIBUTING.md] describes the workflow, the checks, and the review bar. In short:
+{repo-url}/CONTRIBUTING.md[CONTRIBUTING.md] describes the workflow, the checks, and the review bar. The {repo-url}/docs/PROOF-REPORT.md[proof report] has the results of the proofs and measurements that this page describes. In short:
 
 [source,bash]
 ----
@@ -49,12 +49,6 @@
 
 The proof has limits. Generated mutants change one method, literal, or text each. They do not add or remove members, and they do not cover SQL, configuration files, messages, or attributes in templates. A literal that is part of a constant expression is changed in the source, so a mutant can also fail to compile. A full run is not checked for whether it was necessary.
 
-== Design and Releases
-
-Design documents: {repo-url}/docs/ARCHITECTURE.md[architecture], {repo-url}/docs/CONTRACTS.md[contracts], {repo-url}/docs/IMPLEMENTATION-PLAN.md[plan].
-
-Releases are cut by hand. {repo-url}/RELEASING.md[RELEASING.md] is the maintainer checklist.
-
 == Kill-Switch Drill
 
 [source,bash]
@@ -94,3 +88,14 @@ The result of each check is in `test-gate-fixtures/build/drill/<lane>/result.jso
 All builds use one Gradle daemon that no other build shares. Each variant runs once before the first measured round, and each round starts with another variant. Compiling the original source again after the small edit is not measured. Test tasks run one after the other.
 
 The results are in `test-gate-fixtures/build/measure`: `result.json` has every sample, and `summary.txt` the median and the range. Both contain the Git revision, the versions, the number of processors, and the order of the builds. A measurement is marked as not usable if it has fewer than three rounds, if the repository has uncommitted changes, if the builds used more than one daemon, or if a build didn't reuse the configuration cache. Nothing detects other load on the machine, so close other builds first.
+
+== Documentation
+
+`./gradlew :docs-site:antora` builds this site into `build/site`. Gradle downloads the Node.js version that the build needs. In a linked Git worktree, Antora reads the last commit of the branch, not uncommitted changes.
+
+== Design and Releases
+
+Design documents: {repo-url}/docs/ARCHITECTURE.md[architecture], {repo-url}/docs/CONTRACTS.md[contracts], {repo-url}/docs/IMPLEMENTATION-PLAN.md[plan].
+
+Releases are cut by hand. {repo-url}/RELEASING.md[RELEASING.md] is the maintainer checklist.
+
