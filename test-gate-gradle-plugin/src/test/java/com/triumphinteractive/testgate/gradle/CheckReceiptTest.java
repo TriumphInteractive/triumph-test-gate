@@ -47,7 +47,8 @@ class CheckReceiptTest {
         String root = project.directory.toString().replace('\\', '/');
         Map<String, Object> request = project.request("check-receipt");
         assertEquals(root + "/" + RECEIPT, request.get("receipt"));
-        assertEquals(root + "/" + SELECTION, request.get("selection"));
+        assertEquals(selection, project.read("build/stub/checked-plan.json"));
+        assertFalse(java.nio.file.Files.exists(Path.of((String) request.get("selection"))));
         assertEquals(false, request.get("requireSealed"));
         assertEquals(false, request.get("allowDirty"));
         assertEquals(null, request.get("head"));
@@ -64,7 +65,7 @@ class CheckReceiptTest {
     void passesItsOptions() {
         TestProject project = TestProject.java(directory, "");
         project.write("release/receipt.json", "{\"outcome\": \"PASSED\"}");
-        project.write("release/selection.json", "{}");
+        project.write("release/selection.json", "{\"selectedTests\":{\":releaseTest\":[]}}");
         String root = project.directory.toString().replace('\\', '/');
 
         project.runTwice("testGateCheckReceipt", "--receipt", "release/receipt.json", "--selection",
@@ -73,7 +74,7 @@ class CheckReceiptTest {
 
         Map<String, Object> request = project.request("check-receipt");
         assertEquals(root + "/release/receipt.json", request.get("receipt"));
-        assertEquals(root + "/release/selection.json", request.get("selection"));
+        assertEquals(project.read("release/selection.json"), project.read("build/stub/checked-plan.json"));
         assertEquals(true, request.get("requireSealed"));
         assertEquals(true, request.get("allowDirty"));
         assertEquals(COMMIT, request.get("head"));
@@ -133,7 +134,7 @@ class CheckReceiptTest {
     void doesNotTurnTheGateOn() {
         TestProject project = TestProject.java(directory, "");
         project.write(RECEIPT, "{\"outcome\": \"PASSED\"}");
-        project.write(SELECTION, "{}");
+        project.write(SELECTION, "{\"selectedTests\":{}}");
         project.plan(Map.of(":test", List.of("demo.AlphaTest")));
 
         BuildResult result = project.runTwice("test", "testGateCheckReceipt");

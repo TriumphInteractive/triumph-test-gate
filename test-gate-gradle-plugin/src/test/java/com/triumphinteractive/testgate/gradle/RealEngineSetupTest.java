@@ -156,6 +156,28 @@ class RealEngineSetupTest {
     }
 
     @Test
+    void receiptListsOnlyTheTasksThatParticipatedEvenWhenCheckedWithAnotherSetup() throws Exception {
+        TestProject project = project("""
+                testing.suites.register('integrationTest', JvmTestSuite) { useJUnitJupiter('%s') }
+                if (providers.gradleProperty('units').present) {
+                    testGate.testTasks = ['test']
+                }
+                """.formatted(System.getProperty("testgate.junit")));
+        project.test("test", "UnitTest", "");
+        project.test("integrationTest", "IntegrationTest", "");
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.run(VERIFY, "-Punits");
+        assertTrue(RealEngineSelectionTest.codes(project, SELECTION).contains("TEST_TASK_MISSING"));
+        assertEquals("FULL", project.json(SELECTION).get("decision"));
+        String output = project.runTwice("testGateCheckReceipt").getOutput();
+        assertTrue(output.contains("Test tasks covered by this receipt: [\":test\"]"), output);
+        project.run(VERIFY);
+        String all = project.runTwice("testGateCheckReceipt", "-Punits").getOutput();
+        assertTrue(all.contains("Test tasks covered by this receipt: [\":integrationTest\",\":test\"]"), all);
+    }
+
+    @Test
     void emptySuiteReportsTheSetupProblemIfThereIsOne() throws Exception {
         TestProject project = project("""
                 testing.suites {

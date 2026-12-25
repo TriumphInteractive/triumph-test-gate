@@ -154,6 +154,7 @@ public final class Main {
     private void checkReceipt() throws IOException {
         Map<String, Object> receipt = CanonicalJson.readFile(file("receipt"));
         CanonicalJson.readFile(file("selection"));
+        Files.write(projectDir.resolve("build/stub/checked-plan.json"), Files.readAllBytes(file("selection")));
         if (!"PASSED".equals(receipt.get("outcome"))) {
             System.err.println("RECEIPT_NOT_PASSED: The run did not pass: its outcome is " + receipt.get("outcome") + ".");
             System.exit(2);

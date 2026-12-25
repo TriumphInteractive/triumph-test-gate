@@ -1,6 +1,12 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.Json;
+import groovy.json.JsonOutput;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,7 +85,7 @@ public abstract class TestGateCheckReceipt extends EngineTask {
     public abstract ListProperty<String> getAcceptedModes();
 
     @TaskAction
-    void check() {
+    void check() throws IOException {
         List<String> modes = getAcceptedModes().get().isEmpty() ? RELEASABLE_MODES : getAcceptedModes().get();
         for (String mode : modes) {
             if (!TestGatePlan.MODES.contains(mode)) {
@@ -101,13 +107,27 @@ public abstract class TestGateCheckReceipt extends EngineTask {
         }
         Map<String, Object> request = new TreeMap<>();
         request.put("receipt", existing(getReceiptFile(), "receipt", "testGateVerify writes it"));
-        request.put("selection", existing(getSelectionFile(), "plan", "testGatePlan writes it"));
+        Path plan = Path.of(existing(getSelectionFile(), "plan", "testGatePlan writes it"));
         request.put("requireSealed", getRequireHmac().getOrElse(false));
         request.put("head", commit == null ? null : commit.toLowerCase(Locale.ROOT));
         request.put("allowDirty", getAllowDirty().getOrElse(false));
         request.put("modes", new TreeSet<>(modes));
         request.put("project", projectLayout.toJson());
-        runEngine("check-receipt", request);
+        // The receipt binds the plan by content. Use one private copy for the check and the task list so
+        // a concurrent plan cannot supply the names. The inventory alone omits tasks with no reports.
+        Path copy = Files.createTempFile(getTemporaryDir().toPath(), "selection-", ".json");
+        try {
+            Files.copy(plan, copy, StandardCopyOption.REPLACE_EXISTING);
+            request.put("selection", Json.path(copy.toFile()));
+            runEngine("check-receipt", request);
+            if (!(Json.read(copy.toFile()).get("selectedTests") instanceof Map<?, ?> selected)) {
+                throw new GradleException("No selectedTests in " + plan);
+            }
+            getLogger().lifecycle("Test tasks covered by this receipt: {}",
+                    JsonOutput.toJson(new TreeSet<>(selected.keySet())));
+        } finally {
+            Files.deleteIfExists(copy);
+        }
     }
 
     @Override
