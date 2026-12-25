@@ -1,6 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.beans.Introspector;
 import java.lang.reflect.Method;
@@ -38,8 +38,8 @@ class TestPropertiesTest {
     private static final Set<String> RESOURCES = Set.of(
             "minHeapSize", "maxHeapSize", "debug", "debugOptions", "forkEvery", "maxParallelForks");
 
-    // Section 5. Only junit.* options (including files relative to workingDir) are compared, or refused when
-    // supplied too late. Other values can be secrets. Custom launch scripts, boot classes and tests conditioned
+    // Section 5. Compare junit.* options (including files relative to workingDir) and explicitly named task
+    // properties. Other values can be secrets. Custom launch scripts, boot classes and tests conditioned
     // on other process settings or files in the working directory are not covered.
     private static final Set<String> LIMITED = Set.of(
             "systemProperties", "jvmArgs", "allJvmArgs", "jvmArgumentProviders", "environment",
@@ -47,7 +47,7 @@ class TestPropertiesTest {
 
     @org.junit.jupiter.api.Test
     void everyPublicTestOrForkPropertyHasADecision() {
-        Set<String> unknown = new TreeSet<>();
+        Set<String> actual = new TreeSet<>();
         // Stop before the general-purpose Task API. Include write-only properties and the nested discovery APIs.
         for (Class<?> type : List.of(Test.class, AbstractTestTask.class, JavaForkOptions.class, ProcessForkOptions.class,
                 JUnitPlatformOptions.class, TestFilter.class, ModularitySpec.class)) {
@@ -58,13 +58,14 @@ class TestPropertiesTest {
                 String name = method.getName();
                 if (method.getParameterCount() == 0 && name.matches("(get|is)[A-Z].*")
                         || method.getParameterCount() == 1 && name.matches("set[A-Z].*")) {
-                    unknown.add(Introspector.decapitalize(name.replaceFirst("^(get|is|set)", "")));
+                    actual.add(Introspector.decapitalize(name.replaceFirst("^(get|is|set)", "")));
                 }
             }
         }
+        Set<String> expected = new TreeSet<>();
         for (Set<String> reviewed : List.of(COMPARED, CONTROLLED_OR_IRRELEVANT, RESOURCES, LIMITED)) {
-            unknown.removeAll(reviewed);
+            expected.addAll(reviewed);
         }
-        assertTrue(unknown.isEmpty(), "Review these test properties for TestSetup: " + unknown);
+        assertEquals(expected, actual, "Review added or removed test properties for TestSetup");
     }
 }
