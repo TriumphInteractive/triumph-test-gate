@@ -19,6 +19,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -441,7 +442,19 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private List<Test> testTasks() {
             List<Test> result = new ArrayList<>();
+            // The gate keeps reports, a marker, and a list of classes for each task under the name of the task. On
+            // Windows and macOS two names that differ only in case are one file. The same rule on every system, so
+            // that a build does not depend on where it runs.
+            Map<String, String> names = new HashMap<>();
             for (String name : new TreeSet<>(extension.getTestTasks().get())) {
+                String other = names.put(name.toLowerCase(Locale.ROOT), name);
+                if (other != null) {
+                    throw new GradleException("testGate.testTasks names the tasks '" + other + "' and '" + name
+                            + "' of " + project + ", whose names differ only in upper and lower case. The test gate "
+                            + "keeps the reports of each task under the name of the task, and on Windows and macOS "
+                            + "the two would share them. Rename one of the tasks, or leave one out of "
+                            + "testGate.testTasks.");
+                }
                 if (!(project.getTasks().findByName(name) instanceof Test test)) {
                     throw new GradleException("testGate.testTasks names '" + name + "', which is not a Test task of "
                             + project + ".");

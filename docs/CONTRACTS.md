@@ -413,6 +413,9 @@ named as limits in this section.
 
 - Activation: `testGateVerify` in the task graph turns the gate on for all participating `Test` tasks; a plain `test` run is
   unaffected. `-PtestGateCollect=true` turns recording on. Both decisions happen at configuration time.
+- Two participating tasks of one project whose names differ only in upper and lower case (`test` and `Test`) fail the
+  build, on every system (**Changed**): the marker and the copies of the reports of a task are kept under its name,
+  and on Windows and macOS the two names are one file. One of the two can take part.
 - While active, `Test` tasks run after `testGatePlan` (`testGateVerify` depends on both), are skipped if nothing is selected
   for them, do not fail the build on their own (`testGateVerify` does), and are never up to date or from the cache. They read
   `selection.json` in an action directly before the action of Gradle that runs the tests, and check themselves and write
