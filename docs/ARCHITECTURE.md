@@ -90,6 +90,8 @@ The recorder puts the start of a context into a window of its own. It observes S
 
 - Spring's own cache is the authority. If it does not have the context when the load begins, everything until the load ends goes to the boot set: evictions, parent contexts, startup runners, and a failed start.
 - An ordinary cache hit opens no window. Spring 7 pauses unused contexts and restarts them on access, and only the pause and the restart are windows then.
+- What a framework keeps of project code beyond the test class is added to the boot set and stays with the running test as well: what a context, a bean factory, or a Spring Boot application makes or learns after its start (a lazy bean, a bean of a scope that outlives the test class), the result of a `@Cacheable` method with everything that decides about its entry (conditions, keys, the veto), and choices that a framework remembers, such as which argument resolver, converter, or listener to use. One table in the recorder lists the observed methods ([contracts](CONTRACTS.md), section 6). The exception is a context that is closed before the test class ends that made it.
+- A method of the project that overrides a method of a library and returns a value counts in the same way in test classes that share something, unless its contract is on a short list of contracts that a library asks every time. This is the net for libraries that the table does not know.
 - Closing a context because of `@DirtiesContext` belongs to the test. The reboot is the window of the next load.
 - It does not matter who asks for the context: a listener, constructor injection, a `@BeforeAll` parameter, or the test itself.
 
@@ -103,7 +105,7 @@ A static initializer runs once per JVM, and all later tests depend on it without
 
 ### 5.4 Views and Routes
 
-The adapter reads Thymeleaf and FreeMarker references, controller mappings, and view names. Default rules escalate for application configuration, migrations, security code, and layouts.
+The adapter reads Thymeleaf, FreeMarker, and Mustache references, controller mappings, and view names. Default rules escalate for application configuration, migrations, security code, and layouts. Section 4 of the contracts says what it reads of each template engine and which of that a test of this repository covers.
 
 ## 6. Grails
 

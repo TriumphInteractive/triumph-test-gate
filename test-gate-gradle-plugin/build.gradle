@@ -79,6 +79,13 @@ tasks.named('test') {
     maxParallelForks = Math.min(4, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
     // Published for real, to test the plugin marker, the POM, and the module metadata.
     dependsOn rootProject.tasks.named('publishToTestMavenRepo')
+    // What the tests load from that repository: the engine, the recorder, the adapters, and the plugin. By content
+    // only, because the name of a snapshot file has the time of its publication in it. The files of Maven with that
+    // time and the checksums are left out, and so are the archives that no test resolves.
+    inputs.files(fileTree(rootProject.layout.buildDirectory.dir('test-maven-repo')) {
+        include '**/*.jar', '**/*.pom', '**/*.module'
+        exclude '**/*-sources.jar', '**/*-javadoc.jar'
+    }).withPropertyName('testRepository').withPathSensitivity(PathSensitivity.NONE)
     inputs.files(stubEngineJar, stubRuntimeJar).withPropertyName('stubs').withNormalizer(ClasspathNormalizer)
     systemProperty 'testgate.stubEngine', stubEngineJar.get().archiveFile.get().asFile.path
     systemProperty 'testgate.stubRuntime', stubRuntimeJar.get().archiveFile.get().asFile.path
@@ -86,8 +93,24 @@ tasks.named('test') {
     def fixture = rootProject.layout.projectDirectory.dir('test-gate-fixtures/java-library-app')
     inputs.dir(fixture).withPropertyName('fixture').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'testgate.fixture', fixture.asFile.path
+    // One table of cases for the glob check of the plugin and of the engine.
+    def globCases = rootProject.layout.projectDirectory.file('docs/glob-cases.json')
+    inputs.file(globCases).withPropertyName('globCases').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.globCases', globCases.asFile.path
+    // And one for the names of policy.perCallCallbacks, which the recorder is tested against as well.
+    def callbackCases = rootProject.layout.projectDirectory.file('docs/callback-cases.json')
+    inputs.file(callbackCases).withPropertyName('callbackCases').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.callbackCases', callbackCases.asFile.path
     systemProperty 'testgate.testKitDir', layout.buildDirectory.dir('testkit').get().asFile.path
     systemProperty 'testgate.group', project.group
     systemProperty 'testgate.version', project.version
     systemProperty 'testgate.junit', libs.versions.junit.get()
+    // The Spring Boot of the first lane, for a project that a test writes.
+    def lanes = rootProject.layout.projectDirectory.file('test-gate-fixtures/lanes.properties')
+    inputs.file(lanes).withPropertyName('lanes').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.springBoot', providers.fileContents(lanes).asText.map { text ->
+        def properties = new Properties()
+        properties.load(new StringReader(text))
+        properties.getProperty('grails8.springBoot')
+    }.get()
 }

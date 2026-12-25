@@ -9,8 +9,10 @@ repositories {
 
 def codeProjects = subprojects.findAll { !(it.path in [':test-gate-fixtures', ':docs-site']) }
 
-// Published code targets Java 21; -PtestJavaVersion=25 runs the tests on the other supported version.
-def testJavaVersion = providers.gradleProperty('testJavaVersion').getOrElse('21').toInteger()
+// The one place for the Java version of the published code, which is also the oldest Java that can run Gradle with the
+// plugin. -PtestJavaVersion=25 runs our tests on the other supported version.
+ext.javaVersion = 21
+def testJavaVersion = providers.gradleProperty('testJavaVersion').map { it.toInteger() }.getOrElse(javaVersion)
 
 def projectUrl = providers.gradleProperty('projectUrl').get()
 def projectRepository = providers.gradleProperty('projectRepository').get()
@@ -29,13 +31,24 @@ tasks.register('publishToTestMavenRepo') {
     dependsOn codeProjects.collect { "${it.path}:publishAllPublicationsToTestLocalRepository" }
 }
 
+// One rule for every module with tests, the proof harness included.
+subprojects {
+    plugins.withType(JavaBasePlugin) {
+        tasks.withType(Test).configureEach {
+            javaLauncher = javaToolchains.launcherFor {
+                languageVersion = JavaLanguageVersion.of(testJavaVersion)
+            }
+        }
+    }
+}
+
 configure(codeProjects) {
     apply plugin: 'java-library'
     apply plugin: 'maven-publish'
 
     java {
         toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
+            languageVersion = JavaLanguageVersion.of(rootProject.javaVersion)
         }
         withSourcesJar()
         withJavadocJar()
@@ -68,9 +81,6 @@ configure(codeProjects) {
     }
 
     tasks.withType(Test).configureEach {
-        javaLauncher = javaToolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(testJavaVersion)
-        }
         useJUnitPlatform()
         testLogging {
             events 'failed', 'skipped'

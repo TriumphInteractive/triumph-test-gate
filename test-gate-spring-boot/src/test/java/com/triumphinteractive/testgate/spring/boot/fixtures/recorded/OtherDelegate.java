@@ -22,7 +22,18 @@ public class OtherDelegate implements CacheAwareContextLoaderDelegate {
 
     @Override
     public boolean isContextLoaded(MergedContextConfiguration configuration) {
+        Asked.whetherLoaded();
         return cached != null;
+    }
+
+    /** Entered only if somebody asks the delegate. Spring does not, for a test without listeners. Public for the copy of the delegate. */
+    public static final class Asked {
+
+        private Asked() {
+        }
+
+        public static void whetherLoaded() {
+        }
     }
 
     @Override

@@ -21,10 +21,13 @@ public final class SourceLayout {
 
     private final Project project;
     private final Supplier<List<Test>> testTasks;
+    private final Supplier<Boolean> grails;
 
-    public SourceLayout(Project project, Supplier<List<Test>> testTasks) {
+    /** @param grails whether the project is a Grails project for the test gate */
+    public SourceLayout(Project project, Supplier<List<Test>> testTasks, Supplier<Boolean> grails) {
         this.project = project;
         this.testTasks = testTasks;
+        this.grails = grails;
     }
 
     public List<Object> mainClassesDirs() {
@@ -32,10 +35,16 @@ public final class SourceLayout {
         for (SourceSet sourceSet : mainSourceSets()) {
             result.add(sourceSet.getOutput().getClassesDirs());
         }
-        // Precompiled Grails views are not part of any source set.
-        for (AbstractCompile task : project.getTasks().withType(AbstractCompile.class)) {
-            if (isGrailsViewCompiler(task.getClass())) {
-                result.add(project.files(task.getDestinationDirectory()).builtBy(task));
+        // Precompiled Grails views are not part of any source set. Their compilers are found by name, so that no
+        // other compile task of the project is created for this: compileGroovyPages, compileWebappGroovyPages, and
+        // one for each kind of view, such as compileGsonViews.
+        if (grails.get()) {
+            for (String name : new TreeSet<>(project.getTasks().withType(AbstractCompile.class).getNames())) {
+                if (name.startsWith("compile") && (name.endsWith("GroovyPages") || name.endsWith("Views"))
+                        && project.getTasks().getByName(name) instanceof AbstractCompile task
+                        && isGrailsViewCompiler(task.getClass())) {
+                    result.add(project.files(task.getDestinationDirectory()).builtBy(task));
+                }
             }
         }
         return result;

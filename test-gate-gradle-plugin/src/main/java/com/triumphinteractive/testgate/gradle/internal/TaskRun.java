@@ -1,0 +1,109 @@
+package com.triumphinteractive.testgate.gradle.internal;
+
+import java.io.File;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+import org.gradle.api.provider.Provider;
+import org.gradle.api.tasks.testing.Test;
+
+/**
+ * What a test task of a gate run or of a recording does directly before and directly after its tests. Both kinds of
+ * run compare the task with what the engine was told about it, at both moments, and take the reports of the task
+ * aside before anything else can write there.
+ */
+public final class TaskRun {
+
+    private final File state;
+    private final File marker;
+    private final File reports;
+    private final File owners;
+    private final File projectDir;
+    private final TestClassPaths classPaths;
+    private final Set<String> producers;
+    private final Set<String> compared;
+    private final Provider<CurrentBuild> build;
+
+    /**
+     * @param state      the setups of the test tasks when the run started
+     * @param marker     says that the task finished, and with which plan or recording
+     * @param reports    directory of the gate for the JUnit XML of this task
+     * @param owners     file of the gate that says which test class ran what a report names another class for
+     * @param projectDir of the project of the task, which a task may not ask for while it runs
+     */
+    public TaskRun(File state, File marker, File reports, File owners, File projectDir, TestClassPaths classPaths,
+            Set<String> producers, Set<String> compared, Provider<CurrentBuild> build) {
+        this.state = state;
+        this.marker = marker;
+        this.reports = reports;
+        this.owners = owners;
+        this.projectDir = projectDir;
+        this.classPaths = classPaths;
+        this.producers = producers;
+        this.compared = compared;
+        this.build = build;
+    }
+
+    /**
+     * When Gradle asks the conditions of the task, which it also does for a task without planned tests, and after
+     * everything that the task depends on: the task must be the one that the plan was made for, with its filters, its
+     * options, the classes that it looks at, and its class path. Only then may the plan give it nothing to do, and
+     * {@code testGateVerify} asks whether this happened.
+     */
+    void beforeDecision(Test test) {
+        requireSameSetup(test, classFile -> true);
+        build.get().setupCompared(test.getPath());
+    }
+
+    /** The id of the recording, or nothing that means something in a gate run. */
+    String id() {
+        return RunState.read(state).id();
+    }
+
+    void beforeTests(Test test) {
+        // First: if anything from here on fails, what an earlier run noted must not pass for this one.
+        RunFiles.delete(owners);
+        // Nothing is left out yet: the selection is applied after this.
+        requireSameSetup(test, classFile -> true);
+        build.get().reportsBefore(test.getPath(), OwnReports.state(publicReports(test)));
+        // Now and not when the build is configured: the listener holds what one execution ran, and so it is no part
+        // of the task that the configuration cache stores.
+        TestOwners listener = new TestOwners();
+        build.get().owners(test.getPath(), listener);
+        test.addTestListener(listener);
+    }
+
+    /**
+     * @param planned tells which of the class files the test gate left in the task
+     * @param id      the plan or the recording that the task followed
+     */
+    void afterTests(Test test, Predicate<String> planned, String id) {
+        // First, so that the reports are those of these tests whatever happens next.
+        OwnReports.keep(publicReports(test), build.get().reportsBefore(test.getPath()), reports);
+        TestOwners listener = build.get().owners(test.getPath());
+        test.removeTestListener(listener);
+        requireSameSetup(test, planned);
+        // With the marker and with its id: a task that has no marker has no owners either, and the engine can tell
+        // the file of another run.
+        listener.write(owners, test.getPath(), id);
+        RunState.writeMarker(marker, id);
+    }
+
+    private void requireSameSetup(Test test, Predicate<String> planned) {
+        long start = System.nanoTime();
+        CurrentBuild current = build.get();
+        if (current.anySkipped(producers)) {
+            current.requireNoLeftovers(test.getPath(), producers, Map.of(test.getPath(),
+                    new LinkedHashSet<>(classPaths.files(test.getClasspath().getFiles(), current.digests()))));
+        }
+        RunState.read(state).requireSameSetup(test, projectDir, classPaths, current.digests(), compared, planned);
+        current.requireGraphBytes(test.getPath());
+        test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
+                + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, current.digests().counts());
+    }
+
+    private static File publicReports(Test test) {
+        return test.getReports().getJunitXml().getOutputLocation().get().getAsFile();
+    }
+}

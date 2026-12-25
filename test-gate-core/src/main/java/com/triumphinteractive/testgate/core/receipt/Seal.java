@@ -37,6 +37,30 @@ public final class Seal {
         return new Seal(key == null || key.isEmpty() ? null : key.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Whether this seal is made and checked with a key. */
+    public boolean hasKey() {
+        return key != null;
+    }
+
+    /**
+     * What a plan keeps of the seal that it was made with: without a key the name of the plain digest, with a key
+     * the name of the keyed one and a keyed digest of a fixed text, which tells two keys apart without giving
+     * either away.
+     */
+    public String policy() {
+        return key == null ? PLAIN : KEYED + " " + keyed("the key of a seal");
+    }
+
+    /** The algorithm that the document names for its seal. It says nothing about whether the seal is valid. */
+    public static Optional<String> algorithm(Map<String, Object> document) {
+        return document.get(ALGORITHM) instanceof String algorithm ? Optional.of(algorithm) : Optional.empty();
+    }
+
+    /** Whether the document names a seal with a key. Only {@link #check} says whether it is valid. */
+    public static boolean isKeyed(Map<String, Object> document) {
+        return KEYED.equals(document.get(ALGORITHM));
+    }
+
     public Map<String, Object> seal(Map<String, Object> document) {
         Map<String, Object> sealed = new TreeMap<>(document);
         sealed.put(ALGORITHM, key == null ? PLAIN : KEYED);
@@ -67,15 +91,27 @@ public final class Seal {
         return Optional.empty();
     }
 
+    /**
+     * The form in which a baseline names the content of a file. The baseline is committed, and the SHA-256 of a file
+     * with few possible contents confirms a guess of them: a file that Git ignores can be a local setting. With a
+     * key, nobody without it can confirm a guess. Without a key it is the SHA-256 itself.
+     *
+     * @param sha256 of the content of the file
+     */
+    public String fileDigest(String sha256) {
+        return key == null ? sha256 : keyed("file " + sha256);
+    }
+
     private String compute(Map<String, Object> content) {
         String canonical = CanonicalJson.write(content);
-        if (key == null) {
-            return Digests.sha256(canonical);
-        }
+        return key == null ? Digests.sha256(canonical) : keyed(canonical);
+    }
+
+    private String keyed(String text) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(mac.doFinal(text.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HmacSHA256 is required by the Java platform", e);
         }

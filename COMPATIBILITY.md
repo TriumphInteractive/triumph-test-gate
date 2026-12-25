@@ -14,7 +14,7 @@ One release line supports both lanes. Published modules compile for Java 21 and 
 | Dimension | Target |
 | --- | --- |
 | Gradle | 9.x. The configuration cache is supported, and not required |
-| Java | 21 and 25, for Gradle itself and for the tests. Java 25 needs Gradle 9.1 or later |
+| Java | 21 and 25, for Gradle itself and for the tests: the plugin does not load on an older one. Java 25 needs Gradle 9.1 or later |
 | Operating systems | Linux and Windows |
 | Languages | Java and Groovy. Kotlin classes are mapped like all others, but every edit of a Kotlin test requires all tests, and no fixture application covers Kotlin |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |

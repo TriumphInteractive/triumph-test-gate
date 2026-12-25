@@ -19,6 +19,24 @@ sourceSets {
 }
 
 configurations {
+    // The libraries whose methods the table of observed operations names, in the lowest and in the newest supported
+    // version. A test reads their class files; nothing loads them.
+    operationLibraries {
+        transitive = false
+    }
+    operationNextLibraries {
+        transitive = false
+    }
+    // The libraries whose contracts the list of the callbacks that are asked each time names, with the classes that
+    // ask them, as each lane of Spring Boot manages them. A test reads their class files; nothing loads them.
+    contractLibraries {
+        transitive = false
+        extendsFrom operationLibraries
+    }
+    contractNextLibraries {
+        transitive = false
+        extendsFrom operationNextLibraries
+    }
     samplesNextJunitClasspath {
         extendsFrom samplesRuntimeClasspath
         attributes {
@@ -42,6 +60,10 @@ dependencies {
     testImplementation project(':test-gate-core')
     testImplementation libs.junit.platform.launcher
     testImplementation 'org.jacoco:org.jacoco.core:0.8.16'
+    // The test of the contracts follows a result through the method that asked for it.
+    testImplementation("org.ow2.asm:asm-analysis:${libs.versions.asm.get()}") {
+        transitive = false
+    }
 
     samplesImplementation platform(libs.junit.bom)
     samplesImplementation libs.junit.jupiter
@@ -54,6 +76,39 @@ dependencies {
     jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.16:runtime'
     // Uses its probe variable in another way.
     jacocoOldAgent 'org.jacoco:org.jacoco.agent:0.8.13:runtime'
+}
+
+def librariesOfOperations = { String spring, String boot, String jackson, String oldJackson, String grails ->
+    ['core', 'beans', 'aop', 'context', 'context-support', 'web', 'test', 'messaging'].collect {
+        "org.springframework:spring-$it:$spring"
+    } + ["org.springframework.boot:spring-boot:$boot", "tools.jackson.core:jackson-databind:$jackson",
+         "com.fasterxml.jackson.core:jackson-databind:$oldJackson",
+         "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0',
+         // Both lanes of Spring Boot manage this version.
+         'org.hibernate.validator:hibernate-validator:9.1.6.Final']
+}
+
+def librariesOfContracts = { String spring, String security, String data, String groovy, String grails ->
+    ['webmvc', 'webflux', 'jdbc', 'tx'].collect { "org.springframework:spring-$it:$spring" } +
+            ['core', 'web', 'config', 'oauth2-client'].collect {
+                "org.springframework.security:spring-security-$it:$security"
+            } + ["org.springframework.data:spring-data-commons:$data", "org.apache.groovy:groovy:$groovy",
+                 "org.apache.grails:grails-interceptors:$grails", "org.apache.grails.views:grails-gsp-core:$grails",
+                 // The traits of an interceptor.
+                 "org.apache.grails:grails-controllers:$grails", "org.apache.grails.web:grails-web-common:$grails",
+                 "org.apache.grails.web:grails-web-databinding:$grails",
+                 'jakarta.validation:jakarta.validation-api:3.1.1']
+}
+
+dependencies {
+    librariesOfOperations(libs.versions.springFramework.get(), libs.versions.springBoot.get(), '3.1.5', '2.21.9',
+            '8.1.1').each { operationLibraries it }
+    librariesOfOperations('7.1.0', '4.2.0', '3.3.1', '2.23.1', '9.0.0-M1').each { operationNextLibraries it }
+    // Spring Security and Spring Data Commons as Spring Boot 4.1.3 and 4.2.0 manage them.
+    librariesOfContracts(libs.versions.springFramework.get(), '7.1.3', '4.1.3', '5.1.4', '8.1.1').each {
+        contractLibraries it
+    }
+    librariesOfContracts('7.1.0', '7.2.0', '4.2.0', '6.0.1', '9.0.0-M1').each { contractNextLibraries it }
 }
 
 tasks.named('jar') {
@@ -118,10 +173,26 @@ abstract class SamplePaths implements CommandLineArgumentProvider {
     @Classpath
     abstract ConfigurableFileCollection getJacoco()
 
+    @Classpath
+    abstract ConfigurableFileCollection getOperationLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getOperationNextLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getContractLibraries()
+
+    @Classpath
+    abstract ConfigurableFileCollection getContractNextLibraries()
+
     @Override
     Iterable<String> asArguments() {
         ["-Dsample.agent=$agent.asPath", "-Dsample.classes=$classes.asPath", "-Dsample.libraries=$libraries.asPath",
-         "-Dsample.nextLibraries=$nextLibraries.asPath", "-Dsample.jacoco=$jacoco.asPath"].collect { it.toString() }
+         "-Dsample.nextLibraries=$nextLibraries.asPath", "-Dsample.jacoco=$jacoco.asPath",
+         "-Doperation.libraries=$operationLibraries.asPath",
+         "-Doperation.nextLibraries=$operationNextLibraries.asPath",
+         "-Dcontract.libraries=$contractLibraries.asPath",
+         "-Dcontract.nextLibraries=$contractNextLibraries.asPath"].collect { it.toString() }
     }
 }
 
@@ -132,9 +203,16 @@ tasks.named('test') {
     paths.libraries.from(configurations.samplesRuntimeClasspath)
     paths.nextLibraries.from(configurations.samplesNextJunitClasspath)
     paths.jacoco.from(configurations.jacocoAgent, configurations.jacocoOldAgent)
+    paths.operationLibraries.from(configurations.operationLibraries)
+    paths.operationNextLibraries.from(configurations.operationNextLibraries)
+    paths.contractLibraries.from(configurations.contractLibraries)
+    paths.contractNextLibraries.from(configurations.contractNextLibraries)
     jvmArgumentProviders.add(paths)
     // Only EndToEndTest opts in: its tests wait for other JVMs. The others share static state.
     systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'
     systemProperty 'junit.jupiter.execution.parallel.config.strategy', 'fixed'
     systemProperty 'junit.jupiter.execution.parallel.config.fixed.parallelism', '4'
+    // The table of callback names that the recorder shares with the engine and the plugin.
+    inputs.file(rootProject.file('docs/callback-cases.json'))
+            .withPropertyName('callbackCases').withPathSensitivity(PathSensitivity.NONE)
 }

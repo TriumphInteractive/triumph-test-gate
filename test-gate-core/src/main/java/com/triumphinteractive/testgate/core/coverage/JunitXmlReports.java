@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
@@ -38,14 +39,15 @@ public final class JunitXmlReports {
     }
 
     /**
-     * Nested classes count for their top-level class, which is the part of the name before the first {@code $}. The
-     * reports do not tell a nested class from a top-level class with a dollar sign in its name; the latter is reported
-     * under a name that no recording knows, which fails closed.
+     * The results of a nested class count for the test classes that run it, as {@link ReportOwners} says: normally
+     * its top-level class.
      *
+     * @param task   the test task that wrote the reports
+     * @param owners of the commit that ran
      * @return counts by top-level test class name
      * @throws IOException if the directory does not exist or a report cannot be parsed
      */
-    public static SortedMap<String, TestCounts> read(Path dir) throws IOException {
+    public static SortedMap<String, TestCounts> read(Path dir, String task, ReportOwners owners) throws IOException {
         List<Path> files;
         try (Stream<Path> entries = Files.list(dir)) {
             files = entries.filter(file -> {
@@ -64,10 +66,17 @@ public final class JunitXmlReports {
                 throw new IOException("Cannot read the test report " + file + ": " + e.getMessage(), e);
             }
         }
+        SortedMap<String, List<TestCounts>> byTest = new TreeMap<>();
+        handler.classes.forEach((reportedClass, counter) -> {
+            TestCounts counts = new TestCounts(counter.tests, counter.skipped, counter.failed,
+                    Collections.unmodifiableSortedMap(counter.methods),
+                    Collections.unmodifiableSortedMap(counter.skippedMethods));
+            for (String test : owners.of(task, reportedClass)) {
+                byTest.computeIfAbsent(test, key -> new ArrayList<>()).add(counts);
+            }
+        });
         SortedMap<String, TestCounts> result = new TreeMap<>();
-        handler.classes.forEach((name, counter) -> result.put(name, new TestCounts(counter.tests, counter.skipped,
-                counter.failed, Collections.unmodifiableSortedMap(counter.methods),
-                Collections.unmodifiableSortedMap(counter.skippedMethods))));
+        byTest.forEach((test, counts) -> result.put(test, TestCounts.sum(counts)));
         return result;
     }
 
@@ -100,6 +109,7 @@ public final class JunitXmlReports {
 
     private static final class Handler extends DefaultHandler {
 
+        /** By reported class. */
         private final SortedMap<String, Counter> classes = new TreeMap<>();
         private final Deque<String> path = new ArrayDeque<>();
         private final Deque<Suite> suites = new ArrayDeque<>();
@@ -191,9 +201,7 @@ public final class JunitXmlReports {
             if (className == null || className.isBlank()) {
                 throw new SAXException("a result without a class name");
             }
-            int nested = className.indexOf('$', className.lastIndexOf('.') + 2);
-            return classes.computeIfAbsent(nested < 0 ? className : className.substring(0, nested),
-                    key -> new Counter());
+            return classes.computeIfAbsent(className, key -> new Counter());
         }
 
         private static int number(Attributes attributes, String name) throws SAXException {

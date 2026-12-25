@@ -1,6 +1,8 @@
 package com.triumphinteractive.testgate.core.coverage;
 
+import java.util.Collection;
 import java.util.SortedMap;
+import java.util.TreeMap;
 
 /**
  * Counts from the JUnit XML reports of one top-level test class, including its nested classes.
@@ -15,4 +17,27 @@ import java.util.SortedMap;
  */
 public record TestCounts(int tests, int skipped, int failed, SortedMap<String, SortedMap<String, Integer>> methods,
         SortedMap<String, SortedMap<String, Integer>> skippedMethods) {
+
+    /** The counts of one class in several tasks, taken together. */
+    public static TestCounts sum(Collection<TestCounts> counts) {
+        SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>();
+        SortedMap<String, SortedMap<String, Integer>> skippedMethods = new TreeMap<>();
+        int tests = 0;
+        int skipped = 0;
+        int failed = 0;
+        for (TestCounts one : counts) {
+            tests += one.tests();
+            skipped += one.skipped();
+            failed += one.failed();
+            add(methods, one.methods());
+            add(skippedMethods, one.skippedMethods());
+        }
+        return new TestCounts(tests, skipped, failed, methods, skippedMethods);
+    }
+
+    private static void add(SortedMap<String, SortedMap<String, Integer>> sum,
+            SortedMap<String, SortedMap<String, Integer>> more) {
+        more.forEach((reportedClass, names) -> names.forEach((name, count) -> sum.computeIfAbsent(reportedClass,
+                unused -> new TreeMap<>()).merge(name, count, Integer::sum)));
+    }
 }

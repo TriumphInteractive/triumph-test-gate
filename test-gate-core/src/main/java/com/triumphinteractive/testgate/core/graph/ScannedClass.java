@@ -63,6 +63,10 @@ final class ScannedClass {
     final SortedSet<String> strings;
     /** Types that lambdas, method references, and coerced closures of this class implement. */
     final SortedSet<String> implemented;
+    /** A typed call or a method reference lists the classes of a package, see {@link ClassReaders}. */
+    final boolean listsClasses;
+    /** Names by which the class may call such a method without a typed reference to it. */
+    final SortedSet<String> listingNames;
 
     private ScannedClass(Path file, ClassNode node, References references) {
         this.file = file;
@@ -117,6 +121,8 @@ final class ScannedClass {
         this.nest = references.nest;
         this.strings = references.strings;
         this.implemented = references.implemented;
+        this.listsClasses = references.listsClasses;
+        this.listingNames = references.listingNames;
     }
 
     /** @throws IOException also if the file is not a valid class file */
@@ -160,6 +166,8 @@ final class ScannedClass {
         private final SortedSet<String> nest = new TreeSet<>();
         private final SortedSet<String> strings = new TreeSet<>();
         private final SortedSet<String> implemented = new TreeSet<>();
+        private final SortedSet<String> listingNames = new TreeSet<>();
+        private boolean listsClasses;
 
         References() {
             super(API);
@@ -175,8 +183,30 @@ final class ScannedClass {
         public Object mapValue(Object value) {
             if (value instanceof String string) {
                 strings.add(string);
+                addCallName(string);
             }
             return super.mapValue(value);
+        }
+
+        /**
+         * Every way in which bytecode names a method with its owner comes through here: a call, a method reference,
+         * a method handle as a constant, and the bootstrap method of a dynamic call or constant with its arguments.
+         * So do the methods that the class declares, for which the scanner gives no owner.
+         */
+        @Override
+        public String mapMethodName(String owner, String name, String descriptor) {
+            listsClasses |= owner != null && ClassReaders.isListing(owner, name);
+            return name;
+        }
+
+        /**
+         * A string can be the name of a method that is called without a typed reference: by reflection, by a dynamic
+         * call of Groovy, or by a method pointer of Groovy.
+         */
+        void addCallName(String name) {
+            if (ClassReaders.mayBeListing(name)) {
+                listingNames.add(name);
+            }
         }
     }
 
@@ -270,6 +300,9 @@ final class ScannedClass {
         @Override
         public void visitLdcInsn(Object value) {
             if (callNames) {
+                if (value instanceof String call) {
+                    references.addCallName(call);
+                }
                 mv.visitLdcInsn(value);
             } else {
                 super.visitLdcInsn(value);
@@ -280,6 +313,7 @@ final class ScannedClass {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
             if (opcode == Opcodes.INVOKESPECIAL) {
+                references.mapMethodName(owner, name, descriptor);
                 // A call of a constructor or of a super method. The former has a NEW instruction, which is the use.
                 references.mapMethodDesc(descriptor);
                 mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
@@ -311,7 +345,10 @@ final class ScannedClass {
                 }
                 references.mapMethodDesc(descriptor);
                 for (Object argument : arguments) {
-                    if (!(argument instanceof String)) {
+                    // A string is the name of the call, never a class name.
+                    if (argument instanceof String call) {
+                        references.addCallName(call);
+                    } else {
                         references.mapValue(argument);
                     }
                 }

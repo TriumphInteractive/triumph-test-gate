@@ -20,4 +20,9 @@ class AdminAccessSpec extends Specification implements HttpClientSupport {
         body.contains('Sold out')
         body.contains('<li>POT-1</li>')
     }
+
+    void 'the admin page says who checked the token'() {
+        expect:
+        http('/admin/index', 'X-Admin-Token': 'open-sesame').headers().firstValue('X-Checked-By').get() == 'desk'
+    }
 }

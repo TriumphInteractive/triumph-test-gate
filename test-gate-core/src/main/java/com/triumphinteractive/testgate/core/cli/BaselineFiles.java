@@ -3,7 +3,7 @@ package com.triumphinteractive.testgate.core.cli;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
@@ -41,19 +41,33 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
     }
 
     /**
-     * A baseline and what is wrong with it.
+     * A baseline and what is wrong with it. Two questions are kept apart. Can it be read: then it says which tests
+     * a run has to show, and every plan names it, so that a run for which it may not be used still cannot lose a
+     * test of it. And may it narrow a run: only if its receipt vouches for it and its commit is there to compare
+     * the files with.
      *
-     * @param coverage {@code null} if there is nothing to compare with; {@code problems} is then not empty
+     * @param recorded       {@code null} if there is no baseline that can be read; {@code problems} then says why
+     * @param recordedGraph  {@code null} together with {@code recorded}
+     * @param coverageSha256 {@code null} together with {@code recorded}
+     * @param trusted        the receipt is acceptable and the commit is in this clone
+     * @param problems       why the baseline may not narrow a run; empty if it may
      */
-    record Loaded(CoverageBaseline coverage, DependencyGraph graph, String coverageSha256, String graphSha256,
-            List<Reason> problems) {
+    record Loaded(CoverageBaseline recorded, DependencyGraph recordedGraph, String coverageSha256,
+            String graphSha256, boolean trusted, List<Reason> problems) {
 
-        String commit() {
-            return coverage == null ? null : coverage.commitSha();
+        /** The recording for a selection, or {@code null}. A problem can still make the run a complete one. */
+        CoverageBaseline coverage() {
+            return trusted ? recorded : null;
         }
 
-        boolean usable() {
-            return problems.isEmpty();
+        /** {@code null} together with {@link #coverage()}. */
+        DependencyGraph graph() {
+            return trusted ? recordedGraph : null;
+        }
+
+        /** The commit to compare the files with, or {@code null}. */
+        String commit() {
+            return trusted ? recorded.commitSha() : null;
         }
     }
 
@@ -66,14 +80,13 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         String coverageSha256;
         String graphSha256;
         try {
-            coverageSha256 = Digests.sha256(coverage);
-            graphSha256 = Digests.sha256(graph);
-            Optional<Reason> receiptProblem = checkReceipt(seal, coverageSha256, graphSha256);
-            if (receiptProblem.isPresent()) {
-                return failed(receiptProblem.get().code(), receiptProblem.get().message());
-            }
-            recorded = CoverageJson.readFile(coverage);
-            base = GraphJson.readFile(graph);
+            // Each file is read once, so that what the receipt names is what is used.
+            Snapshot coverageFile = Snapshot.read(coverage).withUnixLineEndings();
+            Snapshot graphFile = Snapshot.read(graph).withUnixLineEndings();
+            coverageSha256 = coverageFile.sha256();
+            graphSha256 = graphFile.sha256();
+            recorded = CoverageJson.parse(coverageFile.text(), coverage.toString());
+            base = GraphJson.parse(graphFile.text());
         } catch (IOException | RuntimeException e) {
             return failed("BASELINE_INVALID", "The baseline cannot be read: " + e.getMessage());
         }
@@ -85,14 +98,25 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         if (red || recorded.inventory().isEmpty()) {
             return failed("BASELINE_INVALID", "The baseline was not recorded from a green run.");
         }
-        if (!git.hasCommit(recorded.commitSha())) {
-            return failed("BASELINE_COMMIT_UNAVAILABLE", "The baseline commit " + recorded.commitSha()
-                    + " is not in this clone. Fetch more history.");
+        // From here on the baseline says which tests a run has to show, whatever else is wrong with it.
+        Optional<Reason> problem;
+        try {
+            problem = checkReceipt(seal, coverageSha256, graphSha256);
+        } catch (IOException | RuntimeException e) {
+            problem = Optional.of(new Reason("BASELINE_INVALID", "", "The receipt of the baseline cannot be read: "
+                    + e.getMessage(), List.of()));
+        }
+        if (problem.isEmpty() && !git.hasCommit(recorded.commitSha())) {
+            problem = Optional.of(new Reason("BASELINE_COMMIT_UNAVAILABLE", "", "The baseline commit "
+                    + recorded.commitSha() + " is not in this clone. Fetch more history.", List.of()));
+        }
+        if (problem.isPresent()) {
+            return new Loaded(recorded, base, coverageSha256, graphSha256, false, List.of(problem.get()));
         }
         List<Reason> problems = recorded.toolchain().equals(toolchain) ? List.of()
                 : List.of(new Reason("TOOLCHAIN_MISMATCH", "", "The baseline was recorded with another toolchain: "
                         + differences(recorded.toolchain(), toolchain) + ".", List.of()));
-        return new Loaded(recorded, base, coverageSha256, graphSha256, problems);
+        return new Loaded(recorded, base, coverageSha256, graphSha256, true, problems);
     }
 
     private Optional<Reason> checkReceipt(Seal seal, String coverageSha256, String graphSha256) throws IOException {
@@ -123,6 +147,6 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
     }
 
     private static Loaded failed(String code, String message) {
-        return new Loaded(null, null, null, null, List.of(new Reason(code, "", message, List.of())));
+        return new Loaded(null, null, null, null, false, List.of(new Reason(code, "", message, List.of())));
     }
 }

@@ -29,6 +29,16 @@ public final class StrictObject {
         return remaining.remove(member);
     }
 
+    /** @return {@code null} also if the member is absent */
+    public Object takeOptional(String member) {
+        return remaining.remove(member);
+    }
+
+    /** Only an absent member gets the default. An explicit null still has to pass validation. */
+    public Object takeOrDefault(String member, Object fallback) {
+        return remaining.containsKey(member) ? take(member) : fallback;
+    }
+
     public void schemaVersion(int expected) {
         long version = CanonicalJson.number(take("schemaVersion"), "schemaVersion");
         if (version != expected) {

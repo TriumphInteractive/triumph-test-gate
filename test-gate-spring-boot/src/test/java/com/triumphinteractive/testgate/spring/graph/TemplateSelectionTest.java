@@ -22,6 +22,7 @@ import com.triumphinteractive.testgate.core.graph.GraphBuilder;
 import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
+import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionInput;
 import com.triumphinteractive.testgate.core.selection.SelectionPolicy;
@@ -176,6 +177,6 @@ class TemplateSelectionTest {
         SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, new TreeSet<>(), new TreeMap<>(),
                 path -> false);
         return ImpactSelector.select(new SelectionInput(baseline, base, head, List.of(), new TreeMap<>(), "b", tree,
-                new TreeMap<>(), List.of("src/main/resources"), policy, null, false, false));
+                new TreeMap<>(), true, policy, null, false, false, LibraryAnnotations.none()));
     }
 }

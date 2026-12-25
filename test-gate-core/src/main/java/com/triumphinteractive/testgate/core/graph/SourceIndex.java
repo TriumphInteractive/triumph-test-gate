@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 /**
  * Finds the source file of a class by file name and package statement. The directory is not used: javac, Groovy, and
@@ -28,13 +27,10 @@ final class SourceIndex {
             if (!Files.isDirectory(dir)) {
                 continue;
             }
-            try (Stream<Path> files = Files.walk(dir.toAbsolutePath().normalize())) {
-                files.filter(Files::isRegularFile)
-                        .filter(file -> EXTENSIONS.contains(extension(file.getFileName().toString())))
-                        .forEach(file -> byName
-                                .computeIfAbsent(file.getFileName().toString(), key -> new TreeSet<>())
-                                .add(file));
-            }
+            FileTrees.regularFiles(dir.toAbsolutePath().normalize(),
+                    file -> EXTENSIONS.contains(extension(file.getFileName().toString())))
+                    .forEach(file -> byName.computeIfAbsent(file.getFileName().toString(), key -> new TreeSet<>())
+                            .add(file));
         }
     }
 

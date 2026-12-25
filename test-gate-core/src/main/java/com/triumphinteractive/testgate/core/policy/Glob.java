@@ -21,10 +21,19 @@ public final class Glob {
 
     /** @throws IllegalArgumentException if the pattern can never match, or uses unsupported syntax */
     public static Glob of(String pattern) {
-        if (pattern.isBlank() || pattern.startsWith("/") || pattern.startsWith("./") || pattern.startsWith("../")
-                || pattern.endsWith("/") || pattern.contains("//")) {
+        if (pattern.isBlank() || pattern.startsWith("/") || pattern.endsWith("/") || pattern.contains("//")) {
             throw new IllegalArgumentException("Glob '" + pattern
                     + "' must be a path relative to the repository root, without a trailing slash");
+        }
+        if (!pattern.equals(pattern.strip())) {
+            throw new IllegalArgumentException("Glob '" + pattern + "' begins or ends with white space");
+        }
+        for (String segment : pattern.split("/")) {
+            // Paths of the repository are in their normal form, so such a pattern would silently match nothing.
+            if (segment.equals(".") || segment.equals("..")) {
+                throw new IllegalArgumentException("Glob '" + pattern + "' has the segment '" + segment
+                        + "': write the path without it");
+            }
         }
         for (int i = 0; i < pattern.length(); i++) {
             if ("?{}[]\\!".indexOf(pattern.charAt(i)) >= 0) {
@@ -62,8 +71,11 @@ public final class Glob {
                 out.append("[^/]*");
                 at++;
             } else {
-                out.append(Pattern.quote(glob.substring(at, at + 1)));
-                at++;
+                // A whole character: one outside of the basic plane takes two units of the string, and a pattern
+                // with the two quoted one by one matches nothing.
+                int end = glob.offsetByCodePoints(at, 1);
+                out.append(Pattern.quote(glob.substring(at, end)));
+                at = end;
             }
         }
         return out.toString();

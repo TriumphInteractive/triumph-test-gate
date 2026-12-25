@@ -12,6 +12,8 @@ import java.util.function.Function;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** What the engine is told. The stub engine rejects requests that do not follow the contract. */
 class RequestTest {
@@ -81,8 +83,10 @@ class RequestTest {
         assertEquals(plan.get("toolchain"), verify.get("toolchain"));
 
         Map<?, ?> toolchain = (Map<?, ?>) plan.get("toolchain");
-        assertEquals(Set.of("arch", "gradle", "java::test", "os", "plugin"), toolchain.keySet());
-        assertTrue(((String) toolchain.get("java::test")).startsWith(System.getProperty("java.runtime.version") + " "));
+        assertEquals(Set.of("arch", "gradle", "os", "plugin"), toolchain.keySet());
+        // The Java of a task is one of its settings and nowhere else, so another Java is one difference and not two.
+        String java = (String) discovery(project).get("java");
+        assertTrue(java.startsWith(System.getProperty("java.runtime.version") + " "), java);
     }
 
     @Test
@@ -98,6 +102,59 @@ class RequestTest {
         assertEquals(true, policy.get("enforceAppendOnlyTestEdits"));
         assertEquals(true, project.request("verify").get("tripOnMissedFailure"));
         assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));
+    }
+
+    /** The engine compares the settings of a task as text, so two patterns must not read like one with a comma. */
+    @Test
+    void listsOfPatternsAreUnambiguous() {
+        TestProject project = TestProject.java(directory, """
+                test.filter {
+                    if (providers.gradleProperty('one').isPresent()) {
+                        excludeTestsMatching '*GammaTest, *DeltaTest'
+                    } else {
+                        excludeTestsMatching '*GammaTest'
+                        excludeTestsMatching '*DeltaTest'
+                    }
+                }
+                test.useJUnitPlatform { includeTags 'fast', 'a "b"' }
+                """);
+        project.run("testGatePlan");
+        Map<?, ?> two = discovery(project);
+        assertEquals("[\"*DeltaTest\",\"*GammaTest\"]", two.get("filter.excludePatterns"));
+        assertEquals("[\"a \\\"b\\\"\",\"fast\"]", two.get("includeTags"));
+        assertEquals("[]", two.get("includes"));
+
+        project.run("testGatePlan", "-Pone");
+        assertEquals("[\"*GammaTest, *DeltaTest\"]", discovery(project).get("filter.excludePatterns"));
+    }
+
+    private static Map<?, ?> discovery(TestProject project) {
+        Map<?, ?> tasks = (Map<?, ?>) project.request("plan").get("testTasks");
+        return (Map<?, ?>) ((Map<?, ?>) tasks.get(":test")).get("discovery");
+    }
+
+    /** An edit of the build script is a full run until the next baseline, so the mode can come from outside. */
+    @Test
+    void modeCanComeFromAGradleProperty() {
+        TestProject project = TestProject.java(directory, "");
+        project.runTwice("testGateVerify", "-PtestGateMode=shadow");
+        assertEquals("shadow", project.request("plan").get("mode"));
+
+        BuildResult unknown = project.fail("testGateVerify", "-PtestGateMode=fast");
+        assertTrue(unknown.getOutput().contains("-PtestGateMode is 'fast', but must be one of "
+                + "[authoritative, preflight, shadow]"), unknown.getOutput());
+
+        project.environment("ORG_GRADLE_PROJECT_testGateMode", "preflight").run("testGateVerify");
+        assertEquals("preflight", project.request("plan").get("mode"));
+        project.environment("ORG_GRADLE_PROJECT_testGateMode", "shadow");
+
+        project.append("build.gradle", "testGate.mode = 'shadow'\n");
+        project.run("testGateVerify", "-PtestGateMode=shadow");
+        assertEquals("shadow", project.request("plan").get("mode"));
+        BuildResult conflict = project.fail("testGateVerify", "-PtestGateMode=authoritative");
+        assertTrue(conflict.getOutput().contains("-PtestGateMode=authoritative has no effect: the build script sets "
+                + "testGate.mode to 'shadow'"), conflict.getOutput());
+        assertFalse(project.exists("build/test-gate/selection.json"));
     }
 
     @Test
@@ -165,6 +222,61 @@ class RequestTest {
         Map<?, ?> layout = (Map<?, ?>) project.request("graph").get("project");
         assertTrue(layout.get("mainClassDirs").toString().contains("/build/gsp-classes/main"), layout.toString());
         assertEquals(List.of("grails", "spring-boot"), layout.get("adapters"));
+    }
+
+    /** Looking for compiled views must not create the other compile tasks of a project. */
+    @ParameterizedTest
+    @ValueSource(strings = {"com.triumphinteractive.test-gate", "com.triumphinteractive.test-gate.grails"})
+    void createsNoCompileTaskThatItDoesNotNeed(String plugin) {
+        TestProject project = TestProject.java(directory, "");
+        project.build("id 'java-library'\nid '" + plugin + "'", TestProject.JUNIT + """
+                tasks.register('compileOther', JavaCompile) { throw new GradleException('compileOther was created') }
+                tasks.register('compileOtherViews', JavaCompile) {
+                    throw new GradleException('compileOtherViews was created')
+                }
+                """);
+        // The second one has the name of a compiler of views, so a Grails project looks at it.
+        if (plugin.endsWith(".grails")) {
+            assertTrue(project.fail("testGateVerify").getOutput().contains("compileOtherViews was created"));
+            project.write("build.gradle", project.read("build.gradle").replace("compileOtherViews", "compileMore"));
+        }
+        project.runTwice("testGateVerify");
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(project.exists(".test-gate/baseline/receipt.json"));
+    }
+
+    /**
+     * The engine reads what an annotation of a library is composed of, and for that it gets the files that the tests
+     * of each task run with, as they are when the plan is made.
+     */
+    @Test
+    void sendsTheClassPathOfEachTestTaskInOrder() {
+        TestProject project = TestProject.java(directory, """
+                testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
+                // What the test JVM of each task gets, written by the task itself.
+                tasks.withType(Test).configureEach { task ->
+                    def seen = layout.buildDirectory.file("classpath-${task.name}.txt")
+                    doFirst { seen.get().asFile.text = classpath.files.join('\\n') }
+                }
+                """);
+        project.test("integrationTest", "FlowTest", "new Calculator();");
+
+        project.runTwice("testGateVerify");
+
+        Map<?, ?> sent = (Map<?, ?>) project.request("plan").get("testClasspath");
+        assertEquals(Set.of(":test", ":integrationTest"), sent.keySet());
+        for (String task : List.of("test", "integrationTest")) {
+            List<String> seen = project.read("build/classpath-" + task + ".txt").lines()
+                    .map(file -> file.replace('\\', '/')).toList();
+            assertEquals(seen, sent.get(":" + task), task);
+            assertTrue(seen.size() > 3, seen.toString());
+        }
+        String root = project.directory.toString().replace('\\', '/');
+        assertTrue(((List<?>) sent.get(":test")).contains(root + "/build/classes/java/main"), sent.toString());
+        assertTrue(((List<?>) sent.get(":integrationTest")).contains(root + "/build/libs/sample.jar"), sent.toString());
+        // A recording has other files on these class paths, and its engine command does not select anything.
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertFalse(project.request("merge").containsKey("testClasspath"));
     }
 
     @Test

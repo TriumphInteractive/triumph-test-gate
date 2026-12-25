@@ -8,9 +8,22 @@ dependencies {
 
     // Lets the tests compile classic call sites, which Grails 8 applications use.
     testRuntimeOnly libs.groovy.callsite
+    testImplementation libs.junit.platform.launcher
+    // For tests that compile small test classes against the real libraries and run them: component scanning of
+    // Spring, with the annotations that it takes for a bean.
+    testRuntimeOnly libs.spring.context
+    testRuntimeOnly "org.springframework.boot:spring-boot-autoconfigure:${libs.versions.springBoot.get()}"
+    testRuntimeOnly "org.springframework.boot:spring-boot-test:${libs.versions.springBoot.get()}"
+    testRuntimeOnly 'jakarta.inject:jakarta.inject-api:2.0.1'
+    // Writes META-INF/build-info.properties for the tests as the Gradle plugin of Spring Boot does.
+    testImplementation "org.springframework.boot:spring-boot-loader-tools:${libs.versions.springBoot.get()}"
+    testRuntimeOnly 'jakarta.persistence:jakarta.persistence-api:3.2.0'
 }
 
 tasks.named('test') {
     // Many tests wait for Git processes. Each test class uses its own temporary repository.
     maxParallelForks = Math.min(6, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
+    // The tables of cases that the engine shares with the plugin and the recorder.
+    inputs.files(rootProject.files('docs/glob-cases.json', 'docs/callback-cases.json'))
+            .withPropertyName('caseTables').withPathSensitivity(PathSensitivity.NONE)
 }

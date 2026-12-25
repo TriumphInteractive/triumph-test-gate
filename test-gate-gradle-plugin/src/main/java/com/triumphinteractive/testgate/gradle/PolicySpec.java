@@ -15,6 +15,13 @@ public abstract class PolicySpec {
     /** Test classes that are part of every selection. */
     public abstract SetProperty<String> getCanaries();
 
+    /**
+     * Library contracts that call back on every use and never reuse the answer. Each entry is the binary
+     * type name followed by a method name or *, for example a.b.Type.method or a.b.Type.*. Default: none.
+     * Declaring a cached callback here can hide an affected test.
+     */
+    public abstract SetProperty<String> getPerCallCallbacks();
+
     /** Ids of built-in policy rules to turn off. */
     public abstract SetProperty<String> getDisabledRules();
 

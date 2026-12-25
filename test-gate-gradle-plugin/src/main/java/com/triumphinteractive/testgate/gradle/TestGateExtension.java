@@ -17,6 +17,13 @@ public abstract class TestGateExtension {
     /** Names of the {@code Test} tasks that the gate controls. Default: all of them in this project. */
     public abstract SetProperty<String> getTestTasks();
 
+    /**
+     * Additional names in each participating Test task's systemProperties to compare with the baseline.
+     * Values are stored in clear text and can appear in messages. Never include secrets. Default: none.
+     * The gate always compares junit.* properties.
+     */
+    public abstract SetProperty<String> getComparedSystemProperties();
+
     /** Enabled framework adapters. The adapter plugins fill this in. */
     public abstract SetProperty<String> getAdapters();
 

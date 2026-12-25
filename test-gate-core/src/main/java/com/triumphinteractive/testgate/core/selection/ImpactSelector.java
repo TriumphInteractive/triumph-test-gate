@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.ReportOwners;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
@@ -9,8 +10,10 @@ import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRule;
+import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -30,7 +33,12 @@ import java.util.TreeSet;
 public final class ImpactSelector {
 
     private static final List<Glob> DEFAULT_IGNORED = List.of("**/*.md", "**/*.adoc", "LICENSE", "NOTICE",
-            ".gitignore", ".gitattributes", ".editorconfig").stream().map(Glob::of).toList();
+            ".gitignore", ".editorconfig").stream().map(Glob::of).toList();
+    /** In any directory. It decides which bytes a checkout writes for other files. */
+    private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
+    /** Such a file is in no listing of changes that Git prints, so the message says where it comes from. */
+    private static final String LOCAL = " The checked-out commit does not contain this path. The gate compares it "
+            + "with the baseline inventory. If the build generates it, policy.ignored can name it.";
 
     private final SelectionInput input;
     private final DependencyGraph head;
@@ -38,13 +46,19 @@ public final class ImpactSelector {
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
+    private final List<Glob> userIgnored;
+    private final SortedSet<String> ignoredChanges = new TreeSet<>();
+    /** Whether the baseline may narrow the run. One that can only be read still says which tests there are. */
+    private final boolean comparable;
 
     private ImpactSelector(SelectionInput input) {
         this.input = input;
         this.head = input.head();
+        this.comparable = input.baseline() != null && input.base() != null && input.baseCommit() != null;
+        this.userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
     }
 
-    /** @throws IllegalArgumentException for a canary or a source-reading test that does not exist */
+    /** @throws ConfigurationException for a canary or a source-reading test that does not exist */
     public static Selection select(SelectionInput input) {
         return new ImpactSelector(input).select();
     }
@@ -52,26 +66,27 @@ public final class ImpactSelector {
     private Selection select() {
         escalations.addAll(input.baselineProblems());
         collectKnownTests();
-        requireKnown("canary", input.policy().canaries());
-        requireKnown("source-reading test", input.policy().sourceReadingTests().keySet());
+        requireKnown("policy.canaries", input.policy().canaries());
+        requireKnown("policy.sourceReadingTests", input.policy().sourceReadingTests().keySet());
         List<ChangedFile> changes = input.tree().changes().stream()
-                .filter(change -> !input.policy().gateFiles().test(change.path())).toList();
-        checkPolicy(changes);
-        checkFiles(changes);
+                .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
+        checkFiles(changes, checkPolicy(changes));
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
+        // A file that is a reason for a complete run after all was not left out.
+        escalations.forEach(reason -> ignoredChanges.removeIf(path -> NodeIds.fileNode(path).equals(reason.subject())));
 
-        boolean comparable = input.baseline() != null && input.base() != null;
         if (comparable) {
             checkTasks();
             followChanges(changes);
-            addTestsWithoutHistory();
+            addTestsWithoutHistory(!changes.isEmpty());
         } else if (escalations.isEmpty()) {
             escalations.add(new Reason("BASELINE_MISSING", "", "There is no baseline to compare with.", List.of()));
         }
         for (String canary : input.policy().canaries()) {
             choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
         }
+        chooseSharedResults();
 
         SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
         Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
@@ -87,8 +102,9 @@ public final class ImpactSelector {
         }
         Decision decision = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
         return new Selection(decision, natural, input.baseCommit(), input.tree().headCommit(), input.tree().dirty(),
-                input.tree().changes().stream().map(ChangedFile::path).toList(), List.copyOf(escalations),
-                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun);
+                input.tree().changes().stream().map(ChangedFile::path).sorted().toList(), List.copyOf(escalations),
+                decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun,
+                List.copyOf(ignoredChanges));
     }
 
     /**
@@ -108,7 +124,11 @@ public final class ImpactSelector {
             for (String test : tests.keySet()) {
                 String name = test.replace('.', '/');
                 if (head.classes().containsKey(name)) {
-                    inTask.add(test);
+                    // A test that the graph finds in another task and not in this one has moved there. A class that
+                    // the graph does not take for a test stays: another test engine may run it.
+                    if (!head.movedFrom(task, test) && !lostItsTests(task, test)) {
+                        inTask.add(test);
+                    }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
                     escalations.add(new Reason("UNMAPPED_TEST", NodeIds.testNode(test), "The baseline of " + task
                             + " has the test " + test + ", which is not a class of this project.", List.of()));
@@ -118,6 +138,26 @@ public final class ImpactSelector {
                 dropProvenNonTests(task, inTask, tests.keySet());
             }
         });
+    }
+
+    /**
+     * A class that the graph took for a test class of the task at the baseline, and takes for one in no task now: it
+     * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
+     * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
+     * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
+     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays.
+     */
+    private boolean lostItsTests(String task, String test) {
+        if (input.baseCommit() == null || !input.base().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                || head.tests().values().stream().anyMatch(tests -> tests.contains(test))) {
+            return false;
+        }
+        Set<String> edited = new HashSet<>(input.weakenedTests().keySet());
+        if (!input.appendOnlyEnforced()) {
+            input.tree().changes().forEach(change -> edited.add(change.path()));
+        }
+        return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
+                .map(ClassInfo::sourceFile).anyMatch(edited::contains);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */
@@ -133,14 +173,11 @@ public final class ImpactSelector {
         SortedSet<String> tests = new TreeSet<>(input.base().tests().getOrDefault(task, new TreeSet<>()));
         tests.addAll(input.baseline().inventory().getOrDefault(task, new TreeMap<>()).keySet());
         tests.removeIf(test -> !head.classes().containsKey(test.replace('.', '/')));
-        // Gradle looks at the class file of a nested class on its own, so a pattern can leave out only that.
+        // Gradle can leave out an individual class file, including a container inherited from a base class.
         SortedSet<String> classes = new TreeSet<>(tests);
-        for (String name : head.classes().keySet()) {
-            for (int end = name.indexOf('$'); end > 0; end = name.indexOf('$', end + 1)) {
-                if (tests.contains(name.substring(0, end).replace('/', '.')) && input.base().classes().containsKey(name)) {
-                    classes.add(name.replace('/', '.'));
-                }
-            }
+        for (String test : tests) {
+            TestFamily.members(test, head).keySet().stream().filter(input.base().classes()::containsKey)
+                    .forEach(name -> classes.add(name.replace('/', '.')));
         }
         return before.discoveryDifferences(now, classes);
     }
@@ -150,6 +187,9 @@ public final class ImpactSelector {
      * settled both: a class without a report has nothing to run in that task, until something changes that decides
      * what its tests are. Call it only for a task that still finds its tests in the same way: a filter of the recording
      * proves nothing about a run without it.
+     *
+     * <p>A baseline that may not narrow the run takes no class out of it. Such a class may still be without a result,
+     * as far as the baseline can tell: else every complete run of a project with such a class would fail.
      */
     private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
         SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
@@ -159,47 +199,78 @@ public final class ImpactSelector {
                 return false;
             }
             TestFamily family = new TestFamily(test, input.base(), head);
-            if (family.sameShapes() && !family.sameBodies()) {
-                undecided.add(test);
+            if (!family.sameShapes()) {
+                return false;
             }
-            return family.sameShapes() && family.sameBodies();
+            if (comparable && family.sameBodies()) {
+                return true;
+            }
+            undecided.add(test);
+            return false;
         });
         if (!undecided.isEmpty()) {
             mayNotRun.put(task, undecided);
         }
     }
 
-    private void requireKnown(String kind, Set<String> tests) {
+    private void requireKnown(String option, Set<String> tests) {
         for (String test : tests) {
             if (known.values().stream().noneMatch(inTask -> inTask.contains(test))) {
-                throw new IllegalArgumentException("The configured " + kind + " " + test + " does not exist");
+                throw new ConfigurationException(option, test + " is not a test class of this project. Give the "
+                        + "binary name of a top-level class, for example com.example.OrderTest.");
             }
         }
     }
 
-    private void checkPolicy(List<ChangedFile> changes) {
+    /** @return the local files that a rule already gave a reason for */
+    private Set<String> checkPolicy(List<ChangedFile> changes) {
+        Set<String> local = new HashSet<>();
         for (ChangedFile change : changes) {
+            String path = change.path();
+            boolean ignored = matches(userIgnored, path);
             for (PolicyRule rule : input.policy().rules()) {
-                if (Glob.of(rule.glob()).matches(change.path())) {
-                    String node = NodeIds.fileNode(change.path());
-                    escalations.add(new Reason("POLICY_PATH", node,
-                            change.path() + " matches the rule " + rule.id() + " (" + rule.glob() + "): "
-                                    + rule.reason(), List.of(node)));
-                    break;
+                if (!Glob.of(rule.glob()).matches(path)) {
+                    continue;
                 }
+                if (ignored && isLocal(path) && !rule.id().equals(PolicyRules.USER_RULE)) {
+                    // A file that the build writes cannot be told from one that it reads, so the build
+                    // configuration says which one it is. About a file of the commit it has no such say.
+                    ignoredChanges.add(path);
+                    continue;
+                }
+                String node = NodeIds.fileNode(path);
+                escalations.add(new Reason("POLICY_PATH", node, path + " matches the rule " + rule.id() + " ("
+                        + rule.glob() + "): " + rule.reason() + (isLocal(path) ? LOCAL : ignored
+                                ? " policy.ignored leaves this rule in place for files in the checked-out commit "
+                                        + "and deletions reported by Git."
+                                : ""), List.of(node)));
+                if (isLocal(path)) {
+                    local.add(path);
+                }
+                break;
             }
         }
+        return local;
     }
 
-    private void checkFiles(List<ChangedFile> changes) {
-        List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
-        Set<String> headSources = sources(head);
+    /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
+    private boolean isLocal(String path) {
+        return input.tree().localFiles().contains(path)
+                && !(input.tree().digests().containsKey(path) && input.tree().digests().get(path) == null);
+    }
+
+    /**
+     * @param explained local files with a reason of a rule. That reason says what the file is and what to do about it,
+     *                  and a second one about the same file would only say that nothing uses it
+     */
+    private void checkFiles(List<ChangedFile> changes, Set<String> explained) {
+        List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
+        Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
         for (DependencyGraph graph : graphs) {
             modeled.addAll(graph.declaredFiles());
-            modeled.addAll(sources(graph));
+            modeled.addAll(ImpactGraph.sources(graph));
         }
-        List<Glob> userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
         for (ChangedFile change : changes) {
             String path = change.path();
             String node = NodeIds.fileNode(path);
@@ -218,13 +289,20 @@ public final class ImpactSelector {
                 continue;
             }
             String problem = null;
-            if (change.status() == Status.DELETED && headSources.contains(path)) {
+            if (GIT_ATTRIBUTES.matches(path)) {
+                // No option turns this off: the comparison of the sources takes two files with the same text for
+                // the same if each has the line ending of a checkout, and this file decides what that is.
+                problem = path + " changed. It decides which bytes a checkout writes for other files, and Git calls a "
+                        + "file the same after such a change.";
+            } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && !matches(userIgnored, path)
-                    && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
-                problem = change.status() == Status.GIT_IGNORED
-                        ? path + " is ignored by Git but below a source directory, so it is unknown whether it changed."
-                        : "Nothing is known about what depends on " + path + ".";
+            } else if (!modeled.contains(path) && !explained.contains(path)
+                    && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
+                if (!matches(userIgnored, path)) {
+                    problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
+                } else {
+                    ignoredChanges.add(path);
+                }
             }
             if (problem != null) {
                 escalations.add(new Reason("UNMAPPED_FILE", node, problem, List.of(node)));
@@ -232,8 +310,9 @@ public final class ImpactSelector {
         }
     }
 
-    private boolean belowSourceDir(String path) {
-        return input.sourceDirs().stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"));
+    private boolean inInventory(String path) {
+        return input.tree().sourceFiles().containsKey(path)
+                || input.baseline() != null && input.baseline().sourceFiles().containsKey(path);
     }
 
     private void checkTasks() {
@@ -248,6 +327,14 @@ public final class ImpactSelector {
             if (!tests.isEmpty() && !known.containsKey(task)) {
                 escalations.add(new Reason("TEST_TASK_MISSING", task, "The baseline has results of the test task "
                         + task + ", which does not take part any more.", List.of()));
+            }
+            if (known.containsKey(task)) {
+                List<String> moved = tests.keySet().stream().filter(test -> head.movedFrom(task, test)).toList();
+                if (!moved.isEmpty()) {
+                    escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, task
+                            + " no longer includes these tests of the baseline: " + String.join(", ", moved) + ".",
+                            List.of()));
+                }
             }
             if (!input.testTasks().containsKey(task)) {
                 return;
@@ -275,6 +362,10 @@ public final class ImpactSelector {
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
+        String seenByReaders = seenByClassReaders(changes, changedClasses);
+        if (seenByReaders != null) {
+            starts.add(NodeIds.PROJECT_CLASSES);
+        }
 
         // Edges of a file that could not be analyzed are missing, so it may depend on whatever changed. The edges of a
         // file with unknown users are complete.
@@ -289,9 +380,10 @@ public final class ImpactSelector {
         }
 
         ImpactGraph graph = new ImpactGraph(List.of(base, head), baseline);
-        BootRules rules = new BootRules(baseline, base, head);
+        BootRules rules = new BootRules(baseline, base, head, input.libraries());
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
+        boot.addAll(rules.checkClassReaders(seenByReaders));
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
         ReverseClosure.Reached walk = graph.withOwners(starts);
@@ -304,9 +396,15 @@ public final class ImpactSelector {
                     choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(walk, node));
                 } else if (walk.contains(node)) {
                     List<String> path = ImpactGraph.path(walk, node);
-                    choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst()
-                            + (opaque.contains(path.getFirst()) ? ", which cannot be analyzed." : ", which changed."),
-                            path);
+                    String start = path.getFirst();
+                    if (start.equals(NodeIds.PROJECT_CLASSES)) {
+                        path.addFirst(seenByReaders);
+                        choose(test, "DEPENDENCY_CHANGED", "It reads the classes of the project, and "
+                                + NodeIds.describe(seenByReaders) + " changed.", path);
+                    } else {
+                        choose(test, "DEPENDENCY_CHANGED", "It depends on " + start
+                                + (opaque.contains(start) ? ", which cannot be analyzed." : ", which changed."), path);
+                    }
                 }
             }
         }
@@ -332,13 +430,35 @@ public final class ImpactSelector {
     }
 
     /**
+     * What a class that reads class files can see of this change set: a class that differs, or a file that classes are
+     * compiled from. The digests of a class leave out the line numbers and other debug information, which such a
+     * reader still sees, so the source file counts even if all of its classes are the same. Precompiled pages do not
+     * count, as everywhere.
+     *
+     * @return the node of the first of them, or {@code null}
+     */
+    private String seenByClassReaders(List<ChangedFile> changes, List<ChangedClass> changedClasses) {
+        if (!changedClasses.isEmpty()) {
+            return NodeIds.classNode(changedClasses.getFirst().name());
+        }
+        Set<String> withClasses = ImpactGraph.sources(input.base());
+        withClasses.addAll(ImpactGraph.sources(head));
+        for (ChangedFile change : changes) {
+            if (withClasses.contains(change.path())) {
+                return NodeIds.fileNode(change.path());
+            }
+        }
+        return null;
+    }
+
+    /**
      * Files that can matter in themselves. An undeclared source file matters through its classes: if they are all the
      * same, only comments or formatting changed, which nothing but a test that reads the file can see.
      */
     private Set<String> changedFileNodes(List<ChangedFile> changes, List<ChangedClass> changedClasses,
             DependencyGraph base) {
-        Set<String> withClasses = sources(base);
-        withClasses.addAll(sources(head));
+        Set<String> withClasses = ImpactGraph.sources(base);
+        withClasses.addAll(ImpactGraph.sources(head));
         Set<String> withChangedClasses = new HashSet<>();
         changedClasses.forEach(changed -> withChangedClasses.addAll(changed.sources()));
         Set<String> modeled = new HashSet<>();
@@ -361,19 +481,52 @@ public final class ImpactSelector {
         return nodes;
     }
 
-    private void addTestsWithoutHistory() {
+    /**
+     * @param changed whether any file differs from the baseline. A class whose tests were all skipped then has no
+     *                recorded code that could tell whether the change is one that lets them run
+     */
+    private void addTestsWithoutHistory(boolean changed) {
         CoverageBaseline baseline = input.baseline();
         known.forEach((task, tests) -> {
-            Set<String> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>()).keySet();
+            SortedMap<String, TestCounts> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>());
             for (String test : tests) {
-                if (!recorded.contains(test)) {
+                TestCounts counts = recorded.get(test);
+                if (counts == null) {
                     choose(test, "NEW_TEST", "The baseline has no result of it.", List.of(NodeIds.testNode(test)));
                 } else if (!baseline.testCoverage().containsKey(test)) {
                     choose(test, "NO_COVERAGE", "The baseline does not say what it depends on.",
                             List.of(NodeIds.testNode(test)));
+                } else if (changed && counts.skipped() == counts.tests()) {
+                    choose(test, "NO_COVERAGE", "The baseline skipped every test of it, so it does not say what they "
+                            + "depend on.", List.of(NodeIds.testNode(test)));
                 }
             }
         });
+    }
+
+    /**
+     * Test classes that run the same nested class, because they inherit it, run together, in every task that has one
+     * of them: a report names the nested class and not the class that ran it, so its results can only be compared
+     * for all of them at once.
+     */
+    private void chooseSharedResults() {
+        SortedMap<String, SortedSet<String>> shared = new ReportOwners(head, known).shared();
+        // A class can run several such nested classes.
+        for (boolean added = true; added; ) {
+            added = false;
+            for (var group : shared.entrySet()) {
+                String first = group.getValue().stream().filter(chosen::containsKey).findFirst().orElse(null);
+                for (String test : group.getValue()) {
+                    if (first != null && !chosen.containsKey(test)) {
+                        choose(test, "SHARED_RESULTS", "It runs " + group.getKey() + ", and so does " + first
+                                + ", which is selected. The reports do not say which class ran a test of it.",
+                                List.of(NodeIds.testNode(first), NodeIds.classNode(group.getKey()),
+                                        NodeIds.testNode(test)));
+                        added = true;
+                    }
+                }
+            }
+        }
     }
 
     private void choose(String test, String code, String message, List<String> path) {
@@ -392,20 +545,6 @@ public final class ImpactSelector {
         return result;
     }
 
-    private static Set<String> sources(DependencyGraph graph) {
-        Set<String> result = new HashSet<>();
-        for (ClassInfo info : graph.classes().values()) {
-            if (info.sourceFile() != null) {
-                result.add(info.sourceFile());
-            }
-        }
-        for (Edge edge : graph.edges()) {
-            if (edge.kind().equals(EdgeKinds.SOURCE)) {
-                result.add(edge.target().substring(NodeIds.FILE.length()));
-            }
-        }
-        return result;
-    }
 
     private static boolean matches(List<Glob> globs, String path) {
         return globs.stream().anyMatch(glob -> glob.matches(path));

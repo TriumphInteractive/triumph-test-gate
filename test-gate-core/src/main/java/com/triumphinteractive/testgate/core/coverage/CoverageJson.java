@@ -30,10 +30,18 @@ public final class CoverageJson {
 
     /** @throws JsonException if the file is anything but a canonical coverage document */
     public static CoverageBaseline readFile(Path file) throws IOException {
-        CoverageBaseline baseline = fromJson(CanonicalJson.readFile(file));
+        return parse(Files.readString(file), file.toString());
+    }
+
+    /**
+     * @param name what a message calls the document
+     * @throws JsonException if the text is anything but a canonical coverage document
+     */
+    public static CoverageBaseline parse(String text, String name) {
+        CoverageBaseline baseline = fromJson(CanonicalJson.parseObject(text));
         // Also rejects unknown members, unsorted arrays, duplicates, and other formatting.
-        if (!write(baseline).equals(Files.readString(file))) {
-            throw new JsonException("Not a canonical coverage document: " + file);
+        if (!write(baseline).equals(text)) {
+            throw new JsonException("Not a canonical coverage document: " + name);
         }
         return baseline;
     }
@@ -52,21 +60,23 @@ public final class CoverageJson {
         });
         Map<String, Object> testTasks = new TreeMap<>();
         baseline.testTasks().forEach((task, setup) -> testTasks.put(task, setup.toJson()));
-        return Map.of(
-                "schemaVersion", CoverageBaseline.SCHEMA_VERSION,
-                "commitSha", baseline.commitSha(),
-                "toolchain", baseline.toolchain(),
-                "bootMethods", baseline.bootMethods(),
-                "initialized", baseline.initialized(),
-                "testCoverage", baseline.testCoverage(),
-                "contextTests", baseline.contextTests(),
-                "inventory", inventory,
-                "testTasks", testTasks);
+        Map<String, Object> json = new TreeMap<>();
+        json.put("schemaVersion", CoverageBaseline.SCHEMA_VERSION);
+        json.put("commitSha", baseline.commitSha());
+        json.put("toolchain", baseline.toolchain());
+        json.put("bootMethods", baseline.bootMethods());
+        json.put("initialized", baseline.initialized());
+        json.put("testCoverage", baseline.testCoverage());
+        json.put("contextTests", baseline.contextTests());
+        json.put("inventory", inventory);
+        json.put("testTasks", testTasks);
+        json.put("sourceFiles", baseline.sourceFiles());
+        return json;
     }
 
     private static CoverageBaseline fromJson(Map<String, Object> json) {
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
-                "testCoverage", "contextTests", "inventory", "testTasks"), "document");
+                "testCoverage", "contextTests", "inventory", "testTasks", "sourceFiles"), "document");
         if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
             throw new JsonException("Unsupported schemaVersion");
         }
@@ -79,7 +89,8 @@ public final class CoverageJson {
                 set(json.get("contextTests"), "contextTests"),
                 map(json.get("inventory"), "inventory",
                         (classes, task) -> map(classes, task, CoverageJson::counts)),
-                map(json.get("testTasks"), "testTasks", TestTaskSetup::parse));
+                map(json.get("testTasks"), "testTasks", TestTaskSetup::parse),
+                map(json.get("sourceFiles"), "sourceFiles", CanonicalJson::string));
     }
 
     private static TestCounts counts(Object value, String name) {

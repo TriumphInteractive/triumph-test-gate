@@ -1,17 +1,27 @@
 package com.triumphinteractive.testgate.proof;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ProveMutationsTest {
+
+    private static final Map<String, Object> PLAN = Map.of("planId", "plan-1",
+            "selectedTests", Map.of(":test", List.of("p.OneTest", "p.TwoTest")), "mayNotRun", Map.of());
+    private static final Map<String, Object> FAILED_TEST = problem("TEST_FAILED", "p.OneTest");
 
     @TempDir
     Path directory;
@@ -21,11 +31,140 @@ class ProveMutationsTest {
     void sameClassInTwoTasksIsTwoTests() throws IOException {
         report("test", "p.SharedTest", 0);
         report("strict", "p.SharedTest$Nested", 1);
-        ProveMutations.Reports reports = ProveMutations.reports(new Workspace(directory, directory));
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
         assertEquals(Set.of(":test p.SharedTest", ":strict p.SharedTest"), reports.all());
         assertEquals(Set.of(":strict p.SharedTest"), reports.red());
         assertEquals(Set.of(":test p.SharedTest"), ProveMutations.tests(
                 Map.of("wouldSelect", Map.of(":test", List.of("p.SharedTest"), ":strict", List.of())), "wouldSelect"));
+    }
+
+    /** Left out, it would be neither red nor missing for a mutant that needs no complete run. */
+    @Test
+    void reportThatCannotBeReadIsAnError() throws IOException {
+        Path file = directory.resolve("build/test-results/test/TEST-p.OneTest.xml");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "<testsuite name=\"p.OneTest\" errors=\"0\" failures=\"1\">");
+        assertThrows(IllegalStateException.class, () -> ProveMutations.reports(workspace()));
+    }
+
+    @Test
+    void killCountsOnlyIfTheGateReportedIt() throws IOException {
+        report("test", "p.OneTest", 1);
+        report("test", "p.TwoTest", 0);
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
+        // A build that failed for another reason than its tests, such as a broken task, has red reports as well.
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
+
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST));
+        assertNull(ProveMutations.unreported(workspace(), PLAN, reports));
+
+        receipt("plan-0", "FAILED", 1, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "receipt of another plan");
+        receipt("plan-1", "PASSED", 1, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "the gate passed");
+        receipt("plan-1", "FAILED", 0, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "failed for something else");
+    }
+
+    /** A gate that fails because a test task did not run has not shown that the selected tests catch the mutant. */
+    @Test
+    void killNeedsEverySelectedTestAndNoOtherProblem() throws IOException {
+        report("test", "p.OneTest", 1);
+        report("test", "p.TwoTest", 0);
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
+
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("TASK_NOT_EXECUTED", ":smoke")));
+        assertEquals("the gate failed for more than failed tests: [TASK_NOT_EXECUTED (:smoke)]",
+                ProveMutations.unreported(workspace(), PLAN, reports));
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("TEST_NOT_EXECUTED", "p.ThreeTest")));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("FEWER_TESTS", "p.TwoTest")));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
+
+        // Whatever the receipt says: the plan and the reports are read here, too.
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST));
+        Map<String, Object> wider = new TreeMap<>(PLAN);
+        wider.put("selectedTests", Map.of(":test", List.of("p.OneTest", "p.TwoTest"), ":smoke", List.of("p.OneTest")));
+        assertEquals("the plan selected [:smoke p.OneTest], but they have no report",
+                ProveMutations.unreported(workspace(), wider, reports));
+        // A class that had no tests in the baseline may still have none.
+        wider.put("mayNotRun", Map.of(":smoke", List.of("p.OneTest")));
+        assertNull(ProveMutations.unreported(workspace(), wider, reports));
+    }
+
+    /** Another red test must not hide that a test, which the mutant is known to break, is selected and passes. */
+    @Test
+    void theTestsThatAMutantBreaksMustBeRedAndNotOnlySelected() {
+        TreeSet<String> killedBy = new TreeSet<>(Set.of("p.OneTest", "p.TwoTest"));
+        TreeSet<String> selected = new TreeSet<>(Set.of("p.OneTest", "p.TwoTest", "p.ThreeTest"));
+
+        assertNull(ProveMutations.notKilledBy(killedBy, selected, selected));
+        assertNull(ProveMutations.notKilledBy(killedBy, selected, killedBy));
+        assertNull(ProveMutations.notKilledBy(new TreeSet<>(), selected, new TreeSet<>(Set.of("p.ThreeTest"))));
+        assertEquals("these tests are selected and must fail with the mutant, but did not: [p.TwoTest]",
+                ProveMutations.notKilledBy(killedBy, selected, new TreeSet<>(Set.of("p.OneTest", "p.ThreeTest"))));
+        assertEquals("does not select every test that the mutant breaks: [p.TwoTest]", ProveMutations.notKilledBy(
+                killedBy, new TreeSet<>(Set.of("p.OneTest")), new TreeSet<>(Set.of("p.OneTest"))));
+    }
+
+    /** The proof decides for itself what a kill is, and each part of that is asked wherever the question is put. */
+    @Test
+    void killNeedsARedTestThatThePlanSelectedAndThatTheReceiptNames() throws IOException {
+        report("test", "p.OneTest", 0);
+        report("test", "p.TwoTest", 0);
+        receipt("plan-1", "FAILED", 0, List.of(FAILED_TEST));
+        assertEquals("the build failed, but no report of a test is red",
+                ProveMutations.unreported(workspace(), PLAN, ProveMutations.reports(workspace())));
+
+        // Red, and the gate says so, but the plan did not select it: the selection did not catch the mutant.
+        report("test", "p.OtherTest", 1);
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
+        receipt("plan-1", Map.of("p.OneTest", 0, "p.TwoTest", 0, "p.OtherTest", 1),
+                List.of(problem("TEST_FAILED", "p.OtherTest")));
+        assertEquals("tests failed that the plan did not select: [:test p.OtherTest]",
+                ProveMutations.unreported(workspace(), PLAN, reports));
+        // Selected in another task is not selected here.
+        Map<String, Object> elsewhere = new TreeMap<>(PLAN);
+        elsewhere.put("selectedTests",
+                Map.of(":test", List.of("p.OneTest", "p.TwoTest"), ":smoke", List.of("p.OtherTest")));
+        elsewhere.put("mayNotRun", Map.of(":smoke", List.of("p.OtherTest")));
+        assertEquals("tests failed that the plan did not select: [:test p.OtherTest]",
+                ProveMutations.unreported(workspace(), elsewhere, reports));
+
+        // Selected and red, and the receipt counts the failure, but does not name it as the problem.
+        Map<String, Object> wider = new TreeMap<>(PLAN);
+        wider.put("selectedTests", Map.of(":test", List.of("p.OneTest", "p.TwoTest", "p.OtherTest")));
+        assertNull(ProveMutations.unreported(workspace(), wider, reports));
+        receipt("plan-1", Map.of("p.OneTest", 0, "p.TwoTest", 0, "p.OtherTest", 1), List.of());
+        assertEquals("the receipt has TEST_FAILED for [], but the reports are red for [p.OtherTest]",
+                ProveMutations.unreported(workspace(), wider, reports));
+        receipt("plan-1", Map.of("p.OneTest", 0, "p.TwoTest", 0, "p.OtherTest", 1), List.of(FAILED_TEST));
+        assertEquals("the receipt has TEST_FAILED for [p.OneTest], but the reports are red for [p.OtherTest]",
+                ProveMutations.unreported(workspace(), wider, reports));
+    }
+
+    private Workspace workspace() {
+        return new Workspace(directory, directory);
+    }
+
+    private static Map<String, Object> problem(String code, String subject) {
+        return Map.of("code", code, "subject", subject, "message", code, "path", List.of());
+    }
+
+    private void receipt(String planId, String outcome, int failed, List<Map<String, Object>> problems)
+            throws IOException {
+        CanonicalJson.writeFile(directory.resolve("build/test-gate/receipt.json"), Map.of("planId", planId, "outcome",
+                outcome, "problems", problems, "executedInventory", Map.of(":test", Map.of(
+                        "p.OneTest", Map.of("failed", failed), "p.TwoTest", Map.of("failed", 0)))));
+    }
+
+    /** A failed run of the task test, with the number of failures of each class. */
+    private void receipt(String planId, Map<String, Integer> failures, List<Map<String, Object>> problems)
+            throws IOException {
+        Map<String, Object> tests = new TreeMap<>();
+        failures.forEach((test, failed) -> tests.put(test, Map.of("failed", failed)));
+        CanonicalJson.writeFile(directory.resolve("build/test-gate/receipt.json"), Map.of("planId", planId, "outcome",
+                "FAILED", "problems", problems, "executedInventory", Map.of(":test", tests)));
     }
 
     private void report(String task, String name, int failures) throws IOException {

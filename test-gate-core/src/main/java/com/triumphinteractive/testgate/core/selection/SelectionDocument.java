@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.core.selection;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -14,10 +15,22 @@ import java.util.TreeMap;
  * Content of {@code selection.json}: the selection and what it was computed from.
  *
  * @param planId                 unique for each plan, so that results of another run cannot be mixed in
- * @param baselineCoverageSha256 {@code null} if the baseline was not usable
- * @param baselineGraphSha256    {@code null} if the baseline was not usable
+ * @param baselineCoverageSha256 of the baseline whose tests the run has to show, also if it may not narrow the
+ *                               run; {@code null} if there is no baseline that can be read
+ * @param baselineGraphSha256    {@code null} together with {@code baselineCoverageSha256}
  * @param appendOnlyEnforced     edits of existing tests are listed as escalations
- * @param fileDigests            changed file to the SHA-256 of its content, {@code null} if deleted
+ * @param fileDigests            each file that Git reports as changed to the SHA-256 of its content, {@code null} if
+ *                               deleted
+ * @param project                repository-relative directory of the project that the tests were selected for; empty
+ *                               for the root directory. Projects of one build share commit and working tree, so
+ *                               only this tells their plans apart
+ * @param sourceFilesSha256      one digest of the paths and bytes of every file of the source and resource
+ *                               directories, as {@code WorkingTree.sourceFilesDigest} computes it
+ * @param localFiles             those of the files that the checked-out commit does not contain, each with the
+ *                               digest of its bytes. Git says nothing about them, so only this names one of them
+ *                               that changed after the plan
+ * @param seal                   how the engine seals what it writes, as {@code Seal.policy} names it. The digests of
+ *                               files in this document depend on it, and so does what the plan trusted
  */
 public record SelectionDocument(
         Selection selection,
@@ -29,7 +42,11 @@ public record SelectionDocument(
         String baselineGraphSha256,
         boolean appendOnlyEnforced,
         SortedMap<String, String> toolchain,
-        SortedMap<String, String> fileDigests) {
+        SortedMap<String, String> fileDigests,
+        String project,
+        String sourceFilesSha256,
+        SortedMap<String, String> localFiles,
+        String seal) {
 
     private static final String SELF_DIGEST = "selectionSha256";
 
@@ -41,10 +58,15 @@ public record SelectionDocument(
 
     /** @throws JsonException if the file is not a selection, or was changed after it was written */
     public static SelectionDocument read(Path file) throws IOException {
-        Map<String, Object> json = new TreeMap<>(CanonicalJson.readFile(file));
+        return parse(Snapshot.read(file));
+    }
+
+    /** @throws JsonException if the content is not a selection, or was changed after it was written */
+    public static SelectionDocument parse(Snapshot file) {
+        Map<String, Object> json = new TreeMap<>(file.json());
         Object digest = json.remove(SELF_DIGEST);
         if (!Digests.sha256(CanonicalJson.write(json)).equals(digest)) {
-            throw new JsonException("The digest of " + file + " does not match its content");
+            throw new JsonException("The digest of " + file.file() + " does not match its content");
         }
         StrictObject in = new StrictObject(json, "selection");
         in.schemaVersion(Selection.SCHEMA_VERSION);
@@ -59,12 +81,14 @@ public record SelectionDocument(
                 in.setMap("selectedTests"),
                 in.setMap("wouldSelect"),
                 in.map("testReasons", SelectionDocument::reason),
-                in.setMap("mayNotRun"));
+                in.setMap("mayNotRun"),
+                in.strings("ignoredChanges"));
         SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
                 in.bool("appendOnlyEnforced"), in.stringMap("toolchain"),
-                in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)));
+                in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
+                in.string("project"), in.string("sourceFilesSha256"), in.stringMap("localFiles"), in.string("seal"));
         in.end();
         return document;
     }
@@ -85,6 +109,7 @@ public record SelectionDocument(
         selection.testReasons().forEach((test, reason) -> reasons.put(test, toJson(reason)));
         json.put("testReasons", reasons);
         json.put("mayNotRun", selection.mayNotRun());
+        json.put("ignoredChanges", selection.ignoredChanges());
         json.put("planId", planId);
         json.put("mode", mode);
         json.put("baseRef", baseRef);
@@ -94,7 +119,16 @@ public record SelectionDocument(
         json.put("appendOnlyEnforced", appendOnlyEnforced);
         json.put("toolchain", toolchain);
         json.put("changedFileDigests", fileDigests);
+        json.put("project", project);
+        json.put("sourceFilesSha256", sourceFilesSha256);
+        json.put("localFiles", localFiles);
+        json.put("seal", seal);
         return json;
+    }
+
+    /** How a message names a project. */
+    public static String describeProject(String project) {
+        return "the project in " + (project.isEmpty() ? "the root directory of the repository" : project);
     }
 
     public static Map<String, Object> toJson(Reason reason) {

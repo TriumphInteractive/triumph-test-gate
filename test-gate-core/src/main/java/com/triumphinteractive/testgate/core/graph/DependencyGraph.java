@@ -30,6 +30,12 @@ public record DependencyGraph(
 
     public static final int SCHEMA_VERSION = 1;
 
+    /** A previously recorded test moved out of this task if discovery still finds it, but only elsewhere. */
+    public boolean movedFrom(String task, String test) {
+        return !tests.getOrDefault(task, Collections.emptySortedSet()).contains(test)
+                && tests.values().stream().anyMatch(names -> names.contains(test));
+    }
+
     /** A graph without undecided tests and contributor files. */
     public DependencyGraph(
             String commitSha,
@@ -39,5 +45,11 @@ public record DependencyGraph(
             SortedMap<String, SortedSet<String>> tests) {
         this(commitSha, sourcesDigest, classes, edges, tests, Collections.emptySortedSet(), Collections.emptySortedSet(),
                 Collections.emptySortedMap(), Collections.emptySortedMap());
+    }
+
+    /** The same graph with another digest for its sources. */
+    public DependencyGraph withSourcesDigest(String digest) {
+        return new DependencyGraph(commitSha, digest, classes, edges, tests, undecidedTests, declaredFiles,
+                unanalyzableFiles, unknownUsers);
     }
 }

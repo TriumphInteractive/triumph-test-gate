@@ -14,8 +14,10 @@ import java.util.TreeSet;
  *
  * @param discovery patterns, filters, tags, and similar settings by name
  * @param excluded  classes in the class directories of the task that the task does not look at, nested ones on their own
- * @param classpath files of the runtime class path that the project does not build, in order, each as its name and its
- *                  digest
+ * @param classpath the runtime class path in order, as entries that do not depend on the machine: a file that the
+ *                  project does not build as its name and its digest, a directory or jar of the project as its name
+ *                  and what its source set does not explain, and a file that the manifest of a jar names after that
+ *                  jar (section 10 of the contracts). The last word of an entry is not shown in a message.
  */
 public record TestTaskSetup(SortedMap<String, String> discovery, SortedSet<String> excluded, List<String> classpath) {
 

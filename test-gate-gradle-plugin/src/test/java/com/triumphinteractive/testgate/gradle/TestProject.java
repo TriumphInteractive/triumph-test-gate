@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
@@ -178,7 +179,10 @@ final class TestProject {
     }
 
     BuildResult run(String... arguments) {
-        return runner(arguments).build();
+        BuildResult result = runner(arguments).build();
+        // What is deprecated now is gone in the next major version of Gradle.
+        assertFalse(result.getOutput().contains("Deprecated Gradle features were used"), result.getOutput());
+        return result;
     }
 
     BuildResult fail(String... arguments) {
@@ -195,7 +199,8 @@ final class TestProject {
 
     GradleRunner runner(String... arguments) {
         List<String> all = new ArrayList<>(List.of(arguments));
-        all.addAll(List.of("--stacktrace", "--warning-mode=all"));
+        // Without --stacktrace: what a test finds in the output is then what the user of a plain build reads.
+        all.add("--warning-mode=all");
         if (configurationCache) {
             all.add("--configuration-cache");
         }
@@ -217,6 +222,18 @@ final class TestProject {
                 <project><modelVersion>4.0.0</modelVersion>
                 <groupId>%s</groupId><artifactId>%s</artifactId><version>%s</version></project>
                 """.formatted(group, module, VERSION));
+    }
+
+    /** What Gradle says went wrong, for each failure of the build. A build without --stacktrace shows no more. */
+    static String failure(BuildResult result) {
+        String output = result.getOutput();
+        StringBuilder failures = new StringBuilder();
+        for (int start = output.indexOf("* What went wrong:"); start >= 0;
+                start = output.indexOf("* What went wrong:", start + 1)) {
+            int end = output.indexOf("* Try:", start);
+            failures.append(output, start, end < 0 ? output.length() : end);
+        }
+        return failures.toString();
     }
 
     static List<String> names(List<?> paths) {

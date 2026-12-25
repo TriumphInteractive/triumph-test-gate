@@ -24,7 +24,8 @@ import java.util.stream.Stream;
 /**
  * Records a baseline for a fixture application with the published plugins, and then checks for every mutant that the
  * gate behaves as expected. A scoped mutant passes only if the decision is SCOPED, fewer tests than all are selected, and
- * a selected test fails. A boundary mutant passes only if the decision is FULL. A cross-check runs all tests without the
+ * a selected test fails, which the receipt of the gate must report: a build can also fail for other reasons. A boundary
+ * mutant passes only if the decision is FULL. A cross-check runs all tests without the
  * gate after that and requires that every test class that fails was selected. A generated mutant may have any decision,
  * but a SCOPED one gets the same cross-check.
  */
@@ -34,6 +35,7 @@ public final class ProveMutations {
             Pattern.compile("<testsuite name=\"([^\"]+)\"[^>]* failures=\"(\\d+)\" errors=\"(\\d+)\"");
     /** Of javac, joint compilation, and Gradle. Any other failure without a plan is not the fault of the mutant. */
     private static final Pattern NOT_COMPILING = Pattern.compile("Compilation failed; see the compiler|startup failed:");
+    private static final String RECEIPT = "build/test-gate/receipt.json";
 
     private enum Outcome { PASSED, FAILED, ESCAPED, NOT_COMPILING }
 
@@ -185,8 +187,9 @@ public final class ProveMutations {
 
     private Result check(Workspace workspace, Mutant mutant) throws IOException, InterruptedException {
         workspace.reset();
-        // A plan or report of the previous mutant must never be mistaken for this one.
+        // A plan, report, or receipt of the previous mutant must never be mistaken for this one.
         Files.deleteIfExists(workspace.file("build/test-gate/selection.json"));
+        Files.deleteIfExists(workspace.file(RECEIPT));
         Workspace.delete(workspace.file("build/test-results"));
         for (Mutant.Edit edit : mutant.edits()) {
             edit.apply(workspace.file("."));
@@ -212,7 +215,8 @@ public final class ProveMutations {
         for (Object reason : CanonicalJson.array(selection.get("escalations"), "escalations")) {
             codes.add(CanonicalJson.string(CanonicalJson.object(reason, "escalations").get("code"), "code"));
         }
-        SortedSet<String> red = reports(workspace).red();
+        Reports reports = reports(workspace);
+        SortedSet<String> red = reports.red();
         int total = baselineTests(workspace);
         String decision = CanonicalJson.string(selection.get("decision"), "decision");
         data.put("decision", decision);
@@ -222,6 +226,7 @@ public final class ProveMutations {
         data.put("total", total);
         data.put("failedTests", red);
 
+        String unreported = gated && exit != 0 ? unreported(workspace, selection, reports) : null;
         String problem = null;
         if (!generated && !mutant.expected().equals(decision)) {
             problem = "decided " + decision + " " + codes + ", see " + log;
@@ -233,15 +238,35 @@ public final class ProveMutations {
             return new Result(mutant, Outcome.ESCAPED, "no selected test failed, see " + log, data);
         } else if (gated && exit == 0) {
             return new Result(mutant, Outcome.ESCAPED, "the gate passed with failed tests, see " + log, data);
+        } else if (unreported != null) {
+            problem = unreported + ", see " + log;
         } else if (gated && selected.size() >= total) {
             problem = "selected everything";
-        } else if (gated && !classes(would).containsAll(mutant.killedBy())) {
-            problem = "does not select every test that the mutant breaks: " + without(mutant.killedBy(), classes(would));
+        } else {
+            problem = gated ? notKilledBy(mutant.killedBy(), classes(would), classes(red)) : null;
         }
         if (problem == null && decision.equals("SCOPED") && (generated || options.crossCheck())) {
             return crossCheck(workspace, mutant, would, name + ".full.log", data);
         }
         return new Result(mutant, problem == null ? Outcome.PASSED : Outcome.FAILED, problem, data);
+    }
+
+    /**
+     * The tests that a mutant is known to break must be red, and not only selected: a kill by another test would
+     * hide that one of them passes, or did not run.
+     *
+     * @param killedBy test classes that the mutant breaks
+     * @param selected test classes of the plan
+     * @param red      test classes that failed
+     * @return what is wrong, or null
+     */
+    static String notKilledBy(SortedSet<String> killedBy, SortedSet<String> selected, SortedSet<String> red) {
+        SortedSet<String> unselected = without(killedBy, selected);
+        if (!unselected.isEmpty()) {
+            return "does not select every test that the mutant breaks: " + unselected;
+        }
+        SortedSet<String> green = without(killedBy, red);
+        return green.isEmpty() ? null : "these tests are selected and must fail with the mutant, but did not: " + green;
     }
 
     /** Runs all tests without the gate, which acts only if its own tasks run, and compares the failures. */
@@ -326,6 +351,68 @@ public final class ProveMutations {
         return result;
     }
 
+    /**
+     * A build can fail for other reasons than its tests, and the reports are red all the same. A mutant counts as
+     * killed only if a test that the plan selected is red, in the task that it was selected for, and the gate itself
+     * said so, and for no other reason: its receipt belongs to this plan, has failed, and names the same tests as
+     * failed, every selected class of every task has a report, and the receipt has no problem that is not a failed
+     * test. A test task that did not run, or a selected class without a result, fails the gate as well, and must not
+     * pass for a kill next to a test that happens to fail. Each of these is asked here, whatever the caller asks.
+     *
+     * @return what is wrong, or null
+     */
+    static String unreported(Workspace workspace, Map<String, Object> selection, Reports reports)
+            throws IOException {
+        SortedSet<String> red = reports.red();
+        if (red.isEmpty()) {
+            return "the build failed, but no report of a test is red";
+        }
+        // Not from the receipt: the proof reads the plan and the reports itself.
+        SortedSet<String> selected = tests(selection, "selectedTests");
+        SortedSet<String> unselected = without(red, selected);
+        if (!unselected.isEmpty()) {
+            return "tests failed that the plan did not select: " + unselected;
+        }
+        if (!Files.exists(workspace.file(RECEIPT))) {
+            return "the build failed, but the gate wrote no receipt";
+        }
+        SortedSet<String> notRun = without(selected, reports.all());
+        notRun.removeAll(tests(selection, "mayNotRun"));
+        if (!notRun.isEmpty()) {
+            return "the plan selected " + notRun + ", but they have no report";
+        }
+        Map<String, Object> receipt = CanonicalJson.readFile(workspace.file(RECEIPT));
+        if (!"FAILED".equals(receipt.get("outcome")) || !selection.get("planId").equals(receipt.get("planId"))) {
+            return "the build failed, but the receipt of the plan does not say so";
+        }
+        SortedSet<String> reported = new TreeSet<>();
+        CanonicalJson.object(receipt.get("executedInventory"), "executedInventory").forEach((task, tests) ->
+                CanonicalJson.object(tests, task).forEach((test, counts) -> {
+                    if (CanonicalJson.number(CanonicalJson.object(counts, test).get("failed"), "failed") > 0) {
+                        reported.add(id(task, test));
+                    }
+                }));
+        if (!reported.equals(red)) {
+            return "the gate reported " + reported + " as failed, but the reports say " + red;
+        }
+        SortedSet<String> others = new TreeSet<>();
+        SortedSet<String> failed = new TreeSet<>();
+        for (Object problem : CanonicalJson.array(receipt.get("problems"), "problems")) {
+            Map<String, Object> entry = CanonicalJson.object(problem, "problems");
+            if ("TEST_FAILED".equals(entry.get("code"))) {
+                failed.add(String.valueOf(entry.get("subject")));
+            } else {
+                others.add(entry.get("code") + " (" + entry.get("subject") + ")");
+            }
+        }
+        if (!others.isEmpty()) {
+            return "the gate failed for more than failed tests: " + others;
+        }
+        // The problem names the class. The task is in the inventory above.
+        return failed.equals(classes(red)) ? null
+                : "the receipt has TEST_FAILED for " + failed + ", but the reports are red for " + classes(red);
+    }
+
     private static Map<String, Object> inventory(Workspace workspace) throws IOException {
         Map<String, Object> coverage = CanonicalJson.readFile(workspace.file(".test-gate/baseline/coverage.json"));
         return CanonicalJson.object(coverage.get("inventory"), "inventory");
@@ -349,15 +436,17 @@ public final class ProveMutations {
         try (Stream<Path> files = Files.walk(directory)) {
             for (Path file : files.filter(path -> path.toString().endsWith(".xml")).toList()) {
                 Matcher matcher = SUITE.matcher(Files.readString(file));
-                if (matcher.find()) {
-                    String name = matcher.group(1);
-                    int nested = name.indexOf('$');
-                    name = nested < 0 ? name : name.substring(0, nested);
-                    String id = id(":" + directory.relativize(file).getName(0), name);
-                    result.all().add(id);
-                    if (!(matcher.group(2).equals("0") && matcher.group(3).equals("0"))) {
-                        result.red().add(id);
-                    }
+                if (!matcher.find()) {
+                    // Left out, the class would be neither red nor missing.
+                    throw new IllegalStateException("Not a report of a test class: " + file);
+                }
+                String name = matcher.group(1);
+                int nested = name.indexOf('$');
+                name = nested < 0 ? name : name.substring(0, nested);
+                String id = id(":" + directory.relativize(file).getName(0), name);
+                result.all().add(id);
+                if (!(matcher.group(2).equals("0") && matcher.group(3).equals("0"))) {
+                    result.red().add(id);
                 }
             }
         }

@@ -23,6 +23,66 @@ class RecordingTest {
     Path directory;
 
     @Test
+    void onlyRecordingWorkersReceiveTheCallbacksThatAllThreeCommandsCheck() {
+        TestProject project = TestProject.java(directory, """
+                testGate {
+                    policy { perCallCallbacks = ['x.y.Type.*', 'a.b.Type.method', 'x.y.Type.*'] }
+                }
+                """);
+        project.test("test", "CallbacksTest", """
+                String expected = Boolean.getBoolean("testgate.record") ? "a.b.Type.method,x.y.Type.*" : null;
+                org.junit.jupiter.api.Assertions.assertEquals(expected, System.getProperty("testgate.perCallCallbacks"));
+                """);
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        project.runTwice("testGateVerify");
+        project.run("test");
+        List<String> names = List.of("a.b.Type.method", "x.y.Type.*");
+        assertEquals(names, ((Map<?, ?>) project.request("plan").get("policy")).get("perCallCallbacks"));
+        for (String command : List.of("merge", "verify")) {
+            assertEquals(Map.of("perCallCallbacks", names), project.request(command).get("policy"));
+        }
+        // The engine makes the toolchain key of the list itself. The stub refuses a request that has it.
+        for (String command : List.of("plan", "merge", "verify")) {
+            assertFalse(((Map<?, ?>) project.request(command).get("toolchain")).containsKey("policy.perCallCallbacks"));
+        }
+    }
+
+    /**
+     * The engine gets the list of a recording only with the merge, after the tests, and the recorder gets it as one
+     * text with commas. So the plugin refuses an entry that the engine would refuse before a test of the recording
+     * runs. A gate run leaves the answer to the engine, which gives it before the tests.
+     */
+    @Test
+    void aMalformedCallbackStopsARecordingBeforeItsTests() {
+        TestProject project = TestProject.java(directory, """
+                testGate.policy.perCallCallbacks = [providers.gradleProperty('contract').get()]
+                """);
+        project.test("test", "CallbacksTest", "");
+        for (String malformed : List.of("a.b.Type.method,x.y.Other.*", "a.b.Type.class", " a.b.Type.method",
+                "method")) {
+            BuildResult failure = project.fail("testGateMergeCoverage", "-PtestGateCollect=true",
+                    "-Pcontract=" + malformed);
+            assertTrue(failure.getOutput().contains("testGate.policy.perCallCallbacks has the entry '" + malformed
+                    + "', which is not the binary name of a type, a dot, and a method name or *"), failure.getOutput());
+            assertNull(failure.task(":test"));
+            assertFalse(project.exists(BASELINE + "coverage.json"));
+        }
+        project.run("testGateVerify", "-Pcontract=a.b.Type.class");
+        assertEquals(List.of("a.b.Type.class"),
+                ((Map<?, ?>) project.request("plan").get("policy")).get("perCallCallbacks"));
+    }
+
+    @Test
+    void aWorkerCannotOverrideTheRecordingPolicy() {
+        TestProject project = TestProject.java(directory, "test.jvmArgs '@build/options'");
+        project.write("build/options", "-Dtestgate.perCallCallbacks=x.y.Secret.*");
+        String failure = project.fail("testGateMergeCoverage", "-PtestGateCollect=true").getOutput();
+        assertTrue(failure.contains("Use testGate.policy.perCallCallbacks"), failure);
+        assertFalse(failure.contains("x.y.Secret"), failure);
+        assertFalse(project.exists(BASELINE + "coverage.json"));
+    }
+
+    @Test
     void recordsEveryTaskIntoABaseline() {
         TestProject project = TestProject.java(directory, """
                 testing.suites.register('integrationTest', JvmTestSuite) { dependencies { implementation project() } }
@@ -101,8 +161,10 @@ class RecordingTest {
     void rejectsCommandLinesThatCannotGiveABaseline() {
         TestProject project = TestProject.java(directory, "");
         Map<String, List<String>> rejected = Map.of(
-                "--tests does not work together with -PtestGateCollect=true",
+                "does not work together with the test gate: :test would run only [*AlphaTest]",
                 List.of("test", "--tests", "*AlphaTest", "-PtestGateCollect=true"),
+                ":test is a dry run and would not execute any test",
+                List.of("test", "--test-dry-run", "-PtestGateCollect=true"),
                 "testGateMergeCoverage needs -PtestGateCollect=true",
                 List.of("testGateMergeCoverage"),
                 "do not work in one build",
@@ -130,6 +192,16 @@ class RecordingTest {
         assertTrue(result.getOutput().contains("which this project builds itself"), result.getOutput());
     }
 
+    /** Only archives that the build makes anyway are looked at. Gradle configures the others when they are needed. */
+    @Test
+    void recordingConfiguresNoArchiveTaskThatDoesNotRun() {
+        TestProject project = TestProject.java(directory, """
+                tasks.register('docsZip', Zip) { throw new GradleException('configured an archive that does not run') }
+                """);
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(project.exists(BASELINE + "receipt.json"));
+    }
+
     @Test
     void testJvmGetsTheRecorderAndNoOtherModule() {
         TestProject project = TestProject.java(directory, "");
@@ -145,5 +217,83 @@ class RecordingTest {
         }
         assertEquals(Set.of("test-gate-runtime"), ours);
         assertFalse(project.run("test").getOutput().contains("test-gate-"), "nothing without recording");
+    }
+
+    /**
+     * The recorder cannot tell test classes apart that run at the same time in one JVM. The settings of the user
+     * stay what the engine compares, so a gate run after the recording finds them unchanged.
+     */
+    @Test
+    void recordingRunsParallelJupiterClassesOneAfterTheOther() {
+        String parallel = "junit.jupiter.execution.parallel.enabled";
+        TestProject project = TestProject.java(directory, """
+                test {
+                    systemProperty '%1$s', 'true'
+                    // As a plugin does that sets options of the test JVM late. Ours must still be the last one.
+                    doFirst { jvmArgumentProviders.add({ ['-Dother.option=true'] } as CommandLineArgumentProvider) }
+                }
+                """.formatted(parallel));
+        project.write("src/test/resources/junit-platform.properties", parallel + """
+                =true
+                junit.jupiter.execution.parallel.mode.default=concurrent
+                junit.jupiter.execution.parallel.mode.classes.default=concurrent
+                junit.jupiter.execution.parallel.config.strategy=fixed
+                junit.jupiter.execution.parallel.config.fixed.parallelism=2
+                """);
+        // Writes how many test classes were running at once, and waits a while for the other one.
+        project.write("src/test/java/demo/Running.java", """
+                package demo;
+                class Running {
+                    private static final java.util.concurrent.atomic.AtomicInteger NOW =
+                            new java.util.concurrent.atomic.AtomicInteger();
+                    static void record(String name) throws Exception {
+                        int most = NOW.incrementAndGet();
+                        for (int i = 0; i < 150 && most < 2; i++) {
+                            Thread.sleep(10);
+                            most = Math.max(most, NOW.get());
+                        }
+                        Thread.sleep(200);
+                        NOW.decrementAndGet();
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("build/running-" + name), "" + most);
+                    }
+                }
+                """);
+        project.test("test", "AlphaTest", "Running.record(\"alpha\");");
+        project.test("test", "BetaTest", "Running.record(\"beta\");");
+
+        project.run("test");
+        assertEquals("2", project.read("build/running-alpha"), "the tests of this project run in parallel");
+
+        BuildResult recording = project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertEquals("1", project.read("build/running-alpha"));
+        assertEquals("1", project.read("build/running-beta"));
+        assertTrue(recording.getOutput().contains("The recording of :test turns parallel execution of JUnit Jupiter "
+                + "off (" + parallel + "=false)"), recording.getOutput());
+
+        project.run("testGateVerify");
+        assertEquals("2", project.read("build/running-alpha"));
+        assertEquals(setup(project, "merge"), setup(project, "plan"));
+        assertEquals("[\"systemProperty: " + parallel + "=true\"]",
+                ((Map<?, ?>) setup(project, "plan").get("discovery")).get("junitOptions"));
+    }
+
+    /** Other engines than Jupiter keep their parallel classes, and the recorder reports them. */
+    @Test
+    void overlappingTestClassesComeWithAdvice() {
+        TestProject project = TestProject.java(directory, "");
+        project.write("stub/exit-merge", "2");
+        project.write("stub/stderr-merge", "Test classes overlapped: demo.AlphaTest, demo.BetaTest");
+
+        String output = project.fail("testGateMergeCoverage", "-PtestGateCollect=true").getOutput();
+
+        String failure = output.substring(output.indexOf("* What went wrong:"));
+        assertTrue(failure.contains("Test classes overlapped: demo.AlphaTest, demo.BetaTest"), output);
+        assertTrue(failure.contains("only while recording: test JVMs of a recording have the system property "
+                + "testgate.record=true"), output);
+        assertFalse(project.exists(BASELINE + "coverage.json"));
+    }
+
+    private static Map<?, ?> setup(TestProject project, String command) {
+        return (Map<?, ?>) ((Map<?, ?>) project.request(command).get("testTasks")).get(":test");
     }
 }

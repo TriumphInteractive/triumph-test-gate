@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.coverage;
 
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.TreeMap;
 
 /**
  * Merged result of one complete recording run.
@@ -9,12 +10,18 @@ import java.util.SortedSet;
  * @param commitSha    commit that was recorded; selection always diffs against this commit
  * @param toolchain    fingerprint of the recording toolchain
  * @param bootMethods  class internal name to the methods ({@code name + descriptor}) that ran while a shared context
- *                     booted; {@link #ALL_METHODS} if they could not be determined
+ *                     booted or helped compute a result that a framework keeps; {@link #ALL_METHODS} if unknown
  * @param initialized  internal names of the classes whose static initializer ran at any time of the recording
  * @param testCoverage top-level test class name to the internal names of the project classes that ran
  * @param contextTests tests that used a shared application context
  * @param inventory    test task path to test class to its counts
  * @param testTasks    test task path to its setup while it was recorded
+ * @param sourceFiles  repository-relative path of each file in the source and resource directories while it was
+ *                     recorded, to its content as {@code FileContent.recorded} names it: a digest of its bytes,
+ *                     or, for a text file that was what a checkout writes, a digest of its bytes with line feeds,
+ *                     a blank, and its line ending ({@code lf} or {@code crlf}). The digest is the SHA-256, or a
+ *                     keyed digest of it if the baseline is sealed with a key. A later plan compares the files on
+ *                     disk with this
  */
 public record CoverageBaseline(
         String commitSha,
@@ -24,8 +31,28 @@ public record CoverageBaseline(
         SortedMap<String, SortedSet<String>> testCoverage,
         SortedSet<String> contextTests,
         SortedMap<String, SortedMap<String, TestCounts>> inventory,
-        SortedMap<String, TestTaskSetup> testTasks) {
+        SortedMap<String, TestTaskSetup> testTasks,
+        SortedMap<String, String> sourceFiles) {
 
     public static final int SCHEMA_VERSION = 1;
     public static final String ALL_METHODS = "*";
+
+    /** A recording that does not say what was in the source directories. */
+    public CoverageBaseline(
+            String commitSha,
+            SortedMap<String, String> toolchain,
+            SortedMap<String, SortedSet<String>> bootMethods,
+            SortedSet<String> initialized,
+            SortedMap<String, SortedSet<String>> testCoverage,
+            SortedSet<String> contextTests,
+            SortedMap<String, SortedMap<String, TestCounts>> inventory,
+            SortedMap<String, TestTaskSetup> testTasks) {
+        this(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests, inventory, testTasks,
+                new TreeMap<>());
+    }
+
+    public CoverageBaseline withSourceFiles(SortedMap<String, String> files) {
+        return new CoverageBaseline(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests,
+                inventory, testTasks, new TreeMap<>(files));
+    }
 }

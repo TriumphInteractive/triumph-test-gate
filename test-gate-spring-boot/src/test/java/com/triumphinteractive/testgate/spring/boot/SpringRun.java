@@ -39,7 +39,7 @@ import org.springframework.test.context.cache.DefaultContextCache;
 final class SpringRun {
 
     private static final String PACKAGE = "com.triumphinteractive.testgate.spring.boot.fixtures.";
-    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "context test ", "uncertain ");
+    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "+> ", "<+ ", "context test ", "uncertain ");
 
     private final Map<String, String> springProperties = new LinkedHashMap<>();
     private final Map<String, String> junitProperties = new LinkedHashMap<>();
@@ -100,6 +100,12 @@ final class SpringRun {
             RecorderCalls.install(recording, this::log);
             launch(classes);
             List<String> events = new ArrayList<>(Events.LOG);
+            // A bean factory asks itself about every bean when a context starts, stops, or closes. These windows are empty.
+            for (int i = events.size() - 2; i >= 0; i--) {
+                if (events.get(i).startsWith("+> ") && events.get(i + 1).equals("<+ " + events.get(i).substring(3))) {
+                    events.subList(i, i + 2).clear();
+                }
+            }
             if (!lifecycle) {
                 events.removeIf(event -> event.startsWith("start ") && !event.equals("start resource")
                         || event.startsWith("stop "));

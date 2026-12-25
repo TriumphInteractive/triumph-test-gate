@@ -4,9 +4,12 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.context.SmartLifecycle;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 
 /** What happened, in order. Written by contexts, tests, and the recorder of the harness. */
 public final class Events {
@@ -54,6 +57,14 @@ public final class Events {
         }
     }
 
+    /** Has no life cycle. Spring creates a lazy {@link Part} with its context all the same, to start it. */
+    public static final class Plain {
+
+        public Plain(String name) {
+            add("create " + name);
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     public static class One {
         @Bean
@@ -84,6 +95,79 @@ public final class Events {
         Part broken() {
             add("create broken");
             throw new IllegalStateException("broken on purpose");
+        }
+    }
+
+    /** Has a bean that is created when a test asks for it first. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Late {
+        @Bean
+        Part four() {
+            return new Part("4");
+        }
+
+        @Bean
+        @Lazy
+        Plain late() {
+            return new Plain("late");
+        }
+    }
+
+    /** Has a factory bean that makes a new object for everybody who asks. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Each {
+        @Bean
+        FactoryBean<Plain> each() {
+            return new FactoryBean<>() {
+                @Override
+                public Plain getObject() {
+                    return new Plain("each");
+                }
+
+                @Override
+                public Class<?> getObjectType() {
+                    return Plain.class;
+                }
+
+                @Override
+                public boolean isSingleton() {
+                    return false;
+                }
+            };
+        }
+    }
+
+    /** Has a lazy bean that starts a context of its own, which has a lazy bean too. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Nesting {
+        @Bean
+        @Lazy
+        Inner inner() {
+            add("create inner");
+            return new Inner();
+        }
+    }
+
+    public static final class Inner implements DisposableBean {
+
+        private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(Deep.class);
+
+        public Plain deep() {
+            return context.getBean(Plain.class);
+        }
+
+        @Override
+        public void destroy() {
+            context.close();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Deep {
+        @Bean
+        @Lazy
+        Plain deep() {
+            return new Plain("deep");
         }
     }
 

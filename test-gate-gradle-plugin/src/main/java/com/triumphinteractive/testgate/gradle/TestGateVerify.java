@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import java.util.ArrayList;
 import java.util.Map;
@@ -49,14 +50,24 @@ public abstract class TestGateVerify extends ProjectEngineTask {
 
     @TaskAction
     void verify() {
+        getCurrentBuild().get().verdictStarted();
+        // After this, the end of a task cannot remove the new receipt any more.
+        getCurrentBuild().get().removeEarlierReceipt();
         RunFiles.delete(getReceiptFile().get().getAsFile());
+        // A disabled or skipped testGatePlan leaves the plan of an earlier build, and its tests with it.
+        getCurrentBuild().get().requireRun(
+                PlannedTests.planId(getSelectionFile().get().getAsFile()), getName(), "testGatePlan");
+        // Also of a task without selected tests: the plan was made before the task had its turn.
+        getCurrentBuild().get().requireSetupsCompared(getName(), executions().keySet());
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));
         request.put("baselineCoverage", pathIfPresent(getBaselineCoverage()));
         request.put("junitXml", junitXml());
+        request.put("testOwners", testOwners());
         request.put("executions", executions());
         request.put("toolchain", toolchain());
+        addRecordingPolicy(request);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
         request.put("otherGateFiles", otherGateFiles());
@@ -65,5 +76,11 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("output", path(getReceiptFile()));
         // The engine also writes a receipt when the gate fails. It says so.
         runProjectEngine("verify", request);
+    }
+
+    @Override
+    String failureHint(String reasons) {
+        return "\nThe receipt has the details: " + getReceiptFile().get().getAsFile()
+                + "\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>";
     }
 }

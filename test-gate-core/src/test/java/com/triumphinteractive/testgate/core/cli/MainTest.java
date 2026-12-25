@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.nio.file.ExtendedOpenOption;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -20,6 +23,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class MainTest {
@@ -42,26 +47,12 @@ class MainTest {
 
     @BeforeEach
     void copyTemplate() throws Exception {
-        Path root = temp.toRealPath().resolve("repo");
-        try (Stream<Path> files = Files.walk(template)) {
-            for (Path file : files.toList()) {
-                Files.copy(file, root.resolve(template.relativize(file).toString()));
-            }
-        }
-        project = new EngineProject(root);
+        project = EngineProject.copyOf(template, temp.toRealPath().resolve("repo"));
     }
 
     private void changeAdder() throws Exception {
         project.repo.write(ADDER, EngineProject.adder("b + a"));
         project.graph();
-    }
-
-    private List<String> codes(Map<String, Object> selection) {
-        List<String> codes = new ArrayList<>();
-        for (Object reason : CanonicalJson.array(selection.get("escalations"), "escalations")) {
-            codes.add((String) CanonicalJson.object(reason, "reason").get("code"));
-        }
-        return codes;
     }
 
     private void failsVerification(String code) throws Exception {
@@ -95,6 +86,345 @@ class MainTest {
         assertEquals("origin/main", receipt.get("baseRef"));
     }
 
+    /** Reads every class file of the production code with ASM and checks what is in them. */
+    private static String classFileReader(String... expected) {
+        return """
+                package p;
+                import java.nio.file.Files;
+                import java.nio.file.Path;
+                import java.util.Set;
+                import java.util.TreeSet;
+                import org.junit.jupiter.api.Test;
+                import org.objectweb.asm.ClassReader;
+                import org.objectweb.asm.ClassVisitor;
+                import org.objectweb.asm.Label;
+                import org.objectweb.asm.MethodVisitor;
+                import org.objectweb.asm.Opcodes;
+                class UpperTest {
+                    @Test void one() throws Exception {
+                        new Upper().of("x");
+                        Path classes = Path.of(Upper.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+                        Set<String> found = new TreeSet<>();
+                        try (var files = Files.list(classes.resolve("p"))) {
+                            for (Path file : files.toList()) {
+                                new ClassReader(Files.readAllBytes(file)).accept(new ClassVisitor(Opcodes.ASM9) {
+                                    private String type;
+                                    @Override public void visit(int version, int access, String name, String signature,
+                                            String superName, String[] interfaces) {
+                                        type = name.substring(2);
+                                    }
+                                    @Override public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                            String signature, String[] exceptions) {
+                                        found.add(type + "." + name);
+                                        return new MethodVisitor(Opcodes.ASM9) {
+                                            @Override public void visitLineNumber(int line, Label start) {
+                                                if (line > 3) {
+                                                    throw new AssertionError(type + " has code in line " + line);
+                                                }
+                                            }
+                                        };
+                                    }
+                                }, 0);
+                            }
+                        }
+                        if (!found.equals(Set.of(EXPECTED))) {
+                            throw new AssertionError("The classes have " + found);
+                        }
+                    }
+                }
+                """.replace("EXPECTED", "\"" + String.join("\", \"", expected) + "\"");
+    }
+
+    private static final String ADDER_WITH_SPARE =
+            "package p;\npublic class Adder {\n    public int add(int a, int b) { return Spare.same(a) + b; }\n}\n";
+    private static final String UPPER_TEST = EngineProject.UPPER_TEST;
+
+    private void readerIsSelected(String failure, String changed, String... selected) throws Exception {
+        Map<String, Object> selection = project.planAfterUpperTestBroke(failure);
+        assertEquals("SCOPED", selection.get("decision"), project.output);
+        assertEquals(Map.of(":test", List.of(selected)), selection.get("selectedTests"));
+        Map<String, Object> reason = CanonicalJson.object(
+                CanonicalJson.object(selection.get("testReasons"), "testReasons").get("p.UpperTest"), "reason");
+        assertEquals("DEPENDENCY_CHANGED", reason.get("code"));
+        assertEquals("It reads the classes of the project, and " + changed + " changed.", reason.get("message"));
+
+        project.restoreSources();
+        assertEquals(null, project.runTest("UpperTest"));
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+    }
+
+    /**
+     * The test refers to Upper only. It is run for real after each edit of other classes, and it fails each time, so
+     * the plan has to contain it.
+     */
+    @Test
+    void testThatReadsClassFilesRunsForEveryChangeThatItCanSee() throws Exception {
+        project.repo.write("src/main/java/p/Spare.java",
+                "package p;\npublic class Spare { static int same(int a) { return a; } }\n");
+        project.repo.write(ADDER, ADDER_WITH_SPARE);
+        project.recordUpperTest(classFileReader("Adder.<init>", "Adder.add", "Spare.<init>", "Spare.same", "Upper.<init>",
+                "Upper.of"));
+
+        // Formatting: every class is the same for the gate, but the line numbers in the class file are not.
+        project.repo.write(ADDER, "\n\n" + ADDER_WITH_SPARE);
+        readerIsSelected("Adder has code in line 4", ADDER, "p.UpperTest");
+
+        project.repo.write(ADDER, ADDER_WITH_SPARE.replace("\n}\n", " int more() { return 1; }\n}\n"));
+        readerIsSelected("The classes have [Adder.<init>, Adder.add, Adder.more,", "p.Adder", "p.AdderTest",
+                "p.UpperTest");
+
+        project.repo.write("src/main/java/p/Extra.java",
+                "package p;\npublic class Extra { static int same(int a) { return a; } }\n");
+        project.repo.write(ADDER, ADDER_WITH_SPARE.replace("Spare.same(a)", "Spare.same(Extra.same(a))"));
+        readerIsSelected("Extra.same", "p.Adder", "p.AdderTest", "p.UpperTest");
+
+        project.repo.delete("src/main/java/p/Spare.java");
+        project.repo.write(ADDER, EngineProject.adder("a + b"));
+        readerIsSelected("The classes have [Adder.<init>, Adder.add, Upper.<init>, Upper.of]", "p.Adder",
+                "p.AdderTest", "p.UpperTest");
+
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", ADDER);
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals("file:" + ADDER + " -> route:project-classes -> class:p/UpperTest -> test:p.UpperTest",
+                project.output.strip());
+        request.put("test", null);
+        project.expect(0, "explain", request);
+        assertEquals(List.of(ADDER + " can affect 2 test classes", "  class:p/Adder -> test:p.AdderTest",
+                "  file:" + ADDER + " -> route:project-classes -> class:p/UpperTest -> test:p.UpperTest"),
+                project.output.lines().toList());
+        request.put("file", "README.md");
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals("No path from README.md to p.UpperTest", project.output.strip());
+        request.put("file", null);
+        project.expect(0, "explain", request);
+        assertEquals("p.UpperTest also reads the classes of the project, so every changed class and every changed "
+                + "source file of a class selects it.", project.output.lines().toList().getLast());
+    }
+
+    /** Lists the classes of the package with JUnit, as a test of conventions does, and fails if one is final. */
+    private static String packageLister(String finder) {
+        return """
+                package p;
+                import java.util.List;
+                import java.util.function.Predicate;
+                import org.junit.jupiter.api.Test;
+                import org.junit.platform.commons.support.ReflectionSupport;
+                class UpperTest {
+                    interface Finder {
+                        List<Class<?>> find(String name, Predicate<Class<?>> type, Predicate<String> className);
+                    }
+                    @Test @SuppressWarnings("unchecked") void one() {
+                        new Upper().of("x");
+                        FINDER
+                        List<Class<?>> found = finder.find("p",
+                                type -> java.lang.reflect.Modifier.isFinal(type.getModifiers()), name -> true);
+                        if (!found.isEmpty()) {
+                            throw new AssertionError("final classes " + found);
+                        }
+                    }
+                }
+                """.replace("FINDER", finder);
+    }
+
+    /**
+     * The call that lists the classes is not always an instruction of its own: a method reference names the method
+     * in the arguments of a bootstrap method, and reflection names it in a string.
+     */
+    @Test
+    void listingOfClassesThroughAMethodReferenceOrByNameIsFound() throws Exception {
+        for (String finder : List.of("Finder finder = ReflectionSupport::findAllClassesInPackage;", """
+                Finder finder = (name, type, className) -> {
+                    try {
+                        return (List<Class<?>>) ReflectionSupport.class.getMethod("findAllClassesInPackage",
+                                String.class, Predicate.class, Predicate.class).invoke(null, name, type, className);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };""")) {
+            project.recordUpperTest(packageLister(finder));
+            project.repo.write(ADDER, EngineProject.adder("a + b").replace("public class", "public final class"));
+            Map<String, Object> selection = project.planAfterUpperTestBroke("final classes [class p.Adder]");
+            assertEquals("SCOPED", selection.get("decision"), project.output);
+            assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"), finder);
+            project.restoreSources();
+        }
+    }
+
+    /** Scans the package of the project with Spring, as a test with a context of the application does. */
+    private static final String COMPONENT_SCAN = EngineProject.test("Upper", "one", """
+            new Upper().of("x");
+            try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext("p")) {
+                var beans = java.util.Arrays.stream(context.getBeanDefinitionNames())
+                        .filter(name -> !name.startsWith("org.springframework.")).sorted().toList();
+                if (!beans.isEmpty()) {
+                    throw new AssertionError("Spring found the beans " + beans);
+                }
+            }""");
+
+    private void scanFindsABean(String failure, String visibleThrough) throws Exception {
+        Map<String, Object> selection = project.planAfterUpperTestBroke(failure);
+        assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), EngineProject.codes(selection), project.output);
+        assertEquals("FULL", selection.get("decision"));
+        assertTrue(project.output.contains("frameworks can see it through " + visibleThrough + "."), project.output);
+        project.restoreSources();
+        assertEquals(null, project.runTest("UpperTest"));
+    }
+
+    /**
+     * A test class is on the class path of every other test. Spring takes it for a bean if it carries a stereotype,
+     * which breaks a test that the new class does not refer to.
+     */
+    @Test
+    void testClassThatComponentScanningTakesForABeanEscalates() throws Exception {
+        project.recordUpperTest(COMPONENT_SCAN);
+
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                @jakarta.inject.Named("extra")
+                class ExtraTest {
+                    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager manager;
+                    @org.junit.jupiter.api.Test void one() { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extra]", "jakarta.inject.Named");
+
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                @jakarta.inject.Named
+                class ExtraTest {
+                    @org.junit.jupiter.api.Test void one() { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extraTest]", "jakarta.inject.Named");
+
+        // A configuration inside of a test: a scan without the filter of Spring Boot takes it.
+        project.repo.write("src/test/java/p/ExtraTest.java", """
+                package p;
+                class ExtraTest {
+                    @org.junit.jupiter.api.Test void one() { }
+                    @org.springframework.boot.test.context.TestConfiguration
+                    static class Beans { }
+                }
+                """);
+        scanFindsABean("Spring found the beans [extraTest.Beans]",
+                "org.springframework.boot.test.context.TestConfiguration");
+    }
+
+    /** The other side: what only configures a test does not make it a bean, and the scan proves it. */
+    @Test
+    void testClassThatOnlyConfiguresItselfIsNoBeanAndStaysScoped() throws Exception {
+        project.recordUpperTest(COMPONENT_SCAN);
+        project.repo.write("src/test/java/p/WiredTest.java", """
+                package p;
+                import org.junit.jupiter.api.Nested;
+                import org.junit.jupiter.api.Test;
+                import org.springframework.beans.factory.annotation.Autowired;
+                @org.springframework.context.annotation.Import(Upper.class)
+                @org.springframework.boot.test.context.SpringBootTest
+                class WiredTest {
+                    @Autowired Upper upper;
+                    @jakarta.inject.Inject Adder adder;
+                    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager manager;
+                    @Test void one() { }
+                    @Nested class More {
+                        @Autowired Upper upper;
+                        @Test void two() { new Object() { @Autowired Upper inner; }.toString(); }
+                    }
+                }
+                """);
+        project.graph();
+        assertEquals(null, project.runTest("UpperTest"));
+        Map<String, Object> selection = project.plan();
+        assertEquals("SCOPED", selection.get("decision"), project.output);
+        assertEquals(Map.of(":test", List.of("p.WiredTest")), selection.get("selectedTests"));
+    }
+
+    private void refusesReceipt(Map<String, Object> request, String code) throws Exception {
+        project.expect(2, "check-receipt", request);
+        assertTrue(project.errors.startsWith(code + ": "), project.errors);
+        assertEquals(1, project.errors.strip().lines().count(), project.errors);
+        assertEquals("", project.output);
+    }
+
+    @Test
+    void receiptOfARunIsCheckedForARelease() throws Exception {
+        project.repo.write(ADDER, EngineProject.adder("b + a"));
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        String head = project.repo.git("rev-parse", "HEAD").strip();
+
+        Map<String, Object> request = project.checkReceiptRequest();
+        project.expect(0, "check-receipt", request);
+        assertEquals(List.of("Receipt accepted: PASSED, mode authoritative, commit " + head
+                + ", decision SCOPED, seal sha256",
+                "Note: The seal is a plain digest. It shows that the file is intact, not who wrote it."),
+                project.output.strip().lines().toList());
+        request.remove("head");
+        request.remove("allowDirty");
+        project.expect(0, "check-receipt", request);
+        request.put("head", head);
+        project.expect(0, "check-receipt", request);
+
+        request.put("head", "0".repeat(40));
+        refusesReceipt(request, "RECEIPT_COMMIT");
+        request.put("head", head);
+        request.put("modes", List.of("shadow", "preflight"));
+        refusesReceipt(request, "RECEIPT_MODE");
+        request.put("modes", List.of("authoritative"));
+        request.put("requireSealed", true);
+        refusesReceipt(request, "RECEIPT_NOT_KEYED");
+
+        for (List<String> modes : List.of(List.<String>of(), List.of("authoritative", "release"))) {
+            request.put("modes", modes);
+            project.expect(4, "check-receipt", request);
+            assertTrue(project.errors.startsWith("Configuration error (modes): "), project.errors);
+        }
+        request.put("modes", List.of("authoritative"));
+
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+        refusesReceipt(request, "RECEIPT_NOT_KEYED");
+        // A plan belongs to the seal that it was made with, so a key cannot be added for the verification alone.
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with no seal key, and this run has one. Both need the "
+                + "same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        // The baseline has no seal with this key, so everything runs.
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        // The same results with another key, or with none, belong to no plan.
+        project.environment.put(Seal.KEY_VARIABLE, "another key");
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has another one. Both need "
+                + "the same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.clear();
+        project.expect(2, "verify", project.verifyRequest());
+        assertEquals("SEAL_CHANGED: The tests were selected with a seal key, and this run has none. Both need the "
+                + "same value of TEST_GATE_SEAL_KEY.", project.errors.strip());
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+        project.expect(0, "verify", project.verifyRequest());
+        project.expect(0, "check-receipt", request);
+        assertEquals("Receipt accepted: PASSED, mode authoritative, commit " + head
+                + ", decision FULL, seal hmac-sha256", project.output.strip());
+        project.environment.clear();
+        refusesReceipt(request, "RECEIPT_SEAL");
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+
+        Files.writeString(project.root.resolve("build/selection.json"), "{}");
+        refusesReceipt(request, "PLAN_MISMATCH");
+        Files.delete(project.root.resolve("build/receipt.json"));
+        refusesReceipt(request, "RECEIPT_MISSING");
+    }
+
     @Test
     void committedBaselineIsNotAChange() throws Exception {
         project.repo.commit();
@@ -112,6 +442,41 @@ class MainTest {
         project.clearResults();
         project.report("AdderTest", "one()");
         project.repo.write(ADDER, EngineProject.adder("a - b"));
+        failsVerification("WORKING_TREE_CHANGED");
+    }
+
+    /**
+     * Git itself calls this submodule clean, because a flag in its index hides the edit. The plan runs everything, and
+     * a second edit in it after the plan does not get a receipt.
+     */
+    @Test
+    void editInsideASubmoduleIsFullAndALaterOneFailsVerification() throws Exception {
+        TemporaryRepository library = new TemporaryRepository(temp.toRealPath().resolve("library"));
+        library.write("value.txt", "1\n");
+        library.commit();
+        project.repo.git("-c", "core.autocrlf=false", "submodule", "add", "-q", library.root.toUri().toString(), "lib");
+        project.repo.commit();
+        project.graph();
+        project.shard("Adder", "Upper");
+        project.expect(0, "merge", project.mergeRequest());
+        Map<String, Object> clean = project.plan();
+        assertEquals("SCOPED", clean.get("decision"), project.output);
+        assertEquals(false, clean.get("dirty"));
+
+        project.repo.git("-C", "lib", "update-index", "--assume-unchanged", "value.txt");
+        project.repo.write("lib/value.txt", "2\n");
+        assertEquals("", project.repo.git("-C", "lib", "status", "--porcelain"), "Git itself does not see the edit");
+        Map<String, Object> selection = project.plan();
+        assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection), project.output);
+        assertTrue(project.output.startsWith("FULL: UNMAPPED_FILE: Nothing is known about what depends on lib."),
+                project.output);
+        assertEquals(true, selection.get("dirty"));
+
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        project.repo.write("lib/value.txt", "3\n");
         failsVerification("WORKING_TREE_CHANGED");
     }
 
@@ -153,19 +518,19 @@ class MainTest {
     void weakenedDeletedAndRenamedTestsEscalate() throws Exception {
         project.repo.write(ADDER_TEST, EngineProject.test("Adder", "one", ""));
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
-        assertTrue(project.output.startsWith("FULL: "), project.output);
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
+        assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: An existing test source changed: "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", false);
         assertEquals("SCOPED", project.plan().get("decision"));
         project.policy.put("enforceAppendOnlyTestEdits", true);
 
         project.repo.delete(ADDER_TEST);
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
         project.repo.write("src/test/java/p/SumTest.java",
                 EngineProject.test("Adder", "one", "new Adder().add(1, 2);").replace("class Adder", "class Sum"));
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
     }
 
     /** The new class takes the place of the annotation that the import on demand would bring. */
@@ -181,7 +546,7 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
         project.repo.write("src/test/java/p/Disabled.java", "package p;\n@interface Disabled { }\n");
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -192,15 +557,15 @@ class MainTest {
         String goodReceipt = Files.readString(receipt);
 
         Files.writeString(coverage, goodCoverage.replace("p/Upper", "p/Other"));
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
         Files.writeString(coverage, goodCoverage);
         Files.writeString(receipt, goodReceipt.replace("\"testClasses\": 2", "\"testClasses\": 3"));
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
         Files.writeString(receipt, "{");
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
 
         Files.delete(receipt);
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         Map<String, Object> request = project.planRequest();
         Map<String, Object> baseline = new TreeMap<>(CanonicalJson.object(request.get("baseline"), "baseline"));
         baseline.put("requireSealed", false);
@@ -209,30 +574,30 @@ class MainTest {
         assertTrue(project.output.startsWith("SCOPED"), project.output);
 
         Files.delete(coverage);
-        assertEquals(List.of("BASELINE_MISSING"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_MISSING"), EngineProject.codes(project.plan()));
         request.put("baseline", null);
         project.expect(0, "plan", request);
-        assertEquals(List.of("BASELINE_MISSING"), codes(project.json("build/selection.json")).subList(0, 1));
+        assertEquals(List.of("BASELINE_MISSING"), EngineProject.codes(project.json("build/selection.json")).subList(0, 1));
         assertEquals(null, project.json("build/selection.json").get("baseCommit"));
     }
 
     @Test
     void sealKeyHasToMatch() throws Exception {
         project.environment.put(Seal.KEY_VARIABLE, "secret");
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         project.expect(0, "merge", project.mergeRequest());
-        assertEquals(List.of(), codes(project.plan()));
+        assertEquals(List.of(), EngineProject.codes(project.plan()));
         project.environment.clear();
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         project.environment.put(Seal.KEY_VARIABLE, "other");
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
     }
 
     @Test
     void otherToolchainAndUnavailableCommitEscalate() throws Exception {
         project.toolchain.put("java", "25");
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("TOOLCHAIN_MISMATCH"), codes(selection));
+        assertEquals(List.of("TOOLCHAIN_MISMATCH"), EngineProject.codes(selection));
         assertEquals("FULL", selection.get("naturalDecision"));
         project.toolchain.put("java", "21");
 
@@ -240,19 +605,19 @@ class MainTest {
         project.repo.git("commit", "-q", "-m", "new history");
         project.repo.git("reflog", "expire", "--expire=now", "--all");
         project.repo.git("gc", "-q", "--prune=now");
-        assertEquals(List.of("BASELINE_COMMIT_UNAVAILABLE"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_COMMIT_UNAVAILABLE"), EngineProject.codes(project.plan()));
     }
 
     @Test
     void otherDiscoveryAndOtherLibrariesEscalate() throws Exception {
         project.discovery.put("excludes", "[**/UpperTest.class]");
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("excludes was [] and is [**/UpperTest.class]"), project.output);
         project.discovery.put("excludes", "[]");
 
         // As with a closure, which has no name to compare.
         project.excluded.add("p.UpperTest");
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("p.UpperTest"), project.output);
         project.excluded.clear();
         project.excluded.add("p.Unknown");
@@ -261,11 +626,11 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
 
         project.classpath.set(1, "library.jar 3");
-        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("baseline: library.jar."), project.output);
         project.classpath.set(1, "junit.jar 1");
         project.classpath.set(0, "library.jar 2");
-        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("baseline: the order."), project.output);
     }
 
@@ -282,7 +647,7 @@ class MainTest {
         project.discovery.put("excludes", "[]");
         project.excluded.clear();
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(selection));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(selection));
         assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
         project.clearResults();
         project.report("AdderTest", "one()");
@@ -333,7 +698,7 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.UpperTest")), tripped.get("missedFailures"));
 
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("KILLSWITCH_ACTIVE"), codes(selection));
+        assertEquals(List.of("KILLSWITCH_ACTIVE"), EngineProject.codes(selection));
         assertEquals("SCOPED", selection.get("naturalDecision"));
 
         Map<String, Object> clear = new TreeMap<>(Map.of("schemaVersion", 1, "reason", " ", "killSwitch",
@@ -352,7 +717,7 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
 
         project.repo.write(".test-gate/killswitch.json", "not json");
-        assertEquals(List.of("KILLSWITCH_ACTIVE"), codes(project.plan()));
+        assertEquals(List.of("KILLSWITCH_ACTIVE"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -366,7 +731,7 @@ class MainTest {
         project.graph();
         project.repo.delete("notes.txt");
         project.expect(2, "merge", project.mergeRequest());
-        assertEquals(List.of(), codes(project.plan()));
+        assertEquals(List.of(), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -456,7 +821,7 @@ class MainTest {
         project.policy.put("sourceReadingTests", Map.of("p.AdderTest", List.of(path)));
         project.repo.write(path, "{}");
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(selection));
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(selection));
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
@@ -492,7 +857,7 @@ class MainTest {
     @Test
     void backupOfTheKillSwitchIsNotExempt() throws Exception {
         project.repo.write(".test-gate/killswitch.json.bak", "{}");
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(project.plan()));
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -531,6 +896,65 @@ class MainTest {
         project.clearResults();
         project.report("AdderTest", "case2()");
         failsVerification("FEWER_TESTS");
+    }
+
+    private void reportSkipped(String test, String method) throws Exception {
+        project.repo.write("build/results/TEST-p." + test + ".xml", "<testsuite name='p." + test + "'><testcase name='"
+                + method + "' classname='p." + test + "'><skipped/></testcase></testsuite>");
+    }
+
+    /**
+     * The baseline has the results under the old name of the task. A test that it knows must not get lost on the way:
+     * neither by a skip nor by running less.
+     */
+    @Test
+    void resultsOfARenamedTaskAreComparedWithTheBaseline() throws Exception {
+        project.task = ":unitTest";
+        project.graph();
+        assertEquals(List.of("NEW_TEST_TASK", "TEST_TASK_MISSING"), EngineProject.codes(project.plan()), project.output);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+
+        project.plan();
+        project.clearResults();
+        project.report("UpperTest", "one()");
+        reportSkipped("AdderTest", "one()");
+        failsVerification("NEW_SKIP");
+
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "other()");
+        failsVerification("FEWER_TESTS");
+    }
+
+    @Test
+    void skipOfANewTestPassesWithANoteUnlessAKnownTestIsMissing() throws Exception {
+        project.repo.write("src/test/java/p/LaterTest.java", EngineProject.test("Later", "soon", "")
+                .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.LaterTest")), project.plan().get("selectedTests"));
+        project.clearResults();
+        reportSkipped("LaterTest", "soon()");
+        project.expect(0, "verify", project.verifyRequest());
+        assertTrue(project.output.contains("Note: p.LaterTest skipped 'soon()' 1 times in :test. The baseline does not "
+                + "know this test, and every test that it knows is still there, so the skip takes nothing away."),
+                project.output);
+        assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
+
+        project.repo.write(ADDER_TEST, EngineProject.test("Adder", "renamed", "new Adder().add(1, 2);")
+                .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
+        project.graph();
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
+        project.clearResults();
+        reportSkipped("LaterTest", "soon()");
+        reportSkipped("AdderTest", "renamed()");
+        project.report("UpperTest", "one()");
+        failsVerification("NEW_SKIP");
+        assertTrue(project.errors.contains("p.AdderTest ran 'one()' 0 times in :test and 1 times in the baseline"),
+                project.errors);
     }
 
     @Test
@@ -588,22 +1012,37 @@ class MainTest {
 
     @Test
     void testWithUnknownSourceIsVerified() throws Exception {
-        project.repo.write(ADDER, EngineProject.adder("b + a"));
-        project.graph();
-        Map<String, Object> request = project.graphRequest();
-        Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
+        Map<String, Object> layout = new TreeMap<>(
+                CanonicalJson.object(project.graphRequest().get("project"), "project"));
         // Without the directory, the test class has no source file.
         layout.put("testSourceDirs", List.of());
-        request.put("project", layout);
-        project.expect(0, "graph", request);
-        Map<String, Object> plan = project.planRequest();
-        plan.put("project", layout);
-        project.expect(0, "plan", plan);
+        // The baseline says which files the source directories had, so it is recorded without the directory too.
+        project.expect(0, "graph", in(layout, project.graphRequest()));
+        project.expect(0, "merge", in(layout, project.mergeRequest()));
+
+        project.repo.write(ADDER, EngineProject.adder("b + a"));
+        project.graph();
+        project.expect(0, "graph", in(layout, project.graphRequest()));
+        project.expect(0, "plan", in(layout, project.planRequest()));
+        assertEquals(Map.of(":test", List.of("p.AdderTest")),
+                project.json("build/selection.json").get("selectedTests"), project.output);
         project.clearResults();
         project.report("AdderTest", "one()");
-        project.expect(0, "verify", project.verifyRequest());
+        project.expect(0, "verify", in(layout, project.verifyRequest()));
         project.report("AdderTest", "other()");
-        failsVerification("FEWER_TESTS");
+        project.expect(2, "verify", in(layout, project.verifyRequest()));
+        assertTrue(project.errors.contains("FEWER_TESTS: "), project.errors);
+
+        // The same run with other source directories is not the run that was planned.
+        project.expect(2, "verify", project.verifyRequest());
+        assertTrue(project.errors.startsWith("WORKING_TREE_CHANGED: The files of the source directories are not the "
+                + "ones that the tests were selected with."), project.errors);
+        assertTrue(project.errors.contains("or the source directories are other ones."), project.errors);
+    }
+
+    private static Map<String, Object> in(Map<String, Object> layout, Map<String, Object> request) {
+        request.put("project", layout);
+        return request;
     }
 
     @Test
@@ -634,7 +1073,7 @@ class MainTest {
         assertTrue(project.output.startsWith("No path"), project.output);
         request.put("test", null);
         project.expect(0, "explain", request);
-        assertTrue(project.output.startsWith(ADDER + " can affect 1 test classes"), project.output);
+        assertEquals(ADDER + " can affect 1 test class", project.output.lines().findFirst().orElseThrow());
         request.put("test", "p.AdderTest");
         request.put("file", null);
         project.expect(0, "explain", request);
@@ -651,30 +1090,156 @@ class MainTest {
         assertEquals(3, project.run("unknown", "--request", "x"));
         assertEquals(3, project.run("plan", "--request", project.path("none.json")));
 
+        Path selection = project.root.resolve("build/selection.json");
         for (Map.Entry<String, Object> change : Map.of("unknown", (Object) 1, "schemaVersion", 2, "mode", "fast",
-                "output", "relative.json", "toolchain", List.of()).entrySet()) {
+                "toolchain", List.of(), "project", "none", "policy", Map.of()).entrySet()) {
+            project.plan();
             Map<String, Object> request = project.planRequest();
             request.put(change.getKey(), change.getValue());
             project.expect(3, "plan", request);
+            assertFalse(Files.exists(selection), "plan of an earlier run after a wrong " + change.getKey());
         }
-        Map<String, Object> incomplete = project.planRequest();
-        incomplete.remove("forceFull");
-        project.expect(3, "plan", incomplete);
-        assertTrue(project.errors.contains("forceFull"), project.errors);
+        Map<String, Object> relative = project.planRequest();
+        relative.put("output", "relative.json");
+        project.expect(3, "plan", relative);
+        for (String member : project.planRequest().keySet()) {
+            if (member.equals("output")) {
+                continue;
+            }
+            project.plan();
+            Map<String, Object> incomplete = project.planRequest();
+            incomplete.remove(member);
+            project.expect(3, "plan", incomplete);
+            assertTrue(project.errors.contains(member), project.errors);
+            assertFalse(Files.exists(selection), "plan of an earlier run after a request without " + member);
+        }
 
         project.plan();
-        project.policy.put("canaries", List.of("p.None"));
-        project.expect(3, "plan", project.planRequest());
-        assertFalse(Files.exists(project.root.resolve("build/selection.json")));
-        project.policy.put("canaries", List.of());
+        project.clearResults();
 
         project.plan();
         project.clearResults();
         project.expect(0, "verify", project.verifyRequest());
-        Path selection = project.root.resolve("build/selection.json");
+        Path receipt = project.root.resolve("build/receipt.json");
+        assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
+        Map<String, Object> wrongVerify = project.verifyRequest();
+        wrongVerify.remove("tripOnMissedFailure");
+        project.expect(3, "verify", wrongVerify);
+        assertFalse(Files.exists(receipt), "receipt of an earlier run after a wrong request");
+
+        project.expect(0, "verify", project.verifyRequest());
         Files.writeString(selection, Files.readString(selection).replace("\"SCOPED\"", "\"FULL\""));
         project.expect(3, "verify", project.verifyRequest());
-        assertFalse(Files.exists(project.root.resolve("build/receipt.json")));
+        assertFalse(Files.exists(receipt));
+
+        Path graph = project.root.resolve("build/graph.json");
+        assertTrue(Files.exists(graph));
+        Map<String, Object> wrongGraph = project.graphRequest();
+        wrongGraph.remove("gateFiles");
+        project.expect(3, "graph", wrongGraph);
+        assertFalse(Files.exists(graph), "graph of an earlier run after a wrong request");
+    }
+
+    /**
+     * The early deletion is for the result of an earlier run of the gate: a file at an absolute path. A request with
+     * a mistake must not delete anything else.
+     */
+    @Test
+    void earlyDeletionTakesOnlyAnOutputOfTheGate() throws Exception {
+        Path directory = Files.createDirectory(project.root.resolve("build/empty"));
+        Path relative = Files.createTempFile(Path.of("build"), "not-an-output", ".json");
+        try {
+            for (Path output : List.of(directory, relative)) {
+                Map<String, Object> request = project.planRequest();
+                request.remove("mode");
+                request.put("output", output.toString());
+                project.expect(3, "plan", request);
+                assertTrue(Files.exists(output), output + " is no output of an earlier run");
+            }
+        } finally {
+            Files.delete(relative);
+        }
+
+        // An output that is also an input: the command would read what it has just deleted, or overwrite its input.
+        project.plan();
+        for (String input : List.of("build/graph.json", ".test-gate/baseline/coverage.json",
+                ".test-gate/killswitch-audit.log")) {
+            project.repo.write(".test-gate/killswitch-audit.log", "kept\n");
+            Map<String, Object> request = project.planRequest();
+            request.put("output", project.path(input));
+            project.expect(3, "plan", request);
+            assertTrue(project.errors.contains("'output'") && project.errors.contains("also"), project.errors);
+            assertTrue(Files.exists(project.root.resolve(input)), input + " is an input of the request");
+            assertTrue(Files.exists(project.root.resolve("build/selection.json")));
+        }
+        project.clearResults();
+        Map<String, Object> verify = project.verifyRequest();
+        verify.put("output", project.path("build/selection.json"));
+        project.expect(3, "verify", verify);
+        assertTrue(Files.exists(project.root.resolve("build/selection.json")));
+    }
+
+    /** The baseline is the exception: a wrong request must not take away what earlier runs recorded. */
+    @Test
+    void wrongMergeRequestKeepsTheBaseline() throws Exception {
+        String receipt = Files.readString(project.root.resolve(".test-gate/baseline/receipt.json"));
+        Map<String, Object> request = project.mergeRequest();
+        request.remove("recordingId");
+        project.expect(3, "merge", request);
+        assertEquals(receipt, Files.readString(project.root.resolve(".test-gate/baseline/receipt.json")));
+        assertEquals("SCOPED", project.plan().get("decision"));
+    }
+
+    /**
+     * The old plan cannot be removed. The command fails and names the file, and writes nothing next to it. Every
+     * system refuses to delete a directory with content; Windows also refuses a file that another process holds open.
+     */
+    @Test
+    void planThatCannotReplaceTheOldOneFailsAndNamesTheFile() throws Exception {
+        Path selection = project.root.resolve("build/selection.json");
+        Files.createDirectory(selection);
+        Files.writeString(selection.resolve("kept.txt"), "x");
+        project.expect(3, "plan", project.planRequest());
+        assertTrue(project.errors.startsWith("plan failed: ") && project.errors.contains(selection.toString()),
+                project.errors);
+        assertEquals(1, project.errors.lines().count(), project.errors);
+        assertEquals(List.of("kept.txt"), names(selection));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void fileThatAnotherProgramHoldsOpenIsNamedAndKept() throws Exception {
+        project.plan();
+        Path selection = project.root.resolve("build/selection.json");
+        String old = Files.readString(selection);
+        List<String> before = names(selection.getParent());
+        try (FileChannel held = FileChannel.open(selection, StandardOpenOption.READ,
+                ExtendedOpenOption.NOSHARE_DELETE)) {
+            project.expect(3, "plan", project.planRequest());
+            assertTrue(project.errors.startsWith("plan failed: ") && project.errors.contains(selection.toString()),
+                    project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+            assertTrue(held.isOpen());
+        }
+        assertEquals(old, Files.readString(selection));
+        assertEquals(before, names(selection.getParent()), "no temporary file is left");
+
+        // The same for a source file: the plan cannot know its content, so it fails and leaves no selection.
+        try (FileChannel held = FileChannel.open(project.root.resolve(ADDER), StandardOpenOption.WRITE);
+                FileLock lock = held.lock()) {
+            project.repo.write("README.md", "# Changed\n");
+            project.expect(3, "plan", project.planRequest());
+            assertTrue(lock.isValid());
+            assertTrue(project.errors.contains("Adder.java"), project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+        }
+        assertFalse(Files.exists(selection));
+    }
+
+    private static List<String> names(Path directory) throws Exception {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.map(file -> file.getFileName().toString()).sorted().toList();
+        }
     }
 
     @Test
@@ -682,7 +1247,133 @@ class MainTest {
         Map<String, Object> request = project.planRequest();
         request.put("forceFull", true);
         project.expect(0, "plan", request);
-        assertEquals(List.of("FORCED"), codes(project.json("build/selection.json")));
-        assertTrue(project.output.startsWith("FULL: A full run was requested."), project.output);
+        assertEquals(List.of("FORCED"), EngineProject.codes(project.json("build/selection.json")));
+        assertTrue(project.output.startsWith("FULL: FORCED: A full run was requested."), project.output);
+    }
+
+    @Test
+    void preflightDiffersFromAuthoritativeOnlyInItsName() throws Exception {
+        changeAdder();
+        project.repo.write("notes.txt", "x\n");
+        List<Map<String, Object>> receipts = new ArrayList<>();
+        List<Map<String, Object>> plans = new ArrayList<>();
+        for (String mode : List.of("preflight", "authoritative")) {
+            Map<String, Object> request = project.planRequest();
+            request.put("mode", mode);
+            project.expect(0, "plan", request);
+            String summary = project.output;
+            plans.add(project.json("build/selection.json"));
+            project.clearResults();
+            project.report("AdderTest", "one()");
+            project.report("UpperTest", "one()");
+            project.expect(0, "verify", project.verifyRequest());
+            receipts.add(project.json("build/receipt.json"));
+            assertTrue(summary.startsWith("FULL: UNMAPPED_FILE: "), summary);
+        }
+        for (List<Map<String, Object>> pair : List.of(plans, receipts)) {
+            assertEquals("preflight", pair.get(0).get("mode"));
+            assertEquals("authoritative", pair.get(1).get("mode"));
+            for (Map<String, Object> document : pair) {
+                document.keySet().removeAll(List.of("mode", "planId", "selectionSha256", "seal"));
+            }
+            assertEquals(pair.get(0), pair.get(1));
+        }
+    }
+
+    @Test
+    void fullRunListsTheCodeOfEveryReason() throws Exception {
+        project.repo.write("notes.txt", "x\n");
+        Map<String, Object> request = project.planRequest();
+        request.put("forceFull", true);
+        project.expect(0, "plan", request);
+        List<String> lines = project.output.lines().toList();
+        assertTrue(lines.get(0).startsWith("FULL: UNMAPPED_FILE: "), project.output);
+        assertEquals("  also: FORCED: A full run was requested.", lines.get(1));
+        assertEquals(2, lines.size(), project.output);
+    }
+
+    /** Stdout is read by line as well: a value of the build with a line break must not start a new message. */
+    @Test
+    void summaryWithALineBreakInAValueStaysOneLine() throws Exception {
+        project.discovery.put("junit.jupiter.displayname.generator.default", "first\r\nsecond\tthird");
+        project.plan();
+        assertEquals(List.of("FULL: TEST_DISCOVERY_CHANGED: :test finds its tests in another way than in the baseline: "
+                + "junit.jupiter.displayname.generator.default was null and is first\\r\\nsecond\\tthird."),
+                project.output.lines().toList());
+
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", "docs/a\nb.md");
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals(List.of("No path from docs/a\\nb.md to p.UpperTest"), project.output.lines().toList());
+    }
+
+    @Test
+    void configurationMistakeNamesTheOptionAndHasItsOwnExitCode() throws Exception {
+        project.plan();
+        Map<String, Object> mistakes = new TreeMap<>();
+        mistakes.put("canaries", List.of("p.None"));
+        mistakes.put("sourceReadingTests", Map.of("p.None", List.of("docs/**")));
+        mistakes.put("ignored", List.of("docs/[a-z].md"));
+        mistakes.put("alwaysFullRun", List.of("/absolute/**"));
+        mistakes.put("disabledRules", List.of("core.typo"));
+        for (var mistake : mistakes.entrySet()) {
+            Object valid = project.policy.put(mistake.getKey(), mistake.getValue());
+            project.expect(4, "plan", project.planRequest());
+            assertTrue(project.errors.startsWith("Configuration error (policy." + mistake.getKey() + "): "),
+                    project.errors);
+            assertEquals(1, project.errors.lines().count(), project.errors);
+            assertFalse(Files.exists(project.root.resolve("build/selection.json")));
+            project.policy.put(mistake.getKey(), valid);
+        }
+        project.policy.put("sourceReadingTests", Map.of("p.AdderTest", List.of("docs/{a,b}")));
+        project.expect(4, "plan", project.planRequest());
+        assertEquals("Configuration error (policy.sourceReadingTests): Glob 'docs/{a,b}' uses '{': only * and ** are "
+                + "supported", project.errors.strip());
+    }
+
+    /** Whoever reads the errors takes one line for one message, also if a value of the user has a line break. */
+    @Test
+    void messageWithALineBreakInAValueStaysOneLine() throws Exception {
+        project.policy.put("ignored", List.of("src/\r\n[abc]\tx"));
+        project.expect(4, "plan", project.planRequest());
+        assertEquals(1, project.errors.lines().count(), project.errors);
+        assertTrue(project.errors.startsWith("Configuration error (policy.ignored): Glob 'src/\\r\\n[abc]\\tx' "),
+                project.errors);
+
+        assertEquals("a\\nb\\u001b[31m\\u2028c d", Main.oneLine("a\nb\u001b[31m\u2028c d"));
+        assertEquals(3, project.run("plan", "--request", "none\nsuch.json"));
+        assertEquals(1, project.errors.lines().count(), project.errors);
+    }
+
+    @Test
+    void repositoryWithoutACommitIsExplained() throws Exception {
+        EngineProject empty = new EngineProject(temp.resolve("empty"));
+        empty.repo.write("src/main/java/p/Adder.java", EngineProject.adder("a + b"));
+        empty.expect(4, "graph", empty.graphRequest());
+        assertTrue(empty.errors.startsWith("Configuration error (repository): "), empty.errors);
+        assertTrue(empty.errors.contains("has no commit"), empty.errors);
+        assertFalse(empty.errors.contains("rev-parse"), empty.errors);
+    }
+
+    /** A wrong path of the project is a mistake of the configuration, with its exit code and one line. */
+    @Test
+    void bareRepositoryAndGitDirectoryAreExplained() throws Exception {
+        Path bare = temp.toRealPath().resolve("bare.git");
+        project.repo.git("clone", "-q", "--bare", project.root.toUri().toString(), bare.toString());
+        for (Path directory : List.of(bare, project.root.resolve(".git"))) {
+            for (String command : List.of("graph", "plan")) {
+                Map<String, Object> request = command.equals("graph") ? project.graphRequest() : project.planRequest();
+                Map<String, Object> layout = new TreeMap<>(CanonicalJson.object(request.get("project"), "project"));
+                layout.put("repoRoot", directory.toString());
+                layout.put("projectDir", directory.toString());
+                request.put("project", layout);
+                project.expect(4, command, request);
+                assertTrue(project.errors.startsWith("Configuration error (repository): " + directory
+                        + " is not in a Git working tree."), project.errors);
+                assertEquals(1, project.errors.lines().count(), project.errors);
+            }
+        }
     }
 }

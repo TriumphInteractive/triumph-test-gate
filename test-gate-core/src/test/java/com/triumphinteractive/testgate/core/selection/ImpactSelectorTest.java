@@ -8,8 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.FileContent;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -18,6 +24,9 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 class ImpactSelectorTest {
 
@@ -44,10 +53,16 @@ class ImpactSelectorTest {
     private final SortedMap<String, String> weakened = new TreeMap<>();
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
+    private final SortedSet<String> localFiles = new TreeSet<>();
+    private final SortedMap<String, FileContent> sources = new TreeMap<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
+    @TempDir
+    private Path libraries;
     private boolean escalateOnBoot = true;
+    private boolean appendOnly = true;
     private boolean noBaseline;
+    private String baseCommit = "b";
     private String killSwitch;
     private boolean forceFull;
     private boolean shadow;
@@ -81,12 +96,11 @@ class ImpactSelectorTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
-                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), "b",
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), weakened,
-                List.of("src/main/java", "src/test/java", "src/main/resources"),
-                new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
+                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), sources, localFiles), weakened,
+                appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
-                killSwitch, forceFull, shadow));
+                killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 
     private Selection scoped(String... tests) {
@@ -98,6 +112,41 @@ class ImpactSelectorTest {
         assertEquals(set(tests), selected(selection));
         assertEquals(selected(selection), new TreeSet<>(selection.testReasons().keySet()));
         return selection;
+    }
+
+    /** BTest is still a class, and the graph finds no test in it any more. */
+    @Test
+    void classThatLostItsTestsIsNoTestIfThePlanNamesTheEdit() {
+        String source = "src/test/java/p/BTest.java";
+        head().shape("p/BTest", "abstract").tests.get(":test").remove("p.BTest");
+        changed(source);
+        // The edit is not known as one that can remove a test: another test engine may run the class.
+        assertEquals(set("p.BTest"), scoped("p.BTest").selectedTests().get(":test"));
+        weakened.put(source, "modifiers");
+        assertEquals(set("p.ATest"), full("TEST_WEAKENED").selectedTests().get(":test"));
+        // Without the append-only check, any edit of its sources can remove a test.
+        weakened.clear();
+        appendOnly = false;
+        assertEquals(set(), select().selectedTests().get(":test"));
+        changes.clear();
+        changed("src/test/java/p/ATest.java");
+        assertEquals(set("p.BTest"), select().wouldSelect().get(":test"));
+
+        // The edit of a base class explains it too.
+        head().put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/BTest", "p/Base");
+        changes.clear();
+        changed("src/test/java/p/Base.java");
+        assertEquals(set(), select().wouldSelect().get(":test"));
+
+        // Without a commit to compare with no edit is known.
+        weakened.put(source, "modifiers");
+        appendOnly = true;
+        baseCommit = null;
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
+        // A class that the graph did not take for a test at the baseline either: the recording ran it anyway.
+        baseCommit = "b";
+        base.tests.get(":test").remove("p.BTest");
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
     }
 
     private Selection full(String... codes) {
@@ -235,6 +284,26 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void familyComparesBothDirectionsThroughNestedSupertypesInterfacesAndAnnotations() {
+        base.production("p/Base").supertypes("p/ATest", "p/Base")
+                .production("p/Base$Cases").supertypes("p/Base$Cases", "p/Contract")
+                .production("p/Contract", "one()V=1").interfaceType("p/Contract").annotate("p/Contract", "p/Label")
+                .production("p/Label").annotate("p/Label", "p/Meta").production("p/Meta");
+        var before = base.data("b");
+        head().body("p/Contract", "one()V", "2");
+        TestFamily body = new TestFamily("p.ATest", before, head().data(null));
+        assertTrue(body.sameShapes());
+        assertEquals(false, body.sameBodies());
+        head().remove("p/Meta");
+        var after = head().data(null);
+        for (TestFamily family : List.of(new TestFamily("p.ATest", before, after),
+                new TestFamily("p.ATest", after, before))) {
+            assertEquals(false, family.sameShapes());
+            assertEquals(false, family.sameBodies());
+        }
+    }
+
+    @Test
     void documentationIsIgnoredOutsideOfSourceDirectories() {
         changed("README.md");
         changed("docs/guide.adoc");
@@ -242,13 +311,45 @@ class ImpactSelectorTest {
         changed(".gitignore");
         scoped();
         changed("src/main/resources/help.md");
+        sources.put("src/main/resources/help.md", new FileContent("digest", null, null));
         full("UNMAPPED_FILE");
     }
 
+    /** No listing of Git shows a file that it ignores, so the message says where the change comes from. */
     @Test
-    void gitIgnoredFileInSourceDirectoryIsUnmapped() {
-        changes.add(new ChangedFile("src/main/resources/x.local", Status.GIT_IGNORED));
-        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("ignored by Git"));
+    void changedFileThatNoCommitContainsSaysWhatItWasComparedWith() {
+        String local = "src/main/resources/x.local";
+        localFiles.add(local);
+        assertEquals(List.of(), scoped().changedFiles());
+
+        changed(local);
+        Selection changed = full("UNMAPPED_FILE");
+        assertEquals("Nothing is known about what depends on " + local + ". The checked-out commit does not contain "
+                + "this path. The gate compares it with the baseline inventory. If the build generates it, "
+                + "policy.ignored can name it.", changed.escalations().getFirst().message());
+        assertEquals(List.of(local), changed.changedFiles());
+        localFiles.clear();
+        assertEquals("Nothing is known about what depends on " + local + ".",
+                full("UNMAPPED_FILE").escalations().getFirst().message());
+
+        ignored.add("**/*.local");
+        assertEquals(List.of(local), scoped().changedFiles());
+    }
+
+    /** Skipped tests ran no code, so nothing says which change lets them run. */
+    @Test
+    void classWhoseTestsWereAllSkippedRunsWithAnyChange() {
+        inventory.get(":test").put("p.BTest", new TestCounts(2, 2, 0, new TreeMap<>(), new TreeMap<>()));
+        coverage.put("p.BTest", set());
+        scoped();
+        changed("README.md");
+        Selection selection = scoped("p.BTest");
+        assertEquals("NO_COVERAGE", selection.testReasons().get("p.BTest").code());
+        assertEquals("The baseline skipped every test of it, so it does not say what they depend on.",
+                selection.testReasons().get("p.BTest").message());
+
+        inventory.get(":test").put("p.BTest", new TestCounts(2, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        scoped();
     }
 
     @Test
@@ -262,6 +363,111 @@ class ImpactSelectorTest {
         base.edge("class:p/BTest", "file:README.md", "reads");
         changed("README.md");
         scoped("p.BTest");
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForEveryChangedClass() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        scoped();
+        changed("README.md");
+        scoped();
+
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Reason reason = scoped("p.ATest", "p.BTest").testReasons().get("p.BTest");
+        assertEquals("DEPENDENCY_CHANGED", reason.code());
+        assertEquals("It reads the classes of the project, and p.A changed.", reason.message());
+        assertEquals(List.of("class:p/A", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+    }
+
+    /**
+     * The digests of a class leave out what a reader of the class file still sees, such as the line numbers. So the
+     * file counts, whatever became of its classes.
+     */
+    @Test
+    void testThatReadsClassFilesIsSelectedForAChangeThatLeavesTheClassesAlike() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        changed(A);
+        Reason reason = scoped("p.BTest").testReasons().get("p.BTest");
+        assertEquals("DEPENDENCY_CHANGED", reason.code());
+        assertEquals("It reads the classes of the project, and " + A + " changed.", reason.message());
+        assertEquals(List.of("file:" + A, NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+    }
+
+    /** A known limit: a reader that lists resources. Pages stand for their file and are no classes for the gate. */
+    @Test
+    void testThatReadsClassFilesIsNotSelectedForResourcesAndPages() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)
+                .edge("class:gsp_order_show", "file:" + SHOW, "gsp-class").put("gsp_order_show", null, false, "run()V=1");
+        base.files.addAll(List.of("src/main/resources/messages.properties", SHOW));
+        changed("src/main/resources/messages.properties");
+        changed(SHOW);
+        head().body("gsp_order_show", "run()V", "2");
+        scoped();
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForAnAddedClass() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        head().production("p/New", "run()V=1").edge("class:p/A", "class:p/New", "type");
+        changes.add(new ChangedFile("src/main/java/p/New.java", Status.ADDED));
+        assertEquals(List.of("class:p/New", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"),
+                scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").path());
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForADeletedClass() {
+        base.production("p/Unused", "run()V=1").edge("class:p/A", "class:p/Unused", "type")
+                .edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        head().remove("p/Unused");
+        changes.add(new ChangedFile("src/main/java/p/Unused.java", Status.DELETED));
+        Reason reason = scoped("p.ATest", "p.BTest").testReasons().get("p.BTest");
+        assertEquals("It reads the classes of the project, and p.Unused changed.", reason.message());
+        assertEquals(List.of("class:p/Unused", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"),
+                reason.path());
+    }
+
+    @Test
+    void testThatStartsToReadClassFilesIsSelected() {
+        head().edge("class:p/WebTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS).body("p/B", "run()V", "2");
+        changed("src/main/java/p/B.java");
+        scoped("p.BTest", "p.WebTest");
+    }
+
+    @Test
+    void classThatReadsClassFilesAtBootEscalatesEveryChangedClass() {
+        base.edge("class:p/A", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        boot.put("p/A", set("<init>()V"));
+        scoped();
+        changed("README.md");
+        scoped();
+
+        head().body("p/B", "run()V", "2");
+        changed("src/main/java/p/B.java");
+        Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
+        assertEquals("class:p/A", reason.subject());
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. p.B changed.",
+                reason.message());
+        assertEquals(List.of("class:p/B", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
+
+        escalateOnBoot = false;
+        assertEquals("BOOT_READS_CLASSES",
+                scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.WebTest").code());
+        boot.clear();
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void classThatReadsClassFilesAtBootEscalatesAChangeThatLeavesTheClassesAlike() {
+        base.edge("class:p/A", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        boot.put("p/A", set("<init>()V"));
+        changed("src/main/java/p/B.java");
+        Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted or helped compute "
+                + "a result that a framework keeps. "
+                + "src/main/java/p/B.java changed.", reason.message());
+        assertEquals(List.of("file:src/main/java/p/B.java", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
     }
 
     @Test
@@ -377,6 +583,25 @@ class ImpactSelectorTest {
         assertEquals(new TreeMap<>(), scoped("p.ATest", "p.Undecided").mayNotRun());
     }
 
+    /**
+     * A baseline that can be read and may not narrow the run takes no class out of it. It still says which class the
+     * recording found no test in, so that a complete run does not fail for a class that a task leaves out by its tag.
+     */
+    @Test
+    void baselineThatMayNotNarrowTheRunSaysWhichClassNeedsNoResult() {
+        base.test(":test", "p/Undecided");
+        baseCommit = null;
+        baselineProblems.add(new Reason("BASELINE_UNSEALED", "", "No seal.", List.of()));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        Selection selection = full("BASELINE_UNSEALED");
+        assertEquals(set("p.ATest", "p.BTest", "p.Undecided"), selection.selectedTests().get(":test"));
+        assertEquals(selection.selectedTests(), selection.wouldSelect());
+        assertEquals(set("p.Undecided"), selection.mayNotRun().get(":test"));
+        head().shape("p/Undecided", "2");
+        assertEquals(new TreeMap<>(), select().mayNotRun());
+    }
+
     @Test
     void bodyChangeOfAClassWithoutTestsSelectsItButDoesNotExpectIt() {
         base.test(":test", "p/Factory");
@@ -441,6 +666,7 @@ class ImpactSelectorTest {
         scoped("p.ATest");
         head().body("p/A", "boot()V", "2");
         Reason reason = full("BOOT_METHOD_CHANGED").escalations().getFirst();
+        assertTrue(reason.message().contains("framework keeps"), reason.message());
         assertEquals(List.of("file:" + A, "class:p/A"), reason.path());
     }
 
@@ -448,7 +674,7 @@ class ImpactSelectorTest {
     void unknownBootMethodsEscalateOnAnyChange() {
         boot.put("p/A", set("*"));
         head().body("p/A", "run()V", "2");
-        full("BOOT_METHOD_CHANGED");
+        assertTrue(full("BOOT_METHOD_CHANGED").escalations().getFirst().message().contains("framework keeps"));
     }
 
     @Test
@@ -509,13 +735,66 @@ class ImpactSelectorTest {
         full("FRAMEWORK_CLASS_CHANGED");
     }
 
+    /**
+     * With a shared context, a library can act on its annotation by name. Without one, the annotation counts for what
+     * it is composed of, and if nothing says what that is.
+     */
     @Test
-    void annotationOfUnknownLibraryIsVisibleOnlyIfThereIsABoot() {
+    void annotationOfALibraryCountsWithABootOrByWhatItIsComposedOf() throws IOException {
         base.annotate("p/A", "com/example/lib/Handler");
         head().shape("p/A", "2");
-        full("FRAMEWORK_CLASS_CHANGED");
+        library("com/example/lib/Handler", "java/lang/annotation/Documented");
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "com.example.lib.Handler.", full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
         contextTests.clear();
         scoped("p.ATest");
+
+        Files.delete(libraries.resolve("com/example/lib/Handler.class"));
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "com.example.lib.Handler, which cannot be read from the class path of the tests that the gate was "
+                + "given.",
+                full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
+
+        library("com/example/lib/Handler", "com/example/lib/Role");
+        library("com/example/lib/Role", "com/example/lib/Handler", "org/springframework/stereotype/Component");
+        assertEquals("p.A was added, was deleted, or changed its shape, and frameworks can see it through "
+                + "org.springframework.stereotype.Component, which com.example.lib.Handler is composed of.",
+                full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message());
+    }
+
+    /** A test class is no bean of a shared context, so only the composition of the annotation decides, boot or not. */
+    @Test
+    void annotationOfALibraryOnATestClassCountsByWhatItIsComposedOf() throws IOException {
+        head().test(":test", "p/NewTest").annotate("p/NewTest", "com/example/lib/Marker");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through com.example.lib.Marker, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
+        library("com/example/lib/Marker", "org/junit/jupiter/api/Tag", "java/lang/annotation/Documented");
+        scoped("p.NewTest");
+        library("com/example/lib/Marker", "org/springframework/boot/test/context/SpringBootTest");
+        scoped("p.NewTest");
+        library("com/example/lib/Marker", "com/example/lib/Unknown");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through com.example.lib.Unknown, which cannot be read from the class path of the tests that "
+                        + "the gate was given."));
+        library("com/example/lib/Marker", "org/springframework/stereotype/Service");
+        assertTrue(full("FRAMEWORK_CLASS_CHANGED").escalations().getFirst().message()
+                .endsWith("through org.springframework.stereotype.Service, which com.example.lib.Marker is composed "
+                        + "of."));
+    }
+
+    /** Writes the class file of an annotation type that carries the given annotations. */
+    private void library(String name, String... annotations) throws IOException {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ANNOTATION | Opcodes.ACC_ABSTRACT
+                | Opcodes.ACC_INTERFACE, name, null, "java/lang/Object", new String[] {"java/lang/annotation/Annotation"});
+        for (String annotation : annotations) {
+            writer.visitAnnotation("L" + annotation + ";", true).visitEnd();
+        }
+        writer.visitEnd();
+        Path file = libraries.resolve(name + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, writer.toByteArray());
     }
 
     @Test
@@ -527,6 +806,99 @@ class ImpactSelectorTest {
         head().put("p/FakeClock", "src/test/java/p/FakeClock.java", true)
                 .annotate("p/FakeClock", "org/springframework/stereotype/Component");
         full("FRAMEWORK_CLASS_CHANGED");
+    }
+
+    @Test
+    void typesThatOnlyConfigureATestDoNotMakeItVisible() {
+        for (String type : List.of("org/springframework/test/annotation/DirtiesContext",
+                "org/springframework/boot/webmvc/test/autoconfigure/WebMvcTest",
+                "org/springframework/security/test/context/support/WithMockUser",
+                "org/springframework/boot/testcontainers/service/connection/ServiceConnection",
+                "org/springframework/boot/testcontainers/context/ImportTestcontainers",
+                "org/springframework/context/annotation/Import",
+                "org/springframework/transaction/annotation/Transactional",
+                "jakarta/inject/Inject", "jakarta/annotation/Resource", "jakarta/persistence/PersistenceContext",
+                "grails/testing/mixin/integration/Integration", "grails/gorm/transactions/Rollback")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").annotate("p/NewWebTest", type);
+            assertEquals(set(), codes(select()), type);
+            scoped("p.NewWebTest");
+            head().put("p/FakeClock", "src/test/java/p/FakeClock.java", true).annotate("p/FakeClock", type);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+        }
+        for (String type : List.of("grails/testing/web/controllers/ControllerUnitTest",
+                "grails/plugin/geb/ContainerGebSpec",
+                "org/springframework/test/context/junit4/AbstractJUnit4SpringContextTests")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);
+            assertEquals(set(), codes(select()), type);
+        }
+    }
+
+    /**
+     * Component scanning takes a test class that carries a stereotype, and a test can leave something behind for the
+     * whole JVM. Only types that are known to do neither are exempt.
+     */
+    @Test
+    void registeringTypesStayVisibleOnATestClass() {
+        for (String type : List.of("jakarta/inject/Named", "jakarta/annotation/ManagedBean",
+                "org/springframework/stereotype/Component",
+                "org/springframework/context/annotation/Configuration",
+                "org/springframework/boot/test/context/TestConfiguration",
+                "org/springframework/boot/test/context/TestComponent",
+                "org/springframework/boot/testcontainers/properties/TestcontainersPropertySource",
+                "org/springframework/kafka/test/context/EmbeddedKafka",
+                "org/springframework/modulith/test/ApplicationModuleTest")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").annotate("p/NewWebTest", type,
+                    "org/springframework/boot/test/context/SpringBootTest", "jakarta/persistence/PersistenceContext");
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+            assertEquals("p.NewWebTest was added, was deleted, or changed its shape, and frameworks can see it "
+                    + "through " + type.replace('/', '.') + ".", select().escalations().getFirst().message());
+        }
+        for (String type : List.of("grails/test/hibernate/HibernateSpec", "grails/artefact/Controller")) {
+            head = null;
+            head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
+        }
+    }
+
+    /**
+     * The exemption is for the class that holds the tests: the test class, a class that JUnit runs as a part of it, and
+     * their anonymous and local classes, which no scanner takes. A helper class inside a test is a class like any other.
+     */
+    @Test
+    void helperClassInsideATestIsNoTestContainer() throws IOException {
+        String injected = "org/springframework/beans/factory/annotation/Autowired";
+        String nested = "org/junit/jupiter/api/Nested";
+        for (String name : List.of("p/ATest$Inner", "p/ATest$1", "p/ATest$1Local", "p/ATest$Inner$1",
+                "p/ATest$Inner$Deeper")) {
+            head = null;
+            head().put("p/ATest$Inner", "src/test/java/p/ATest.java", true).annotate("p/ATest$Inner", nested);
+            head().put(name, "src/test/java/p/ATest.java", true);
+            if (name.endsWith("Inner") || name.endsWith("Deeper")) {
+                head().annotate(name, nested, injected);
+            } else {
+                head().annotate(name, injected);
+            }
+            assertEquals(set(), codes(select()), name);
+            scoped("p.ATest");
+        }
+        for (String name : List.of("p/ATest$Helper", "p/ATest$Helper$1", "p/ATest$Inner$Helper",
+                "p/ATest$_closure1")) {
+            head = null;
+            head().put("p/ATest$Inner", "src/test/java/p/ATest.java", true).annotate("p/ATest$Inner", nested);
+            head().put("p/ATest$Helper", "src/test/java/p/ATest.java", true);
+            head().put(name, "src/test/java/p/ATest.java", true).annotate(name, injected);
+            assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), name);
+        }
+        head = null;
+        head().put("p/ATest$Config", "src/test/java/p/ATest.java", true)
+                .annotate("p/ATest$Config", "com/example/lib/Handler");
+        library("com/example/lib/Handler");
+        full("FRAMEWORK_CLASS_CHANGED");
+        contextTests.clear();
+        scoped("p.ATest");
     }
 
     @Test
