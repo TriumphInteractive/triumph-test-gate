@@ -13,6 +13,8 @@ interface BootRecorder {
 
     void containerDestroyed(String container);
 
+    void containerFollows(String container, String other);
+
     void keepStarted(String container);
 
     void keepFinished(String container);

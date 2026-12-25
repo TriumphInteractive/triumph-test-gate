@@ -182,6 +182,29 @@ final class RecorderState {
         }
     }
 
+    /**
+     * The first container ends when the second one does. Without a second one, or with one whose fate is known already,
+     * nothing will say when it ends, so it is kept. The end of a window of the first container must follow.
+     */
+    synchronized void containerFollows(String container, String other) {
+        if (!fresh.containsKey(container)) {
+            return;
+        }
+        if (other == null || !fresh.containsKey(other)) {
+            settle(container, true);
+            return;
+        }
+        for (Segment segment : fresh.remove(container)) {
+            segment.fresh.remove(container);
+            if (segment.fresh.add(other)) {
+                fresh.get(other).add(segment);
+            }
+            // It has another credit now. The window of the first container is about to end, so it is not needed again.
+            reusable.values().remove(segment);
+            closing.add(segment);
+        }
+    }
+
     synchronized void keepStarted(String container) {
         openKeeps.add(container);
         if (!fresh.containsKey(container)) {

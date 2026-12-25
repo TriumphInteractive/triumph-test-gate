@@ -21,6 +21,11 @@ import org.springframework.beans.factory.SmartFactoryBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.Banner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.WebApplicationType;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -99,6 +104,10 @@ class Made {
 
     static String after() {
         return "after";
+    }
+
+    static String ran() {
+        return "ran";
     }
 }
 
@@ -479,6 +488,66 @@ class SharedSecondRecorded {
     @Test
     void test() {
         assertEquals("shared", Shared.context().getBean("shared").toString());
+    }
+}
+
+/** Spring Boot calls the runner after the refresh. */
+@SpringBootConfiguration(proxyBeanMethods = false)
+class RunnerConfiguration {
+
+    @Bean
+    ApplicationRunner runner() {
+        return arguments -> Made.ran();
+    }
+
+    static ConfigurableApplicationContext run() {
+        SpringApplication application = new SpringApplication(RunnerConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        application.setBannerMode(Banner.Mode.OFF);
+        application.setLogStartupInfo(false);
+        return application.run();
+    }
+}
+
+/** An application that tests start themselves and share. */
+final class SharedApplication {
+
+    private static ConfigurableApplicationContext context;
+
+    private SharedApplication() {
+    }
+
+    static synchronized ApplicationContext context() {
+        if (context == null) {
+            context = RunnerConfiguration.run();
+        }
+        return context;
+    }
+}
+
+class RunFirstRecorded {
+
+    @Test
+    void test() {
+        assertTrue(SharedApplication.context().containsBean("runner"));
+    }
+}
+
+class RunSecondRecorded {
+
+    @Test
+    void test() {
+        assertTrue(SharedApplication.context().containsBean("runner"));
+    }
+}
+
+class RunOwnRecorded {
+
+    @Test
+    void test() {
+        try (ConfigurableApplicationContext context = RunnerConfiguration.run()) {
+            assertTrue(context.containsBean("runner"));
+        }
     }
 }
 

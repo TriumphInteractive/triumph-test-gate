@@ -291,6 +291,34 @@ class RecorderStateTest {
                 ((Map<?, ?>) shard().get("tests")).get("a.One"));
     }
 
+    /** A Spring Boot application has no end of its own. What it ran before and after the refresh ends with its context. */
+    @Test
+    void aContainerThatFollowsAnotherOneSharesItsFate() {
+        for (String fate : List.of("Destroyed", "Kept", "Failed")) {
+            recorder.testStarted("a.One");
+            recorder.containerStarted("application");
+            recorder.keepStarted("application");
+            run("a/Before" + fate);
+            recorder.containerStarted("context");
+            recorder.keepStarted("context");
+            run("a/Refresh" + fate);
+            recorder.keepFinished("context");
+            run("a/After" + fate);
+            recorder.containerFollows("application", fate.equals("Failed") ? null : "context");
+            recorder.keepFinished("application");
+            run("a/Test" + fate);
+            if (!fate.equals("Kept")) {
+                recorder.containerDestroyed("context");
+            }
+            recorder.testFinished("a.One");
+            recorder.containerDestroyed("context");
+        }
+
+        assertEquals(Set.of("a/BeforeKept", "a/RefreshKept", "a/AfterKept", "a/BeforeFailed", "a/RefreshFailed",
+                "a/AfterFailed"), boot().keySet());
+        assertTrue(state.segments() < 10, "segments: " + state.segments());
+    }
+
     @Test
     void aContainerBetweenTestClassesBelongsToBothNeighborsUntilItIsDestroyed() {
         recorder.testStarted("a.One");

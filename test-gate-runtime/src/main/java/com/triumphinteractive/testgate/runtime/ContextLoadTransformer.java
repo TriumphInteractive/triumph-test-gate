@@ -34,9 +34,14 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
     private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
     private static final String FACTORY_BEAN = "org/springframework/beans/factory/FactoryBean";
-    /** A class that declares one of the observed methods has its name as a constant. */
-    private static final List<byte[]> NAMES = Stream.of("loadContext", "restart", "pause", "getSingleton", CREATE_OBJECT,
-            "refresh", "destroySingletons", "destroyBeans").map(ContextLoadTransformer::bytes).toList();
+    /** Of the method that starts a Spring Boot application. */
+    private static final String RUN = "([Ljava/lang/String;)Lorg/springframework/context/ConfigurableApplicationContext;";
+    /**
+     * A class that declares one of the observed methods has its name as a constant. That says too little for a name
+     * that every other class has, so there it is the descriptor.
+     */
+    private static final List<byte[]> CONSTANTS = Stream.of("loadContext", "restart", "pause", "getSingleton",
+            CREATE_OBJECT, "refresh", "destroySingletons", "destroyBeans", RUN).map(ContextLoadTransformer::bytes).toList();
 
     private final Consumer<String> uncertain;
 
@@ -56,7 +61,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 // The caller of defineClass may leave the name out.
                 className = EntryInstrumenter.className(classFile);
             }
-            if (!className.equals(MANAGER) && !hasConstant(classFile, NAMES)) {
+            if (!className.equals(MANAGER) && !hasConstant(classFile, CONSTANTS)) {
                 return null;
             }
             ClassReader reader = new ClassReader(classFile);
@@ -189,6 +194,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             } else if (name.equals("refresh") && descriptor.equals("()V")) {
                 changed = true;
                 return new Bracket(next, Kind.REFRESH);
+            } else if (name.equals("run") && descriptor.equals(RUN)) {
+                changed = true;
+                return new Bracket(next, Kind.RUN);
             } else if ((name.equals("destroySingletons") || name.equals("destroyBeans")) && descriptor.equals("()V")) {
                 changed = true;
                 return new After(next, "destroyed");
@@ -229,7 +237,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         /** Passes the bean factory, and what Spring finds out inside about the object: whether it will keep it. */
         OBJECT("objectStarted", 1, "keepFinished"),
         /** Passes the context. */
-        REFRESH("refreshStarted", 1, "keepFinished");
+        REFRESH("refreshStarted", 1, "keepFinished"),
+        /** Passes the application, and at the end the context or null. */
+        RUN("keepStarted", 1, "runFinished");
 
         private final String start;
         /** How many of the first local variables, beginning with {@code this}, the start gets. */
@@ -246,8 +256,13 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             return "(" + "Ljava/lang/Object;".repeat(arguments) + ")V";
         }
 
+        /** Whether the finish gets what the method returns. */
+        private boolean passesResult() {
+            return this == LOAD || this == RUN;
+        }
+
         private String finishDescriptor() {
-            return this == LOAD ? "(Ljava/lang/Object;)V" : "()V";
+            return passesResult() ? "(Ljava/lang/Object;)V" : "()V";
         }
     }
 
@@ -275,7 +290,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         @Override
         public void visitInsn(int opcode) {
             if (opcode == Opcodes.ARETURN || opcode == Opcodes.RETURN) {
-                if (kind == Kind.LOAD) {
+                if (kind.passesResult()) {
                     super.visitInsn(Opcodes.DUP);
                 }
                 call(this, kind.finish, kind.finishDescriptor());
@@ -300,7 +315,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             super.visitLabel(handler);
             // Without locals: nothing is known about them at an arbitrary point of the method.
             super.visitFrame(Opcodes.F_FULL, 0, new Object[0], 1, new Object[] {"java/lang/Throwable"});
-            if (kind == Kind.LOAD) {
+            if (kind.passesResult()) {
                 super.visitInsn(Opcodes.ACONST_NULL);
             }
             call(this, kind.finish, kind.finishDescriptor());

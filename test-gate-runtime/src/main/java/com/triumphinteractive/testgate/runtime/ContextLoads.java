@@ -129,11 +129,22 @@ public final class ContextLoads {
 
     /**
      * A bean factory begins to create a singleton, or waits for another thread that does. A call that finds the singleton
-     * in the meantime is rare and short, so it is not told apart.
+     * in the meantime is rare and short, so it is not told apart. Or a Spring Boot application begins to run.
      */
-    public static void keepStarted(Object beanFactory) {
+    public static void keepStarted(Object container) {
         ContextLoads loads = current;
-        loads.push(() -> loads.startKeep(Kind.KEEP, beanFactory));
+        loads.push(() -> loads.startKeep(Kind.KEEP, container));
+    }
+
+    /**
+     * A Spring Boot application has started, or has failed to. Nothing says when an application ends, but its context
+     * does.
+     *
+     * @param context the result, or null if the start failed
+     */
+    public static void runFinished(Object context) {
+        ContextLoads loads = current;
+        loads.pop(call -> loads.finishRun(call, context));
     }
 
     /** A bean factory begins to get the object of a factory bean. Whether it keeps the object is not known yet. */
@@ -321,6 +332,23 @@ public final class ContextLoads {
             open.push(Call.IGNORED);
             recorder.keepFinished(call.window);
         }
+    }
+
+    private void finishRun(Call call, Object context) {
+        if (!call.keeps()) {
+            return;
+        }
+        String follows = null;
+        synchronized (this) {
+            // A second run of the same application is another container.
+            containers.removeIf(known -> known.id.equals(call.window));
+            for (Container known : containers) {
+                if (context != null && known.object.get() == context) {
+                    follows = known.id;
+                }
+            }
+        }
+        recorder.containerFollows(call.window, follows);
     }
 
     private void forget(Object container) {

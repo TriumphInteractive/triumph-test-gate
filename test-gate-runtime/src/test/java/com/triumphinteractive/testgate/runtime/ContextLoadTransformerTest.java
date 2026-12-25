@@ -20,6 +20,7 @@ class ContextLoadTransformerTest {
             "(Lorg/springframework/test/context/MergedContextConfiguration;)L" + CONTEXT + ";";
     private static final String SINGLETON =
             "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
+    private static final String RUN = "([Ljava/lang/String;)Lorg/springframework/context/ConfigurableApplicationContext;";
     private static final String OBJECT =
             "(Lorg/springframework/beans/factory/FactoryBean;Ljava/lang/String;Z)Ljava/lang/Object;";
 
@@ -35,6 +36,7 @@ class ContextLoadTransformerTest {
         for (String name : List.of("restart", "pause", "refresh", "destroySingletons", "destroyBeans")) {
             assertNotNull(transform(declaring("a/Context", name, "()V")), name);
         }
+        assertNotNull(transform(declaring("a/Application", "run", RUN)));
         assertNotNull(transform(declaring("org/springframework/test/context/TestContextManager", "<init>", "()V")));
         assertEquals(List.of(), uncertain);
     }
@@ -67,6 +69,8 @@ class ContextLoadTransformerTest {
         assertNull(transform(declaring("a/Other", "run", LOAD)));
         assertNull(transform(declaring("a/Other", "getObjectFromFactoryBean", "(Ljava/lang/String;)Ljava/lang/Object;")));
         assertNull(transform(declaring("a/Other", "refresh", "(Z)V")));
+        assertNull(transform(declaring("a/Other", "run", "()V")));
+        assertNull(transform(declaring("a/Other", "start", RUN)));
         assertNull(transform(declaring("a/Other", "pause", "()Z")));
         ClassWriter caller = classFile("a/Caller");
         caller.newMethod("a/Delegate", "loadContext", LOAD, false);

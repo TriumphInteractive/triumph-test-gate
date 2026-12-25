@@ -47,6 +47,10 @@ public final class RecorderCalls {
         }
 
         @Override
+        public void containerFollows(String container, String other) {
+        }
+
+        @Override
         public void keepStarted(String container) {
             if (keeps.getAndIncrement() == 0 && boots.get() == 0) {
                 log.accept("+> " + container);

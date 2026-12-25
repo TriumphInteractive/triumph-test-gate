@@ -69,6 +69,12 @@ public final class TestGateRecorder implements BootRecorder {
         run(recorder -> recorder.containerDestroyed(container));
     }
 
+    /** The first container ends when the second one does, or never if that is null: a Spring Boot application and its context. */
+    @Override
+    public void containerFollows(String container, String other) {
+        run(recorder -> recorder.containerFollows(container, other));
+    }
+
     /**
      * A container begins to make something that it keeps. Everything until {@link #keepFinished}, on all threads, belongs
      * to the test classes that run and, if the container is kept, to the boot set.

@@ -219,6 +219,25 @@ class RecordedBootTest {
         assertStatistics(shard, 0, 0, 0);
     }
 
+    /** Spring Boot runs more than the refresh: runners and listeners, before and after it. */
+    @Test
+    void anApplicationThatTestsKeepForEachOtherBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "RunFirstRecorded", "RunSecondRecorded");
+
+        assertMade(shard, "ran");
+        assertEquals(List.of("RunFirstRecorded"), strings(shard.get("contextTests")));
+    }
+
+    @Test
+    void anApplicationThatATestStartsAndClosesBelongsToTheTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "RunOwnRecorded");
+
+        assertEquals(Map.of(), members(shard, "boot"));
+        assertTrue(members(shard, "tests").get("RunOwnRecorded").containsAll(List.of("Made", "RunnerConfiguration")),
+                shard::toString);
+        assertEquals(List.of(), strings(shard.get("contextTests")));
+    }
+
     /** A subclass of a subclass names no type of Spring, and its {@code pause} still runs in the hit of another test. */
     @Test
     void anOverriddenPauseBelongsToTheBootSet() throws Exception {
