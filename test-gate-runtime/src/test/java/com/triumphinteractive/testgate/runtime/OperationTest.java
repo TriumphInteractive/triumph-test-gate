@@ -16,6 +16,7 @@ import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 
 import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
 
 /**
  * The table against the class files of the libraries that it names, in the lowest and in the newest supported version:
@@ -90,6 +91,11 @@ class OperationTest {
             assertNotNull(classFile, declaring + " is in none of " + jars);
             assertTrue(ContextLoadTransformer.operations(classFile).contains(operation),
                     operation + " is not in " + declaring + " of " + jars);
+            if (operation.start != null && operation.start.asksInside()) {
+                // Without the call inside, every load of the delegate of Spring would count as a boot.
+                assertTrue(ContextLoadTransformer.hasInside(new ClassReader(classFile), operation.method,
+                        operation.descriptor, operation), operation + " has not its calls inside in " + declaring);
+            }
             List<String> uncertain = new ArrayList<>();
             assertNotNull(new ContextLoadTransformer(uncertain::add).transform(OperationTest.class.getClassLoader(),
                     declaring, null, null, classFile));

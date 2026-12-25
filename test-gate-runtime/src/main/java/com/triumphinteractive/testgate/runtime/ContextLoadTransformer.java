@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -60,7 +61,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             ClassReader reader = new ClassReader(classFile);
             // Without a common superclass lookup, which would load classes: existing frames stay, and ours name no type.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-            Brackets brackets = new Brackets(writer, className);
+            Brackets brackets = new Brackets(writer, reader);
             reader.accept(brackets, 0);
             for (Operation operation : Operation.values()) {
                 if (className.equals(operation.owner) && !brackets.observed.contains(operation)) {
@@ -91,9 +92,32 @@ final class ContextLoadTransformer implements ClassFileTransformer {
     /** The operations that a class file has, for the tests of the table. */
     static Set<Operation> operations(byte[] classFile) {
         ClassReader reader = new ClassReader(classFile);
-        Brackets brackets = new Brackets(null, reader.getClassName());
+        Brackets brackets = new Brackets(null, reader);
         reader.accept(brackets, 0);
         return brackets.observed;
+    }
+
+    /** Whether a method of a class has each of the calls that the row is told of inside. */
+    static boolean hasInside(ClassReader reader, String method, String descriptor, Operation operation) {
+        Set<Operation.Inside> found = new HashSet<>();
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String methodDescriptor, String signature,
+                    String[] exceptions) {
+                if (!name.equals(method) || !methodDescriptor.equals(descriptor)) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String called, String calledDescriptor,
+                            boolean isInterface) {
+                        operation.inside.stream().filter(inside -> inside.matches(owner, called, calledDescriptor))
+                                .forEach(found::add);
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return found.size() == operation.inside.size();
     }
 
     private static byte[] bytes(String text) {
@@ -145,14 +169,16 @@ final class ContextLoadTransformer implements ClassFileTransformer {
 
     private static final class Brackets extends ClassVisitor {
 
+        private final ClassReader reader;
         private final String className;
         private final Set<Operation> observed = EnumSet.noneOf(Operation.class);
         private boolean changed;
         private boolean certain;
 
-        private Brackets(ClassVisitor next, String className) {
+        private Brackets(ClassVisitor next, ClassReader reader) {
             super(Opcodes.ASM9, next);
-            this.className = className;
+            this.reader = reader;
+            this.className = reader.getClassName();
         }
 
         @Override
@@ -170,7 +196,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                     if (!operation.needsInside()) {
                         observed.add(operation);
                     }
-                    return new Bracket(next, operation, () -> observed.add(operation));
+                    boolean asksInside = operation.start != null && operation.start.asksInside()
+                            && hasInside(reader, name, descriptor, operation);
+                    return new Bracket(next, operation, asksInside, () -> observed.add(operation));
                 }
             }
             return next;
@@ -189,12 +217,14 @@ final class ContextLoadTransformer implements ClassFileTransformer {
     private static final class Bracket extends MethodVisitor {
 
         private final Operation operation;
+        private final boolean asksInside;
         private final Runnable found;
         private final Label start = new Label();
 
-        private Bracket(MethodVisitor next, Operation operation, Runnable found) {
+        private Bracket(MethodVisitor next, Operation operation, boolean asksInside, Runnable found) {
             super(Opcodes.ASM9, next);
             this.operation = operation;
+            this.asksInside = asksInside;
             this.found = found;
         }
 
@@ -208,6 +238,9 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 }
                 if (entry.type() != null) {
                     super.visitLdcInsn(entry.type());
+                }
+                if (entry.asksInside()) {
+                    super.visitInsn(asksInside ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
                 }
                 report(entry.name(), entry.descriptor());
                 super.visitLabel(start);

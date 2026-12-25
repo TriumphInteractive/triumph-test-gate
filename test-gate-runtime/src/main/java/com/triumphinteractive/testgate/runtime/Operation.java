@@ -12,10 +12,18 @@ import java.util.List;
  */
 enum Operation {
 
-    /** Spring TestContext: a delegate gets a context, from its cache or by loading it. */
+    /**
+     * Spring TestContext: a delegate gets a context, from its cache or by loading it. The delegate of Spring asks a
+     * context cache first, and what the cache answers says whether the load is a hit. A method without that question
+     * says nothing, so each of its loads counts as a boot.
+     */
     LOAD(null, "loadContext", "(Lorg/springframework/test/context/MergedContextConfiguration;)"
             + "Lorg/springframework/context/ApplicationContext;", true, Check.DELEGATE,
-            new Entry("loadStarted", 2), new Entry("loadFinished", Entry.RESULT)),
+            new Entry("loadStarted", 2, null, true), new Entry("loadFinished", Entry.RESULT),
+            new Inside("org/springframework/test/context/cache/ContextCache", "get",
+                    "(Lorg/springframework/test/context/MergedContextConfiguration;)"
+                            + "Lorg/springframework/context/ApplicationContext;", false, "cacheAnswered",
+                    "(Ljava/lang/Object;)V")),
     /** A context that the cache has paused starts again, or pauses. Counts inside of a cache hit. */
     SWITCH(null, "restart|pause", "()V", false, Check.CONTEXT,
             new Entry("switchStarted", 0), new Entry("switchFinished", 0)),
@@ -152,19 +160,25 @@ enum Operation {
      *                  for what the method returns (null if it throws), or {@link #THIS}, only when the method returns
      * @param type      a second argument: the name of the type that the object must have for the window to count, or
      *                  null
+     * @param asksInside a last argument: whether the method has every call of the row that it is told of inside
      */
-    record Entry(String name, int arguments, String type) {
+    record Entry(String name, int arguments, String type, boolean asksInside) {
 
         static final int RESULT = -1;
         static final int THIS = -2;
 
         Entry(String name, int arguments) {
-            this(name, arguments, null);
+            this(name, arguments, null, false);
+        }
+
+        Entry(String name, int arguments, String type) {
+            this(name, arguments, type, false);
         }
 
         String descriptor() {
             int objects = arguments == RESULT || arguments == THIS ? 1 : arguments;
-            return "(" + "Ljava/lang/Object;".repeat(objects) + (type == null ? "" : "Ljava/lang/String;") + ")V";
+            return "(" + "Ljava/lang/Object;".repeat(objects) + (type == null ? "" : "Ljava/lang/String;")
+                    + (asksInside ? "Z" : "") + ")V";
         }
     }
 

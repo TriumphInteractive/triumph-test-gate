@@ -19,18 +19,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.UnaryOperator;
 
 /**
  * Receives the calls that {@link ContextLoadTransformer} puts into the operations of {@link Operation}, and those that
  * {@link ProjectClassTransformer} puts around the callbacks of the project. Public only because the callers are the
  * observed classes. It calls no method of the application; what it asks, it asks Spring.
  *
- * <p><b>Boot windows.</b> The cache itself says at the start of a load whether it is a hit. A load that misses is a
- * window from its start to its end: that includes evictions, parent contexts, and what Spring Boot runs after the
- * refresh. A hit runs application code only if it pauses unused contexts or restarts paused ones, so only that is a
- * window, and a thread that works in the background of a test is not disturbed by ordinary hits. Pausing or closing
- * outside of a load, for example because of {@code @DirtiesContext}, belongs to the running test.
+ * <p><b>Boot windows.</b> The delegate of Spring asks its context cache for the context, and the answer says whether
+ * the load is a hit: the recorder asks nobody. A load that misses is a window from that answer to its end: that includes
+ * evictions, parent contexts, and what Spring Boot runs after the refresh. A hit runs application code only if it pauses
+ * unused contexts or restarts paused ones, so only that is a window, and a thread that works in the background of a
+ * test is not disturbed by ordinary hits. A delegate that does not ask a context cache of Spring in its
+ * {@code loadContext} says nothing, so each of its loads is a window from the start. Pausing or closing outside of a
+ * load, for example because of {@code @DirtiesContext}, belongs to the running test.
  *
  * <p><b>Keep windows.</b> The result of project code that a framework may keep beyond the test class belongs to the boot
  * set, with everything that it calls: later users get the result and enter none of the methods that made it. So each
@@ -62,6 +63,8 @@ public final class ContextLoads {
     static volatile ContextLoads current = new ContextLoads(TestGateRecorder.current());
 
     private enum Kind {
+        /** A load whose delegate has not heard from its context cache yet. */
+        LOADING,
         MISS, HIT, SWITCH, KEEP, OBJECT,
         /** Not a window, but it becomes one if the method asks project code for something that it keeps. */
         PENDING,
@@ -127,10 +130,21 @@ public final class ContextLoads {
         OBSERVED.get(operation).add(loader, className);
     }
 
-    /** {@code loadContext} of a delegate, or of a context loader, begins. */
-    public static void loadStarted(Object delegate, Object key) {
+    /**
+     * {@code loadContext} of a delegate, or of a context loader, begins.
+     *
+     * @param asksCache whether the method asks a context cache of Spring, so that {@link #cacheAnswered} will follow
+     */
+    public static void loadStarted(Object delegate, Object key, boolean asksCache) {
         ContextLoads loads = current;
-        loads.push(() -> loads.startLoad(delegate, key));
+        loads.push(() -> loads.startLoad(delegate, key, asksCache));
+    }
+
+    /** The context cache has answered the delegate that asked it in its {@code loadContext}: a context, or null. */
+    public static void cacheAnswered(Object context) {
+        ContextLoads loads = current;
+        loads.replace(Kind.LOADING,
+                loading -> context == null ? loads.miss(loading.key) : new Call(Kind.HIT, loading.key, null, null));
     }
 
     /** @param context the result, or null if the load failed */
@@ -344,6 +358,10 @@ public final class ContextLoads {
         void run(Call call) throws Exception;
     }
 
+    private interface Change {
+        Call run(Call call) throws Exception;
+    }
+
     private void push(Start start) {
         if (!recorder.enabled()) {
             return;
@@ -413,7 +431,7 @@ public final class ContextLoads {
      * The method that this thread is in has learned something about itself. Its call is the innermost one: every call
      * that began later has ended.
      */
-    private void replace(Kind expected, UnaryOperator<Call> change) {
+    private void replace(Kind expected, Change change) {
         if (!recorder.enabled()) {
             return;
         }
@@ -424,7 +442,7 @@ public final class ContextLoads {
         }
         Call next;
         try {
-            next = change.apply(call);
+            next = change.run(call);
         } catch (Throwable e) {
             recorder.uncertain("Internal error inside of an observed call: " + e);
             return;
@@ -434,23 +452,25 @@ public final class ContextLoads {
         enter(thread, next);
     }
 
-    private Call startLoad(Object delegate, Object key) throws Exception {
-        ClassLoader loader = delegate.getClass().getClassLoader();
+    private Call startLoad(Object delegate, Object key, boolean asksCache) throws Exception {
         if (!isA(delegate, DELEGATE)) {
             return Call.IGNORED;
         }
         recorder.contextUsed();
-        if (isCached(delegate, key, loader)) {
-            return new Call(Kind.HIT, key, null, null);
-        }
+        return asksCache ? new Call(Kind.LOADING, key, null, null) : miss(key);
+    }
+
+    private Call miss(Object key) throws Exception {
         Call call = new Call(Kind.MISS, key, id(key), outermost() ? activeContexts() : null);
         missStarted(key);
         return call;
     }
 
+    /** A cache pauses and restarts contexts while it answers, and after it has answered that it has the context. */
     private Call startSwitch() {
         Call outer = open.get().calls.peek();
-        return outer == null || outer.kind != Kind.HIT ? Call.IGNORED : new Call(Kind.SWITCH, null, id(outer.key), null);
+        return outer == null || (outer.kind != Kind.HIT && outer.kind != Kind.LOADING) ? Call.IGNORED
+                : new Call(Kind.SWITCH, null, id(outer.key), null);
     }
 
     private synchronized Call startKeep(Kind kind, Object container) {
@@ -534,8 +554,10 @@ public final class ContextLoads {
         if (isNew) {
             requireObserved(context);
             if (call.kind == Kind.HIT) {
-                // For example dirtied by another thread just after the cache was asked.
-                recorder.uncertain("A context booted although it was cached when its load began");
+                // Something else than a load that the recorder saw has put it into the cache.
+                recorder.uncertain("A context that no observed load has made came from the context cache");
+            } else if (call.kind == Kind.LOADING) {
+                recorder.uncertain("A context was loaded although its delegate did not hear from the context cache");
             }
             recorder.contextBooted();
             if (!firstBoot(call.key)) {
@@ -546,23 +568,6 @@ public final class ContextLoads {
 
     private boolean outermost() {
         return open.get().calls.stream().noneMatch(call -> call.kind == Kind.MISS);
-    }
-
-    /**
-     * A delegate without a cache cannot answer; then every load counts as a boot. So does every load of a delegate that
-     * answers with a method of the application, which is not asked.
-     */
-    private static boolean isCached(Object delegate, Object key, ClassLoader loader) throws ReflectiveOperationException {
-        Class<?> configuration = Class.forName(CONFIGURATION, false, loader);
-        if (!declaredBySpring(delegate.getClass().getMethod("isContextLoaded", configuration))) {
-            return false;
-        }
-        try {
-            return (boolean) Class.forName(DELEGATE, false, loader).getMethod("isContextLoaded", configuration)
-                    .invoke(delegate, key);
-        } catch (InvocationTargetException e) {
-            return false;
-        }
     }
 
     private void requireNoGeneratedContexts(ClassLoader loader) throws ReflectiveOperationException {

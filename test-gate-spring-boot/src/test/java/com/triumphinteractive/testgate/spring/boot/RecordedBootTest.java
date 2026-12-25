@@ -113,6 +113,21 @@ class RecordedBootTest {
                 .filter(entry -> (entry.getKey() + entry.getValue()).contains("Asked")).toList(), shard::toString);
     }
 
+    /**
+     * Spring's delegate asks its context cache for the context, and the recorder reads the answer. It asks nothing
+     * itself, because the cache may be one of the project.
+     */
+    @Test
+    void theRecorderCallsNoMethodOfAContextCacheOfTheProject() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OwnCacheFirstRecorded", "OwnCacheSecondRecorded");
+
+        assertEquals(List.of(), Stream.of("boot", "tests").flatMap(part -> members(shard, part).entrySet().stream())
+                .filter(entry -> (entry.getKey() + entry.getValue()).contains("Asked")).toList(), shard::toString);
+        assertMade(shard, "cached");
+        assertUses(shard, "OwnCacheSecondRecorded", List.of(), List.of("OwnCacheConfiguration", "Made"));
+        assertStatistics(shard, 1, 0, 0);
+    }
+
     /** That Spring's own delegate was seen says nothing about the one that this test uses. */
     @Test
     void aDelegateThatWasNotObservedIsUncertain() throws Exception {

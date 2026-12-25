@@ -37,11 +37,14 @@ import org.springframework.context.annotation.Scope;
 import org.springframework.context.annotation.ScopedProxyMode;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.test.context.BootstrapWith;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestContextManager;
+import org.springframework.test.context.TestExecutionListeners;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.test.context.support.AnnotationConfigContextLoader;
+import org.springframework.test.context.support.DependencyInjectionTestExecutionListener;
 
 /** Stands for the code that makes something. Each method is entered once, by whoever makes it. */
 class Made {
@@ -120,6 +123,10 @@ class Made {
 
     static String ran() {
         return "ran";
+    }
+
+    static String cached() {
+        return "cached";
     }
 }
 
@@ -878,5 +885,42 @@ class OrdinaryRecorded {
         assertThrows(BeanCreationException.class, () -> context.getBean("broken"));
         // What a test does on other threads is as much its own.
         assertEquals("after", CompletableFuture.supplyAsync(Made::after).get(30, TimeUnit.SECONDS));
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class OwnCacheConfiguration {
+
+    @Bean
+    StringBuilder cached() {
+        return new StringBuilder(Made.cached());
+    }
+}
+
+@SpringJUnitConfig(OwnCacheConfiguration.class)
+@BootstrapWith(OwnCache.Bootstrapper.class)
+@TestExecutionListeners(DependencyInjectionTestExecutionListener.class)
+class OwnCacheFirstRecorded {
+
+    @Autowired
+    StringBuilder cached;
+
+    @Test
+    void test() {
+        assertEquals("cached", cached.toString());
+    }
+}
+
+@SpringJUnitConfig(OwnCacheConfiguration.class)
+@BootstrapWith(OwnCache.Bootstrapper.class)
+@TestExecutionListeners(DependencyInjectionTestExecutionListener.class)
+class OwnCacheSecondRecorded {
+
+    @Autowired
+    StringBuilder cached;
+
+    @Test
+    void test() {
+        assertEquals("cached", cached.toString());
     }
 }
