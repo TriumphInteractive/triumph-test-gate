@@ -32,7 +32,8 @@ class SuitesTest {
     /** The two kinds of suites. */
     enum Kind {
         JUNIT_4("package p;\n@org.junit.runner.RunWith(org.junit.runners.Suite.class)\n"
-                + "@org.junit.runners.Suite.SuiteClasses({LowerTest.class, OtherTest.class})\npublic class AllSuite { }\n",
+                + "@org.junit.runners.Suite.SuiteClasses({LowerTest.class, OtherTest.class})\n"
+                + "public class AllSuite { }\n",
                 "@org.junit.Test public", "a"),
         PLATFORM("package p;\n@org.junit.platform.suite.api.Suite\n"
                 + "@org.junit.platform.suite.api.SelectClasses({LowerTest.class, OtherTest.class})\n"
@@ -52,7 +53,8 @@ class SuitesTest {
         String member(String simpleName, String... tests) {
             StringBuilder source = new StringBuilder("package p;\npublic class " + simpleName + " {\n");
             for (String one : tests) {
-                source.append("    ").append(test).append(" void ").append(one).append("() { new Upper().of(\"x\"); }\n");
+                source.append("    ").append(test).append(" void ").append(one)
+                        .append("() { new Upper().of(\"x\"); }\n");
             }
             return source.append("}\n").toString();
         }

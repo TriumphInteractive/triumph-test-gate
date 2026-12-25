@@ -66,8 +66,8 @@ class RetriedTestsTest {
         add(result("a()", true), result("b()", false));
         run.recordResults();
         run.project.expect(2, "merge", run.project.mergeRequest());
-        assertTrue(run.project.errors.contains(":test ran 'b()' of p.UpperTest 2 times, and a test of this class failed "
-                + "before it passed."), run.project.errors);
+        assertTrue(run.project.errors.contains(":test ran 'b()' of p.UpperTest 2 times, and a test of this class "
+                + "failed before it passed."), run.project.errors);
     }
 
     /**

@@ -138,7 +138,9 @@ public class UndecidedClassesTest {
 
             Files.delete(project.root.resolve("build/marker"));
             project.expect(2, "verify", project.verifyRequest());
-            assertTrue(project.errors.contains("TEST_NOT_EXECUTED: p.Helper"), project.errors);
+            // Reports of a task that did not finish are refused as a whole. Without any, the class itself is missing.
+            assertTrue(project.errors.contains(full ? "TEST_OWNERS: :test has test reports in "
+                    : "TEST_NOT_EXECUTED: p.Helper"), project.errors);
         }
         project.clearResults();
         project.report("Helper", "!inherited()");
