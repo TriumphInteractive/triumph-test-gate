@@ -54,8 +54,12 @@ unless the owner did more at boot than being created (section 6).
 - `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
 - **Class readers (Changed).** A class that uses a library whose purpose is to read class files, or to list the classes of a
   package, has the edge `class:X -> route:project-classes` of kind `scans`. The node counts as changed whenever a class
-  that is not a precompiled page changed, was added, or was deleted, so an architecture test runs for every such change
-  although it refers to no class. The libraries, by the beginning of the internal name: ArchUnit (`com/tngtech/archunit/`),
+  that is not a precompiled page changed, was added, or was deleted, **and whenever a source file of such a class
+  changed, even if all of its classes have the same digests** (formatting, comments): the digests leave out line numbers
+  and other debug information, which a reader of the class file still sees. So an architecture test runs for every such
+  change although it refers to no class. Tested with a test that reads the class files with ASM and is run for real: it
+  fails after a blank line, a new method, a new class, and a deleted class, and the plan contains it each time. The
+  libraries, by the beginning of the internal name: ArchUnit (`com/tngtech/archunit/`),
   jMolecules (`org/jmolecules/archunit/`), Taikai (`com/enofex/taikai/`), Spring Modulith (`org/springframework/modulith/`
   with `core/`, `docs/`, and `test/`, not the annotations of the modules), ClassGraph (`io/github/classgraph/`), Reflections
   (`org/reflections/`), Guava `com/google/common/reflect/ClassPath`, Spring `ClassPathScanningCandidateComponentProvider`,
@@ -77,6 +81,9 @@ unless the owner did more at boot than being created (section 6).
   Known limits: `ApplicationContext.getResources` and other resolvers with a pattern for class files, the resolver in
   production code, a Groovy class compiled with call site arrays instead of `invokedynamic`, code of the project that lists
   class files itself, and a library that scans on behalf of its caller are not seen. `sourceReadingTests` covers such a test.
+  The node stands for class files only: a reader that lists resources is not selected for a changed resource, and a
+  precompiled page or its GSP file does not count. A class whose bytes differ for another reason than its source file
+  (another compiler, a generator with an input outside of the source directories) counts only if its digests differ.
 - Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs,
   but only in a class that is positively identified as a generated page (superclass and generated members, not the name), and
   only the timestamp field and the instruction that initializes it.
@@ -85,6 +92,8 @@ unless the owner did more at boot than being created (section 6).
 - `graph.json` stores `sourcesDigest`: SHA-256 over the sorted paths and content digests of all files below the source and
   resource directories. `plan` recomputes it for the head graph and exits with 3 if it differs, because the classes
   were then not compiled from these sources. An edit in the moments between compilation and `graph` is not detected.
+  If files cannot be read, the command fails with the first of them by path, after every read has ended, so the
+  message does not depend on timing.
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
   and head, so inlined constants are found exactly.
@@ -135,6 +144,24 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - The comparison uses an index of its own, filled from the commit, and reads the content of every tracked file once
   (`update-index --refresh`, then `diff`). The index of the user is not used: its flags `assume-unchanged` and
   `skip-worktree` hide edits, and its file sizes and times would let an edit pass that keeps both.
+- **Submodules and other repositories inside the working tree (Changed).** Git answers for a submodule from the index
+  of the submodule, with the same flags, so the engine does not ask it (`--ignore-submodules=all`) and looks itself:
+  it compares each such repository with the commit that is checked out in it, with an index of its own, and so on for
+  repositories inside of it. A submodule is no change only if its checked-out commit is the one that the compared
+  commit records for it and no file in it differs. Otherwise its path is a changed file (`UNMAPPED_FILE`, so `FULL`),
+  and the tree is dirty if that holds against `HEAD`. Its digest in `selection.json` stands for the checked-out commit
+  and the content of every file that differs from it, so `verify` sees a later edit inside it. A repository that the
+  compared commit does not record (not yet committed as a submodule, or not a submodule at all) counts as added in the
+  same way. A submodule that is not checked out does not have the files of its commit and counts as deleted: check
+  the submodules out for the baseline and for every run, or the run is `FULL` and dirty. A repository inside the tree
+  that Git cannot read (no commit yet, damaged) fails the command with what Git says about it.
+- **Edits while the engine compares (Changed).** The names of the files, the differences, and the checked-out commit are
+  read at slightly different times. A capture counts only if a second look at its end finds the same names, the same
+  differences against each compared commit, and the same checked-out commit. Otherwise it is repeated, and after three
+  attempts the command fails (exit code 3) and says that the files keep changing. This rules out a result that
+  combines a listing from before an edit with differences from after it. Not seen: an edit after the second look
+  (`verify` compares the digests of the plan with the files again and fails on a difference), and an edit and its
+  exact reversal between two looks.
 - `B` not available in the clone, a dirty recording, or a toolchain mismatch: `FULL`.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
@@ -170,13 +197,36 @@ Escalate a changed class `C` when one of these holds:
 2. The shape of `C` changed, and `C` or a project subtype of `C` has boot methods.
 3. The shape of `C` changed, or `C` was added or deleted, and `C` has framework-visible annotations (Spring, Jakarta, or a
    project annotation that is itself annotated with one). Component scanning and auto-configuration would see it.
-   In a class that contains tests, types that only configure that test do not count (**Changed**: more of them): the `test`
-   packages of the Spring projects (`org/springframework/**/test/`, for example `@SpringBootTest`, `@WithMockUser`,
-   `@EmbeddedKafka`, `@ApplicationModuleTest`), `org/springframework/boot/testcontainers/`, injection (`@Autowired`,
-   `@Value`, `@Qualifier`, `@Inject`, `@Named`, `@Resource`, `@PersistenceContext`, `@PersistenceUnit`), `@Import`,
-   `@Transactional`, and the test support of Grails (`grails/testing/`, `grails/test/`, `grails/plugin/geb/`). A helper
-   class of a test source set that contains no test gets no such exemption. The list rests on what these types do in
-   their libraries; tests of this repository pin the rule, and the fixtures use only some of the types.
+   **Test containers (Changed: narrower).** A test class is on the class path of every other test, and component
+   scanning takes it for a bean if it carries a stereotype. So only types count as harmless on it that register the
+   class nowhere and leave nothing behind that is meant for the rest of the JVM:
+   the test support of Spring Framework (`org/springframework/test/`), of Spring Boot (the `test` packages of its
+   modules, `org/springframework/boot/**/test/`, without `@TestConfiguration` and `@TestComponent`, which are
+   stereotypes that a scan without the filter of Spring Boot takes), and of Spring Security
+   (`org/springframework/security/test/context/support/`); `@ServiceConnection` and `@ImportTestcontainers` (the
+   container itself is a static field, see rule 6); injection points (`@Autowired`, `@Value`, `@Qualifier`, `@Inject`,
+   `@Resource`, `@PersistenceContext`, `@PersistenceUnit`); `@Import`; `@Transactional` of Spring and Jakarta; and the
+   test support of Grails (`grails/testing/`, `grails/plugin/geb/`, `@Rollback` and `@Transactional` of GORM).
+   Everything else stays visible on a test class too, for example `jakarta.inject.Named` and
+   `jakarta.annotation.ManagedBean` (stereotypes for component scanning), `@Component`, `@Configuration`, the test
+   packages of other Spring projects (`@EmbeddedKafka` sets system properties for the JVM; the others were not
+   examined), the rest of `org/springframework/boot/testcontainers/`, and `grails/test/`.
+   The exemption is for the class that holds the tests: a top-level test class, a member class with JUnit's `@Nested`
+   below it, and anonymous and local classes of these (a scanner takes none of them, they need their outer instance).
+   Any other class inside a test, such as a static helper or a nested configuration, and a class of a test source set
+   that contains no test, are judged like production code.
+   Tested with the real component scanning of Spring: a new test class with `@Named`, and a `@TestConfiguration` nested
+   in a new test, become beans and break an existing test that scans the package, and the plan is `FULL`; a new test
+   class with `@SpringBootTest`, `@Import`, `@Autowired`, `@Inject`, and `@PersistenceContext`, also in a `@Nested`
+   and an anonymous class, is no bean and stays scoped. The other entries rest on what the types do in their
+   libraries; the fixtures use `@SpringBootTest`, `@AutoConfigureMockMvc`, `@WebMvcTest`, `@DirtiesContext`,
+   `@ActiveProfiles`, `@MockitoBean`, `@Autowired`, `@Import`, and the unit and integration support of Grails.
+   Cost: adding a test method changes the shape of its class, so a test class with a type that is not in the list
+   (a nested `@Configuration`, `@EmbeddedKafka`, `@ApplicationModuleTest`) runs everything when it gains a test.
+   **Not modeled:** what one test leaves behind for another in the same JVM or outside of it: rows in a shared
+   database or container, static fields, system properties, a broker, a context that two tests share through the
+   context cache, or a context that a new test adds to the cache and that evicts or blocks the port of another. Such
+   tests depend on their order already in a full run, and a scoped run shows only what its tests do together.
 4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
 5. `C` is production code, was added or deleted, and either some class names it in a string constant (edge kind `name`,
    for example `@ConditionalOnClass(name = "p.Feature")`), or no other class refers to it (it can only be discovered).
@@ -185,8 +235,9 @@ Escalate a changed class `C` when one of these holds:
    A `<clinit>` that provably only fills the `$const$` fields of Groovy number literals counts as absent, also in the
    shape: the digests of the methods that use the literals contain their values.
 
-7. Any class changed, and a class with a `scans` edge (section 4) has a boot method, also if that is only a constructor
-   (code `BOOT_READS_CLASSES`). It may have read every class while the context booted.
+7. Any class changed, or a source file of a class changed (section 4), and a class with a `scans` edge has a boot
+   method, also if that is only a constructor (code `BOOT_READS_CLASSES`). It may have read every class file while the
+   context booted.
 
 A change that hits none of these cannot have altered what ran at boot: the boot never executed the changed bodies, and
 the parts that reflection sees are the same. With `escalateOnBootSetTouch = false`, select all `contextTests` instead.
@@ -391,10 +442,11 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
 
 Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
-whose classes all have equal digests (comments, formatting) affects nothing. A changed GSP file escalates as
+whose classes all have equal digests (comments, formatting) affects nothing but the classes that read class files
+(section 4). A changed GSP file escalates as
 `BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
-`route:project-classes` if a class changed (section 4); plus changed and added tests; plus tests of the head graph that
+`route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 
 **Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
@@ -444,7 +496,7 @@ optional inputs are `null`. All members are required.
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes] | nothing; verdict on stdout or stderr |
-| `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
+| `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
 `gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log, of all projects of the
@@ -505,8 +557,19 @@ cannot work with, and that the user can correct it. Stderr then has exactly one 
 `Configuration error (<option>): <message>`. `<option>` is the setting as the build script names it: `policy.canaries`
 and `policy.sourceReadingTests` (a class that is not a test of the project), `policy.ignored`, `policy.alwaysFullRun`, and
 `policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id), `adapters` (an
-adapter that is not on the class path), or `repository` (no Git working tree, no checked-out commit, or no `git` executable).
-`plan` deletes an earlier `selection.json` before it checks anything, so no error leaves an old plan in place.
+adapter that is not on the class path), or `repository` (no Git working tree, which includes a bare repository and a
+`.git` directory, no checked-out commit, or no `git` executable).
+
+**One line per message (Changed).** Every message on stderr is one line, for all exit codes. A line break, a tab, or
+another control character in it, which can come from a glob or a file name of the user, is written as in a Java string
+(`\n`, `\t`, `\u001b`).
+
+**No result of an earlier run (Changed).** `graph`, `plan`, and `verify` delete the file named by `output` as the
+first thing after the request was read as JSON, before the schema version or any other member is looked at. So a
+request with a wrong or missing member, and every later failure, leaves no graph, selection, or receipt of an earlier
+run behind. If the old file cannot be deleted (a directory, or on Windows a file that another program holds open), the
+command fails with exit code 3 and names it. A request that is no JSON object, or has no usable `output`, names no
+file to delete. `merge` is the exception on purpose: it keeps the old baseline until the new one is complete.
 
 **Modes.** `preflight` and `authoritative` are the same to the engine: both select, escalate, and verify in the same way.
 The mode is only written to `selection.json` and to the receipt, so that whoever accepts a receipt as evidence can
