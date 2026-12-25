@@ -10,7 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+
+import javax.tools.ToolProvider;
 
 import com.triumphinteractive.testgate.runtime.TestGateRecorder;
 import com.triumphinteractive.testgate.spring.boot.fixtures.recorded.RunRecorded;
@@ -368,6 +374,43 @@ class RecordedBootTest {
         assertUses(shard, "CacheSecondRecorded", List.of("OwnShelf", "Used"), List.of("Price", "Chosen"));
     }
 
+    /**
+     * Another agent may load a class of a framework before the recorder starts, as an agent for metrics or for mocks
+     * does. The recorder gives such a class its calls too.
+     */
+    @Test
+    void anOperationOfAClassThatAnEarlierAgentLoadedIsObserved() throws Exception {
+        Map<String, Object> shard = record(List.of("-javaagent:" + earlierAgent()), "CacheFirstRecorded",
+                "CacheSecondRecorded");
+
+        assertTrue(members(shard, "boot").get("Price").contains("get()Ljava/lang/String;"), shard::toString);
+        assertUses(shard, "CacheSecondRecorded", List.of("OwnShelf", "Used"), List.of("Price", "Chosen"));
+    }
+
+    /** An agent that loads the cache aspect of Spring. Compiled here, because every class of these tests is recorded. */
+    private Path earlierAgent() throws Exception {
+        Path source = Files.writeString(directory.resolve("Earlier.java"), """
+                public class Earlier {
+                    public static void premain(String arguments) throws Exception {
+                        Class.forName("org.springframework.cache.interceptor.CacheAspectSupport", false,
+                                ClassLoader.getSystemClassLoader());
+                    }
+                }
+                """);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(),
+                source.toString()));
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().putValue("Premain-Class", "Earlier");
+        Path jar = directory.resolve("earlier.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            out.putNextEntry(new ZipEntry("Earlier.class"));
+            out.write(Files.readAllBytes(directory.resolve("Earlier.class")));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
     /** A scope that outlives a test class keeps its beans for the next one. */
     @Test
     void aBeanOfAScopeThatOutlivesTheTestClassBelongsToTheBootSet() throws Exception {
@@ -572,10 +615,12 @@ class RecordedBootTest {
                 "-cp \"" + System.getProperty("java.class.path").replace("\\", "\\\\") + "\"");
 
         List<String> command = new ArrayList<>(List.of(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + arguments,
-                "-javaagent:" + agent, "-Dtestgate.record=true", "-Dtestgate.task=:test",
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + arguments));
+        // Another agent of the options starts before the recorder.
+        options.stream().filter(option -> option.startsWith("-javaagent:")).forEach(command::add);
+        command.addAll(List.of("-javaagent:" + agent, "-Dtestgate.record=true", "-Dtestgate.task=:test",
                 "-Dtestgate.shards=" + shards, "-Dtestgate.classes=" + list));
-        command.addAll(options);
+        options.stream().filter(option -> !option.startsWith("-javaagent:")).forEach(command::add);
         command.add(RunRecorded.class.getName());
         command.addAll(List.of(classes));
         Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();

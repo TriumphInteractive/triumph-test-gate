@@ -38,9 +38,16 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             .filter(Objects::nonNull).collect(Collectors.toSet());
 
     private final Consumer<String> uncertain;
+    /** The classes that came here again after they had been loaded, while somebody wants to know. */
+    private volatile Set<Class<?>> retransformed;
 
     ContextLoadTransformer(Consumer<String> uncertain) {
         this.uncertain = uncertain;
+    }
+
+    /** @param classes gets every class that comes here again from now on, or null to end that */
+    void collectRetransformed(Set<Class<?>> classes) {
+        retransformed = classes;
     }
 
     @Override
@@ -48,6 +55,10 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             byte[] classFile) {
         if (loader == null) {
             return null;
+        }
+        Set<Class<?>> collected = retransformed;
+        if (collected != null && redefined != null) {
+            collected.add(redefined);
         }
         String className = givenName;
         try {
