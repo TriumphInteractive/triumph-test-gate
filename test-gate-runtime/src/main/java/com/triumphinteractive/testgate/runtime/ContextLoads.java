@@ -206,7 +206,7 @@ public final class ContextLoads {
         try {
             call = start.run();
         } catch (Throwable e) {
-            recorder.uncertain("Internal error at the start of a context load: " + e);
+            recorder.uncertain("Internal error at the start of an observed call: " + e);
         }
         calls.get().push(call);
         if (call.kind == Kind.CREATION) {
@@ -222,7 +222,7 @@ public final class ContextLoads {
         }
         Call call = calls.get().poll();
         if (call == null) {
-            recorder.uncertain("A context load finished but never started");
+            recorder.uncertain("An observed call finished but never started");
             return;
         }
         if (calls.get().isEmpty()) {
@@ -231,7 +231,7 @@ public final class ContextLoads {
         try {
             finish.run(call);
         } catch (Throwable e) {
-            recorder.uncertain("Internal error at the end of a context load: " + e);
+            recorder.uncertain("Internal error at the end of an observed call: " + e);
         }
         if (call.kind == Kind.CREATION) {
             recorder.creationFinished(call.window);
@@ -267,7 +267,7 @@ public final class ContextLoads {
             return Call.IGNORED;
         }
         String context = cachedContextOf(beanFactory);
-        if (context == null || (factoryBean != null && !isSingleton(factoryBean))) {
+        if (context == null || (factoryBean != null && !isSingleton(factoryBean, beanFactory))) {
             return Call.IGNORED;
         }
         recorder.contextUsed();
@@ -287,9 +287,9 @@ public final class ContextLoads {
     }
 
     /** Asks like the bean factory will. An object that is made for every caller is new for every test. */
-    private static boolean isSingleton(Object factoryBean) throws ReflectiveOperationException {
+    private static boolean isSingleton(Object factoryBean, Object beanFactory) throws ReflectiveOperationException {
         try {
-            return (boolean) Class.forName(FACTORY_BEAN, false, factoryBean.getClass().getClassLoader())
+            return (boolean) Class.forName(FACTORY_BEAN, false, beanFactory.getClass().getClassLoader())
                     .getMethod("isSingleton").invoke(factoryBean);
         } catch (InvocationTargetException e) {
             return true;
