@@ -207,9 +207,6 @@ final class RecorderState {
 
     synchronized void keepStarted(String container) {
         openKeeps.add(container);
-        if (!fresh.containsKey(container)) {
-            contextUsed();
-        }
         begin();
     }
 
@@ -306,6 +303,10 @@ final class RecorderState {
         boolean gap = credited && openTests.isEmpty();
         Set<String> tests = !credited ? Set.of()
                 : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
+        if (credited && kept) {
+            // Also a test class that starts while the window is open.
+            contextUsed();
+        }
         store.switchTo(reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;

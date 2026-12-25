@@ -180,7 +180,28 @@ class RecorderStateTest {
         assertEquals(Set.of("a/InOne", "a/Between", "a/InTwo"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/InOne", "a/Between"), "a.Two", Set.of("a/Between", "a/InTwo", "a/After")),
                 shard().get("tests"));
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
         assertEquals(Set.of(), uncertain());
+    }
+
+    /** The next test class reads what the container keeps, although it opened no window itself. */
+    @Test
+    void aTestClassThatStartsInTheWindowOfAKeptContainerUsesIt() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Made");
+        recorder.testFinished("a.One");
+        run("a/Between");
+        recorder.testStarted("a.Two");
+        run("a/Later");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.Two");
+        recorder.testStarted("a.Three");
+        recorder.testFinished("a.Three");
+
+        assertEquals(Set.of("a/Made", "a/Between", "a/Later"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
     }
 
     @Test

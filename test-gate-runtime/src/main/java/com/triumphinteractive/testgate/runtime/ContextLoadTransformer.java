@@ -216,6 +216,7 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 return new Bracket(next, Kind.REFRESH);
             } else if (name.equals("run") && descriptor.equals(RUN)) {
                 changed = true;
+                namesSpring = true;
                 return new Bracket(next, Kind.RUN);
             } else if ((name.equals("destroySingletons") || name.equals("destroyBeans")) && descriptor.equals("()V")) {
                 changed = true;

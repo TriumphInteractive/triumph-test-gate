@@ -113,7 +113,9 @@ class ContextLoadTransformerTest {
                 declaring("a/Singletons", "getSingleton", SINGLETON).toByteArray()));
         assertNull(transformer.transform(platform, "a/Types", null, null,
                 declaring("a/Types", "getTypeForFactoryBean", TYPE).toByteArray()));
-        assertEquals(3, uncertain.size(), uncertain.toString());
+        assertNull(transformer.transform(platform, "a/Application", null, null,
+                declaring("a/Application", "run", RUN).toByteArray()));
+        assertEquals(4, uncertain.size(), uncertain.toString());
     }
 
     @Test
