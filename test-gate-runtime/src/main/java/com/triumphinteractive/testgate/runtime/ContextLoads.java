@@ -414,11 +414,18 @@ public final class ContextLoads {
         return calls.get().stream().noneMatch(call -> call.kind == Kind.MISS);
     }
 
-    /** A delegate without a cache cannot answer; then every load counts as a boot. */
+    /**
+     * A delegate without a cache cannot answer; then every load counts as a boot. So does every load of a delegate that
+     * answers with a method of the application, which is not asked.
+     */
     private static boolean isCached(Object delegate, Object key, ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> configuration = Class.forName(CONFIGURATION, false, loader);
+        if (!declaredBySpring(delegate.getClass().getMethod("isContextLoaded", configuration))) {
+            return false;
+        }
         try {
-            return (boolean) Class.forName(DELEGATE, false, loader)
-                    .getMethod("isContextLoaded", Class.forName(CONFIGURATION, false, loader)).invoke(delegate, key);
+            return (boolean) Class.forName(DELEGATE, false, loader).getMethod("isContextLoaded", configuration)
+                    .invoke(delegate, key);
         } catch (InvocationTargetException e) {
             return false;
         }

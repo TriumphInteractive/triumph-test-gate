@@ -104,6 +104,15 @@ class RecordedBootTest {
                 .contains("startup()Ljava/lang/String;"), shard::toString);
     }
 
+    /** Whether a load is a hit is a question to Spring. The delegate of an application is not asked: its loads are boots. */
+    @Test
+    void theRecorderCallsNoMethodOfADelegateOfTheProject() throws Exception {
+        Map<String, Object> shard = record(List.of(), "UnnamedDelegateRecorded");
+
+        assertEquals(List.of(), Stream.of("boot", "tests").flatMap(part -> members(shard, part).entrySet().stream())
+                .filter(entry -> (entry.getKey() + entry.getValue()).contains("Asked")).toList(), shard::toString);
+    }
+
     /** That Spring's own delegate was seen says nothing about the one that this test uses. */
     @Test
     void aDelegateThatWasNotObservedIsUncertain() throws Exception {
