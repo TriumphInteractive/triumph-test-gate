@@ -117,7 +117,7 @@ class JunitOptionsTest {
         String failure = TestProject.failure(project.fail("testGatePlan"));
         assertTrue(failure.contains("JAVA_TOOL_OPTIONS"), failure);
         assertTrue(failure.contains("JDK_JAVA_OPTIONS"), failure);
-        assertTrue(failure.contains("_JAVA_OPTIONS"), failure);
+        assertTrue(failure.contains("JVM options from _JAVA_OPTIONS"), failure);
         assertTrue(failure.contains("scripted failure"), failure);
         assertFalse(failure.contains("synthetic-private"), failure);
     }

@@ -173,6 +173,11 @@ public abstract class TestGatePlan extends ProjectEngineTask {
             }
         }
         adviseOnJarContent();
+        if (PlannedTests.reasons(getSelectionFile().get().getAsFile(), "TEST_DISCOVERY_CHANGED").stream()
+                .anyMatch(reason -> reason.contains("defaultCharacterEncoding was "))) {
+            getLogger().lifecycle("To keep the test charset the same across launchers, set "
+                    + "defaultCharacterEncoding = 'UTF-8' on the Test task and record a new baseline.");
+        }
         if (!getBaselineCoverage().get().getAsFile().isFile()) {
             getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
                     + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());

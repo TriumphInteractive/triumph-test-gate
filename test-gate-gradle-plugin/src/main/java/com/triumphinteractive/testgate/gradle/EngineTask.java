@@ -57,8 +57,8 @@ public abstract class EngineTask extends DefaultTask {
             spec.setErrorOutput(errors);
             spec.setIgnoreExitValue(true);
         });
-        String message = engineMessage(errors);
         int exit = result.getExitValue();
+        String message = engineMessage(errors, exit != 0);
         if (exit == GATE_FAILED) {
             throw new GradleException("The test gate failed (" + command + "):\n"
                     + (message.isEmpty() ? "The engine gave no reason." : message) + failureHint(message));
@@ -79,16 +79,29 @@ public abstract class EngineTask extends DefaultTask {
 
     // The Java launcher and HotSpot echo whole variables to stderr, even on success. They can contain
     // unrelated secrets. Keep the options in force, but never forward the startup banners as engine messages.
-    private static String engineMessage(ByteArrayOutputStream errors) {
-        String message = errors.toString(StandardCharsets.UTF_8);
-        for (String variable : JunitOptions.VARIABLES) {
-            String value = System.getenv(variable);
-            if (value != null) {
-                String prefix = variable.equals("JDK_JAVA_OPTIONS") ? "NOTE: Picked up " : "Picked up ";
-                message = message.replace(prefix + variable + ": " + value, "");
+    private static String engineMessage(ByteArrayOutputStream errors, boolean failed) {
+        // The launcher can use a different encoding for the value. Match only its ASCII prefix.
+        StringBuilder message = new StringBuilder();
+        int continuation = 0;
+        lines: for (String line : errors.toString(StandardCharsets.UTF_8).lines().toList()) {
+            if (continuation > 0) {
+                continuation--;
+                continue;
             }
+            for (String variable : JunitOptions.VARIABLES) {
+                if (line.startsWith("Picked up " + variable + ": ")
+                        || line.startsWith("NOTE: Picked up " + variable + ": ")) {
+                    if (failed) {
+                        message.append("JVM options from ").append(variable).append('\n');
+                    }
+                    String value = System.getenv(variable);
+                    continuation = value == null ? 0 : value.split("\\r\\n|\\r|\\n", -1).length - 1;
+                    continue lines;
+                }
+            }
+            message.append(line).append('\n');
         }
-        return message.strip();
+        return message.toString().strip();
     }
 
     /** Where to look next after a failed gate, as lines that follow the reasons of the engine. */
