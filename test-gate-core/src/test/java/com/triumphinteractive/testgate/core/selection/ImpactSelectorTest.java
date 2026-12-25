@@ -273,6 +273,22 @@ class ImpactSelectorTest {
         assertEquals(List.of("src/main/resources/y.local"), scoped().changedFiles());
     }
 
+    /** Skipped tests ran no code, so nothing says which change lets them run. */
+    @Test
+    void classWhoseTestsWereAllSkippedRunsWithAnyChange() {
+        inventory.get(":test").put("p.BTest", new TestCounts(2, 2, 0, new TreeMap<>(), new TreeMap<>()));
+        coverage.put("p.BTest", set());
+        scoped();
+        changed("README.md");
+        Selection selection = scoped("p.BTest");
+        assertEquals("NO_COVERAGE", selection.testReasons().get("p.BTest").code());
+        assertEquals("The baseline skipped every test of it, so it does not say what they depend on.",
+                selection.testReasons().get("p.BTest").message());
+
+        inventory.get(":test").put("p.BTest", new TestCounts(2, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        scoped();
+    }
+
     @Test
     void staleClassesOfDeletedSourceEscalate() {
         changes.add(new ChangedFile(A, Status.DELETED));

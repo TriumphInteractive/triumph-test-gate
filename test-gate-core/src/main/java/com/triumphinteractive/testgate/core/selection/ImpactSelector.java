@@ -77,7 +77,7 @@ public final class ImpactSelector {
         if (comparable) {
             checkTasks();
             followChanges(changes);
-            addTestsWithoutHistory();
+            addTestsWithoutHistory(!changes.isEmpty());
         } else if (escalations.isEmpty()) {
             escalations.add(new Reason("BASELINE_MISSING", "", "There is no baseline to compare with.", List.of()));
         }
@@ -411,16 +411,24 @@ public final class ImpactSelector {
         return nodes;
     }
 
-    private void addTestsWithoutHistory() {
+    /**
+     * @param changed whether any file differs from the baseline. A class whose tests were all skipped then has no
+     *                recorded code that could tell whether the change is one that lets them run
+     */
+    private void addTestsWithoutHistory(boolean changed) {
         CoverageBaseline baseline = input.baseline();
         known.forEach((task, tests) -> {
-            Set<String> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>()).keySet();
+            SortedMap<String, TestCounts> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>());
             for (String test : tests) {
-                if (!recorded.contains(test)) {
+                TestCounts counts = recorded.get(test);
+                if (counts == null) {
                     choose(test, "NEW_TEST", "The baseline has no result of it.", List.of(NodeIds.testNode(test)));
                 } else if (!baseline.testCoverage().containsKey(test)) {
                     choose(test, "NO_COVERAGE", "The baseline does not say what it depends on.",
                             List.of(NodeIds.testNode(test)));
+                } else if (changed && counts.skipped() == counts.tests()) {
+                    choose(test, "NO_COVERAGE", "The baseline skipped every test of it, so it does not say what they "
+                            + "depend on.", List.of(NodeIds.testNode(test)));
                 }
             }
         });
