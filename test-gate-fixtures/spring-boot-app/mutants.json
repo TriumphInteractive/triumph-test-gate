@@ -378,6 +378,21 @@
             ]
         },
         {
+            "id": "label-format-is-made-late",
+            "category": "lazy-bean",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/shop/LabelConfiguration.java",
+                    "find": "0.00 'a pack'",
+                    "replace": "0.0 'a pack'"
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
             "id": "catalog-moves",
             "category": "framework-annotation",
             "expected": "FULL",
