@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 public final class Main {
 
     private static final Pattern ATTRIBUTE = Pattern.compile("<testsuite [^>]*>");
+    private static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
 
     private final Map<String, Object> request;
     private final Path projectDir;
@@ -58,6 +59,7 @@ public final class Main {
             case "merge" -> main.merge();
             case "explain" -> System.out.println("explained " + request.get("file") + " and " + request.get("test"));
             case "clear-killswitch" -> main.clear();
+            case "check-receipt" -> main.checkReceipt();
             default -> throw new IllegalArgumentException(command);
         }
     }
@@ -144,6 +146,17 @@ public final class Main {
         CanonicalJson.writeFile(file("outputReceipt"), Map.of("type", "BASELINE"));
     }
 
+    /** Accepts a receipt of a run that passed in one of the modes. */
+    private void checkReceipt() throws IOException {
+        Map<String, Object> receipt = CanonicalJson.readFile(file("receipt"));
+        CanonicalJson.readFile(file("selection"));
+        if (!"PASSED".equals(receipt.get("outcome"))) {
+            System.err.println("the run did not pass");
+            System.exit(2);
+        }
+        System.out.println("stub check: accepted");
+    }
+
     private void clear() throws IOException {
         Files.deleteIfExists(file("killSwitch"));
         Files.writeString(file("auditLog"), string(request, "reason") + "\n");
@@ -183,6 +196,7 @@ public final class Main {
                     "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
             case "clear-killswitch" -> Set.of("killSwitch", "reason", "auditLog");
+            case "check-receipt" -> Set.of("receipt", "selection", "requireSealed", "head", "allowDirty", "modes");
             default -> throw new IllegalArgumentException("Unknown command " + command);
         };
         Set<String> all = new TreeSet<>(members);
@@ -236,8 +250,9 @@ public final class Main {
                 CanonicalJson.bool(policy.get("enforceAppendOnlyTestEdits"), name);
                 object(policy.get("sourceReadingTests")).forEach((test, globs) -> CanonicalJson.strings(globs, test));
             }
-            case "mode" -> require(Set.of("preflight", "shadow", "authoritative").contains(value), "mode");
-            case "forceFull", "tripOnMissedFailure" -> CanonicalJson.bool(value, name);
+            case "mode" -> require(MODES.contains(value), "mode");
+            case "modes" -> require(MODES.containsAll(CanonicalJson.strings(value, name)), "modes");
+            case "forceFull", "tripOnMissedFailure", "requireSealed", "allowDirty" -> CanonicalJson.bool(value, name);
             case "toolchain" -> object(value).forEach((key, item) -> CanonicalJson.string(item, key));
             case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
             case "gateFiles", "otherGateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);
@@ -250,7 +265,7 @@ public final class Main {
                 CanonicalJson.strings(setup.get("excluded"), "excluded");
                 CanonicalJson.strings(setup.get("classpath"), "classpath");
             });
-            case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);
+            case "file", "test", "baseRef", "head" -> require(value == null || value instanceof String, name);
             case "baselineCoverage" -> {
                 if (value != null) {
                     absolute(value);

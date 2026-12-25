@@ -385,6 +385,7 @@ optional inputs are `null`. All members are required.
 | `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
+| `check-receipt` | `receipt`, `selection`, `requireSealed`, `head` (commit, `null` for the current `HEAD`), `allowDirty`, `modes` [accepted modes] | nothing; exit code 2 with one line per problem |
 
 `gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log, of all projects of the
 build that have a gate. Exactly these files do not make the working tree dirty; the engine knows no default paths.
@@ -446,6 +447,13 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
 - The plugin checks the globs of `alwaysFullRun.paths`, `ignored`, and `sourceReadingTests`, and that every canary and
   source-reading test is a class that a participating task looks at, and names the option in the failure. The engine
   checks them again, and alone knows the ids for `disabledRules`.
+- `testGateCheckReceipt` asks the engine (`check-receipt`) whether a run receipt covers a release: `--receipt` and
+  `--selection` (default: the files of the last run, relative paths from the project directory), `--require-hmac`
+  (key only from `TEST_GATE_SEAL_KEY`), `--commit` (default `HEAD`; an empty value fails), `--allow-dirty`, and
+  `--accept-mode` (repeatable; default `authoritative` and `preflight`, not `shadow`). The task depends on nothing,
+  so it does not compile, plan, run tests, or delete; it is never up to date, does not turn the gate on, and in one
+  build with `testGateVerify` it runs after it. A missing receipt or plan fails in the plugin. Tested with the stub
+  engine only: the engine command is not in this revision.
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
   because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in

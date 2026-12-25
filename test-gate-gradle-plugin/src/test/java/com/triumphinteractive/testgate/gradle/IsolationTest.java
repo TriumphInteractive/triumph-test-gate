@@ -84,6 +84,8 @@ class IsolationTest {
         assertEquals(SUCCESS, project.runTwice("testGateVerify").task(":test").getOutcome());
         assertEquals(Set.of("demo.BetaTest"), project.reports("test"));
         assertEquals(version, ((Map<?, ?>) project.request("verify").get("toolchain")).get("gradle"));
+        assertEquals(SUCCESS, project.runTwice("testGateCheckReceipt", "--accept-mode", "authoritative")
+                .task(":testGateCheckReceipt").getOutcome());
         assertTrue(project.fail("testGateVerify", "test", "--tests", "*Beta*").getOutput()
                 .contains("--tests does not work together"));
     }

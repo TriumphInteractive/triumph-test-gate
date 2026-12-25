@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
+import java.util.function.Function;
 import javax.inject.Inject;
 import org.gradle.TaskExecutionRequest;
 import org.gradle.api.Action;
@@ -279,6 +280,15 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
                     });
+            engineTask("testGateCheckReceipt", TestGateCheckReceipt.class,
+                    "Checks the receipt of a gate run before a release: outcome, seal, commit, and mode. "
+                            + "Builds and runs nothing.", task -> {
+                        describeLayout(task.getProjectLayout(), this::place);
+                        task.getReceiptFile().convention(file("receipt.json"));
+                        task.getSelectionFile().convention(file("selection.json"));
+                        // In one build with a gate run, the receipt of that run is the one to check.
+                        task.mustRunAfter(verify);
+                    });
 
             project.getTasks().withType(Test.class).configureEach(test -> {
                 // Ordering only. The real dependency comes from testGateVerify, so a plain test run needs no plan.
@@ -310,16 +320,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private <T extends ProjectEngineTask> TaskProvider<T> projectTask(String name, Class<T> type,
                 String description, Action<? super T> action) {
             return engineTask(name, type, description, task -> {
-                ProjectLayoutSpec layout = task.getProjectLayout();
-                layout.getProjectDirectory().set(project.getLayout().getProjectDirectory());
-                layout.getGrailsAppDirectory().set(project.getLayout().getProjectDirectory().dir("grails-app"));
-                layout.getMainClassesDirs().from((Callable<Object>) sources::mainClassesDirs);
-                layout.getMainSourceDirs().from((Callable<Object>) sources::mainSourceDirs);
-                layout.getTestSourceDirs().from((Callable<Object>) sources::testSourceDirs);
-                layout.getMainResourceDirs().from((Callable<Object>) sources::mainResourceDirs);
-                layout.getTestResourceDirs().from((Callable<Object>) sources::testResourceDirs);
-                layout.getTestTasks().set(project.provider(() -> testTasks().stream().map(this::describe).toList()));
-                layout.getAdapters().set(extension.getAdapters());
+                describeLayout(task.getProjectLayout(), this::describe);
                 task.dependsOn((Callable<Object>) this::classesDirs, (Callable<Object>) this::classesTasks);
                 task.getGateFiles().from(gateFiles);
                 task.getAllGateFiles().set(allGateFiles);
@@ -331,10 +332,28 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             });
         }
 
-        private TestTaskSpec describe(Test test) {
+        private void describeLayout(ProjectLayoutSpec layout, Function<Test, TestTaskSpec> testTask) {
+            layout.getProjectDirectory().set(project.getLayout().getProjectDirectory());
+            layout.getGrailsAppDirectory().set(project.getLayout().getProjectDirectory().dir("grails-app"));
+            layout.getMainClassesDirs().from((Callable<Object>) sources::mainClassesDirs);
+            layout.getMainSourceDirs().from((Callable<Object>) sources::mainSourceDirs);
+            layout.getTestSourceDirs().from((Callable<Object>) sources::testSourceDirs);
+            layout.getMainResourceDirs().from((Callable<Object>) sources::mainResourceDirs);
+            layout.getTestResourceDirs().from((Callable<Object>) sources::testResourceDirs);
+            layout.getTestTasks().set(project.provider(() -> testTasks().stream().map(testTask).toList()));
+            layout.getAdapters().set(extension.getAdapters());
+        }
+
+        /** Where the classes of a test task are, which is all that a task needs that only reads files. */
+        private TestTaskSpec place(Test test) {
             TestTaskSpec spec = project.getObjects().newInstance(TestTaskSpec.class);
             spec.getPath().set(test.getPath());
             spec.getClassesDirs().from(test.getTestClassesDirs());
+            return spec;
+        }
+
+        private TestTaskSpec describe(Test test) {
+            TestTaskSpec spec = place(test);
             spec.getDiscovery().set(TestSetup.discovery(test));
             spec.getCandidates().from(test.getCandidateClassFiles());
             spec.getExternalClasspath().from(ownFiles().librariesOf(test.getClasspath()));
