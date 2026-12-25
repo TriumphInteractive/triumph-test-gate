@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.core.json.JsonException;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
@@ -8,11 +9,14 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Entry point of the engine process: {@code Main <command> --request <file.json>}.
@@ -80,11 +84,48 @@ public final class Main {
      * later, a wrong member of the request included, the selection or receipt of an earlier run must not remain and
      * pass for the result of this one. A baseline is different: {@code merge} keeps the old one until the new one is
      * complete.
+     *
+     * <p>Only what can be such a result is deleted: a regular file at an absolute path. The request is not checked
+     * yet, so a mistake in it must not cost anything else, least of all a file that the command is going to read.
      */
     private static void deleteOutput(String command, Map<String, Object> request) throws IOException {
-        if (WRITE_ONE_OUTPUT.contains(command) && request.get("output") instanceof String output) {
-            Files.deleteIfExists(Path.of(output));
+        if (!WRITE_ONE_OUTPUT.contains(command) || !(request.get("output") instanceof String output)) {
+            return;
         }
+        Path file = absolute(output);
+        if (file == null) {
+            // The command says what is wrong with the value.
+            return;
+        }
+        Map<String, Object> others = new TreeMap<>(request);
+        others.remove("output");
+        if (names(others, file)) {
+            throw new JsonException("'output' is " + file + ", which the request also names as a file to read or to "
+                    + "keep. Nothing was deleted.");
+        }
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            Files.delete(file);
+        }
+    }
+
+    /** An absolute path in its normal form, or {@code null} for a value that is none. */
+    private static Path absolute(String value) {
+        try {
+            Path path = Path.of(value);
+            return path.isAbsolute() ? path.normalize() : null;
+        } catch (InvalidPathException e) {
+            return null;
+        }
+    }
+
+    /** Whether a value anywhere in a part of the request is the path of the file. */
+    private static boolean names(Object value, Path file) {
+        return switch (value) {
+            case String text -> file.equals(absolute(text));
+            case Map<?, ?> members -> members.values().stream().anyMatch(member -> names(member, file));
+            case List<?> items -> items.stream().anyMatch(item -> names(item, file));
+            case null, default -> false;
+        };
     }
 
     /**

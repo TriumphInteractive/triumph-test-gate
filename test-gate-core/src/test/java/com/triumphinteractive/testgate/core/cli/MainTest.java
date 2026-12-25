@@ -1105,6 +1105,45 @@ class MainTest {
         assertFalse(Files.exists(graph), "graph of an earlier run after a wrong request");
     }
 
+    /**
+     * The early deletion is for the result of an earlier run of the gate: a file at an absolute path. A request with
+     * a mistake must not delete anything else.
+     */
+    @Test
+    void earlyDeletionTakesOnlyAnOutputOfTheGate() throws Exception {
+        Path directory = Files.createDirectory(project.root.resolve("build/empty"));
+        Path relative = Files.createTempFile(Path.of("build"), "not-an-output", ".json");
+        try {
+            for (Path output : List.of(directory, relative)) {
+                Map<String, Object> request = project.planRequest();
+                request.remove("mode");
+                request.put("output", output.toString());
+                project.expect(3, "plan", request);
+                assertTrue(Files.exists(output), output + " is no output of an earlier run");
+            }
+        } finally {
+            Files.delete(relative);
+        }
+
+        // An output that is also an input: the command would read what it has just deleted, or overwrite its input.
+        project.plan();
+        for (String input : List.of("build/graph.json", ".test-gate/baseline/coverage.json",
+                ".test-gate/killswitch-audit.log")) {
+            project.repo.write(".test-gate/killswitch-audit.log", "kept\n");
+            Map<String, Object> request = project.planRequest();
+            request.put("output", project.path(input));
+            project.expect(3, "plan", request);
+            assertTrue(project.errors.contains("'output'") && project.errors.contains("also"), project.errors);
+            assertTrue(Files.exists(project.root.resolve(input)), input + " is an input of the request");
+            assertTrue(Files.exists(project.root.resolve("build/selection.json")));
+        }
+        project.clearResults();
+        Map<String, Object> verify = project.verifyRequest();
+        verify.put("output", project.path("build/selection.json"));
+        project.expect(3, "verify", verify);
+        assertTrue(Files.exists(project.root.resolve("build/selection.json")));
+    }
+
     /** The baseline is the exception: a wrong request must not take away what earlier runs recorded. */
     @Test
     void wrongMergeRequestKeepsTheBaseline() throws Exception {
