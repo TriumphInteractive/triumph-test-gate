@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.SelectionDocument;
+import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,10 +13,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.SortedSet;
+import java.util.TreeMap;
 
 /**
- * Decides whether the receipt of a run is acceptable as evidence for a commit, for example before a release. It reads the
- * receipt and the plan and nothing else: it does not look at the working tree.
+ * Decides whether the receipt of a run is acceptable as evidence for a commit of a project, for example before a
+ * release. It reads the receipt and the plan and nothing else: it does not look at the working tree.
  */
 public final class ReceiptCheck {
 
@@ -23,26 +26,33 @@ public final class ReceiptCheck {
      * @param requireKeyedSeal demand a seal that was made with the key of {@link Seal#KEY_VARIABLE}
      * @param head             the commit that the receipt must be for
      * @param modes            accepted modes of the run
+     * @param project          repository-relative directory of the project that the receipt must be for, empty for
+     *                         the root directory
      */
     public record Expectation(Path receipt, Path selection, boolean requireKeyedSeal, String head, boolean allowDirty,
-            SortedSet<String> modes) {
+            SortedSet<String> modes, String project) {
     }
 
     /**
      * @param problems why the receipt is not accepted; empty if it is
      * @param summary  what was accepted, for humans; {@code null} if there are problems
      * @param keyed    whether the accepted seal was made with a key. A plain digest is no signature.
+     * @param notes    what an accepted receipt does not say; for humans
      */
-    public record Result(List<Reason> problems, String summary, boolean keyed) {
+    public record Result(List<Reason> problems, String summary, boolean keyed, List<String> notes) {
 
         public boolean accepted() {
             return problems.isEmpty();
         }
     }
 
+    /** How many paths a note names. */
+    private static final int LISTED_FILES = 10;
+
     private final Expectation expected;
     private final Seal seal;
     private final List<Reason> problems = new ArrayList<>();
+    private final List<String> notes = new ArrayList<>();
 
     private ReceiptCheck(Expectation expected, Seal seal) {
         this.expected = expected;
@@ -52,8 +62,12 @@ public final class ReceiptCheck {
     public static Result check(Expectation expected, Seal seal) {
         ReceiptCheck check = new ReceiptCheck(expected, seal);
         String summary = check.run();
-        return new Result(List.copyOf(check.problems), check.problems.isEmpty() ? summary : null,
-                check.problems.isEmpty() && seal.hasKey());
+        boolean accepted = check.problems.isEmpty();
+        if (accepted && !seal.hasKey()) {
+            check.notes.add("The seal is a plain digest. It shows that the file is intact, not who wrote it.");
+        }
+        return new Result(List.copyOf(check.problems), accepted ? summary : null, accepted && seal.hasKey(),
+                accepted ? List.copyOf(check.notes) : List.of());
     }
 
     /** @return a description of the receipt, which is only meaningful without problems */
@@ -79,21 +93,26 @@ public final class ReceiptCheck {
         String outcome;
         String commit;
         String mode;
-        String selectionSha256;
+        String project;
         boolean dirty;
         try {
             outcome = CanonicalJson.string(json.get("outcome"), "outcome");
             commit = CanonicalJson.string(json.get("commitSha"), "commitSha");
             mode = CanonicalJson.string(json.get("mode"), "mode");
-            selectionSha256 = CanonicalJson.string(json.get("selectionSha256"), "selectionSha256");
+            project = CanonicalJson.string(json.get("project"), "project");
             dirty = CanonicalJson.bool(json.get("dirty"), "dirty");
+            CanonicalJson.string(json.get("selectionSha256"), "selectionSha256");
         } catch (RuntimeException e) {
             problem("RECEIPT_UNREADABLE", file + " cannot be read as a receipt: " + e.getMessage());
             return null;
         }
-        checkPlan(selectionSha256);
+        checkPlan(json);
         if (!outcome.equals("PASSED")) {
             problem("RECEIPT_NOT_PASSED", "The run did not pass: its outcome is " + outcome + ".");
+        }
+        if (!project.equals(expected.project())) {
+            problem("RECEIPT_PROJECT", "The receipt is for " + SelectionDocument.describeProject(project)
+                    + ", and this check is for " + SelectionDocument.describeProject(expected.project()) + ".");
         }
         if (!commit.equals(expected.head())) {
             problem("RECEIPT_COMMIT", "The receipt is for the commit " + commit + ", and the expected commit is "
@@ -123,22 +142,58 @@ public final class ReceiptCheck {
                 + found.message() + "."));
     }
 
-    private void checkPlan(String selectionSha256) {
-        Path plan = expected.selection();
-        if (!Files.exists(plan)) {
-            problem("PLAN_MISMATCH", "There is no plan at " + plan + ", so nothing shows that the receipt belongs to it.");
+    /**
+     * The receipt must name the plan by its digest and say the same as the plan. The bytes that are hashed are the
+     * bytes that are read, so no other file can stand in between.
+     */
+    private void checkPlan(Map<String, Object> receipt) {
+        Path file = expected.selection();
+        if (!Files.exists(file)) {
+            problem("PLAN_MISMATCH", "There is no plan at " + file + ", so nothing shows that the receipt belongs to it.");
             return;
         }
-        String digest;
+        Snapshot content;
         try {
-            digest = Digests.sha256(plan);
+            content = Snapshot.read(file);
         } catch (IOException e) {
             problem("PLAN_MISMATCH", e.getMessage());
             return;
         }
-        if (!digest.equals(selectionSha256)) {
-            problem("PLAN_MISMATCH", plan + " is not the plan of the receipt: its SHA-256 is " + digest
-                    + ", and the receipt names " + selectionSha256 + ".");
+        if (!content.sha256().equals(receipt.get("selectionSha256"))) {
+            problem("PLAN_MISMATCH", file + " is not the plan of the receipt: its SHA-256 is " + content.sha256()
+                    + ", and the receipt names " + receipt.get("selectionSha256") + ".");
+            return;
+        }
+        SelectionDocument plan;
+        try {
+            plan = SelectionDocument.parse(content);
+        } catch (RuntimeException e) {
+            problem("PLAN_MISMATCH", file + " cannot be read as a plan: " + e.getMessage());
+            return;
+        }
+        Map<String, Object> planned = new TreeMap<>();
+        planned.put("planId", plan.planId());
+        planned.put("decision", plan.selection().decision().name());
+        planned.put("mode", plan.mode());
+        planned.put("commitSha", plan.selection().headCommit());
+        planned.put("dirty", plan.selection().dirty());
+        planned.put("project", plan.project());
+        planned.put("ignoredFilesSha256", WorkingTree.ignoredFilesDigest(plan.ignoredFiles()));
+        List<String> different = planned.entrySet().stream()
+                .filter(member -> !member.getValue().equals(receipt.get(member.getKey())))
+                .map(member -> "'" + member.getKey() + "' is " + receipt.get(member.getKey()) + " in the receipt and "
+                        + member.getValue() + " in the plan").toList();
+        if (!different.isEmpty()) {
+            problem("PLAN_MISMATCH", "The receipt names " + file + " as its plan and contradicts it: "
+                    + String.join("; ", different) + ".");
+            return;
+        }
+        int ignored = plan.ignoredFiles().size();
+        if (ignored > 0) {
+            List<String> paths = plan.ignoredFiles().keySet().stream().limit(LISTED_FILES).toList();
+            notes.add("The run had " + ignored + (ignored == 1 ? " file" : " files") + " that Git ignores in the "
+                    + "source directories, which the commit does not contain: " + String.join(", ", paths)
+                    + (ignored > paths.size() ? ", and " + (ignored - paths.size()) + " more" : ""));
         }
     }
 

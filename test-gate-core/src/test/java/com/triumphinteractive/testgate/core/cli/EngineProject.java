@@ -42,6 +42,12 @@ final class EngineProject {
     final Map<String, String> discovery = new TreeMap<>(Map.of("excludes", "[]"));
     final List<String> excluded = new ArrayList<>();
     final List<String> classpath = new ArrayList<>(List.of("junit.jar 1", "library.jar 2"));
+    /** The path of the only test task. A test can rename it after the baseline was recorded. */
+    String task = ":test";
+    /** Class directories of libraries that the tests compile and run against. */
+    final List<Path> libraries = new ArrayList<>();
+    /** The member {@code testClasspath} of a plan request, or {@code null} to leave it out as an older plugin does. */
+    List<String> testClasspath;
     String output;
     String errors;
 
@@ -55,6 +61,16 @@ final class EngineProject {
         policy.putAll(Map.of("alwaysFullRun", List.of(), "disabledRules", List.of(), "ignored", List.of(),
                 "escalateOnBootSetTouch", true, "enforceAppendOnlyTestEdits", true, "canaries", List.of(),
                 "sourceReadingTests", Map.of()));
+    }
+
+    /** A project in {@code root} with the files of {@code template}, which {@link #createWithBaseline} made. */
+    static EngineProject copyOf(Path template, Path root) throws Exception {
+        try (Stream<Path> files = Files.walk(template)) {
+            for (Path file : files.toList()) {
+                Files.copy(file, root.resolve(template.relativize(file).toString()));
+            }
+        }
+        return new EngineProject(root);
     }
 
     /** Two production classes with one test each, and a recorded baseline that is not committed yet. */
@@ -82,12 +98,21 @@ final class EngineProject {
             classes.put("p/" + subject, Digests.sha256(root.resolve("build/classes/main/p/" + subject + ".class")));
             tests.put("p." + subject + "Test", List.of("p/" + subject));
         }
-        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", ":test", "complete", true,
+        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", task, "complete", true,
                 "uncertain", List.of(), "classes", classes, "boot", Map.of(), "initialized", List.of(), "tests", tests));
         shard.put("contextTests", List.of());
         shard.put("stats", Map.of("boots", 0, "evictions", 0, "reboots", 0, "gapFlushes", 0, "millis", 1));
         CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
         repo.write("build/recorded", "recording\n");
+    }
+
+    /** The codes of the escalations of a selection, in their order. */
+    static List<String> codes(Map<String, Object> selection) {
+        List<String> codes = new ArrayList<>();
+        for (Object reason : CanonicalJson.array(selection.get("escalations"), "escalations")) {
+            codes.add((String) CanonicalJson.object(reason, "reason").get("code"));
+        }
+        return codes;
     }
 
     static String adder(String expression) {
@@ -99,6 +124,52 @@ final class EngineProject {
                 + "() { " + body + " }\n}\n";
     }
 
+    static final String UPPER_TEST = "src/test/java/p/UpperTest.java";
+
+    /** Makes UpperTest a test that passes for real, and records a baseline with it. */
+    void recordUpperTest(String source) throws Exception {
+        repo.write(UPPER_TEST, source);
+        repo.commit();
+        graph();
+        Throwable failure = runTest("UpperTest");
+        if (failure != null) {
+            throw new AssertionError("UpperTest fails before any change", failure);
+        }
+        shard("Adder", "Upper");
+        expect(0, "merge", mergeRequest());
+        Object selected = plan().get("selectedTests");
+        if (!Map.of(":test", List.of()).equals(selected)) {
+            throw new AssertionError("Nothing changed, but the plan selects " + selected);
+        }
+    }
+
+    /** Compiles the edit, proves that UpperTest fails with it for real, and plans. */
+    Map<String, Object> planAfterUpperTestBroke(String failure) throws Exception {
+        graph();
+        Throwable thrown = runTest("UpperTest");
+        if (!(thrown instanceof AssertionError) || !thrown.getMessage().contains(failure)) {
+            throw new AssertionError("UpperTest should fail with '" + failure + "'", thrown);
+        }
+        return plan();
+    }
+
+    /**
+     * Compiles a library that the project does not build, as a jar on the class path of the tests would be.
+     *
+     * @param sources file name to content, in pairs
+     * @return its class directory
+     */
+    Path library(String name, String... sources) throws IOException {
+        Path directory = root.resolve("build/libraries/" + name);
+        List<Path> files = new ArrayList<>();
+        for (int i = 0; i < sources.length; i += 2) {
+            files.add(repo.write("build/libraries/" + name + "-sources/" + sources[i], sources[i + 1]));
+        }
+        compile(files, Files.createDirectories(directory), System.getProperty("java.class.path"));
+        libraries.add(directory);
+        return directory;
+    }
+
     /**
      * Runs the method {@code one} of a compiled test class of the package {@code p} for real, with the classes of the
      * project on the class path.
@@ -108,9 +179,12 @@ final class EngineProject {
     Throwable runTest(String simpleName) throws Exception {
         Thread thread = Thread.currentThread();
         ClassLoader before = thread.getContextClassLoader();
-        URL[] classes = {root.resolve("build/classes/main").toUri().toURL(),
-                root.resolve("build/classes/test").toUri().toURL()};
-        try (URLClassLoader loader = new URLClassLoader(classes, before)) {
+        List<URL> classes = new ArrayList<>(List.of(root.resolve("build/classes/main").toUri().toURL(),
+                root.resolve("build/classes/test").toUri().toURL()));
+        for (Path library : libraries) {
+            classes.add(library.toUri().toURL());
+        }
+        try (URLClassLoader loader = new URLClassLoader(classes.toArray(URL[]::new), before)) {
             thread.setContextClassLoader(loader);
             Class<?> type = loader.loadClass("p." + simpleName);
             Constructor<?> constructor = type.getDeclaredConstructor();
@@ -159,6 +233,9 @@ final class EngineProject {
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));
         request.put("otherGateFiles", otherGateFiles);
         request.put("output", path("build/selection.json"));
+        if (testClasspath != null) {
+            request.put("testClasspath", Map.of(task, testClasspath));
+        }
         return request;
     }
 
@@ -166,9 +243,9 @@ final class EngineProject {
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
-        request.put("junitXml", Map.of(":test", path("build/results")));
+        request.put("junitXml", Map.of(task, path("build/results")));
         request.put("recordingId", "recording");
-        request.put("executions", Map.of(":test", path("build/recorded")));
+        request.put("executions", Map.of(task, path("build/recorded")));
         request.put("testTasks", testTasks());
         request.put("toolchain", toolchain);
         request.put("outputCoverage", path(".test-gate/baseline/coverage.json"));
@@ -178,15 +255,15 @@ final class EngineProject {
     }
 
     private Map<String, Object> testTasks() {
-        return Map.of(":test", Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath));
+        return Map.of(task, Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath));
     }
 
     Map<String, Object> verifyRequest() {
         Map<String, Object> request = with("selection", path("build/selection.json"));
         request.put("headGraph", path("build/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
-        request.put("junitXml", Map.of(":test", path("build/results")));
-        request.put("executions", Map.of(":test", path("build/marker")));
+        request.put("junitXml", Map.of(task, path("build/results")));
+        request.put("executions", Map.of(task, path("build/marker")));
         request.put("toolchain", toolchain);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));
@@ -272,7 +349,7 @@ final class EngineProject {
         project.put("repoRoot", root.toString());
         project.put("projectDir", root.toString());
         project.put("mainClassDirs", List.of(path("build/classes/main")));
-        project.put("testClassDirs", Map.of(":test", List.of(path("build/classes/test"))));
+        project.put("testClassDirs", Map.of(task, List.of(path("build/classes/test"))));
         project.put("mainSourceDirs", List.of(path("src/main/java")));
         project.put("testSourceDirs", List.of(path("src/test/java")));
         project.put("mainResourceDirs", List.of(path("src/main/resources")));
@@ -291,9 +368,11 @@ final class EngineProject {
                 }
             }
         }
-        String classPath = System.getProperty("java.class.path");
-        compile("main", classPath);
-        compile("test", classes.resolve("main") + System.getProperty("path.separator") + classPath);
+        String separator = System.getProperty("path.separator");
+        StringBuilder classPath = new StringBuilder(System.getProperty("java.class.path"));
+        libraries.forEach(library -> classPath.append(separator).append(library));
+        compile("main", classPath.toString());
+        compile("test", classes.resolve("main") + separator + classPath);
     }
 
     private void compile(String set, String classPath) throws IOException {
@@ -301,7 +380,10 @@ final class EngineProject {
         try (Stream<Path> files = Files.walk(root.resolve("src/" + set + "/java"))) {
             sources = files.filter(file -> file.toString().endsWith(".java")).toList();
         }
-        Path output = Files.createDirectories(root.resolve("build/classes/" + set));
+        compile(sources, Files.createDirectories(root.resolve("build/classes/" + set)), classPath);
+    }
+
+    private static void compile(List<Path> sources, Path output, String classPath) throws IOException {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         StringWriter messages = new StringWriter();
         try (StandardJavaFileManager manager = compiler.getStandardFileManager(null, null, null)) {

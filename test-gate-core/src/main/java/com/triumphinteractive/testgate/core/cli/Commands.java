@@ -11,6 +11,7 @@ import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
@@ -76,8 +77,8 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false, paths.files(gateFiles));
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
+                path -> false, paths.files(gateFiles));
         DependencyGraph graph = GraphBuilder.build(layout, tree.dirty() ? null : tree.headCommit(),
                 ServiceLoader.load(GraphContributor.class).stream().map(ServiceLoader.Provider::get).toList());
         GraphJson.writeFile(output, graph);
@@ -120,13 +121,12 @@ final class Commands {
 
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
-        String headGraphSha256 = Digests.sha256(headGraph);
-        DependencyGraph head = GraphJson.readFile(headGraph);
+        Snapshot headGraphFile = Snapshot.read(headGraph);
+        DependencyGraph head = GraphJson.parse(headGraphFile.text());
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), git, baseline.commit(), paths.sourceDirs(),
-                switchFiles, gateFiles);
+        WorkingTree tree = WorkingTree.capture(git, baseline.commit(), paths.sourceDirs(), switchFiles, gateFiles);
         // After the working tree was read: an edit since then changes this digest, and a later one is found by verify.
         requireCurrent(head, layout);
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
@@ -140,9 +140,9 @@ final class Commands {
                         PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                         escalateOnBoot, canaries, sourceReadingTests, gateFiles),
                 killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow")));
-        new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphSha256,
+        new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
                 baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
-                enforceAppendOnly, toolchain, tree.digests()).write(output);
+                enforceAppendOnly, toolchain, tree.digests(), paths.project(), tree.ignoredFiles()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
     }
 
@@ -199,8 +199,8 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()), null,
-                paths.sourceDirs(), path -> false, paths.files(gateFiles));
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()), null, paths.sourceDirs(),
+                path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
             throw new GateFailedException(List.of("A baseline needs a clean working tree at one commit. HEAD is "
@@ -213,7 +213,7 @@ final class Commands {
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, testTasks, finished.keySet(),
-                    tree.headCommit(), toolchain);
+                    tree.headCommit(), toolchain).withIgnoredFiles(tree.ignoredFiles());
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
@@ -228,7 +228,9 @@ final class Commands {
         try {
             CoverageJson.writeFile(newCoverage, coverage);
             GraphJson.writeFile(newGraph, head);
-            receipt = BaselineReceipt.of(coverage, Digests.sha256(newCoverage), Digests.sha256(newGraph));
+            // Of what was written, and not of what is in the files by now.
+            receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)),
+                    Digests.sha256(GraphJson.write(head)));
             receipt.write(newReceipt, seal);
             // The receipt is last: until then, an old receipt does not match the new files.
             SequencedMap<Path, Path> contents = new LinkedHashMap<>();
@@ -280,14 +282,18 @@ final class Commands {
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
-        SelectionDocument plan = SelectionDocument.read(selectionFile);
+        // Each file is read once: the receipt is about the plan that was verified, also if another one replaces the
+        // file meanwhile.
+        Snapshot planFile = Snapshot.read(selectionFile);
+        SelectionDocument plan = SelectionDocument.parse(planFile);
+        Snapshot headGraphFile = Snapshot.read(headGraph);
         CoverageBaseline coverage = null;
         String coverageSha256 = null;
-        if (plan.baselineCoverageSha256() != null) {
-            boolean exists = baselineCoverage != null && Files.exists(baselineCoverage);
-            coverageSha256 = exists ? Digests.sha256(baselineCoverage) : null;
+        if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
+            Snapshot coverageFile = Snapshot.read(baselineCoverage);
+            coverageSha256 = coverageFile.sha256();
             if (plan.baselineCoverageSha256().equals(coverageSha256)) {
-                coverage = CoverageJson.readFile(baselineCoverage);
+                coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
             }
         }
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
@@ -301,15 +307,16 @@ final class Commands {
         }
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
-        WorkingTree tree = WorkingTree.capture(layout.repoRoot(), GitRepository.open(layout.repoRoot()),
+        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), paths.sourceDirs(), switchFiles, path -> false);
-        RunInput input = new RunInput(plan, tree, GraphJson.readFile(headGraph), Digests.sha256(headGraph),
-                coverage, coverageSha256, toolchain, markers(executions), reports, infrastructureFailures, killSwitch.active());
+        RunInput input = new RunInput(plan, paths.project(), tree, GraphJson.parse(headGraphFile.text()),
+                headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers(executions), reports,
+                infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }
-        RunReceipt.write(output, seal, input, result, Digests.sha256(selectionFile));
+        RunReceipt.write(output, seal, input, result, planFile.sha256());
         result.notices().forEach(notice -> out.println("Note: " + notice));
         if (!result.passed()) {
             throw new GateFailedException(result.problems().stream()
@@ -336,15 +343,14 @@ final class Commands {
         String expectedHead = head == null ? GitRepository.open(layout.repoRoot()).head()
                 : CanonicalJson.string(head, "head");
         ReceiptCheck.Result result = ReceiptCheck.check(new ReceiptCheck.Expectation(receipt, selection, requireSealed,
-                expectedHead, allowDirty != null && CanonicalJson.bool(allowDirty, "allowDirty"), modes), seal);
+                expectedHead, allowDirty != null && CanonicalJson.bool(allowDirty, "allowDirty"), modes,
+                new RepositoryPaths(layout).project()), seal);
         if (!result.accepted()) {
             throw new GateFailedException(result.problems().stream()
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
         out.println("Receipt accepted: " + result.summary());
-        if (!result.keyed()) {
-            out.println("Note: The seal is a plain digest. It shows that the file is intact, not who wrote it.");
-        }
+        result.notes().forEach(note -> out.println("Note: " + note));
     }
 
     void explain(StrictObject request) throws IOException {

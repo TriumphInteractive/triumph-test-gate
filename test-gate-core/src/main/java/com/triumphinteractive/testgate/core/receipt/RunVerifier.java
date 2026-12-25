@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
+import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -67,21 +68,20 @@ public final class RunVerifier {
     }
 
     private boolean checkInputs() {
+        if (!input.project().equals(input.plan().project())) {
+            problem("WRONG_PROJECT", "", "The tests were selected for "
+                    + SelectionDocument.describeProject(input.plan().project()) + ", and this run is for "
+                    + SelectionDocument.describeProject(input.project()) + ".");
+        }
         if (!input.tree().headCommit().equals(selection.headCommit())) {
             problem("HEAD_CHANGED", input.tree().headCommit(), "HEAD was " + selection.headCommit()
                     + " when the tests were selected.");
         }
-        SortedMap<String, String> before = input.plan().fileDigests();
-        SortedMap<String, String> now = input.tree().digests();
-        SortedSet<String> paths = new TreeSet<>(before.keySet());
-        paths.addAll(now.keySet());
-        for (String path : paths) {
-            if (before.containsKey(path) != now.containsKey(path)
-                    || !Objects.equals(before.get(path), now.get(path))) {
-                problem("WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
-                        + " changed after the tests were selected.");
-            }
-        }
+        differences(input.plan().fileDigests(), input.tree().digests()).forEach(path -> problem(
+                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path + " changed after the tests were selected."));
+        differences(input.plan().ignoredFiles(), input.tree().ignoredFiles()).forEach(path -> problem(
+                "WORKING_TREE_CHANGED", NodeIds.fileNode(path), path
+                        + ", which Git ignores, changed after the tests were selected."));
         if (!input.headGraphSha256().equals(input.plan().headGraphSha256())) {
             problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
         }
@@ -96,6 +96,15 @@ public final class RunVerifier {
             problem("KILLSWITCH_ACTIVE", "", "The kill-switch was tripped after the tests were selected.");
         }
         return sameSources;
+    }
+
+    /** Paths that one of the maps lacks or has with another digest. A deleted file has the digest {@code null}. */
+    private static SortedSet<String> differences(SortedMap<String, String> before, SortedMap<String, String> now) {
+        SortedSet<String> paths = new TreeSet<>(before.keySet());
+        paths.addAll(now.keySet());
+        paths.removeIf(path -> before.containsKey(path) == now.containsKey(path)
+                && Objects.equals(before.get(path), now.get(path)));
+        return paths;
     }
 
     private void checkMarkers() {

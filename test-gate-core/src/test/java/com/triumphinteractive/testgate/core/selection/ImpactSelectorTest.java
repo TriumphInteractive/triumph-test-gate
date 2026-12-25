@@ -46,6 +46,8 @@ class ImpactSelectorTest {
     private final SortedMap<String, String> weakened = new TreeMap<>();
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
+    private final SortedMap<String, String> recordedIgnored = new TreeMap<>();
+    private final SortedMap<String, String> ignoredNow = new TreeMap<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
     private boolean escalateOnBoot = true;
@@ -81,10 +83,10 @@ class ImpactSelectorTest {
 
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
-                contextTests, inventory, new TreeMap<>());
+                contextTests, inventory, new TreeMap<>(), recordedIgnored);
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), "b",
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), weakened,
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), ignoredNow), weakened,
                 List.of("src/main/java", "src/test/java", "src/main/resources"),
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
@@ -247,10 +249,28 @@ class ImpactSelectorTest {
         full("UNMAPPED_FILE");
     }
 
+    /** No commit has a file that Git ignores, so the baseline says what it was. */
     @Test
-    void gitIgnoredFileInSourceDirectoryIsUnmapped() {
-        changes.add(new ChangedFile("src/main/resources/x.local", Status.GIT_IGNORED));
-        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("ignored by Git"));
+    void gitIgnoredFileInSourceDirectoryIsComparedWithTheBaseline() {
+        String local = "src/main/resources/x.local";
+        recordedIgnored.put(local, "1");
+        ignoredNow.put(local, "1");
+        assertEquals(List.of(), scoped().changedFiles());
+
+        ignoredNow.put(local, "2");
+        Selection changed = full("UNMAPPED_FILE");
+        assertEquals(local + " is ignored by Git, but it is in a source directory and was changed since the "
+                + "baseline. Nothing is known about what depends on it.", changed.escalations().getFirst().message());
+        assertEquals(List.of(local), changed.changedFiles());
+        ignoredNow.clear();
+        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("was deleted since"));
+        ignoredNow.put(local, "1");
+        ignoredNow.put("src/main/resources/y.local", "1");
+        assertTrue(full("UNMAPPED_FILE").escalations().getFirst().message().contains("y.local is ignored by Git, "
+                + "but it is in a source directory and was added since"));
+
+        ignored.add("**/*.local");
+        assertEquals(List.of("src/main/resources/y.local"), scoped().changedFiles());
     }
 
     @Test

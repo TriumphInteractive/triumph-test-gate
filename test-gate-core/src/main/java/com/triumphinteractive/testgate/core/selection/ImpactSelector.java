@@ -16,12 +16,15 @@ import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 /**
  * Decides which tests a change can affect, or that everything has to run. A pure function: it reads no files.
@@ -55,10 +58,18 @@ public final class ImpactSelector {
         collectKnownTests();
         requireKnown("policy.canaries", input.policy().canaries());
         requireKnown("policy.sourceReadingTests", input.policy().sourceReadingTests().keySet());
-        List<ChangedFile> changes = input.tree().changes().stream()
-                .filter(change -> !input.policy().gateFiles().test(change.path())).toList();
+        // What Git ignores in the source directories is in no commit, so it is compared with what the baseline
+        // recorded. Without a usable baseline, everything runs anyway.
+        Map<String, ChangedFile> ignored = new TreeMap<>();
+        if (input.baseline() != null) {
+            input.tree().ignoredChanges(input.baseline().ignoredFiles())
+                    .forEach(change -> ignored.put(change.path(), change));
+        }
+        input.tree().changes().forEach(change -> ignored.remove(change.path()));
+        List<ChangedFile> changes = Stream.concat(input.tree().changes().stream(), ignored.values().stream())
+                .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
         checkPolicy(changes);
-        checkFiles(changes);
+        checkFiles(changes, ignored.keySet());
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
 
@@ -88,7 +99,8 @@ public final class ImpactSelector {
         }
         Decision decision = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
         return new Selection(decision, natural, input.baseCommit(), input.tree().headCommit(), input.tree().dirty(),
-                input.tree().changes().stream().map(ChangedFile::path).toList(), List.copyOf(escalations),
+                Stream.concat(input.tree().changes().stream(), ignored.values().stream()).map(ChangedFile::path)
+                        .sorted().toList(), List.copyOf(escalations),
                 decision == Decision.FULL ? known : wouldSelect, wouldSelect, chosen, mayNotRun);
     }
 
@@ -193,7 +205,8 @@ public final class ImpactSelector {
         }
     }
 
-    private void checkFiles(List<ChangedFile> changes) {
+    /** @param ignored the changes that are not from Git: files that it ignores and that differ from the baseline */
+    private void checkFiles(List<ChangedFile> changes, Set<String> ignored) {
         List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
         Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
@@ -224,8 +237,10 @@ public final class ImpactSelector {
                 problem = path + " was deleted, but compiled classes still come from it.";
             } else if (!modeled.contains(path) && !matches(userIgnored, path)
                     && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
-                problem = change.status() == Status.GIT_IGNORED
-                        ? path + " is ignored by Git but below a source directory, so it is unknown whether it changed."
+                problem = ignored.contains(path)
+                        ? path + " is ignored by Git, but it is in a source directory and was "
+                                + change.status().name().toLowerCase(Locale.ROOT).replace("modified", "changed")
+                                + " since the baseline. Nothing is known about what depends on it."
                         : "Nothing is known about what depends on " + path + ".";
             }
             if (problem != null) {

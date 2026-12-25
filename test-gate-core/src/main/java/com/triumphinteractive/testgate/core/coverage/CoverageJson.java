@@ -30,10 +30,18 @@ public final class CoverageJson {
 
     /** @throws JsonException if the file is anything but a canonical coverage document */
     public static CoverageBaseline readFile(Path file) throws IOException {
-        CoverageBaseline baseline = fromJson(CanonicalJson.readFile(file));
+        return parse(Files.readString(file), file.toString());
+    }
+
+    /**
+     * @param name what a message calls the document
+     * @throws JsonException if the text is anything but a canonical coverage document
+     */
+    public static CoverageBaseline parse(String text, String name) {
+        CoverageBaseline baseline = fromJson(CanonicalJson.parseObject(text));
         // Also rejects unknown members, unsorted arrays, duplicates, and other formatting.
-        if (!write(baseline).equals(Files.readString(file))) {
-            throw new JsonException("Not a canonical coverage document: " + file);
+        if (!write(baseline).equals(text)) {
+            throw new JsonException("Not a canonical coverage document: " + name);
         }
         return baseline;
     }
@@ -61,12 +69,13 @@ public final class CoverageJson {
                 "testCoverage", baseline.testCoverage(),
                 "contextTests", baseline.contextTests(),
                 "inventory", inventory,
-                "testTasks", testTasks);
+                "testTasks", testTasks,
+                "ignoredFiles", baseline.ignoredFiles());
     }
 
     private static CoverageBaseline fromJson(Map<String, Object> json) {
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
-                "testCoverage", "contextTests", "inventory", "testTasks"), "document");
+                "testCoverage", "contextTests", "inventory", "testTasks", "ignoredFiles"), "document");
         if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
             throw new JsonException("Unsupported schemaVersion");
         }
@@ -79,7 +88,8 @@ public final class CoverageJson {
                 set(json.get("contextTests"), "contextTests"),
                 map(json.get("inventory"), "inventory",
                         (classes, task) -> map(classes, task, CoverageJson::counts)),
-                map(json.get("testTasks"), "testTasks", TestTaskSetup::parse));
+                map(json.get("testTasks"), "testTasks", TestTaskSetup::parse),
+                map(json.get("ignoredFiles"), "ignoredFiles", CanonicalJson::string));
     }
 
     private static TestCounts counts(Object value, String name) {

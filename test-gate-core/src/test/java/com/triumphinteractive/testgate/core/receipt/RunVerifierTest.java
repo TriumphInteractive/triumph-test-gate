@@ -41,6 +41,9 @@ class RunVerifierTest {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, String> plannedFiles = new TreeMap<>();
     private final SortedMap<String, String> files = new TreeMap<>();
+    private final SortedMap<String, String> plannedIgnored = new TreeMap<>();
+    private final SortedMap<String, String> ignored = new TreeMap<>();
+    private String project = "app";
     private final SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
     private final SortedMap<String, String> markers = new TreeMap<>(Map.of(":test", "plan"));
     private final SortedMap<String, String> toolchain = new TreeMap<>(Map.of("java", "21"));
@@ -96,11 +99,12 @@ class RunVerifierTest {
         Selection selection = new Selection(decision, natural, "b", "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun);
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles);
+                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app", plannedIgnored);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
-        return RunVerifier.verify(new RunInput(plan, new WorkingTree(head, false, List.of(), files), graph.data(null),
-                graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure, killSwitch));
+        return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files, ignored),
+                graph.data(null), graphDigest, baseline, baselineDigest, toolchain, markers, reports, infrastructure,
+                killSwitch));
     }
 
     private void problems(String... codes) {
@@ -326,6 +330,30 @@ class RunVerifierTest {
         reports.get(":test").remove("p.ATest");
         report(":it", "p.ATest", counts(0, "~first()", "~second()"));
         problems("TEST_NOT_EXECUTED", "NEW_SKIP", "NEW_SKIP");
+    }
+
+    @Test
+    void runOfAnotherProjectFails() {
+        project = "lib";
+        problems("WRONG_PROJECT");
+        assertEquals("The tests were selected for the project in app, and this run is for the project in lib.",
+                verify().problems().getFirst().message());
+    }
+
+    @Test
+    void ignoredFileThatChangedAfterThePlanFails() {
+        plannedIgnored.put("src/x.local", "1");
+        ignored.put("src/x.local", "1");
+        problems();
+        ignored.put("src/x.local", "2");
+        problems("WORKING_TREE_CHANGED");
+        assertEquals("src/x.local, which Git ignores, changed after the tests were selected.",
+                verify().problems().getFirst().message());
+        ignored.clear();
+        problems("WORKING_TREE_CHANGED");
+        plannedIgnored.clear();
+        ignored.put("src/y.local", "1");
+        problems("WORKING_TREE_CHANGED");
     }
 
     @Test

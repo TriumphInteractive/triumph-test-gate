@@ -47,26 +47,12 @@ class MainTest {
 
     @BeforeEach
     void copyTemplate() throws Exception {
-        Path root = temp.toRealPath().resolve("repo");
-        try (Stream<Path> files = Files.walk(template)) {
-            for (Path file : files.toList()) {
-                Files.copy(file, root.resolve(template.relativize(file).toString()));
-            }
-        }
-        project = new EngineProject(root);
+        project = EngineProject.copyOf(template, temp.toRealPath().resolve("repo"));
     }
 
     private void changeAdder() throws Exception {
         project.repo.write(ADDER, EngineProject.adder("b + a"));
         project.graph();
-    }
-
-    private List<String> codes(Map<String, Object> selection) {
-        List<String> codes = new ArrayList<>();
-        for (Object reason : CanonicalJson.array(selection.get("escalations"), "escalations")) {
-            codes.add((String) CanonicalJson.object(reason, "reason").get("code"));
-        }
-        return codes;
     }
 
     private void failsVerification(String code) throws Exception {
@@ -151,29 +137,10 @@ class MainTest {
 
     private static final String ADDER_WITH_SPARE =
             "package p;\npublic class Adder {\n    public int add(int a, int b) { return Spare.same(a) + b; }\n}\n";
-    private static final String UPPER_TEST = "src/test/java/p/UpperTest.java";
-
-    /** Makes UpperTest a test that passes for real, and records a baseline with it. */
-    private void recordUpperTest(String source) throws Exception {
-        project.repo.write(UPPER_TEST, source);
-        project.repo.commit();
-        project.graph();
-        assertEquals(null, project.runTest("UpperTest"));
-        project.shard("Adder", "Upper");
-        project.expect(0, "merge", project.mergeRequest());
-        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
-    }
-
-    /** Compiles the edit, proves that UpperTest fails with it for real, and plans. */
-    private Map<String, Object> planAfterUpperTestBroke(String failure) throws Exception {
-        project.graph();
-        Throwable thrown = project.runTest("UpperTest");
-        assertTrue(thrown instanceof AssertionError && thrown.getMessage().contains(failure), String.valueOf(thrown));
-        return project.plan();
-    }
+    private static final String UPPER_TEST = EngineProject.UPPER_TEST;
 
     private void readerIsSelected(String failure, String changed, String... selected) throws Exception {
-        Map<String, Object> selection = planAfterUpperTestBroke(failure);
+        Map<String, Object> selection = project.planAfterUpperTestBroke(failure);
         assertEquals("SCOPED", selection.get("decision"), project.output);
         assertEquals(Map.of(":test", List.of(selected)), selection.get("selectedTests"));
         Map<String, Object> reason = CanonicalJson.object(
@@ -195,7 +162,7 @@ class MainTest {
         project.repo.write("src/main/java/p/Spare.java",
                 "package p;\npublic class Spare { static int same(int a) { return a; } }\n");
         project.repo.write(ADDER, ADDER_WITH_SPARE);
-        recordUpperTest(classFileReader("Adder.<init>", "Adder.add", "Spare.<init>", "Spare.same", "Upper.<init>",
+        project.recordUpperTest(classFileReader("Adder.<init>", "Adder.add", "Spare.<init>", "Spare.same", "Upper.<init>",
                 "Upper.of"));
 
         // Formatting: every class is the same for the gate, but the line numbers in the class file are not.
@@ -250,8 +217,8 @@ class MainTest {
             }""");
 
     private void scanFindsABean(String failure, String visibleThrough) throws Exception {
-        Map<String, Object> selection = planAfterUpperTestBroke(failure);
-        assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), codes(selection), project.output);
+        Map<String, Object> selection = project.planAfterUpperTestBroke(failure);
+        assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), EngineProject.codes(selection), project.output);
         assertEquals("FULL", selection.get("decision"));
         assertTrue(project.output.contains("frameworks can see it through " + visibleThrough + "."), project.output);
         project.restoreSources();
@@ -264,7 +231,7 @@ class MainTest {
      */
     @Test
     void testClassThatComponentScanningTakesForABeanEscalates() throws Exception {
-        recordUpperTest(COMPONENT_SCAN);
+        project.recordUpperTest(COMPONENT_SCAN);
 
         project.repo.write("src/test/java/p/ExtraTest.java", """
                 package p;
@@ -301,7 +268,7 @@ class MainTest {
     /** The other side: what only configures a test does not make it a bean, and the scan proves it. */
     @Test
     void testClassThatOnlyConfiguresItselfIsNoBeanAndStaysScoped() throws Exception {
-        recordUpperTest(COMPONENT_SCAN);
+        project.recordUpperTest(COMPONENT_SCAN);
         project.repo.write("src/test/java/p/WiredTest.java", """
                 package p;
                 import org.junit.jupiter.api.Nested;
@@ -431,7 +398,7 @@ class MainTest {
         project.repo.write("lib/value.txt", "2\n");
         assertEquals("", project.repo.git("-C", "lib", "status", "--porcelain"), "Git itself does not see the edit");
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("UNMAPPED_FILE"), codes(selection), project.output);
+        assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection), project.output);
         assertTrue(project.output.startsWith("FULL: UNMAPPED_FILE: Nothing is known about what depends on lib."),
                 project.output);
         assertEquals(true, selection.get("dirty"));
@@ -482,7 +449,7 @@ class MainTest {
     void weakenedDeletedAndRenamedTestsEscalate() throws Exception {
         project.repo.write(ADDER_TEST, EngineProject.test("Adder", "one", ""));
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: An existing test source changed: "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", false);
         assertEquals("SCOPED", project.plan().get("decision"));
@@ -490,11 +457,11 @@ class MainTest {
 
         project.repo.delete(ADDER_TEST);
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
         project.repo.write("src/test/java/p/SumTest.java",
                 EngineProject.test("Adder", "one", "new Adder().add(1, 2);").replace("class Adder", "class Sum"));
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
     }
 
     /** The new class takes the place of the annotation that the import on demand would bring. */
@@ -510,7 +477,7 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
         project.repo.write("src/test/java/p/Disabled.java", "package p;\n@interface Disabled { }\n");
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -521,15 +488,15 @@ class MainTest {
         String goodReceipt = Files.readString(receipt);
 
         Files.writeString(coverage, goodCoverage.replace("p/Upper", "p/Other"));
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
         Files.writeString(coverage, goodCoverage);
         Files.writeString(receipt, goodReceipt.replace("\"testClasses\": 2", "\"testClasses\": 3"));
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
         Files.writeString(receipt, "{");
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
 
         Files.delete(receipt);
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         Map<String, Object> request = project.planRequest();
         Map<String, Object> baseline = new TreeMap<>(CanonicalJson.object(request.get("baseline"), "baseline"));
         baseline.put("requireSealed", false);
@@ -538,30 +505,30 @@ class MainTest {
         assertTrue(project.output.startsWith("SCOPED"), project.output);
 
         Files.delete(coverage);
-        assertEquals(List.of("BASELINE_MISSING"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_MISSING"), EngineProject.codes(project.plan()));
         request.put("baseline", null);
         project.expect(0, "plan", request);
-        assertEquals(List.of("BASELINE_MISSING"), codes(project.json("build/selection.json")).subList(0, 1));
+        assertEquals(List.of("BASELINE_MISSING"), EngineProject.codes(project.json("build/selection.json")).subList(0, 1));
         assertEquals(null, project.json("build/selection.json").get("baseCommit"));
     }
 
     @Test
     void sealKeyHasToMatch() throws Exception {
         project.environment.put(Seal.KEY_VARIABLE, "secret");
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         project.expect(0, "merge", project.mergeRequest());
-        assertEquals(List.of(), codes(project.plan()));
+        assertEquals(List.of(), EngineProject.codes(project.plan()));
         project.environment.clear();
-        assertEquals(List.of("BASELINE_UNSEALED"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_UNSEALED"), EngineProject.codes(project.plan()));
         project.environment.put(Seal.KEY_VARIABLE, "other");
-        assertEquals(List.of("BASELINE_INVALID"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(project.plan()));
     }
 
     @Test
     void otherToolchainAndUnavailableCommitEscalate() throws Exception {
         project.toolchain.put("java", "25");
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("TOOLCHAIN_MISMATCH"), codes(selection));
+        assertEquals(List.of("TOOLCHAIN_MISMATCH"), EngineProject.codes(selection));
         assertEquals("FULL", selection.get("naturalDecision"));
         project.toolchain.put("java", "21");
 
@@ -569,19 +536,19 @@ class MainTest {
         project.repo.git("commit", "-q", "-m", "new history");
         project.repo.git("reflog", "expire", "--expire=now", "--all");
         project.repo.git("gc", "-q", "--prune=now");
-        assertEquals(List.of("BASELINE_COMMIT_UNAVAILABLE"), codes(project.plan()));
+        assertEquals(List.of("BASELINE_COMMIT_UNAVAILABLE"), EngineProject.codes(project.plan()));
     }
 
     @Test
     void otherDiscoveryAndOtherLibrariesEscalate() throws Exception {
         project.discovery.put("excludes", "[**/UpperTest.class]");
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("excludes was [] and is [**/UpperTest.class]"), project.output);
         project.discovery.put("excludes", "[]");
 
         // As with a closure, which has no name to compare.
         project.excluded.add("p.UpperTest");
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("p.UpperTest"), project.output);
         project.excluded.clear();
         project.excluded.add("p.Unknown");
@@ -590,11 +557,11 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
 
         project.classpath.set(1, "library.jar 3");
-        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("baseline: library.jar."), project.output);
         project.classpath.set(1, "junit.jar 1");
         project.classpath.set(0, "library.jar 2");
-        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), codes(project.plan()));
+        assertEquals(List.of("TEST_CLASSPATH_CHANGED"), EngineProject.codes(project.plan()));
         assertTrue(project.output.contains("baseline: the order."), project.output);
     }
 
@@ -611,7 +578,7 @@ class MainTest {
         project.discovery.put("excludes", "[]");
         project.excluded.clear();
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), codes(selection));
+        assertEquals(List.of("TEST_DISCOVERY_CHANGED"), EngineProject.codes(selection));
         assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
         project.clearResults();
         project.report("AdderTest", "one()");
@@ -662,7 +629,7 @@ class MainTest {
         assertEquals(Map.of(":test", List.of("p.UpperTest")), tripped.get("missedFailures"));
 
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("KILLSWITCH_ACTIVE"), codes(selection));
+        assertEquals(List.of("KILLSWITCH_ACTIVE"), EngineProject.codes(selection));
         assertEquals("SCOPED", selection.get("naturalDecision"));
 
         Map<String, Object> clear = new TreeMap<>(Map.of("schemaVersion", 1, "reason", " ", "killSwitch",
@@ -681,7 +648,7 @@ class MainTest {
         assertEquals("SCOPED", project.plan().get("decision"));
 
         project.repo.write(".test-gate/killswitch.json", "not json");
-        assertEquals(List.of("KILLSWITCH_ACTIVE"), codes(project.plan()));
+        assertEquals(List.of("KILLSWITCH_ACTIVE"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -695,7 +662,7 @@ class MainTest {
         project.graph();
         project.repo.delete("notes.txt");
         project.expect(2, "merge", project.mergeRequest());
-        assertEquals(List.of(), codes(project.plan()));
+        assertEquals(List.of(), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -785,7 +752,7 @@ class MainTest {
         project.policy.put("sourceReadingTests", Map.of("p.AdderTest", List.of(path)));
         project.repo.write(path, "{}");
         Map<String, Object> selection = project.plan();
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(selection));
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(selection));
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());
@@ -821,7 +788,7 @@ class MainTest {
     @Test
     void backupOfTheKillSwitchIsNotExempt() throws Exception {
         project.repo.write(".test-gate/killswitch.json.bak", "{}");
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), codes(project.plan()));
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(project.plan()));
     }
 
     @Test
@@ -884,7 +851,7 @@ class MainTest {
         project.repo.write(ADDER_TEST, EngineProject.test("Adder", "renamed", "new Adder().add(1, 2);")
                 .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
         project.graph();
-        assertEquals(List.of("TEST_WEAKENED"), codes(project.plan()));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
         project.clearResults();
         reportSkipped("LaterTest", "soon()");
         reportSkipped("AdderTest", "renamed()");
@@ -1130,7 +1097,7 @@ class MainTest {
         Map<String, Object> request = project.planRequest();
         request.put("forceFull", true);
         project.expect(0, "plan", request);
-        assertEquals(List.of("FORCED"), codes(project.json("build/selection.json")));
+        assertEquals(List.of("FORCED"), EngineProject.codes(project.json("build/selection.json")));
         assertTrue(project.output.startsWith("FULL: FORCED: A full run was requested."), project.output);
     }
 
