@@ -107,6 +107,7 @@ class IsolationTest {
                     }
                     repositories { maven { url = uri("${rootDir}/stub/repo") } }
                     """ + TestProject.JUNIT);
+            project.write(name + "/src/main/java/" + name + "/One.java", "package " + name + ";\npublic class One { }\n");
             project.write(name + "/src/test/java/" + name + "/OneTest.java", """
                     package %s;
                     class OneTest { @org.junit.jupiter.api.Test void works() { } }
@@ -122,7 +123,7 @@ class IsolationTest {
                 + "projects that build the class paths of the test tasks", -1).length - 1, result.getOutput());
         project.append("a/build.gradle", "compileJava.onlyIf { false }\n");
         assertEquals(SUCCESS, project.run(":b:testGateVerify", isolated).task(":b:testGateVerify").getOutcome());
-        assertTrue(project.fail(":b:testGateVerify").getOutput().contains("A condition skipped :a:compileJava."));
+        assertTrue(project.fail(":b:testGateVerify").getOutput().contains("A condition skipped :a:compileJava, and "));
         project.write("a/build.gradle", project.read("a/build.gradle").replace("compileJava.onlyIf { false }\n", ""));
         project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true", "--parallel", isolated);
         assertTrue(project.exists("a/.test-gate/baseline/receipt.json"));

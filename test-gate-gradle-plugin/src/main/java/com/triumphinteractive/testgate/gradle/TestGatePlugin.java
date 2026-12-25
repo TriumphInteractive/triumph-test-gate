@@ -173,6 +173,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private final Provider<GateFiles> allGateFiles;
         private final Provider<CurrentBuild> current;
 
+        private final Map<String, List<String>> producerOutputs = new TreeMap<>();
+        private final Map<String, List<String>> producerDependencies = new TreeMap<>();
         private List<Object> gateFiles;
         private TaskProvider<TestGateGraph> graph;
         private TaskProvider<TestGatePlan> plan;
@@ -198,8 +200,13 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             this.allGateFiles = GateFiles.of(project.getGradle());
             // The receipt is where testGateVerify writes it, also if a build script moves it.
             this.current = project.getGradle().getSharedServices().registerIfAbsent(
-                    "testGateBuild" + project.getPath(), CurrentBuild.class,
-                    spec -> spec.getParameters().getReceipt().set(project.provider(this::receiptFile)));
+                    "testGateBuild" + project.getPath(), CurrentBuild.class, spec -> {
+                        spec.getParameters().getReceipt().set(project.provider(this::receiptFile));
+                        // Known when the task graph is ready, which is before anything asks for the service.
+                        spec.getParameters().getProducerOutputs().set(project.provider(() -> producerOutputs));
+                        spec.getParameters().getProducerDependencies().set(
+                                project.provider(() -> producerDependencies));
+                    });
         }
 
         void register() {
@@ -541,6 +548,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             if (isPlanned(taskGraph, graph)) {
                 observeProducers(taskGraph);
             }
+            if (gating) {
+                // After the producers are known: the service takes them with it when something asks for it.
+                listeners.onTaskCompletion(current);
+            }
 
             if (planned.isEmpty()) {
                 return;
@@ -578,7 +589,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             if (!project.getGradle().getStartParameter().isDryRun()) {
                 RunFiles.delete(receiptFile().getAsFile());
             }
-            listeners.onTaskCompletion(current);
         }
 
         private boolean isPlanned(TaskExecutionGraph taskGraph, TaskProvider<?> task) {
@@ -630,9 +640,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         /**
          * Old class files would hide every change, and an old archive of a project that this one depends on would be
-         * tested in the place of its code. So each task that writes classes or resources of the project, or that
-         * the class paths of the test tasks are built by, in this project, in the other projects of the build, and
-         * in included builds, must do its work.
+         * tested in the place of its code. So each task that writes classes or resources of the project must do its
+         * work. Of the tasks that the class paths of the test tasks are built by, in this project, in the other
+         * projects of the build, and in included builds, a condition may skip one only if nothing uses what it left:
+         * the build service finds that out when the tasks run.
          */
         private void observeProducers(TaskExecutionGraph taskGraph) {
             Set<File> outputs = outputDirs().keySet();
@@ -686,6 +697,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 }
                 requireErrors(task);
                 String name = taskName(task);
+                producerOutputs.put(name, outputs(task));
                 if (forClassPaths.add(name) && !producers.contains(name)) {
                     CurrentBuild.observe(task, name, current);
                 }
@@ -721,15 +733,30 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Deque<Task> open = new ArrayDeque<>(starts);
             while (!open.isEmpty()) {
                 Task task = open.remove();
+                List<String> names = new ArrayList<>();
                 for (Task dependency : task.getTaskDependencies().getDependencies(task)) {
+                    names.add(taskName(dependency));
                     // Gradle cannot tell what an excluded task depends on.
                     if (result.add(dependency) && isScheduled(dependency)
                             && (otherProjects || dependency.getProject().equals(project))) {
                         open.add(dependency);
                     }
                 }
+                if (otherProjects) {
+                    names.sort(null);
+                    producerDependencies.put(taskName(task), names);
+                }
             }
             return result;
+        }
+
+        /** The files and directories that a task declares as its outputs. */
+        private static List<String> outputs(Task task) {
+            try {
+                return task.getOutputs().getFiles().getFiles().stream().map(File::getAbsolutePath).sorted().toList();
+            } catch (RuntimeException e) {
+                return List.of(CurrentBuild.UNKNOWN);
+            }
         }
 
         private static boolean writes(Task task, Set<File> directories) {

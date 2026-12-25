@@ -1,15 +1,23 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import org.gradle.api.GradleException;
 import org.gradle.api.Task;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.services.BuildService;
 import org.gradle.api.services.BuildServiceParameters;
@@ -36,8 +44,25 @@ public abstract class CurrentBuild
 
         /** Where {@code testGateVerify} writes. */
         RegularFileProperty getReceipt();
+
+        /**
+         * The tasks that build what is on the class paths of the test tasks, each with the files and directories
+         * that it declares as its outputs. {@link #UNKNOWN} alone if they cannot be told.
+         */
+        MapProperty<String, List<String>> getProducerOutputs();
+
+        /** Those tasks and the tasks between them, each with the tasks that it depends on directly. */
+        MapProperty<String, List<String>> getProducerDependencies();
     }
 
+    /** In the place of the outputs of a task. */
+    public static final String UNKNOWN = "";
+
+    private volatile Map<String, List<String>> producerOutputs;
+    private volatile Map<String, List<String>> producerDependencies;
+    /** Skipped task to what uses a file that it left. */
+    private final Map<String, String> leftoverUses = new ConcurrentHashMap<>();
+    private volatile boolean plannedWork;
     private final Set<String> reached = ConcurrentHashMap.newKeySet();
     private volatile Map<String, SortedSet<String>> graphClassFiles;
     private volatile String runId;
@@ -119,6 +144,134 @@ public abstract class CurrentBuild
                     + "may be older than their sources. A task that has nothing to do is fine if Gradle finds that "
                     + "out by its inputs and outputs (up to date), and not by a condition.");
         }
+    }
+
+    /**
+     * A condition may skip a task that builds something for the class paths of the test tasks, in this project or in
+     * one that it depends on, as long as nothing uses what the task left from an earlier build: such a file may be
+     * older than its sources, and it would be compared, tested, and found unchanged in the place of the code that is
+     * there now. A file is used if it is on a class path of the test tasks, or if a task that builds something for
+     * them has it among its inputs. A skipped task that left nothing, or only a report that nobody reads, does no
+     * harm.
+     *
+     * @param step       the task that asks
+     * @param tasks      names of the tasks, each observed with {@link #observe}
+     * @param classPaths test task path to its class path
+     */
+    public void requireNoLeftovers(String step, Set<String> tasks, Map<String, Set<File>> classPaths) {
+        List<String> problems = new ArrayList<>();
+        for (String task : new TreeSet<>(tasks)) {
+            if (reached.contains(task)) {
+                continue;
+            }
+            String use = leftoverUses.get(task);
+            List<String> roots = producerOutputs().getOrDefault(task, List.of(UNKNOWN));
+            if (use == null && roots.contains(UNKNOWN)) {
+                use = "the test gate cannot tell what it left from an earlier build: its outputs are not known. "
+                        + NOT_RELATED;
+            }
+            for (Map.Entry<String, Set<File>> classPath : new TreeMap<>(classPaths).entrySet()) {
+                String file = use == null ? leftover(roots, classPath.getValue()) : null;
+                if (file != null) {
+                    use = "what it left from an earlier build is on the class path of " + classPath.getKey() + ": "
+                            + file + ".";
+                }
+            }
+            if (use != null) {
+                problems.add("A condition skipped " + task + ", and " + use);
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException(String.join(" ", problems) + " " + step + " cannot go on: the test gate cannot "
+                    + "compare or test class files, resources, or archives that may be older than their sources. Let "
+                    + "the task run, or delete what it left. A task that has nothing to do is fine if Gradle finds "
+                    + "that out by its inputs and outputs (up to date), and not by a condition.");
+        }
+    }
+
+    private static final String NOT_RELATED = "If the task has nothing to do with what is tested, let check depend "
+            + "on it, and not a task that the classes, the resources, or the archives of the project need.";
+
+    /**
+     * Called when Gradle has asked the conditions of a producer and none skipped it. The tasks that it depends on
+     * have ended by now, so one of them that was not reached was skipped, and this task is about to read what that
+     * one left, if it has such a file among its inputs.
+     */
+    private void reached(String name, Task task) {
+        reached.add(name);
+        Map<String, List<String>> outputs = producerOutputs();
+        Deque<String> open = new ArrayDeque<>(producerDependencies().getOrDefault(name, List.of()));
+        Set<String> seen = new HashSet<>();
+        Set<File> inputs = null;
+        while (!open.isEmpty()) {
+            String dependency = open.remove();
+            if (!seen.add(dependency)) {
+                continue;
+            }
+            open.addAll(producerDependencies().getOrDefault(dependency, List.of()));
+            List<String> roots = outputs.get(dependency);
+            if (roots == null || reached.contains(dependency) || leftoverUses.containsKey(dependency)) {
+                continue;
+            }
+            if (roots.contains(UNKNOWN)) {
+                leftoverUses.put(dependency, "the test gate cannot tell whether " + name + " reads what it left from "
+                        + "an earlier build: its outputs are not known. " + NOT_RELATED);
+                continue;
+            }
+            if (inputs == null) {
+                try {
+                    inputs = task.getInputs().getFiles().getFiles();
+                } catch (RuntimeException e) {
+                    leftoverUses.put(dependency, "the test gate cannot tell whether " + name + " reads what it left "
+                            + "from an earlier build: the inputs of " + name + " are not known (" + e.getMessage()
+                            + "). " + NOT_RELATED);
+                    continue;
+                }
+            }
+            String file = leftover(roots, inputs);
+            if (file != null) {
+                leftoverUses.put(dependency, name + " reads what it left from an earlier build: " + file + ".");
+            }
+        }
+    }
+
+    /**
+     * @param roots files and directories that a skipped task declares as its outputs
+     * @param used  files and directories that something reads
+     * @return a file or directory that exists and is both below a root and among what is read, or null
+     */
+    static String leftover(List<String> roots, Set<File> used) {
+        for (String root : roots) {
+            Path output = Path.of(root);
+            for (File file : used) {
+                Path path = file.toPath();
+                if (path.startsWith(output) && file.exists()) {
+                    return file.getPath();
+                }
+                if (output.startsWith(path) && Files.exists(output)) {
+                    return root;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Map<String, List<String>> producerOutputs() {
+        Map<String, List<String>> outputs = producerOutputs;
+        if (outputs == null) {
+            outputs = getParameters().getProducerOutputs().getOrElse(Map.of());
+            producerOutputs = outputs;
+        }
+        return outputs;
+    }
+
+    private Map<String, List<String>> producerDependencies() {
+        Map<String, List<String>> dependencies = producerDependencies;
+        if (dependencies == null) {
+            dependencies = getParameters().getProducerDependencies().getOrElse(Map.of());
+            producerDependencies = dependencies;
+        }
+        return dependencies;
     }
 
     /** @param reports the reports in the report directory of a test task directly before its tests */
@@ -217,7 +370,7 @@ public abstract class CurrentBuild
 
         @Override
         public boolean isSatisfiedBy(Task task) {
-            service.get().reached.add(path);
+            service.get().reached(path, task);
             return true;
         }
     }

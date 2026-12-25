@@ -88,24 +88,133 @@ class ClassPathProducersTest {
         // What the tests need is gone now, and only the old archive still has it.
         project.write(GREETING, greeting("two"));
         project.write("lib/src/main/resources/lib.txt", "two");
-        String skipped = "A condition skipped :lib:" + task + (included ? " (of another build)" : "") + ". ";
+        String skipped = "A condition skipped :lib:" + task + (included ? " (of another build)" : "") + ", and ";
         for (int run = 0; run < 2; run++) {
             BuildResult result = project.fail(VERIFY, "-Pskip");
             assertEquals(run == 1, result.getOutput().contains("Reusing configuration cache."), result.getOutput());
-            assertTrue(result.getOutput().contains(skipped + "testGatePlan cannot go on: the test gate cannot compare "
-                    + "or test class files, resources, or archives that may be older than their sources."),
-                    result.getOutput());
+            assertUsed(result, skipped, task);
+            assertTrue(result.getOutput().contains(" testGatePlan cannot go on: the test gate cannot compare or test "
+                    + "class files, resources, or archives that may be older than their sources. Let the task run, or "
+                    + "delete what it left."), result.getOutput());
             assertNull(result.task(":test"), result.getOutput());
             assertFalse(project.passed());
         }
         BuildResult recording = project.fail(MERGE, COLLECT, "-Pskip");
-        assertTrue(recording.getOutput().contains(skipped + "testGatePrepareRecording cannot go on"),
-                recording.getOutput());
+        assertUsed(recording, skipped, task);
+        assertTrue(recording.getOutput().contains(" testGatePrepareRecording cannot go on"), recording.getOutput());
         assertNull(recording.task(":test"), recording.getOutput());
 
         // The honest answer of the same change.
         BuildResult red = project.fail(VERIFY);
         assertTrue(red.getOutput().contains("failed: demo.LibTest"), red.getOutput());
+    }
+
+    /** The message names what the skipped task left and who uses it: a task that reads it, or a class path. */
+    private static void assertUsed(BuildResult result, String skipped, String task) {
+        String output = result.getOutput();
+        int start = output.indexOf(skipped);
+        assertTrue(start >= 0, output);
+        String use = output.substring(start + skipped.length(), output.indexOf('\n', start)).strip();
+        String left = switch (task) {
+            case "jar" -> "lib-1.0.jar";
+            case "processResources" -> "resources";
+            default -> "classes";
+        };
+        assertTrue(use.matches("(:.+ reads what it left from an earlier build|what it left from an earlier build is "
+                + "on the class path of :test): \\S*" + left + "\\S*\\. .*"), use);
+    }
+
+    /**
+     * A skipped task that left nothing has nothing old that could be tested: the run goes on, and says what the tests
+     * say without the work of that task.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void skippedTaskThatLeftNothingDoesNotStopTheRun(boolean included) {
+        TestProject project = withLibrary(included, "jar.onlyIf { false }");
+        for (String[] arguments : new String[][] {{VERIFY, "-Pskip"}, {MERGE, COLLECT, "-Pskip"}}) {
+            BuildResult result = project.fail(arguments);
+            assertFalse(result.getOutput().contains("A condition skipped"), result.getOutput());
+            assertEquals(SKIPPED, result.task(":lib:jar") == null ? SKIPPED : result.task(":lib:jar").getOutcome());
+            // There is no archive of the library, so there is no library.
+            assertTrue(result.getOutput().contains("LibTest"), result.getOutput());
+            assertFalse(project.passed());
+            assertFalse(project.exists(".test-gate/baseline/receipt.json"));
+        }
+    }
+
+    /**
+     * Ordinary tasks with a condition. A report that nobody reads is no input of the tests, wherever its task hangs.
+     * Sources that a skipped generator left are compiled, and so are tested in the place of what the generator would
+     * write now.
+     */
+    @Test
+    void optionalTaskWhoseOutputNobodyReadsCanBeSkipped() {
+        TestProject project = TestProject.java(directory, """
+                def skip = providers.gradleProperty('skip').isPresent()
+                def lint = tasks.register('lint') {
+                    def report = layout.buildDirectory.file('reports/lint.txt')
+                    outputs.file(report)
+                    doLast { report.get().asFile.text = 'fine' }
+                    onlyIf { !skip }
+                }
+                tasks.named('classes') { dependsOn lint }
+                """);
+        // Without the old report, and with it.
+        for (int round = 0; round < 2; round++) {
+            for (int run = 0; run < 2; run++) {
+                BuildResult result = project.run(VERIFY, "-Pskip");
+                assertEquals(SKIPPED, result.task(":lint").getOutcome());
+                assertTrue(project.passed());
+            }
+            project.run(MERGE, COLLECT, "-Pskip");
+            assertTrue(project.exists(".test-gate/baseline/receipt.json"));
+            project.run(VERIFY);
+            assertTrue(project.exists("build/reports/lint.txt"));
+        }
+    }
+
+    @Test
+    void skippedGeneratorStopsTheRunWhileItsOldSourcesAreCompiled() {
+        TestProject project = TestProject.java(directory, """
+                def skip = providers.gradleProperty('skip').isPresent()
+                def word = providers.gradleProperty('word').getOrElse('one')
+                def generate = tasks.register('generate') {
+                    def target = layout.buildDirectory.file('generated/demo/Word.java')
+                    inputs.property('word', word)
+                    outputs.dir(layout.buildDirectory.dir('generated'))
+                    doLast {
+                        target.get().asFile.parentFile.mkdirs()
+                        target.get().asFile.text =
+                                "package demo; public class Word { public static String text() { return \\"${word}\\"; } }"
+                    }
+                    onlyIf { !skip }
+                }
+                sourceSets.main.java.srcDir layout.buildDirectory.dir('generated')
+                compileJava.dependsOn generate
+                """);
+        project.test("test", "WordTest", "org.junit.jupiter.api.Assertions.assertEquals(\"one\", Word.text());");
+
+        // Nothing is generated and nothing is left: the compiler says what that means.
+        BuildResult none = project.fail(VERIFY, "-Pskip");
+        assertFalse(none.getOutput().contains("A condition skipped"), none.getOutput());
+        assertTrue(none.getOutput().contains("WordTest.java"), none.getOutput());
+
+        project.run(MERGE, COLLECT);
+        project.run(VERIFY);
+        assertTrue(project.passed());
+        // The word is "two" now, and the old source still says "one".
+        for (String[] arguments : new String[][] {{VERIFY, "-Pskip", "-Pword=two"}, {VERIFY, "-Pskip", "-Pword=two"},
+                {MERGE, COLLECT, "-Pskip", "-Pword=two"}}) {
+            BuildResult result = project.fail(arguments);
+            assertTrue(result.getOutput().matches("(?s).*A condition skipped :generate, and :compileJava reads what it "
+                    + "left from an earlier build: \\S*Word\\.java\\. testGate(Plan|PrepareRecording) cannot go on.*"),
+                    result.getOutput());
+            assertNull(result.task(":test"), result.getOutput());
+            assertFalse(project.passed());
+        }
+        BuildResult red = project.fail(VERIFY, "-Pword=two");
+        assertTrue(red.getOutput().contains("failed: demo.WordTest"), red.getOutput());
     }
 
     @ParameterizedTest
@@ -170,7 +279,8 @@ class ClassPathProducersTest {
         project.run(VERIFY);
         for (List<String> arguments : List.of(List.of(VERIFY, "-Pskip"), List.of(MERGE, COLLECT, "-Pskip"))) {
             BuildResult result = project.fail(arguments.toArray(String[]::new));
-            assertTrue(result.getOutput().contains("A condition skipped :jar. "), result.getOutput());
+            assertTrue(result.getOutput().contains("A condition skipped :jar, and what it left from an earlier build "
+                    + "is on the class path of :integrationTest: "), result.getOutput());
             assertNull(result.task(":integrationTest"), result.getOutput());
             assertFalse(project.passed());
         }

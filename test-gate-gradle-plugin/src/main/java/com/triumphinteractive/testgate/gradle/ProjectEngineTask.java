@@ -129,7 +129,11 @@ public abstract class ProjectEngineTask extends EngineTask {
      */
     RunState describeRun() {
         CurrentBuild build = getCurrentBuild().get();
-        build.requireReached(getName(), getClassPathProducers().get());
+        Map<String, Set<File>> classPathFiles = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            classPathFiles.put(test.getPath().get(), test.getClasspath().getFiles());
+        }
+        build.requireNoLeftovers(getName(), getClassPathProducers().get(), classPathFiles);
         if (getOtherProjectsUnknown().get()) {
             getLogger().lifecycle("Isolated projects are on: the test gate cannot see the tasks of other projects "
                     + "that build the class paths of the test tasks, so it does not notice if a condition skips one "

@@ -470,17 +470,31 @@ named as limits in this section.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
   Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
-- The same holds for every task that builds what is on the class path of a participating test task (**Changed**): the
-  archive, compiler, and resource tasks of the projects that this one depends on, in the same build and in included
-  builds, and the jar of the project itself. They are the task dependencies of the class paths, followed through all
-  projects, that declare an output; a task without one leaves nothing behind that could be old.
-  `testGatePlan` and the start of a recording fail if a condition skipped one
-  (`A condition skipped :lib:compileJava`, with `(of another build)` for an included build), because the old archive
-  would be compared with the baseline, found unchanged, and tested in the place of the code. `-x` on such a task and a
-  compiler there with `failOnError = false` fail the build, too.
+  The compilers of precompiled Grails views are looked for only with the Grails adapter, and by their names
+  (`compile...GroovyPages`, `compile...Views`), so that the plugin creates no compile task of another plugin to ask
+  what it is (**Changed**). A test registers a compile task that fails when it is created.
+- For every other task that builds something for the class path of a participating test task, the rule is about what
+  the task left from an earlier build (**Changed**). These tasks are the task dependencies of the class paths,
+  followed through all projects, that declare an output: the archive, compiler, resource, and generator tasks of the
+  projects that this one depends on, in the same build and in included builds, the jar of the project itself, and
+  what those need. A condition may skip one of them as long as nothing uses a file below its declared outputs.
+  `testGatePlan` and the start of a recording fail if such a file is on the class path of a participating test task,
+  or among the declared inputs of another of these tasks that did run
+  (`A condition skipped :lib:compileJava, and :lib:jar reads what it left from an earlier build: <file>`, with
+  `(of another build)` for an included build): the old file would be compared with the baseline, found unchanged, and
+  tested in the place of the code. So a generator with `onlyIf` that left no sources, an optional report that no task
+  reads, and a task whose output was deleted do not stop the run; old generated sources that the compiler reads, and
+  an old jar on the class path, do. If the outputs of the skipped task or the inputs of its reader cannot be
+  determined, the run stops, and the message says how to keep such a task away from the class path (let `check`
+  depend on it). A file is looked for when the reader starts and when the run is planned, so the outputs of a task are
+  never resolved before the tasks that it depends on have ended. `-x` on such a task and a compiler there with
+  `failOnError = false` fail the build.
+  Known limit: a file that a task reads without declaring it as an input.
   Not supported: with isolated projects Gradle does not let a project ask for task dependencies, so nothing of this is
   checked for other projects, and `testGatePlan` and the start of a recording say so in one line of their output. A
-  test shows the line and the skipped compiler that is not noticed.
+  test shows the line and the skipped compiler that is not noticed. A listener for the end of tasks would name the
+  skipped tasks of other projects, but not what they write or who reads it, so it could only refuse every condition
+  in every project.
 - A test task fails if its filters, options, candidate classes, or its class path differ from what the engine was
   told, directly before its tests (**Changed**) and directly after them, for example because of a `doFirst` or of a
   task that ran in between. It then writes no marker, so there is no receipt and no
