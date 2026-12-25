@@ -99,7 +99,11 @@ enum Operation {
     ADVICE("org/springframework/aop/framework/DefaultAdvisorChainFactory", "getInterceptorsAndDynamicInterceptionAdvice",
             "(Lorg/springframework/aop/framework/Advised;Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/List;",
             true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
-    /** The cache aspect of Spring learns the operations of a method. Only says whether it keeps a result. */
+    /**
+     * The cache aspect of Spring handles a call. Once it has the operations of the method, and they are more than
+     * evictions, all that follows decides what a cache gets: the conditions and the keys of the annotations, the caches
+     * that a resolver names, the method, the veto, and the write.
+     */
     CACHE("org/springframework/cache/interceptor/CacheAspectSupport", "execute",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/Object;Ljava/lang/reflect/Method;"
                     + "[Ljava/lang/Object;)Ljava/lang/Object;", true, Check.OWNER,
@@ -107,15 +111,42 @@ enum Operation {
             new Inside("org/springframework/cache/interceptor/CacheOperationSource", "getCacheOperations",
                     "(Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/Collection;", false, "cacheOperations",
                     "(Ljava/lang/Object;)V")),
-    /** The cache aspect runs the method: there was no entry, or the method always runs. */
+    /**
+     * The cache aspect runs the method: there was no entry, or the method always runs. A result that is a future gets its
+     * value later.
+     */
     CACHED_METHOD("org/springframework/cache/interceptor/CacheAspectSupport", "invokeOperation",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true, Check.OWNER,
-            new Entry("operationStarted", 0), new Entry("keepFinished", 0)),
+            new Entry("cachePartStarted", 0), new Entry("resultFinished", Entry.RESULT)),
+    /**
+     * The cache aspect goes on after the lookup: it runs the method, asks the conditions of the puts, and writes. For a
+     * future from the cache, it does so when the future is complete, on whatever thread.
+     */
+    CACHE_EVALUATION("org/springframework/cache/interceptor/CacheAspectSupport", "evaluate",
+            "(Ljava/lang/Object;Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/reflect/Method;"
+                    + "Lorg/springframework/cache/interceptor/CacheAspectSupport$CacheOperationContexts;)"
+                    + "Ljava/lang/Object;", true, Check.OWNER,
+            new Entry("cachePartStarted", 0), new Entry("keepFinished", 0)),
+    /** The cache aspect writes an entry: it asks the veto and, for the result, the key. Also after a future is complete. */
+    CACHE_PUT("org/springframework/cache/interceptor/CacheAspectSupport$CachePutRequest", "performCachePut",
+            "(Ljava/lang/Object;)V", true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** The cache aspect evicts: it asks the condition and the key of each eviction. What stays is what it keeps. */
+    CACHE_EVICTION("org/springframework/cache/interceptor/CacheAspectSupport", "performCacheEvicts",
+            "(Ljava/util/List;Ljava/lang/Object;)V", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /**
+     * The cache aspect has a reactive result, whose value is made when somebody subscribes. Nothing follows that, so
+     * the recording is uncertain.
+     */
+    CACHE_REACTIVE_PUT("org/springframework/cache/interceptor/CacheAspectSupport$ReactiveCachingHandler",
+            "processPutRequest", "*", true, Check.OWNER, null, new Entry("reactiveResult", Entry.RESULT)),
+    CACHE_REACTIVE_SYNC("org/springframework/cache/interceptor/CacheAspectSupport$ReactiveCachingHandler",
+            "executeSynchronized", "*", true, Check.OWNER, null, new Entry("reactiveResult", Entry.RESULT)),
     /** The cache aspect for the annotations of JCache gets a result, from the cache or from the method. */
     JCACHE_RESULT("org/springframework/cache/jcache/interceptor/CacheResultInterceptor", "invoke",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvocationContext;"
                     + "Lorg/springframework/cache/interceptor/CacheOperationInvoker;)Ljava/lang/Object;", true,
-            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("resultFinished", Entry.RESULT)),
     /** A servlet container initializes a servlet or a filter, at its start or at the first request. */
     SERVLET(null, "init", "(Ljakarta/servlet/ServletConfig;)V", true, Check.NONE, new Entry("keptStarted", 0),
             new Entry("keepFinished", 0)),
@@ -126,15 +157,29 @@ enum Operation {
             "org/hibernate/validator/internal/engine/constraintvalidation/AbstractConstraintValidatorManagerImpl",
             "createAndInitializeValidator", "*Ljakarta/validation/ConstraintValidator;", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
-    /** Jackson 3 and 2 build the serializer or the deserializer of a type and keep it. */
-    SERIALIZER("tools/jackson/databind/SerializationContext", "_createAndCache*", "*", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /**
+     * Jackson 3 and 2 build the serializer or the deserializer of a type and keep it. After that, they ask the one that
+     * they have which one to use for a property or for a root value, and they make the resolver of the type ids of a
+     * base type. The object that asked keeps these answers.
+     */
+    SERIALIZER("tools/jackson/databind/SerializationContext",
+            "_createAndCache*|handle*Contextualization|findTypeSerializer|findPropertyTypeSerializer", "*", true,
+            Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
     DESERIALIZER("tools/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
-    SERIALIZER_2("com/fasterxml/jackson/databind/SerializerProvider", "_createAndCache*", "*", true, Check.OWNER,
+    DESERIALIZER_CONTEXT("tools/jackson/databind/DeserializationContext",
+            "handle*Contextualization|findTypeDeserializer|findPropertyTypeDeserializer"
+                    + "|findPropertyContentTypeDeserializer", "*", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    SERIALIZER_2("com/fasterxml/jackson/databind/SerializerProvider",
+            "_createAndCache*|handle*Contextualization|findTypeSerializer", "*", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
     DESERIALIZER_2("com/fasterxml/jackson/databind/deser/DeserializerCache", "_createAndCache*", "*", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    DESERIALIZER_CONTEXT_2("com/fasterxml/jackson/databind/DeserializationContext", "handle*Contextualization", "*",
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    DESERIALIZER_TYPE_2("com/fasterxml/jackson/databind/deser/BasicDeserializerFactory", "findTypeDeserializer", "*",
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
     /** Grails remembers which URL mapping matches an address. Runs only when it does not know. */
     URL_MAPPING("org/grails/web/mapping/DefaultUrlMappingsHolder", "matchMapping",
             "(Lgrails/web/mapping/UrlMapping;*)Lgrails/web/mapping/UrlMappingInfo;", true, Check.OWNER,

@@ -55,6 +55,8 @@ dependencies {
     testImplementation "tools.jackson.core:jackson-databind:${lower.jackson}"
     // Both lanes of Spring Boot manage this version.
     testImplementation 'org.hibernate.validator:hibernate-validator:9.1.6.Final'
+    // With it, the cache aspect of Spring handles reactive results.
+    testImplementation 'io.projectreactor:reactor-core:3.8.10'
 
     springNextRuntimeClasspath platform("org.junit:junit-bom:${next.junit}")
     ['core', 'beans', 'aop', 'expression', 'context', 'test', 'web', 'webmvc'].each {

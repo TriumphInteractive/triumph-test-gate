@@ -375,6 +375,39 @@ class RecordedBootTest {
     }
 
     /**
+     * Spring asks more than the method to decide what a cache gets: the condition before it looks, and the veto and the
+     * key of the entry when it writes. A value that a future gets later is made after the method has returned. A later
+     * test class reads the entries and enters, of all that, only the conditions.
+     */
+    @Test
+    void whatDecidesAboutAnEntryOfACacheBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "DecisionFirstRecorded", "DecisionSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>", "evictKey", "evictWanted", "putWanted", "skip", "skipFirst", "skipSecond",
+                "syncWanted", "wanted", "writeKey"), names(boot.get("Rule")), shard::toString);
+        assertEquals(List.of("both", "later", "put", "synced", "vetoed"), names(boot.get("Decision")), shard::toString);
+        // The body of a method that only evicts stays with its test.
+        assertEquals(null, boot.get("Body"), shard::toString);
+        assertUses(shard, "DecisionSecondRecorded", List.of("Rule"), List.of("Decision", "Body"));
+    }
+
+    /** A reactive result is made when somebody subscribes, and a future of the project is not asked anything. */
+    @Test
+    void aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain() throws Exception {
+        Map<String, Object> shard = recordAny(List.of(), "StreamRecorded");
+
+        List<String> uncertain = strings(shard.get("uncertain"));
+        assertEquals(2, uncertain.size(), shard::toString);
+        assertTrue(uncertain.get(0).contains("OwnFuture"), uncertain::toString);
+        assertTrue(uncertain.get(1).contains("reactive"), uncertain::toString);
+    }
+
+    private static List<String> names(List<String> methods) {
+        return methods == null ? List.of() : methods.stream().map(method -> method.substring(0, method.indexOf(40))).toList();
+    }
+
+    /**
      * Another agent may load a class of a framework before the recorder starts, as an agent for metrics or for mocks
      * does. The recorder gives such a class its calls too.
      */
@@ -487,6 +520,21 @@ class RecordedBootTest {
         assertEquals(List.of("deserializer()I", "serializer()I"), boot.get("Chosen"), shard::toString);
         assertEquals(null, boot.get("Used"), shard::toString);
         assertUses(shard, "JsonSecondRecorded", List.of("OwnDeserializer", "OwnSerializer", "Used"), List.of("Chosen"));
+    }
+
+    /**
+     * Jackson asks project code also after it has made a serializer: the resolver of the type ids of a base type is
+     * made and initialized then, and a serializer says which serializer to use for a property. It keeps both answers.
+     */
+    @Test
+    void whatJacksonAsksAfterItHasMadeASerializerBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ContextualFirstRecorded", "ContextualSecondRecorded",
+                "ContextualThirdRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("forProperty", "readIds", "writtenIds"), names(boot.get("Json")),
+                shard::toString);
+        assertUses(shard, "ContextualThirdRecorded", List.of("SentIds", "ScaledSerializer"), List.of("Json"));
     }
 
     /**

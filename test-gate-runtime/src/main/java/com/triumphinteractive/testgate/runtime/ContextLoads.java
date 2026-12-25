@@ -18,7 +18,10 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 
 /**
  * Receives the calls that {@link ContextLoadTransformer} puts into the operations of {@link Operation}, and those that
@@ -68,7 +71,7 @@ public final class ContextLoads {
         MISS, HIT, SWITCH, KEEP, OBJECT,
         /** Not a window, but it becomes one if the method asks project code for something that it keeps. */
         PENDING,
-        /** The cache aspect runs for a method whose result it may keep. */
+        /** The cache aspect runs for a method, and has not said yet what it does to its caches. */
         CACHED,
         /** The cache aspect runs for a method, and Spring has said that it keeps no result of it. */
         UNCACHED,
@@ -249,23 +252,46 @@ public final class ContextLoads {
     }
 
     /**
-     * Spring has found the cache operations of the method, or none. It keeps the result of the method unless there is
-     * none, or all that the method does to a cache is to evict.
+     * Spring has found the cache operations of the method, or none. With none, or if all that the method does to a
+     * cache is to evict, it keeps no result. Otherwise the rest of the call is a window: the conditions, the keys, the
+     * method, the veto, and the write decide together what a later reader of the cache gets.
      */
     public static void cacheOperations(Object operations) {
-        if (!keepsResult(operations)) {
-            current.replace(Kind.CACHED, cached -> Call.UNCACHED);
-        }
+        ContextLoads loads = current;
+        loads.replace(Kind.CACHED, cached -> keepsResult(operations) ? loads.open.get().kept() : Call.UNCACHED);
     }
 
-    /** The cache aspect runs the method itself. Called from elsewhere, it counts as kept. */
-    public static void operationStarted() {
+    /**
+     * A part of the cache aspect begins that runs the method or follows it. In a call that keeps no result it is no
+     * window. Outside of such a call it is one: a method that others call, or the rest of a call whose future came from
+     * the cache and is complete now.
+     */
+    public static void cachePartStarted() {
         ContextLoads loads = current;
         loads.push(() -> {
             Open thread = loads.open.get();
             Call outer = thread.calls.peek();
-            return outer != null && outer.kind == Kind.UNCACHED ? Call.IGNORED : thread.kept();
+            return outer != null && outer.kind == Kind.UNCACHED ? Call.UNCACHED : thread.kept();
         });
+    }
+
+    /** A method whose result a cache keeps has returned it. Its window ends, unless the result is a future. */
+    public static void resultFinished(Object result) {
+        ContextLoads loads = current;
+        loads.pop(call -> {
+            if (call.keeps() || call.kind == Kind.NESTED) {
+                loads.follow(result);
+            }
+        });
+    }
+
+    /** The cache aspect has asked its handler for reactive results. A plain object says that this is none. */
+    public static void reactiveResult(Object result) {
+        ContextLoads loads = current;
+        if (loads.recorder.enabled() && result != null && result.getClass() != Object.class) {
+            loads.recorder.uncertain("The cache aspect of Spring keeps a reactive result, whose value is made after the "
+                    + "method has returned: the recorder cannot follow that");
+        }
     }
 
     /**
@@ -450,6 +476,27 @@ public final class ContextLoads {
         thread.calls.pop();
         finished(thread, call);
         enter(thread, next);
+    }
+
+    /**
+     * The value of a future that is not complete is made after the method has returned, on whatever thread. Until it is
+     * complete, a window stays open. Only a future of the JDK is asked and told anything.
+     */
+    private void follow(Object result) {
+        if (!(result instanceof Future<?>) && !(result instanceof CompletionStage<?>)) {
+            return;
+        }
+        if (result.getClass() == CompletableFuture.class) {
+            CompletableFuture<?> future = (CompletableFuture<?>) result;
+            if (!future.isDone()) {
+                recorder.keepStarted(BootRecorder.KEPT);
+                future.whenComplete((value, error) -> recorder.keepFinished(BootRecorder.KEPT));
+            }
+        } else if (!result.getClass().getName().startsWith("java.") || !(result instanceof Future<?> future)
+                || !future.isDone()) {
+            recorder.uncertain("A cache keeps a result of the class " + result.getClass().getName() + ", whose value "
+                    + "may be made after the method has returned: the recorder cannot follow that");
+        }
     }
 
     private Call startLoad(Object delegate, Object key, boolean asksCache) throws Exception {

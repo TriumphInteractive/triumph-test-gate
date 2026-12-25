@@ -17,6 +17,9 @@ import java.util.zip.ZipEntry;
 
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 
 /**
  * The table against the class files of the libraries that it names, in the lowest and in the newest supported version:
@@ -91,6 +94,11 @@ class OperationTest {
             assertNotNull(classFile, declaring + " is in none of " + jars);
             assertTrue(ContextLoadTransformer.operations(classFile).contains(operation),
                     operation + " is not in " + declaring + " of " + jars);
+            // A row without a class may have each of its methods in another class.
+            for (String name : operation.owner == null ? List.<String>of() : operation.names()) {
+                assertTrue(hasMethod(classFile, operation, name),
+                        operation + " finds no method " + name + " in " + declaring + " of " + jars);
+            }
             if (operation.start != null && operation.start.asksInside()) {
                 // Without the call inside, every load of the delegate of Spring would count as a boot.
                 assertTrue(ContextLoadTransformer.hasInside(new ClassReader(classFile), operation.method,
@@ -101,6 +109,21 @@ class OperationTest {
                     declaring, null, null, classFile));
             assertEquals(List.of(), uncertain);
         }
+    }
+
+    /** Whether a class has a method with code that the row finds under this one of its names. */
+    private static boolean hasMethod(byte[] classFile, Operation operation, String name) {
+        boolean[] found = new boolean[1];
+        new ClassReader(classFile).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String method, String descriptor, String signature,
+                    String[] exceptions) {
+                found[0] |= (access & Opcodes.ACC_ABSTRACT) == 0 && Operation.like(name, method)
+                        && Operation.like(operation.descriptor, descriptor);
+                return null;
+            }
+        }, ClassReader.SKIP_CODE);
+        return found[0];
     }
 
     private static byte[] read(List<File> jars, String className) throws IOException {
