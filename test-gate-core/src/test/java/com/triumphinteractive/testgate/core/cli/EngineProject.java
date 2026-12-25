@@ -46,6 +46,7 @@ final class EngineProject {
     String task = ":test";
     /** Class directories of libraries that the tests compile and run against. */
     final List<Path> libraries = new ArrayList<>();
+    final List<String> mainClassDirs = new ArrayList<>(List.of("build/classes/main"));
     /** The member {@code testClasspath} of a plan request, or {@code null} to leave it out as an older plugin does. */
     List<String> testClasspath;
     /** Repository-relative source directories. A test can add one, for example for generated sources. */
@@ -411,7 +412,7 @@ final class EngineProject {
         Map<String, Object> project = new TreeMap<>();
         project.put("repoRoot", root.toString());
         project.put("projectDir", root.toString());
-        project.put("mainClassDirs", List.of(path("build/classes/main")));
+        project.put("mainClassDirs", mainClassDirs.stream().map(this::path).toList());
         Map<String, Object> testClassDirs = new TreeMap<>(Map.of(task, List.of(path("build/classes/test"))));
         List<String> testSources = new ArrayList<>(testSourceDirs);
         if (secondTask != null) {
