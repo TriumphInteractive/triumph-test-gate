@@ -184,10 +184,8 @@ class InheritedNestedTest {
                 + "baseline");
         project.clearResults();
         ownResults();
-        project.expect(2, "verify", project.verifyRequest());
-        assertTrue(project.errors.contains("TEST_NOT_EXECUTED: p.OnlyNestedTest was selected for :test but did not run"),
-                project.errors);
-        assertTrue(project.errors.contains("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times"), project.errors);
+        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :test, and 3 times in the "
+                + "baseline");
         nestedResults(gradle, NESTED, 3, "!inherited()");
         project.expectRefusedReceipt("TEST_FAILED: p.OnlyNestedTest");
     }
@@ -237,10 +235,14 @@ class InheritedNestedTest {
         project.report("LowerTest", "one()");
         nestedResults("9.9.4", NESTED, 3, "inherited()");
         project.expect(2, "verify", project.verifyRequest());
+        String due = "Due now: p.LowerTest, p.NewTest, p.OnlyNestedTest, p.UpperTest.";
+        assertTrue(project.errors.contains("FEWER_TESTS: p.Base$Cases ran 'inherited()' 3 times in :test, and 1 times "
+                + "for each test class that ran it in the baseline. " + due), project.errors);
         for (String heir : List.of("p.NewTest", "p.OnlyNestedTest")) {
-            assertTrue(project.errors.contains("TEST_NOT_EXECUTED: " + heir + " was selected for :test and has no "
-                    + "result of its own. p.Base$Cases has 3 results in :test, and 4 selected classes run it: "
-                    + "p.LowerTest, p.NewTest, p.OnlyNestedTest, p.UpperTest."), project.errors);
+            assertTrue(project.errors.contains("TEST_NOT_EXECUTED: " + heir + " was selected and has no result of its "
+                    + "own. It inherits p.Base$Cases, whose results in :test are those of 3 runs. " + due
+                    + " If it did run, the reports cannot show it: a test that is declared in " + heir
+                    + " itself would."), project.errors);
         }
         assertEquals(2, project.errors.lines().filter(line -> line.contains("TEST_NOT_EXECUTED")).count());
     }
@@ -268,8 +270,8 @@ class InheritedNestedTest {
         project.clearResults();
         nestedResults("9.9.4", NESTED, 2, "inherited()", "?off()");
         project.reportRun(3, NESTED, "?inherited()", "?off()");
-        project.expectRefusedReceipt("NEW_SKIP: p.Base$Cases skipped 'inherited()' 1 times in :test, and 0 times in the "
-                + "baseline");
+        project.expectRefusedReceipt("NEW_SKIP: p.Base$Cases skipped 'inherited()' 1 times in :test, and 0 times for "
+                + "each test class that ran it in the baseline. Due now: p.LowerTest, p.NewTest, p.UpperTest.");
     }
 
     /** The two tasks have the same classes. One leaves out the tag "slow", the other one runs nothing else. */
