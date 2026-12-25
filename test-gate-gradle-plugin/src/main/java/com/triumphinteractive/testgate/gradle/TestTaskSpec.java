@@ -6,6 +6,7 @@ import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
@@ -27,6 +28,10 @@ public abstract class TestTaskSpec {
     /** Settings of the task that decide which tests it finds. */
     @Input
     public abstract MapProperty<String, String> getDiscovery();
+
+    /** Names for the info log only. Never copy their values. */
+    @Internal
+    public abstract SetProperty<String> getUncomparedSystemProperties();
 
     /** The system properties of the task for the JUnit Platform. */
     @Input

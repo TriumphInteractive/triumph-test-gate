@@ -106,6 +106,21 @@ class JunitOptionsTest {
     }
 
     @Test
+    void anOptedInPropertyCannotBeAddedAfterPlanning() {
+        TestProject project = TestProject.java(directory, """
+                testGate.comparedSystemProperties = ['spring.profiles.active']
+                test.doFirst { systemProperty 'spring.profiles.active', 'late' }
+                """);
+        for (int i = 0; i < 2; i++) {
+            String failure = project.fail(VERIFY).getOutput();
+            assertTrue(failure.contains("systemProperty.spring.profiles.active was not set"), failure);
+            if (i > 0) {
+                assertTrue(failure.contains("Reusing configuration cache."), failure);
+            }
+        }
+    }
+
+    @Test
     void engineMessagesDoNotRepeatTheJvmStartupBanner() {
         TestProject project = TestProject.java(directory, "");
         project.environment("JAVA_TOOL_OPTIONS", "-Dsecret=synthetic-private -Dname=J\u00f6rg -Djunit.x=ok");

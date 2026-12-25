@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
-
+import java.util.TreeSet;
 import java.util.UUID;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
@@ -148,8 +148,13 @@ public abstract class ProjectEngineTask extends EngineTask {
     RunState describeRun() {
         CurrentBuild build = getCurrentBuild().get();
         Map<String, Set<File>> classPathFiles = new TreeMap<>();
+        Set<String> uncompared = new TreeSet<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
             classPathFiles.put(test.getPath().get(), new LinkedHashSet<>(testClasspath(test)));
+            uncompared.addAll(test.getUncomparedSystemProperties().get());
+        }
+        if (!uncompared.isEmpty()) {
+            getLogger().info("Test system properties not compared: {}", uncompared);
         }
         build.requireNoLeftovers(getName(), getClassPathProducers().get(), classPathFiles);
         if (getOtherProjectsUnknown().get()) {

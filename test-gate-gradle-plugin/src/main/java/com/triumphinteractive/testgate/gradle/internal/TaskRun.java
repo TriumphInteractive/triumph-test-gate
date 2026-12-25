@@ -21,6 +21,7 @@ public final class TaskRun {
     private final File projectDir;
     private final TestClassPaths classPaths;
     private final Set<String> producers;
+    private final Set<String> compared;
     private final Provider<CurrentBuild> build;
 
     /**
@@ -30,13 +31,14 @@ public final class TaskRun {
      * @param projectDir of the project of the task, which a task may not ask for while it runs
      */
     public TaskRun(File state, File marker, File reports, File projectDir, TestClassPaths classPaths,
-            Set<String> producers, Provider<CurrentBuild> build) {
+            Set<String> producers, Set<String> compared, Provider<CurrentBuild> build) {
         this.state = state;
         this.marker = marker;
         this.reports = reports;
         this.projectDir = projectDir;
         this.classPaths = classPaths;
         this.producers = producers;
+        this.compared = compared;
         this.build = build;
     }
 
@@ -80,7 +82,7 @@ public final class TaskRun {
             current.requireNoLeftovers(test.getPath(), producers, Map.of(test.getPath(),
                     new LinkedHashSet<>(classPaths.files(test.getClasspath().getFiles(), current.digests()))));
         }
-        RunState.read(state).requireSameSetup(test, projectDir, classPaths, current.digests(), planned);
+        RunState.read(state).requireSameSetup(test, projectDir, classPaths, current.digests(), compared, planned);
         current.requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
                 + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, current.digests().counts());

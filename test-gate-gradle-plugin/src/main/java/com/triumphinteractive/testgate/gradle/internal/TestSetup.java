@@ -38,7 +38,7 @@ public final class TestSetup {
      * Settings that decide what counts as a test and which tests run, as far as they are values of the task itself.
      * The configuration cache keeps them together with the task, so they are the same for a plan and for the tests.
      */
-    public static Map<String, String> settings(Test test) {
+    public static Map<String, String> settings(Test test, Set<String> compared) {
         Map<String, String> result = new TreeMap<>();
         result.put("includes", sorted(test.getIncludes()));
         result.put("excludes", sorted(test.getExcludes()));
@@ -48,6 +48,16 @@ public final class TestSetup {
         result.put("enableAssertions", String.valueOf(test.getEnableAssertions()));
         result.put("modularity.inferModulePath", test.getModularity().getInferModulePath().get().toString());
         result.put("defaultCharacterEncoding", String.valueOf(test.getDefaultCharacterEncoding()));
+        Map<String, Object> properties = test.getSystemProperties();
+        for (String name : compared) {
+            if (name.isBlank() || name.contains("=")) {
+                throw new GradleException("Give comparedSystemProperties property names without values.");
+            }
+            if (!name.startsWith("junit.") && properties.containsKey(name)) {
+                Object value = properties.get(name);
+                result.put("systemProperty." + name, JsonOutput.toJson(value == null ? null : value.toString()));
+            }
+        }
         if (test.getOptions() instanceof JUnitPlatformOptions options) {
             result.put("framework", "JUnit Platform");
             result.put("includeTags", sorted(options.getIncludeTags()));
@@ -60,7 +70,15 @@ public final class TestSetup {
         return result;
     }
 
-    /** The system properties of the task for the JUnit Platform. Others can hold secrets and are not kept. */
+    /** Only names for the info log. The other values can be secrets. */
+    public static Set<String> uncompared(Test test, Set<String> compared) {
+        Set<String> names = new TreeSet<>(test.getSystemProperties().keySet());
+        names.removeAll(compared);
+        names.removeIf(name -> name.startsWith("junit.") || name.startsWith("org.gradle."));
+        return names;
+    }
+
+    /** The system properties of the task for the JUnit Platform. */
     public static Map<String, String> junitSystemProperties(Test test) {
         return JunitOptions.ofPlatform(test.getSystemProperties());
     }
@@ -96,7 +114,7 @@ public final class TestSetup {
      * environment while the build is configured would fix it in the configuration cache. A plan cannot see either, so
      * neither may say anything about the JUnit Platform that the plan did not get from elsewhere.
      */
-    static Map<String, String> discovery(Test test, File projectDir) {
+    static Map<String, String> discovery(Test test, File projectDir, Set<String> compared) {
         String path = test.getPath();
         for (CommandLineArgumentProvider provider : test.getJvmArgumentProviders()) {
             // Only a recording has it, and it is not among the settings that a gate run is compared with.
@@ -137,7 +155,7 @@ public final class TestSetup {
                         + "plans the tests. Set the property with systemProperty, or name the file with jvmArgs.");
             }
         }
-        return whenRun(settings(test), test.getJavaLauncher().get().getMetadata(), JunitOptions.read(path,
+        return whenRun(settings(test, compared), test.getJavaLauncher().get().getMetadata(), JunitOptions.read(path,
                 junitSystemProperties(test), junitArguments(test), test.getWorkingDir(), projectDir, System::getenv));
     }
 

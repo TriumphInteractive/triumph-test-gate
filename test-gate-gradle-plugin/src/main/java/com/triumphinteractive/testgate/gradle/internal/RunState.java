@@ -70,9 +70,9 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
      * @param planned tells which of the class files the test gate left in the task
      */
     void requireSameSetup(Test test, File projectDir, TestClassPaths classPaths, Digests digests,
-            Predicate<String> planned) {
+            Set<String> compared, Predicate<String> planned) {
         String path = test.getPath();
-        requireSameSettings(test, projectDir);
+        requireSameSettings(test, projectDir, compared);
         Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
 
         SortedSet<String> expected = new TreeSet<>(strings(candidates.get(path)));
@@ -119,12 +119,12 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
      * asks its conditions: a task that the plan gives nothing to do never reaches its tests, and the plan may have
      * been wrong about it.
      */
-    void requireSameSettings(Test test, File projectDir) {
+    private void requireSameSettings(Test test, File projectDir, Set<String> compared) {
         String path = test.getPath();
         TestChecks.check(test);
         Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
         Map<?, ?> planDiscovery = before.get("discovery") instanceof Map<?, ?> settings ? settings : Map.of();
-        Map<String, String> discovery = TestSetup.discovery(test, projectDir);
+        Map<String, String> discovery = TestSetup.discovery(test, projectDir, compared);
         if (discovery.equals(planDiscovery)) {
             return;
         }

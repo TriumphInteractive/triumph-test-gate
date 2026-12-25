@@ -366,7 +366,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private TestTaskSpec describe(Test test) {
             TestTaskSpec spec = place(test);
-            spec.getDiscovery().set(TestSetup.settings(test));
+            Set<String> compared = extension.getComparedSystemProperties().get();
+            spec.getDiscovery().set(TestSetup.settings(test, compared));
+            spec.getUncomparedSystemProperties().set(TestSetup.uncompared(test, compared));
             spec.getJunitSystemProperties().set(TestSetup.junitSystemProperties(test));
             spec.getJunitArguments().set(TestSetup.junitArguments(test));
             spec.getWorkingDirectory().set(test.getWorkingDir());
@@ -572,7 +574,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<File> otherArchives = gating ? Set.of() : otherArchives(taskGraph);
             for (Test test : planned) {
                 TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(),
-                        project.getProjectDir(), classPaths, lateProducers.getOrDefault(test, Set.of()), current);
+                        project.getProjectDir(), classPaths, lateProducers.getOrDefault(test, Set.of()),
+                        extension.getComparedSystemProperties().get(), current);
                 if (gating) {
                     GatedTest.configure(test, selection, run, current);
                 } else {
