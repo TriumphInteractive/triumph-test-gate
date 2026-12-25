@@ -289,8 +289,7 @@ class GateRunTest {
 
         project.run("testGateCheckReceipt");
         assertEquals(project.directory.resolve(receipt), Path.of((String) project.request("check-receipt").get("receipt")));
-        assertEquals(project.directory.resolve("build/release/selection.json"),
-                Path.of((String) project.request("check-receipt").get("selection")));
+        assertEquals(project.read("build/release/selection.json"), project.read("build/stub/checked-plan.json"));
 
         project.write("src/main/java/demo/Calculator.java", "package demo; class Calculator { broken }");
         BuildResult failed = project.fail("testGateVerify");
