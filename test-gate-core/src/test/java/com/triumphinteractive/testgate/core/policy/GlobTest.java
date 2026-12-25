@@ -64,6 +64,19 @@ class GlobTest {
         }
     }
 
+    /** Such a character takes two units of a string, and the two must stay together. */
+    @Test
+    void matchesCharactersOutsideOfTheBasicPlane() {
+        String box = new String(Character.toChars(0x1F4E6));
+        String other = new String(Character.toChars(0x1F4E7));
+        assertTrue(Glob.of("docs/" + box + "/*.md").matches("docs/" + box + "/a.md"));
+        assertTrue(Glob.of("**/" + box).matches("a/" + box));
+        assertTrue(Glob.of(box + "*" + box).matches(box + "a" + box));
+        assertFalse(Glob.of("docs/" + box).matches("docs/" + other));
+        assertTrue(Glob.of("a.b/c+d").matches("a.b/c+d"));
+        assertFalse(Glob.of("a.b/c+d").matches("axb/c+d"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "/abs", "./x", "dir/", "a//b", "*.{yml,yaml}", "a?", "[ab]", "a\\b", "!x"})
     void rejectsPatternsThatWouldSilentlyMatchNothing(String glob) {

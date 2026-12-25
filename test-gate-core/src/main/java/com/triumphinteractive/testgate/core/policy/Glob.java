@@ -71,8 +71,11 @@ public final class Glob {
                 out.append("[^/]*");
                 at++;
             } else {
-                out.append(Pattern.quote(glob.substring(at, at + 1)));
-                at++;
+                // A whole character: one outside of the basic plane takes two units of the string, and a pattern
+                // with the two quoted one by one matches nothing.
+                int end = glob.offsetByCodePoints(at, 1);
+                out.append(Pattern.quote(glob.substring(at, end)));
+                at = end;
             }
         }
         return out.toString();
