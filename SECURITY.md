@@ -25,7 +25,7 @@ Triumph Test Gate protects against mistakes: stale or mixed-up files, an incompl
 
 The plain seal is a checksum, not a signature. The HMAC uses one shared key, so everybody who can check it can also create it. It does not identify a person and is no substitute for signed releases or build provenance.
 
-A receipt contains the digest of the change set that was tested. A step that takes a receipt as evidence must check its `type`, `outcome`, `commitSha`, `dirty`, and `mode` itself: see [receipts in CI](docs-site/modules/ROOT/pages/ci-setup.adoc#receipts). The gate checks the seal of the baseline in every plan. No task of the plugin checks the seal of a run receipt again.
+A receipt contains the digest of the change set that was tested. A step that takes a receipt as evidence must check its `type`, `outcome`, `commitSha`, `dirty`, and `mode` itself: see [receipts in CI](docs-site/modules/ROOT/pages/ci-setup.adoc#receipts). It must also make sure that the receipt comes from the Gradle call of the same job and that this call succeeded: a build that fails before the plan can leave the receipt of an earlier run in place. The gate checks the seal of the baseline in every plan. No task of the plugin checks the seal of a run receipt again, so a step that relies on the HMAC has to compute it itself.
 
 ### Key Handling
 
@@ -41,7 +41,7 @@ A receipt contains the digest of the change set that was tested. A step that tak
 - Such a workflow must not be able to write baselines, the kill-switch, or its audit log. Give it read-only access to the storage and `contents: read`.
 - Don't take a receipt from it as evidence for a release. Its own code could have written that receipt. Record the baseline and run the authoritative gate on reviewed code in a protected branch.
 - Without the key, a baseline with an HMAC counts as unsealed, so the gate runs everything. That is the right default for untrusted code. The reverse holds too: a build with the key does not accept a baseline with a plain seal.
-- Protect build scripts, workflows, and committed `.test-gate/` files with code owners. Changes to build files escalate to a full run, but only a reviewer can see that somebody removed the gate.
+- Protect build scripts, workflows, and committed `.test-gate/` files with code owners. A changed build file requires all tests, but only a reviewer can see that somebody removed the gate.
 
 ### File Contents
 
