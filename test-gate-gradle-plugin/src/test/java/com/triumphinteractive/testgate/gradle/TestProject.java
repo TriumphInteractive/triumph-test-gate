@@ -199,7 +199,8 @@ final class TestProject {
 
     GradleRunner runner(String... arguments) {
         List<String> all = new ArrayList<>(List.of(arguments));
-        all.addAll(List.of("--stacktrace", "--warning-mode=all"));
+        // Without --stacktrace: what a test finds in the output is then what the user of a plain build reads.
+        all.add("--warning-mode=all");
         if (configurationCache) {
             all.add("--configuration-cache");
         }

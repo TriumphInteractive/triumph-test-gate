@@ -125,6 +125,35 @@ class SetupEvidenceTest {
     }
 
     /**
+     * The named limit. If the tasks of the gate and the tests are all skipped together, no code of the gate has a say
+     * and the build is green. What is left: there is no receipt, and the task that a release asks says so.
+     */
+    @Test
+    void aBuildThatSkipsEveryTaskOfTheGateIsGreenAndHasNoReceipt() {
+        TestProject project = TestProject.java(directory, """
+                if (providers.gradleProperty('omit').present) {
+                    tasks.matching { it.name.startsWith('testGate') || it.name == 'test' }.configureEach {
+                        enabled = false
+                    }
+                }
+                """);
+        project.run(VERIFY);
+        assertTrue(project.passed());
+
+        BuildResult result = project.run(VERIFY, "-Pomit");
+
+        assertEquals(SKIPPED, result.task(":testGatePlan").getOutcome());
+        assertEquals(SKIPPED, result.task(":test").getOutcome());
+        assertEquals(SKIPPED, result.task(":testGateVerify").getOutcome());
+        // Not even the receipt of the run before.
+        assertFalse(project.exists("build/test-gate/receipt.json"));
+        BuildResult release = project.fail("testGateCheckReceipt");
+        assertTrue(TestProject.failure(release).contains("There is no receipt at "), release.getOutput());
+        assertTrue(TestProject.failure(release).contains("A release without it is not covered by the test gate."),
+                release.getOutput());
+    }
+
+    /**
      * Gradle shows of a failed condition only that it failed. The reason why the gate stops a task is the failure of
      * the task, as it is for a check directly before the tests.
      */
