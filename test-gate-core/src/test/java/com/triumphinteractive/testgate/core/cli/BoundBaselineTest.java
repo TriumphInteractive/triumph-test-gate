@@ -132,4 +132,37 @@ class BoundBaselineTest {
         assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(selection), project.output);
         assertEquals(null, selection.get("baselineCoverageSha256"));
     }
+
+    /** A test that moves to the source set of another task runs there, and its earlier results still count. */
+    @Test
+    void testThatMovesToAnotherTaskIsComparedWithItsEarlierResults() throws Exception {
+        EngineProject project = project("moved");
+        project.secondTask = ":integrationTest";
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        assertEquals("SCOPED", project.plan().get("decision"), project.output);
+
+        Files.createDirectories(project.root.resolve(EngineProject.SECOND_SOURCES + "/p"));
+        project.repo.git("mv", EngineProject.UPPER_TEST, EngineProject.SECOND_SOURCES + "/p/UpperTest.java");
+        project.repo.commit();
+        project.graph();
+        Map<String, Object> selection = project.plan();
+        assertEquals(Map.of(":integrationTest", List.of("p.UpperTest"), ":test", List.of("p.AdderTest")),
+                selection.get("selectedTests"), project.output);
+
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.reportSecond("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+
+        project.reportSecond("UpperTest", "?one()");
+        project.expect(2, "verify", project.verifyRequest());
+        assertTrue(project.errors.startsWith("NEW_SKIP: p.UpperTest skipped 'one()' 1 times in :integrationTest, and "
+                + "0 times in the baseline."), project.errors);
+
+        project.reportSecond("UpperTest", "other()");
+        project.expect(2, "verify", project.verifyRequest());
+        assertTrue(project.errors.contains("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in :integrationTest, and 1 "
+                + "times in the baseline."), project.errors);
+    }
 }

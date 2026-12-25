@@ -109,7 +109,11 @@ public final class ImpactSelector {
             for (String test : tests.keySet()) {
                 String name = test.replace('.', '/');
                 if (head.classes().containsKey(name)) {
-                    inTask.add(test);
+                    // A test that the graph finds in another task and not in this one has moved there. A class that
+                    // the graph does not take for a test stays: another test engine may run it.
+                    if (inTask.contains(test) || head.tests().values().stream().noneMatch(of -> of.contains(test))) {
+                        inTask.add(test);
+                    }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
                     escalations.add(new Reason("UNMAPPED_TEST", NodeIds.testNode(test), "The baseline of " + task
                             + " has the test " + test + ", which is not a class of this project.", List.of()));

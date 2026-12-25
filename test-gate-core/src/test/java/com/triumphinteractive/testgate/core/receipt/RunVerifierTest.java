@@ -273,6 +273,29 @@ class RunVerifierTest {
         problems();
     }
 
+    /** A test in the source set of another task is the same test, so its counts in the earlier task still bind it. */
+    @Test
+    void testThatMovedToAnotherTaskIsComparedWithItsEarlierCounts() {
+        fullRun();
+        problems();
+        graph.tests.get(":test").remove("p.BTest");
+        graph.test(":it", "p/BTest");
+        selected.put(":test", set("p.ATest"));
+        selected.put(":it", set("p.BTest"));
+        markers.put(":it", "plan");
+        reports.get(":test").remove("p.BTest");
+        report(":it", "p.BTest", counts(0, "x()"));
+        problems();
+        report(":it", "p.BTest", counts(0, "~x()"));
+        problems("NEW_SKIP", "FEWER_TESTS");
+        report(":it", "p.BTest", counts(0, "y()"));
+        problems("FEWER_TESTS");
+
+        // A class that the earlier task still has is not moved: the new task runs it with its own tests.
+        graph.test(":test", "p/BTest");
+        problems();
+    }
+
     @Test
     void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
         report("p.ATest", counts(0, "one()", "two()", "~three()"));

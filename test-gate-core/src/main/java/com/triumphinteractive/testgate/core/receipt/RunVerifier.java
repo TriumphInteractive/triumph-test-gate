@@ -185,14 +185,32 @@ public final class RunVerifier {
         if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
         }
-        if (baselineTasks(task).isEmpty()) {
+        if (input.baseline() == null) {
             return;
         }
         List<TestCounts> known = baselineCounts(task, test);
         if (known.isEmpty()) {
+            known = countsBeforeMove(test);
+        }
+        if (known.isEmpty() && !baselineTasks(task).isEmpty()) {
             compare(task, test, counts, null);
         }
         known.forEach(before -> compare(task, test, counts, before));
+    }
+
+    /**
+     * What the baseline counted for a class in the tasks that do not have it as a test any more. A test that moved to
+     * the source set of another task is the same test, and the move must not hide that it lost one or skips one.
+     */
+    private List<TestCounts> countsBeforeMove(String test) {
+        List<TestCounts> counts = new ArrayList<>();
+        input.baseline().inventory().forEach((task, tests) -> {
+            if (tests.containsKey(test) && !input.head().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                    && input.head().tests().values().stream().anyMatch(of -> of.contains(test))) {
+                counts.add(tests.get(test));
+            }
+        });
+        return counts;
     }
 
     /** @param before what the baseline counted for the class, or {@code null} */
