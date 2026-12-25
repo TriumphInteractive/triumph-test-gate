@@ -13,7 +13,7 @@ import java.util.TreeMap;
 /**
  * Method ids and the hit arrays of all segments.
  *
- * <p>A segment ends by publishing a new array. Another thread may have read the old one just before and write to it
+ * <p>A segment ends or pauses by publishing a new array. Another thread may have read the old one just before and write to it
  * later, so an old array is kept until its {@link Hits} is unreachable: then no thread can write to it.
  *
  * <p>Invariant: every published array has room for every id that was handed out before.
@@ -72,11 +72,11 @@ final class HitStore {
         return segment;
     }
 
-    /** Ends the current segment and starts a new one. */
-    synchronized Segment next() {
-        Segment next = new Segment();
-        publish(next);
-        return next;
+    /** Ends the current segment and continues with the given one, which may have been current before. */
+    synchronized void switchTo(Segment next) {
+        if (next != segment) {
+            publish(next);
+        }
     }
 
     /** Brings the hits of all segments up to date, including late writes to segments that have ended. */

@@ -196,6 +196,34 @@ class RecorderStateTest {
         assertEquals(Map.of("a.One", Set.of()), shard().get("tests"));
     }
 
+    /** Otherwise a test that asks a context in a loop for something that it does not keep would fill the memory. */
+    @Test
+    void manyWindowsNeedFewSegments() {
+        recorder.testStarted("a.One");
+        for (int i = 0; i < 1000; i++) {
+            recorder.creationStarted("x");
+            run("a/Made");
+            recorder.creationFinished("x");
+            run("a/Test");
+            recorder.bootStarted("y");
+            run("a/Boot");
+            recorder.bootFinished("y");
+        }
+        recorder.testFinished("a.One");
+        for (int i = 0; i < 1000; i++) {
+            recorder.creationStarted("x");
+            run("a/Between");
+            recorder.creationFinished("x");
+        }
+        recorder.testStarted("a.Two");
+        recorder.testFinished("a.Two");
+
+        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertEquals(Set.of("a/Made", "a/Boot", "a/Between"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made", "a/Test", "a/Between"), "a.Two", Set.of("a/Between")),
+                shard().get("tests"));
+    }
+
     @Test
     void initializersAreListedWhereverTheyRan() {
         int id = state.store().register("a/X", "1", List.of("<clinit>()V"), false).get("<clinit>()V");
@@ -277,7 +305,9 @@ class RecorderStateTest {
         }
         started.await();
         for (int i = 0; IntStream.range(0, threads).anyMatch(thread -> workers[thread].isAlive()); i++) {
-            segments.add(state.store().next());
+            Segment next = new Segment();
+            state.store().switchTo(next);
+            segments.add(next);
             Thread.sleep(1);
         }
         state.store().collect();

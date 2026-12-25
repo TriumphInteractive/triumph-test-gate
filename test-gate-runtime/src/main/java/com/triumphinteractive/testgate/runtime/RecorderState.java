@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.runtime;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,8 @@ final class RecorderState {
 
     private final List<Segment> segments = new ArrayList<>();
     private final List<Segment> openGaps = new ArrayList<>();
+    /** The segments that can still get hits. Many windows of the same kind need only one of them. */
+    private final Map<Credit, Segment> reusable = new HashMap<>();
     private final Map<String, Integer> openTests = new LinkedHashMap<>();
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
@@ -39,10 +42,14 @@ final class RecorderState {
     private boolean contextUsedInGap;
     private boolean agentAttached;
 
+    /** What a segment is credited to, apart from the test class that ends a gap. */
+    private record Credit(boolean boot, boolean gap, Set<String> tests) {
+    }
+
     RecorderState(String task, ShardFile shard) {
         this.task = task;
         this.shard = shard;
-        begin(store.current());
+        begin();
     }
 
     /** Creates the recorder of this JVM from the system properties. */
@@ -65,6 +72,10 @@ final class RecorderState {
 
     HitStore store() {
         return store;
+    }
+
+    synchronized int segments() {
+        return segments.size();
     }
 
     void uncertain(String reason) {
@@ -108,12 +119,13 @@ final class RecorderState {
             gap.next = testClass;
         }
         openGaps.clear();
+        reusable.keySet().removeIf(Credit::gap);
         if (contextUsedInGap) {
             contextUsedInGap = false;
             contextTests.add(testClass);
         }
         startedTests.add(testClass);
-        begin(store.next());
+        begin();
     }
 
     synchronized void testFinished(String testClass) {
@@ -127,19 +139,20 @@ final class RecorderState {
                 uncertain("Test class " + testClass + " finished while a context booted");
             }
             openTests.remove(testClass);
+            reusable.keySet().removeIf(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
-            begin(store.next());
+            begin();
         }
     }
 
     synchronized void bootStarted(String contextId) {
         openBoots.add(contextId);
-        begin(store.next());
+        begin();
     }
 
     synchronized void bootFinished(String contextId) {
         if (openBoots.remove(contextId)) {
-            begin(store.next());
+            begin();
         } else {
             uncertain("Boot of context " + contextId + " finished but never started");
         }
@@ -147,12 +160,12 @@ final class RecorderState {
 
     synchronized void creationStarted(String contextId) {
         openCreations.add(contextId);
-        begin(store.next());
+        begin();
     }
 
     synchronized void creationFinished(String contextId) {
         if (openCreations.remove(contextId)) {
-            begin(store.next());
+            begin();
         } else {
             uncertain("Creation in context " + contextId + " finished but never started");
         }
@@ -227,24 +240,26 @@ final class RecorderState {
                         "millis", (System.nanoTime() - startNanos) / 1_000_000)));
     }
 
-    private void begin(Segment segment) {
-        segments.add(segment);
-        segment.boot = !openBoots.isEmpty() || !openCreations.isEmpty();
-        if (!openBoots.isEmpty()) {
-            // The boot of a context is no part of a test class; what a context creates later may be.
-            return;
-        }
-        if (!openTests.isEmpty()) {
-            segment.tests.addAll(openTests.keySet());
-        } else {
-            segment.gap = true;
-            openGaps.add(segment);
-            if (lastTest == null) {
-                segment.first = true;
-            } else {
-                segment.tests.add(lastTest);
+    /** Ends the running segment and continues with the one for what is open now. */
+    private void begin() {
+        boolean boot = !openBoots.isEmpty() || !openCreations.isEmpty();
+        // The boot of a context is no part of a test class; what a context creates later may be.
+        boolean credited = openBoots.isEmpty();
+        boolean gap = credited && openTests.isEmpty();
+        Set<String> tests = !credited ? Set.of()
+                : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
+        store.switchTo(reusable.computeIfAbsent(new Credit(boot, gap, tests), credit -> {
+            Segment segment = segments.isEmpty() ? store.current() : new Segment();
+            segment.boot = boot;
+            segment.gap = gap;
+            segment.first = gap && lastTest == null;
+            segment.tests.addAll(tests);
+            segments.add(segment);
+            if (gap) {
+                openGaps.add(segment);
             }
-        }
+            return segment;
+        }));
     }
 
     private boolean isIdle() {
