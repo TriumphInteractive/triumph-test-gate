@@ -43,16 +43,18 @@ class BootIsolationTest {
     void beanThatASharedContextCreatesLateHasAWindow() {
         expect("""
                 [ LateUser | context test LateUser | -> context-1 | create 4 | <- context-1
-                +> context-1 | create late | <+ context-1 | LateUser.a | ] LateUser
+                +> container-2 | create late | <+ container-2 | LateUser.a | ] LateUser
                 [ LateUserAgain | context test LateUserAgain | LateUserAgain.a | ] LateUserAgain
                 """, "LateUser", "LateUserAgain");
         assertEquals(List.of(1, 0, 0), spring.statistics());
     }
 
+    /** The window ends when Spring knows that it will not keep the object. */
     @Test
-    void objectThatAFactoryBeanMakesForEachUserHasNoWindow() {
+    void objectThatAFactoryBeanMakesForEachUserIsMadeAfterItsWindow() {
         expect("""
-                [ EachUser | context test EachUser | -> context-1 | <- context-1 | create each | EachUser.a | ] EachUser
+                [ EachUser | context test EachUser | -> context-1 | <- context-1
+                +> container-2 | <+ container-2 | create each | EachUser.a | ] EachUser
                 """, "EachUser");
     }
 
@@ -60,7 +62,7 @@ class BootIsolationTest {
     void contextThatALateBeanStartsCreatesInWindowsToo() {
         expect("""
                 [ NestingUser | context test NestingUser | -> context-1 | <- context-1
-                +> context-1 | create inner | <+ context-1 | +> context-1 | create deep | <+ context-1 | NestingUser.a
+                +> container-2 | create inner | <+ container-2 | +> container-4 | create deep | <+ container-4 | NestingUser.a
                 ] NestingUser
                 """, "NestingUser");
     }

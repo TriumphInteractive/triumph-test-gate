@@ -55,17 +55,32 @@ public final class TestGateRecorder implements BootRecorder {
     }
 
     /**
-     * A shared context begins to create something that it keeps, after its boot. Everything until
-     * {@link #creationFinished} belongs to the boot set and, unlike in a boot, also to the test classes that run.
+     * A container, which is a bean factory or an application context, makes something for the first time. It counts as
+     * kept by somebody, and what it makes as part of the boot set, unless {@link #containerDestroyed} follows before a
+     * test class ends: then the test class that ran had it for itself. A container that was never announced is kept.
      */
     @Override
-    public void creationStarted(String contextId) {
-        run(recorder -> recorder.creationStarted(contextId));
+    public void containerStarted(String container) {
+        run(recorder -> recorder.containerStarted(container));
     }
 
     @Override
-    public void creationFinished(String contextId) {
-        run(recorder -> recorder.creationFinished(contextId));
+    public void containerDestroyed(String container) {
+        run(recorder -> recorder.containerDestroyed(container));
+    }
+
+    /**
+     * A container begins to make something that it keeps. Everything until {@link #keepFinished}, on all threads, belongs
+     * to the test classes that run and, if the container is kept, to the boot set.
+     */
+    @Override
+    public void keepStarted(String container) {
+        run(recorder -> recorder.keepStarted(container));
+    }
+
+    @Override
+    public void keepFinished(String container) {
+        run(recorder -> recorder.keepFinished(container));
     }
 
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */

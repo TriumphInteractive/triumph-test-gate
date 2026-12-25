@@ -6,6 +6,7 @@ import java.security.ProtectionDomain;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -17,11 +18,12 @@ import org.objectweb.asm.Type;
 
 /**
  * Brackets the methods through which the Spring TestContext framework gets a context, and those through which a bean
- * factory creates what it keeps, so that {@link ContextLoads} sees every load, hit, restart, and late creation when it
- * happens and on the thread that does it. Nothing is visible to Spring.
+ * factory or a context makes what it keeps, so that {@link ContextLoads} sees every load, hit, restart, creation, and
+ * refresh when it happens and on the thread that does it. Nothing is visible to Spring.
  *
- * <p>Methods are found by signature, so that delegates and bean factories of other libraries and of the project count
- * too. Context loaders have the same signature as delegates; {@link ContextLoads} tells them apart by the object.
+ * <p>Methods are found by signature, so that delegates, bean factories, and contexts of other libraries and of the
+ * project count too, also where a class names no type of Spring. Other classes have methods with these signatures as
+ * well: {@link ContextLoads} tells them apart by the object, or the call does no harm.
  */
 final class ContextLoadTransformer implements ClassFileTransformer {
 
@@ -31,12 +33,10 @@ final class ContextLoadTransformer implements ClassFileTransformer {
     private static final String CREATE_SINGLETON =
             "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;";
     private static final String CREATE_OBJECT = "getObjectFromFactoryBean";
-    private static final String FACTORY_BEAN = "(Lorg/springframework/beans/factory/FactoryBean;";
+    private static final String FACTORY_BEAN = "org/springframework/beans/factory/FactoryBean";
     /** A class that declares one of the observed methods has its name as a constant. */
-    private static final List<byte[]> NAMES = List.of(bytes("loadContext"), bytes("restart"), bytes("pause"),
-            bytes("getSingleton"), bytes(CREATE_OBJECT));
-    /** Other classes than contexts have methods with the names of the two that switch a context. */
-    private static final byte[] SPRING_CONTEXT = bytes("org/springframework/context/");
+    private static final List<byte[]> NAMES = Stream.of("loadContext", "restart", "pause", "getSingleton", CREATE_OBJECT,
+            "refresh", "destroySingletons", "destroyBeans").map(ContextLoadTransformer::bytes).toList();
 
     private final Consumer<String> uncertain;
 
@@ -62,21 +62,25 @@ final class ContextLoadTransformer implements ClassFileTransformer {
             ClassReader reader = new ClassReader(classFile);
             // Without a common superclass lookup, which would load classes: existing frames stay, and ours name no type.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-            Brackets brackets = new Brackets(writer, contains(classFile, SPRING_CONTEXT));
+            Brackets brackets = new Brackets(writer);
             reader.accept(brackets, 0);
             if (!brackets.changed) {
                 return null;
             }
             if (!ProjectClassTransformer.seesRecorder(loader)) {
-                uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
+                // The other methods name no type of Spring, and classes of the JDK have such methods too. A context
+                // without brackets is found when a test uses it, and one that is never seen to end counts as kept.
+                if (brackets.load || brackets.creation || brackets.manager) {
+                    uncertain.accept("Class " + className + " was loaded by a class loader that cannot see the recorder");
+                }
                 return null;
             }
             String binaryName = className.replace('/', '.');
             if (brackets.load) {
                 ContextLoads.loadObserved(loader, binaryName);
             }
-            if (brackets.restart) {
-                ContextLoads.restartObserved(loader, binaryName);
+            if (brackets.switches) {
+                ContextLoads.switchObserved(loader, binaryName);
             }
             if (brackets.creation) {
                 ContextLoads.creationObserved(loader, binaryName);
@@ -135,31 +139,22 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         return (bytes[offset] & 0xff) << 8 | bytes[offset + 1] & 0xff;
     }
 
-    private static boolean contains(byte[] all, byte[] part) {
-        outer:
-        for (int start = 0; start <= all.length - part.length; start++) {
-            for (int i = 0; i < part.length; i++) {
-                if (all[start + i] != part[i]) {
-                    continue outer;
-                }
-            }
-            return true;
-        }
-        return false;
+    /** Whether a method with this name and descriptor asks a factory bean for its object. Its parameters vary. */
+    static boolean asksFactoryBean(String name, String descriptor) {
+        return name.equals(CREATE_OBJECT) && descriptor.startsWith("(L" + FACTORY_BEAN + ";")
+                && descriptor.endsWith(")Ljava/lang/Object;");
     }
 
     private static final class Brackets extends ClassVisitor {
 
         private boolean changed;
         private boolean load;
-        private boolean restart;
+        private boolean switches;
         private boolean creation;
         private boolean manager;
-        private final boolean springContext;
 
-        private Brackets(ClassVisitor next, boolean springContext) {
+        private Brackets(ClassVisitor next) {
             super(Opcodes.ASM9, next);
-            this.springContext = springContext;
         }
 
         @Override
@@ -179,33 +174,49 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 changed = true;
                 load = true;
                 return new Bracket(next, Kind.LOAD);
-            } else if (springContext && (name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
+            } else if ((name.equals("restart") || name.equals("pause")) && descriptor.equals("()V")) {
                 changed = true;
-                restart |= name.equals("restart");
+                switches = true;
                 return new Bracket(next, Kind.SWITCH);
             } else if (name.equals("getSingleton") && descriptor.equals(CREATE_SINGLETON)) {
                 changed = true;
                 creation = true;
                 return new Bracket(next, Kind.SINGLETON);
-            } else if (name.equals(CREATE_OBJECT) && descriptor.startsWith(FACTORY_BEAN)
-                    && descriptor.endsWith(")Ljava/lang/Object;")) {
+            } else if (asksFactoryBean(name, descriptor)) {
                 changed = true;
                 creation = true;
                 return new Bracket(next, Kind.OBJECT);
+            } else if (name.equals("refresh") && descriptor.equals("()V")) {
+                changed = true;
+                return new Bracket(next, Kind.REFRESH);
+            } else if ((name.equals("destroySingletons") || name.equals("destroyBeans")) && descriptor.equals("()V")) {
+                changed = true;
+                return new After(next, "destroyed");
             } else if (manager && name.equals("<init>")) {
                 changed = true;
-                return new MethodVisitor(Opcodes.ASM9, next) {
-                    @Override
-                    public void visitInsn(int opcode) {
-                        if (opcode == Opcodes.RETURN) {
-                            super.visitVarInsn(Opcodes.ALOAD, 0);
-                            call(this, "managerCreated", "(Ljava/lang/Object;)V");
-                        }
-                        super.visitInsn(opcode);
-                    }
-                };
+                return new After(next, "managerCreated");
             }
             return next;
+        }
+    }
+
+    /** Calls with the object when the method returns, and not when it throws. */
+    private static final class After extends MethodVisitor {
+
+        private final String call;
+
+        private After(MethodVisitor next, String call) {
+            super(Opcodes.ASM9, next);
+            this.call = call;
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode == Opcodes.RETURN) {
+                super.visitVarInsn(Opcodes.ALOAD, 0);
+                call(this, call, "(Ljava/lang/Object;)V");
+            }
+            super.visitInsn(opcode);
         }
     }
 
@@ -214,9 +225,11 @@ final class ContextLoadTransformer implements ClassFileTransformer {
         LOAD("loadStarted", 2, "loadFinished"),
         SWITCH("switchStarted", 0, "switchFinished"),
         /** Passes the bean factory. */
-        SINGLETON("creationStarted", 1, "creationFinished"),
-        /** Passes the bean factory and the factory bean. */
-        OBJECT("creationStarted", 2, "creationFinished");
+        SINGLETON("keepStarted", 1, "keepFinished"),
+        /** Passes the bean factory, and what Spring finds out inside about the object: whether it will keep it. */
+        OBJECT("objectStarted", 1, "keepFinished"),
+        /** Passes the context. */
+        REFRESH("refreshStarted", 1, "keepFinished");
 
         private final String start;
         /** How many of the first local variables, beginning with {@code this}, the start gets. */
@@ -268,6 +281,16 @@ final class ContextLoadTransformer implements ClassFileTransformer {
                 call(this, kind.finish, kind.finishDescriptor());
             }
             super.visitInsn(opcode);
+        }
+
+        @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+            if (kind == Kind.OBJECT && (name.equals("containsSingleton") && descriptor.equals("(Ljava/lang/String;)Z")
+                    || name.equals("isSingleton") && descriptor.equals("()Z") && owner.equals(FACTORY_BEAN))) {
+                super.visitInsn(Opcodes.DUP);
+                call(this, "objectKept", "(Z)V");
+            }
         }
 
         @Override

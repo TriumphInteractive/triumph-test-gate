@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentSkipListSet;
@@ -33,7 +34,16 @@ final class RecorderState {
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
-    private final List<String> openCreations = new ArrayList<>();
+    /** The container of each open keep window. */
+    private final List<String> openKeeps = new ArrayList<>();
+    /**
+     * The containers that no test class has outlived yet, with the segments that wait for their fate. Destroyed before
+     * a test class ends, a container was made by that class for itself. Every other one is kept: by a context cache, by
+     * a static field, by whatever.
+     */
+    private final Map<String, List<Segment>> fresh = new HashMap<>();
+    /** Segments that get no more hits, until the store is told after the next switch. */
+    private final List<Segment> closing = new ArrayList<>();
     private String lastTest;
     private int runningPlans;
     private int boots;
@@ -43,7 +53,7 @@ final class RecorderState {
     private boolean agentAttached;
 
     /** What a segment is credited to, apart from the test class that ends a gap. */
-    private record Credit(boolean boot, boolean gap, Set<String> tests) {
+    private record Credit(boolean boot, boolean gap, Set<String> tests, Set<String> fresh) {
     }
 
     RecorderState(String task, ShardFile shard) {
@@ -119,7 +129,7 @@ final class RecorderState {
             gap.next = testClass;
         }
         openGaps.clear();
-        reusable.keySet().removeIf(Credit::gap);
+        forget(Credit::gap);
         if (contextUsedInGap) {
             contextUsedInGap = false;
             contextTests.add(testClass);
@@ -139,7 +149,9 @@ final class RecorderState {
                 uncertain("Test class " + testClass + " finished while a context booted");
             }
             openTests.remove(testClass);
-            reusable.keySet().removeIf(credit -> credit.tests.contains(testClass));
+            // Whatever lives on now is there for the test classes that follow.
+            List.copyOf(fresh.keySet()).forEach(container -> settle(container, true));
+            forget(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
             begin();
         }
@@ -158,16 +170,31 @@ final class RecorderState {
         }
     }
 
-    synchronized void creationStarted(String contextId) {
-        openCreations.add(contextId);
+    /** Must come before the first window of the container. A container that is not announced counts as kept. */
+    synchronized void containerStarted(String container) {
+        fresh.put(container, new ArrayList<>());
+    }
+
+    synchronized void containerDestroyed(String container) {
+        if (fresh.containsKey(container)) {
+            settle(container, false);
+            begin();
+        }
+    }
+
+    synchronized void keepStarted(String container) {
+        openKeeps.add(container);
+        if (!fresh.containsKey(container)) {
+            contextUsed();
+        }
         begin();
     }
 
-    synchronized void creationFinished(String contextId) {
-        if (openCreations.remove(contextId)) {
+    synchronized void keepFinished(String container) {
+        if (openKeeps.remove(container)) {
             begin();
         } else {
-            uncertain("Creation in context " + contextId + " finished but never started");
+            uncertain("A window of container " + container + " finished but never started");
         }
     }
 
@@ -198,11 +225,17 @@ final class RecorderState {
         Map<String, Set<String>> boot = new TreeMap<>();
         Map<String, Set<String>> tests = new TreeMap<>();
         Set<String> initialized = new TreeSet<>();
+        Set<String> contextUsers = new TreeSet<>(contextTests);
         startedTests.forEach(test -> tests.put(test, new TreeSet<>()));
         int gapFlushes = 0;
         for (Segment segment : segments) {
             if (segment.gap && segment.next != null && !segment.entered.isEmpty()) {
                 gapFlushes++;
+            }
+            // A container that nothing has destroyed so far counts as kept.
+            boolean inBoot = segment.boot || !segment.fresh.isEmpty();
+            if (!segment.fresh.isEmpty()) {
+                contextUsers.addAll(users(segment));
             }
             segment.entered.stream().mapToObj(store::method).forEach(method -> {
                 String className = method.className();
@@ -211,7 +244,7 @@ final class RecorderState {
                 }
                 // JUnit creates the instance and the extensions of a test class just before it reports the start.
                 boolean ownOfNext = segment.next != null && isOwn(className, segment.next);
-                if (segment.boot || (segment.first && !ownOfNext)) {
+                if (inBoot || (segment.first && !ownOfNext)) {
                     boot.computeIfAbsent(className, key -> new TreeSet<>()).add(method.signature());
                 }
                 if (segment.next != null) {
@@ -231,7 +264,7 @@ final class RecorderState {
                 Map.entry("boot", boot),
                 Map.entry("initialized", initialized),
                 Map.entry("tests", tests),
-                Map.entry("contextTests", new TreeSet<>(contextTests)),
+                Map.entry("contextTests", contextUsers),
                 Map.entry("stats", Map.of(
                         "boots", boots,
                         "evictions", evictions,
@@ -242,24 +275,74 @@ final class RecorderState {
 
     /** Ends the running segment and continues with the one for what is open now. */
     private void begin() {
-        boolean boot = !openBoots.isEmpty() || !openCreations.isEmpty();
-        // The boot of a context is no part of a test class; what a context creates later may be.
+        // The boot of a context is no part of a test class; what a container makes later may be.
         boolean credited = openBoots.isEmpty();
+        boolean kept = !fresh.keySet().containsAll(openKeeps);
+        boolean boot = !credited || kept;
+        Set<String> waiting = boot ? Set.of() : Set.copyOf(openKeeps);
         boolean gap = credited && openTests.isEmpty();
         Set<String> tests = !credited ? Set.of()
                 : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
-        store.switchTo(reusable.computeIfAbsent(new Credit(boot, gap, tests), credit -> {
+        store.switchTo(reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
             segment.gap = gap;
             segment.first = gap && lastTest == null;
             segment.tests.addAll(tests);
+            segment.fresh.addAll(waiting);
+            waiting.forEach(container -> fresh.get(container).add(segment));
             segments.add(segment);
             if (gap) {
                 openGaps.add(segment);
             }
             return segment;
         }));
+        closing.forEach(store::close);
+        closing.clear();
+    }
+
+    /** The segments of these credits get no more hits. {@link #begin} must follow. */
+    private void forget(Predicate<Credit> credits) {
+        reusable.entrySet().removeIf(entry -> credits.test(entry.getKey()) && closing.add(entry.getValue()));
+    }
+
+    /** The fate of a container is known, and with it what its segments are. {@link #begin} must follow. */
+    private void settle(String container, boolean kept) {
+        for (Segment segment : fresh.remove(container)) {
+            segment.fresh.remove(container);
+            if (kept) {
+                segment.boot = true;
+                segment.fresh.forEach(other -> fresh.get(other).remove(segment));
+                segment.fresh.clear();
+                contextTests.addAll(users(segment));
+                contextUsedInGap |= openGaps.contains(segment);
+            }
+            if (segment.fresh.isEmpty()) {
+                join(segment);
+            }
+        }
+    }
+
+    /** Many containers come and go in a test class. Their segments become one, so that their number stays small. */
+    private void join(Segment segment) {
+        reusable.values().remove(segment);
+        Segment same = segment.gap ? null
+                : reusable.putIfAbsent(new Credit(segment.boot, false, Set.copyOf(segment.tests), Set.of()), segment);
+        if (same != null) {
+            store.merge(segment, same);
+            segments.remove(segment);
+        }
+        if (same != null || segment.gap) {
+            closing.add(segment);
+        }
+    }
+
+    private static Set<String> users(Segment segment) {
+        Set<String> users = new TreeSet<>(segment.tests);
+        if (segment.next != null) {
+            users.add(segment.next);
+        }
+        return users;
     }
 
     private boolean isIdle() {

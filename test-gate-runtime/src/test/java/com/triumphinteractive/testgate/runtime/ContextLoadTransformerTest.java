@@ -31,19 +31,12 @@ class ContextLoadTransformerTest {
         assertNotNull(transform(declaring("a/Delegate", "loadContext", LOAD)));
         assertNotNull(transform(declaring("a/Singletons", "getSingleton", SINGLETON)));
         assertNotNull(transform(declaring("a/Objects", "getObjectFromFactoryBean", OBJECT)));
+        assertNotNull(transform(declaring("a/Objects", "getObjectFromFactoryBean", OBJECT.replace(";Z)", ";Ljava/lang/Class;Z)"))));
+        for (String name : List.of("restart", "pause", "refresh", "destroySingletons", "destroyBeans")) {
+            assertNotNull(transform(declaring("a/Context", name, "()V")), name);
+        }
         assertNotNull(transform(declaring("org/springframework/test/context/TestContextManager", "<init>", "()V")));
         assertEquals(List.of(), uncertain);
-    }
-
-    @Test
-    void bracketsRestartAndPauseOnlyNextToSpringContexts() {
-        for (String name : List.of("restart", "pause")) {
-            assertNull(transform(declaring("a/Player", name, "()V")));
-            ClassWriter context = classFile("a/Context");
-            context.newClass(CONTEXT);
-            declare(context, name, "()V");
-            assertNotNull(transform(context));
-        }
     }
 
     @Test
@@ -72,6 +65,9 @@ class ContextLoadTransformerTest {
         assertNull(transform(declaring("a/Other", "loadContext", "()V")));
         assertNull(transform(declaring("a/Other", "getSingleton", "(Ljava/lang/String;)Ljava/lang/Object;")));
         assertNull(transform(declaring("a/Other", "run", LOAD)));
+        assertNull(transform(declaring("a/Other", "getObjectFromFactoryBean", "(Ljava/lang/String;)Ljava/lang/Object;")));
+        assertNull(transform(declaring("a/Other", "refresh", "(Z)V")));
+        assertNull(transform(declaring("a/Other", "pause", "()Z")));
         ClassWriter caller = classFile("a/Caller");
         caller.newMethod("a/Delegate", "loadContext", LOAD, false);
         caller.newMethod("a/Singletons", "getSingleton", SINGLETON, false);
@@ -79,6 +75,25 @@ class ContextLoadTransformerTest {
         assertNull(transformer.transform(null, "a/Delegate", null, null, declaring("a/Delegate", "loadContext", LOAD)
                 .toByteArray()));
         assertEquals(List.of(), uncertain);
+    }
+
+    /**
+     * Classes of the JDK have methods named like those of a context, for example {@code pause} in its HTTP client. A
+     * context there would be found when it is used.
+     */
+    @Test
+    void aClassThatCannotCallTheRecorderIsUncertainOnlyIfItsMethodNamesSpring() {
+        ClassLoader platform = ClassLoader.getPlatformClassLoader();
+        for (String name : List.of("restart", "pause", "refresh", "destroySingletons", "destroyBeans")) {
+            assertNull(transformer.transform(platform, "a/Event", null, null, declaring("a/Event", name, "()V").toByteArray()));
+        }
+        assertEquals(List.of(), uncertain);
+
+        assertNull(transformer.transform(platform, "a/Delegate", null, null,
+                declaring("a/Delegate", "loadContext", LOAD).toByteArray()));
+        assertNull(transformer.transform(platform, "a/Singletons", null, null,
+                declaring("a/Singletons", "getSingleton", SINGLETON).toByteArray()));
+        assertEquals(2, uncertain.size(), uncertain.toString());
     }
 
     @Test

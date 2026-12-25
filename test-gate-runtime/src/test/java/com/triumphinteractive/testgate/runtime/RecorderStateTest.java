@@ -149,30 +149,31 @@ class RecorderStateTest {
     }
 
     @Test
-    void aLateCreationBelongsToTheBootSetAndToItsTestClass() {
+    void whatAKeptContainerMakesBelongsToTheBootSetAndToItsTestClass() {
         recorder.testStarted("a.One");
         run("a/Before");
-        recorder.creationStarted("x");
+        recorder.keepStarted("x");
         run("a/Made");
-        recorder.creationFinished("x");
+        recorder.keepFinished("x");
         run("a/After");
         recorder.testFinished("a.One");
 
         assertEquals(Set.of("a/Made"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Before", "a/Made", "a/After")), shard().get("tests"));
+        assertEquals(Set.of("a.One"), shard().get("contextTests"));
     }
 
     /** A thread in the background may make a shared context create a bean at any time. */
     @Test
-    void aLateCreationMayOverlapTestClasses() {
+    void aKeepWindowMayOverlapTestClasses() {
         recorder.testStarted("a.One");
-        recorder.creationStarted("x");
+        recorder.keepStarted("x");
         run("a/InOne");
         recorder.testFinished("a.One");
         run("a/Between");
         recorder.testStarted("a.Two");
         run("a/InTwo");
-        recorder.creationFinished("x");
+        recorder.keepFinished("x");
         run("a/After");
         recorder.testFinished("a.Two");
 
@@ -183,17 +184,128 @@ class RecorderStateTest {
     }
 
     @Test
-    void aBootDuringALateCreationBelongsToTheBootSetOnly() {
+    void aBootDuringAKeepWindowBelongsToTheBootSetOnly() {
         recorder.testStarted("a.One");
-        recorder.creationStarted("x");
+        recorder.keepStarted("x");
         recorder.bootStarted("y");
         run("a/Boot");
         recorder.bootFinished("y");
-        recorder.creationFinished("x");
+        recorder.keepFinished("x");
         recorder.testFinished("a.One");
 
         assertEquals(Set.of("a/Boot"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of()), shard().get("tests"));
+    }
+
+    /** The window began in the boot of another context, on another thread, and that boot is over. */
+    @Test
+    void aKeepWindowThatOutlivesABootGoesOn() {
+        recorder.testStarted("a.One");
+        recorder.bootStarted("y");
+        recorder.keepStarted("x");
+        recorder.bootFinished("y");
+        run("a/Made");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Made"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made")), shard().get("tests"));
+    }
+
+    @Test
+    void aContainerThatIsDestroyedInItsTestClassBelongsToThatClass() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Made");
+        recorder.keepFinished("x");
+        // Until then, nobody knows.
+        assertEquals(Set.of("a/Made"), boot().keySet());
+        assertEquals(Set.of("a.One"), shard().get("contextTests"));
+        recorder.containerDestroyed("x");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of(), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made")), shard().get("tests"));
+        assertEquals(Set.of(), shard().get("contextTests"));
+    }
+
+    @Test
+    void aContainerThatOutlivesItsTestClassBelongsToTheBootSet() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Made");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Two");
+        recorder.containerDestroyed("x");
+        recorder.keepStarted("x");
+        run("a/Later");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.Two");
+
+        assertEquals(Set.of("a/Made", "a/Later"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made"), "a.Two", Set.of("a/Later")), shard().get("tests"));
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
+    }
+
+    /** A context that closes while one of its beans is still created: what follows cannot be told apart, so it is kept. */
+    @Test
+    void whatFollowsTheEndOfAContainerInItsOwnWindowBelongsToTheBootSet() {
+        recorder.testStarted("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Before");
+        recorder.containerDestroyed("x");
+        run("a/After");
+        recorder.keepFinished("x");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/After"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Before", "a/After")), shard().get("tests"));
+    }
+
+    /** One window in another: the hits belong to the boot set if one of the two containers is kept. */
+    @Test
+    void containersInEachOtherAreDecidedTogether() {
+        recorder.testStarted("a.One");
+        for (String kept : List.of("outer", "inner", "none")) {
+            recorder.containerStarted("outer");
+            recorder.containerStarted("inner");
+            recorder.keepStarted("outer");
+            run("a/Outer" + kept);
+            recorder.keepStarted("inner");
+            run("a/Both" + kept);
+            recorder.keepFinished("inner");
+            recorder.keepFinished("outer");
+            List.of("outer", "inner").stream().filter(name -> !name.equals(kept)).forEach(recorder::containerDestroyed);
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.One");
+            recorder.containerDestroyed(kept);
+        }
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Outerouter", "a/Bothouter", "a/Bothinner"), boot().keySet());
+        assertEquals(Set.of("a/Outerouter", "a/Bothouter", "a/Outerinner", "a/Bothinner", "a/Outernone", "a/Bothnone"),
+                ((Map<?, ?>) shard().get("tests")).get("a.One"));
+    }
+
+    @Test
+    void aContainerBetweenTestClassesBelongsToBothNeighborsUntilItIsDestroyed() {
+        recorder.testStarted("a.One");
+        recorder.testFinished("a.One");
+        recorder.containerStarted("x");
+        recorder.keepStarted("x");
+        run("a/Made");
+        recorder.keepFinished("x");
+        recorder.testStarted("a.Two");
+        recorder.containerDestroyed("x");
+        recorder.testFinished("a.Two");
+
+        assertEquals(Set.of(), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made"), "a.Two", Set.of("a/Made")), shard().get("tests"));
+        assertEquals(Set.of(), shard().get("contextTests"));
     }
 
     /** Otherwise a test that asks a context in a loop for something that it does not keep would fill the memory. */
@@ -201,9 +313,9 @@ class RecorderStateTest {
     void manyWindowsNeedFewSegments() {
         recorder.testStarted("a.One");
         for (int i = 0; i < 1000; i++) {
-            recorder.creationStarted("x");
+            recorder.keepStarted("x");
             run("a/Made");
-            recorder.creationFinished("x");
+            recorder.keepFinished("x");
             run("a/Test");
             recorder.bootStarted("y");
             run("a/Boot");
@@ -211,9 +323,9 @@ class RecorderStateTest {
         }
         recorder.testFinished("a.One");
         for (int i = 0; i < 1000; i++) {
-            recorder.creationStarted("x");
+            recorder.keepStarted("x");
             run("a/Between");
-            recorder.creationFinished("x");
+            recorder.keepFinished("x");
         }
         recorder.testStarted("a.Two");
         recorder.testFinished("a.Two");
@@ -222,6 +334,46 @@ class RecorderStateTest {
         assertEquals(Set.of("a/Made", "a/Boot", "a/Between"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Made", "a/Test", "a/Between"), "a.Two", Set.of("a/Between")),
                 shard().get("tests"));
+    }
+
+    /** A test class may start a context of its own for each of its methods, or many more. */
+    @Test
+    void manyContainersNeedFewSegments() {
+        recorder.testStarted("a.One");
+        for (int i = 0; i < 1000; i++) {
+            recorder.containerStarted("own-" + i);
+            recorder.containerStarted("left-" + i);
+            recorder.keepStarted("own-" + i);
+            run("a/Own");
+            recorder.keepFinished("own-" + i);
+            recorder.keepStarted("left-" + i);
+            run("a/Left");
+            recorder.keepFinished("left-" + i);
+            recorder.containerDestroyed("own-" + i);
+        }
+        recorder.testFinished("a.One");
+
+        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertEquals(Set.of("a/Left"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Own", "a/Left")), shard().get("tests"));
+    }
+
+    /** The methods of a large project need an array of some size, and a context may make something for every request. */
+    @Test
+    void windowsCostNoMemory() {
+        state.store().register("a/Large", "digest", IntStream.range(0, 20_000).mapToObj(i -> "m" + i + "()V").toList(), false);
+        recorder.testStarted("a.One");
+        recorder.bootStarted("x");
+        recorder.bootFinished("x");
+        var thread = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = thread.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 1000; i++) {
+            recorder.bootStarted("x");
+            recorder.bootFinished("x");
+        }
+        long allocated = thread.getCurrentThreadAllocatedBytes() - before;
+
+        assertTrue(allocated < 2_000_000, "bytes: " + allocated);
     }
 
     @Test
@@ -240,7 +392,7 @@ class RecorderStateTest {
         assertEquals(1, uncertain().size());
         recorder.bootFinished("x");
         assertEquals(2, uncertain().size());
-        recorder.creationFinished("x");
+        recorder.keepFinished("x");
         assertEquals(3, uncertain().size());
         recorder.testStarted("a.One");
         recorder.testStarted("a.Two");
@@ -330,7 +482,7 @@ class RecorderStateTest {
         recording.shutdown();
         assertEquals(false, CanonicalJson.readFile(file).get("complete"));
         recording.testFinished("a.One");
-        recording.creationStarted("in the background");
+        recording.keepStarted("in the background");
         recording.planFinished();
         assertEquals(true, CanonicalJson.readFile(file).get("complete"));
         recording.planStarted();

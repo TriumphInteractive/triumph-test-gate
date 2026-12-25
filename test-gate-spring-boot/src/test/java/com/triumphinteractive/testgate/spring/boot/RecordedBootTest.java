@@ -155,6 +155,125 @@ class RecordedBootTest {
         assertEquals(List.of(), strings(shard.get("contextTests")));
     }
 
+    /** The creation begins on another thread while another context boots, and goes on after that boot. */
+    @Test
+    void aCreationThatOutlivesTheBootOfAnotherContextBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(NEVER_PAUSE, "SlowFirstRecorded", "SlowSecondRecorded");
+
+        assertMade(shard, "slow");
+        assertStatistics(shard, 2, 0, 0);
+    }
+
+    /** Spring starts the creation on its executor during the boot and does not wait for it. */
+    @Test
+    void aCreationInTheBackgroundOfABootBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "BackgroundFirstRecorded", "BackgroundSecondRecorded");
+
+        assertMade(shard, "background");
+        assertStatistics(shard, 1, 0, 0);
+    }
+
+    @Test
+    void aContextThatClosesWhileItCreatesABeanIsNoProblem() throws Exception {
+        Map<String, Object> shard = record(List.of("-Dspring.test.context.cache.maxSize=1"),
+                "SlowBootRecorded", "EvictingRecorded");
+
+        assertMade(shard, "slow");
+        assertStatistics(shard, 2, 0, 1);
+    }
+
+    /** The recorder asks a factory bean nothing: the answer may be all the work. */
+    @Test
+    void aFactoryBeanThatWorksWhenItIsAskedBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "AskedFirstRecorded", "AskedSecondRecorded");
+
+        assertMade(shard, "asked");
+    }
+
+    @Test
+    void aContextThatABeanStartsOnAnotherThreadKeepsWhatItCreatesToo() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ChildFirstRecorded", "ChildSecondRecorded");
+
+        assertMade(shard, "child");
+        assertStatistics(shard, 1, 0, 0);
+    }
+
+    @Test
+    void aBeanFromASupplierBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "SuppliedFirstRecorded", "SuppliedSecondRecorded");
+
+        assertMade(shard, "supplied");
+    }
+
+    /** Nothing ties the second test class to what the first one started, so it has to be in the boot set. */
+    @Test
+    void aContextThatTestsKeepForEachOtherBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "SharedFirstRecorded", "SharedSecondRecorded");
+
+        assertMade(shard, "processed", "shared");
+        assertEquals(List.of("<init>()V", "lambda$processor$0(Lorg/springframework/beans/factory/config/"
+                + "ConfigurableListableBeanFactory;)V", "processor()Lorg/springframework/beans/factory/config/"
+                + "BeanFactoryPostProcessor;", "shared()Ljava/lang/StringBuilder;"),
+                members(shard, "boot").get("SharedConfiguration"));
+        assertEquals(List.of("SharedFirstRecorded"), strings(shard.get("contextTests")));
+        assertStatistics(shard, 0, 0, 0);
+    }
+
+    /** A subclass of a subclass names no type of Spring, and its {@code pause} still runs in the hit of another test. */
+    @Test
+    void anOverriddenPauseBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of("-Dspring.test.context.cache.pause=on_context_switch"),
+                "FirstRecorded", "PausedRecorded", "SecondRecorded");
+
+        assertMade(shard, "paused");
+        assertStatistics(shard, 2, 0, 0);
+    }
+
+    @Test
+    void aMethodWithTheNameOfAnObservedOneIsNoProblem() throws Exception {
+        record(List.of(), "NamedRecorded");
+    }
+
+    @Test
+    void anObjectThatAFactoryBeanMakesForEveryCallerBelongsToItsTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "PieceRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        // Spring asks the factory bean what it is before it knows that it will not keep the object.
+        assertEquals(List.of("<init>()V", "getObjectType()Ljava/lang/Class;", "isSingleton()Z"), boot.get("EachFactory"),
+                shard::toString);
+        assertEquals(null, boot.get("PieceFactory"), shard::toString);
+        assertEquals(null, boot.get("Made"), shard::toString);
+        assertTrue(members(shard, "tests").get("PieceRecorded").containsAll(List.of("EachFactory", "Made", "PieceFactory")),
+                shard::toString);
+    }
+
+    /** Prototypes, scoped proxies, what follows a failed creation, and the threads of a test: all of it stays scoped. */
+    @Test
+    void whatASharedContextMakesForOneTestBelongsToThatTest() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OrdinaryRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        // The holder keeps its prototype, and the context keeps the holder.
+        assertEquals(List.of("held()Ljava/lang/String;", "plain()Ljava/lang/String;", "smart()Ljava/lang/String;"),
+                boot.get("Made"), shard::toString);
+        assertEquals(List.of("<init>()V", "broken()Ljava/lang/Object;", "holder(Lorg/springframework/beans/factory/"
+                + "ObjectProvider;)LHolder;", "left()LLeft;", "plain()LPlain;", "right()LRight;", "smart()LSmartFactory;"),
+                boot.get("OrdinaryConfiguration"), shard::toString);
+        assertEquals(null, boot.get("Session"), shard::toString);
+        assertTrue(members(shard, "tests").get("OrdinaryRecorded").containsAll(List.of("Made", "Session", "Plain")),
+                shard::toString);
+    }
+
+    private static final List<String> NEVER_PAUSE = List.of("-Dspring.test.context.cache.pause=never");
+
+    private static void assertMade(Map<String, Object> shard, String... methods) {
+        List<String> made = members(shard, "boot").getOrDefault("Made", List.of());
+        for (String method : methods) {
+            assertTrue(made.contains(method + "()Ljava/lang/String;"), () -> method + " is not in the boot set: " + shard);
+        }
+    }
+
     private Map<String, Object> record(List<String> options, String... classes) throws Exception {
         Map<String, Object> shard = recordAny(options, classes);
         assertEquals(List.of(), shard.get("uncertain"));

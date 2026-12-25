@@ -9,9 +9,13 @@ interface BootRecorder {
 
     void bootFinished(String contextId);
 
-    void creationStarted(String contextId);
+    void containerStarted(String container);
 
-    void creationFinished(String contextId);
+    void containerDestroyed(String container);
+
+    void keepStarted(String container);
+
+    void keepFinished(String container);
 
     void contextBooted();
 

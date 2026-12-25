@@ -13,8 +13,11 @@ import java.util.TreeMap;
 /**
  * Method ids and the hit arrays of all segments.
  *
- * <p>A segment ends or pauses by publishing a new array. Another thread may have read the old one just before and write to it
- * later, so an old array is kept until its {@link Hits} is unreachable: then no thread can write to it.
+ * <p>Each segment has an array of its own, which is published while the segment is the current one. A segment that pauses
+ * keeps its array for the next time, so that windows that open and close all the time cost no memory. Another thread may
+ * have read an array just before the switch and write to it later; that hit then belongs to the segment of the array. An
+ * array that is not needed any more is therefore kept until its {@link Hits} is unreachable: then no thread can write to
+ * it.
  *
  * <p>Invariant: every published array has room for every id that was handed out before.
  */
@@ -31,6 +34,8 @@ final class HitStore {
     private final Map<String, String> digests = new TreeMap<>();
     private final Map<Method, Integer> ids = new HashMap<>();
     private final List<Method> methods = new ArrayList<>();
+    /** The arrays of the segments that pause. */
+    private final Map<Segment, Hits> paused = new HashMap<>();
     private final Map<Reference<Hits>, Retired> retired = new HashMap<>();
     private final ReferenceQueue<Hits> unreachable = new ReferenceQueue<>();
     private Segment segment = new Segment();
@@ -63,7 +68,8 @@ final class HitStore {
             result.put(signature, id);
         }
         if (methods.size() > MethodEntry.current.entered.length) {
-            publish(segment);
+            retire(MethodEntry.current, segment);
+            MethodEntry.current = new Hits(methods.size() + SPARE);
         }
         return result;
     }
@@ -72,17 +78,44 @@ final class HitStore {
         return segment;
     }
 
-    /** Ends the current segment and continues with the given one, which may have been current before. */
+    /** Pauses the current segment and continues with the given one, which may have been current before. */
     synchronized void switchTo(Segment next) {
-        if (next != segment) {
-            publish(next);
+        if (next == segment) {
+            return;
         }
+        paused.put(segment, MethodEntry.current);
+        segment = next;
+        Hits hits = paused.remove(next);
+        if (hits != null && hits.entered.length < methods.size()) {
+            retire(hits, next);
+            hits = null;
+        }
+        MethodEntry.current = hits != null ? hits : new Hits(methods.size() + SPARE);
+    }
+
+    /** The segment will not be current again. */
+    synchronized void close(Segment closed) {
+        if (closed == segment) {
+            throw new IllegalStateException("The current segment cannot end");
+        }
+        Hits hits = paused.remove(closed);
+        if (hits != null) {
+            retire(hits, closed);
+        }
+    }
+
+    /** From now on, the hits of the first segment are those of the second one. */
+    synchronized void merge(Segment from, Segment into) {
+        into.entered.or(from.entered);
+        from.entered.clear();
+        from.joined = into;
     }
 
     /** Brings the hits of all segments up to date, including late writes to segments that have ended. */
     synchronized void collect() {
         releaseUnreachable();
         retired.values().forEach(HitStore::copy);
+        paused.forEach((owner, hits) -> copy(new Retired(hits.entered, owner)));
         copy(new Retired(MethodEntry.current.entered, segment));
     }
 
@@ -99,12 +132,9 @@ final class HitStore {
         return retired.size();
     }
 
-    private void publish(Segment owner) {
+    private void retire(Hits hits, Segment owner) {
         releaseUnreachable();
-        Hits old = MethodEntry.current;
-        retired.put(new PhantomReference<>(old, unreachable), new Retired(old.entered, segment));
-        segment = owner;
-        MethodEntry.current = new Hits(methods.size() + SPARE);
+        retired.put(new PhantomReference<>(hits, unreachable), new Retired(hits.entered, owner));
     }
 
     private void releaseUnreachable() {
@@ -114,9 +144,13 @@ final class HitStore {
     }
 
     private static void copy(Retired array) {
+        Segment owner = array.segment;
+        while (owner.joined != null) {
+            owner = owner.joined;
+        }
         for (int id = 0; id < array.entered.length; id++) {
             if (array.entered[id]) {
-                array.segment.entered.set(id);
+                owner.entered.set(id);
             }
         }
     }
