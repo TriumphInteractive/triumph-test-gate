@@ -373,4 +373,54 @@ class TestOwnersTest {
         assertEquals("p.$Base", TestOwners.topLevel("p.$Base$Cases"));
         assertEquals("Base", TestOwners.topLevel("Base$Cases"));
     }
+
+    private SortedMap<String, TestCounts> recorded() throws IOException {
+        ledger.write(file, ":test", "plan");
+        return TestOwners.recorded(":test", reports, file, "plan");
+    }
+
+    /** A recording ends only if no test failed for good, so what failed has passed in a retry. */
+    @Test
+    void attemptsOfARecordingAreNoTests() throws IOException {
+        report("p.FlakyTest", "p.FlakyTest", "steady()", "!flaky()", "!flaky()", "flaky()", "!shown", "shown",
+                "?off()");
+        report("p.OtherTest", "p.OtherTest", "[1] x", "[1] x");
+        ledger.tests(List.of("p.FlakyTest"), "steady()", 1, 0, 0).tests(List.of("p.FlakyTest"), "flaky()", 3, 0, 2)
+                .childless(List.of("p.FlakyTest"), "shown", "factory()", 2, 0, 1)
+                .tests(List.of("p.FlakyTest"), "off()", 0, 1, 0).tests(List.of("p.OtherTest"), "[1] x", 2, 0, 0);
+        TestCounts other = counts(2, 0, 0, Map.of("p.OtherTest", Map.of("[1] x", 2)), Map.of());
+        assertEquals(Map.of("p.FlakyTest", counts(4, 1, 0, Map.of("p.FlakyTest", Map.of("steady()", 1, "flaky()", 1,
+                "shown", 1)), Map.of("p.FlakyTest", Map.of("off()", 1))), "p.OtherTest", other), recorded());
+        // The gate lets a task go on after a failure, so there the last result says nothing about the others.
+        assertEquals(3, results().get("p.FlakyTest").failed());
+        assertEquals(3, results().get("p.FlakyTest").methods().get("p.FlakyTest").get("flaky()"));
+    }
+
+    /** A test that never passed has failed, whatever let the task go on. */
+    @Test
+    void recordedTestWithoutASuccessHasFailed() throws IOException {
+        report("p.FlakyTest", "p.FlakyTest", "!never()", "!never()", "!aborts()", "?aborts()");
+        ledger.tests(List.of("p.FlakyTest"), "never()", 2, 0, 2).tests(List.of("p.FlakyTest"), "aborts()", 1, 1, 1);
+        assertEquals(3, recorded().get("p.FlakyTest").failed());
+    }
+
+    /** A retry repeats a method with all its invocations, and a nested class for each class that inherits it. */
+    @Test
+    void repeatedTestsNextToAnAttemptAreNoBaseline() throws IOException {
+        report("p.FlakyTest", "p.FlakyTest", "[1] x", "![2] y", "[1] x", "[2] y");
+        ledger.tests(List.of("p.FlakyTest"), "[1] x", 2, 0, 0).tests(List.of("p.FlakyTest"), "[2] y", 2, 0, 1);
+        String repeated = " A retry also repeats tests that passed, so nothing says how many tests have this name. "
+                + "Record the baseline again.";
+        TestOwnersException e = assertThrows(TestOwnersException.class, this::recorded);
+        assertEquals(List.of(":test ran '[1] x' of p.FlakyTest 2 times, and a test of this class failed before it "
+                + "passed." + repeated), e.problems());
+
+        Files.delete(reports.resolve("TEST-p.FlakyTest.xml"));
+        ledger = new Ledger();
+        report(NESTED, NESTED, "!a()", "a()", "a()", "a()");
+        ledger.tests(FIRST, "a()", 2, 0, 1).tests(SECOND, "a()", 2, 0, 0);
+        e = assertThrows(TestOwnersException.class, this::recorded);
+        assertEquals(List.of(":test ran 'a()' of p.Base$Cases 2 times, and a test of this class failed before it "
+                + "passed." + repeated), e.problems());
+    }
 }

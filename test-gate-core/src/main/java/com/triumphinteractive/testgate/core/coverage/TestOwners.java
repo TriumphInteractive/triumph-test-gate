@@ -58,6 +58,10 @@ public final class TestOwners {
             return classes.getLast();
         }
 
+        String owner() {
+            return topLevel(classes.getFirst());
+        }
+
         /** Whether the row is the class itself, which ran without any test, and not a method of it. */
         boolean isClass(Childless row) {
             return row.descriptor().equals(reportedClass());
@@ -81,7 +85,18 @@ public final class TestOwners {
             throws IOException {
         Reports found = Files.isDirectory(reports) ? JunitXmlReports.read(reports)
                 : new Reports(0, false, new TreeMap<>());
-        return new TestOwners(task, reports, file).results(found, marker);
+        return new TestOwners(task, reports, file).results(found, marker, false);
+    }
+
+    /**
+     * As {@link #results}, for a recording. There a marker says that no test failed for good, because a recording lets
+     * no failure pass. So a test that failed and passed was repeated by a plugin, and it counts once, as in a run
+     * without a failure. A gate run ignores failures, to report them all: there two results of one name can be an
+     * attempt and its retry, or two tests of which one is broken, and nothing in the file tells them apart.
+     */
+    public static SortedMap<String, TestCounts> recorded(String task, Path reports, Path file, String marker)
+            throws IOException {
+        return new TestOwners(task, reports, file).results(JunitXmlReports.read(reports), marker, true);
     }
 
     /**
@@ -107,7 +122,7 @@ public final class TestOwners {
         return nested < 0 ? className : className.substring(0, nested);
     }
 
-    private SortedMap<String, TestCounts> results(Reports found, String marker) throws IOException {
+    private SortedMap<String, TestCounts> results(Reports found, String marker, boolean green) throws IOException {
         if (marker == null) {
             if (found.files() > 0) {
                 throw refused("has test reports in " + reports + " and no execution marker, so it did not finish, and "
@@ -123,7 +138,7 @@ public final class TestOwners {
             List<Entry> entries = entries(marker);
             requireClasses(entries);
             requireAgreement(entries, found);
-            return counts(byTest(entries, found));
+            return counts(byTest(green ? withoutAttempts(entries) : entries, found));
         } catch (JsonException e) {
             throw refused("has test owners that are not usable (" + file + "): " + e.getMessage() + ". " + AGAIN);
         } catch (ArithmeticException e) {
@@ -303,10 +318,56 @@ public final class TestOwners {
         return differences;
     }
 
+    /**
+     * The results without the attempts that a later one of the same test made good. A retry can repeat more than the
+     * test that failed: a method with all its invocations, or a nested class for all classes that inherit it. So next
+     * to an attempt every name needs exactly one result that is no failure, else the number of its tests is unknown.
+     */
+    private List<Entry> withoutAttempts(List<Entry> entries) {
+        Set<String> retried = new HashSet<>();
+        for (Entry entry : entries) {
+            if (entry.tests().values().stream().anyMatch(TestOwners::retried)
+                    || entry.childless().stream().map(Childless::tally).anyMatch(TestOwners::retried)) {
+                retried.add(entry.owner());
+                retried.add(entry.reportedClass());
+            }
+        }
+        SortedSet<String> problems = new TreeSet<>();
+        List<Entry> result = new ArrayList<>();
+        for (Entry entry : entries) {
+            if (!retried.contains(entry.owner()) && !retried.contains(entry.reportedClass())) {
+                result.add(entry);
+                continue;
+            }
+            SortedMap<String, Tally> tests = new TreeMap<>();
+            entry.tests().forEach((name, tally) -> tests.put(name, once(entry, name, tally, problems)));
+            result.add(new Entry(entry.classes(), tests, entry.childless().stream().map(row -> new Childless(
+                    row.name(), row.descriptor(), once(entry, row.name(), row.tally(), problems))).toList()));
+        }
+        if (!problems.isEmpty()) {
+            throw new TestOwnersException(List.copyOf(problems));
+        }
+        return result;
+    }
+
+    private static boolean retried(Tally tally) {
+        return tally.failed() > 0 && tally.executed() > tally.failed();
+    }
+
+    private Tally once(Entry entry, String name, Tally tally, Set<String> problems) {
+        int left = Math.addExact(tally.executed() - tally.failed(), tally.skipped());
+        if (left > 1) {
+            problems.add(task + " ran '" + name + "' of " + entry.reportedClass() + " " + left + " times, and a test "
+                    + "of this class failed before it passed. A retry also repeats tests that passed, so nothing says "
+                    + "how many tests have this name. Record the baseline again.");
+        }
+        return retried(tally) ? new Tally(tally.executed() - tally.failed(), tally.skipped(), 0) : tally;
+    }
+
     private static SortedMap<String, Counts> byTest(List<Entry> entries, Reports found) {
         SortedMap<String, Counts> byTest = new TreeMap<>();
         for (Entry entry : entries) {
-            Counts counts = byTest.computeIfAbsent(topLevel(entry.classes().getFirst()), key -> new Counts());
+            Counts counts = byTest.computeIfAbsent(entry.owner(), key -> new Counts());
             entry.tests().forEach((name, tally) -> counts.add(entry.reportedClass(), name, tally));
             for (Childless row : entry.childless()) {
                 Tally tally = row.tally();
@@ -320,7 +381,7 @@ public final class TestOwners {
                 // Nothing says whose failure it is.
                 Set<String> owners = new TreeSet<>();
                 entries.stream().filter(entry -> entry.reportedClass().equals(reportedClass))
-                        .forEach(entry -> owners.add(topLevel(entry.classes().getFirst())));
+                        .forEach(entry -> owners.add(entry.owner()));
                 if (owners.isEmpty()) {
                     owners.add(topLevel(reportedClass));
                 }

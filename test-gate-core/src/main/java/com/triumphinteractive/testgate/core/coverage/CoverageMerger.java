@@ -236,7 +236,7 @@ public final class CoverageMerger {
         SortedMap<String, TestCounts> result;
         try {
             result = testOwners == null ? TestOwners.withoutOwners(reports)
-                    : TestOwners.results(task, reports, testOwners.get(task), recordingId);
+                    : TestOwners.recorded(task, reports, testOwners.get(task), recordingId);
         } catch (TestOwnersException e) {
             // Without them nothing says which class ran what, so no other problem of these results is one.
             problems.addAll(e.problems());

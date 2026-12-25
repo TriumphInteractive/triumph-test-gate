@@ -475,7 +475,7 @@ final class EngineProject {
             }
             byClass.computeIfAbsent(reportedClass, key -> new TreeMap<>())
                     .computeIfAbsent(filePerRun ? one.runner() : "", key -> new ArrayList<>())
-                    .add((one.skipped() ? "?" : "") + name);
+                    .add((one.skipped() ? "?" : one.failed() ? "!" : "") + name);
         }
         for (Map.Entry<String, Map<String, List<String>>> ofClass : byClass.entrySet()) {
             String test = ofClass.getKey();
