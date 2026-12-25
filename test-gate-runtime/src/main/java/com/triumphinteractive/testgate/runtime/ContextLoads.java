@@ -87,6 +87,7 @@ public final class ContextLoads {
         private static final Call UNCACHED = new Call(Kind.UNCACHED, null, null, null);
         private static final Call CACHED = new Call(Kind.CACHED, null, null, null);
         private static final Call NESTED = new Call(Kind.NESTED, null, null, null);
+        private static final Call PENDING = new Call(Kind.PENDING, null, null, null);
         /** The window of an object that nothing sees end, and that of a callback. They are the same for every call. */
         private static final Call KEPT = new Call(Kind.KEEP, null, BootRecorder.KEPT, null);
         private static final Call CALLBACK = new Call(Kind.KEEP, null, BootRecorder.CALLBACKS, null);
@@ -229,6 +230,14 @@ public final class ContextLoads {
         }
     }
 
+    /** The same for a method that needs no container: it keeps something only if it gets as far as {@link #choiceMade}. */
+    public static void choicePending() {
+        ContextLoads loads = current;
+        if (loads.recorder.enabled()) {
+            loads.enter(loads.open.get(), Call.PENDING);
+        }
+    }
+
     /**
      * A bean factory asks a scope for a bean. The scope keeps it for as long as it likes, and the bean factory that has
      * the scope is the container.
@@ -236,7 +245,9 @@ public final class ContextLoads {
     public static void scopeAsked(Object scope) {
         ContextLoads loads = current;
         if (scope == null || !scope.getClass().getName().equals(REQUEST_SCOPE)) {
-            loads.replace(Kind.PENDING, pending -> loads.startKeep(Kind.KEEP, pending.key));
+            // Without a container, whatever asked keeps the bean.
+            loads.replace(Kind.PENDING, pending -> pending.key == null ? loads.open.get().kept()
+                    : loads.startKeep(Kind.KEEP, pending.key));
         }
     }
 

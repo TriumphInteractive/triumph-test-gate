@@ -538,6 +538,27 @@ class RecordedBootTest {
     }
 
     /**
+     * Spring shows the definition of a bean to its post processors when it first creates the bean, also for a bean
+     * that is made for every caller. The method has no result, so it is no callback.
+     */
+    @Test
+    void whatAPostProcessorDoesToTheDefinitionOfABeanBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "MergedFirstRecorded", "MergedSecondRecorded");
+
+        assertEquals(List.of("merged"), names(members(shard, "boot").get("Once")), shard::toString);
+        assertUses(shard, "MergedSecondRecorded", List.of("MergingConfiguration"), List.of("Once", "OwnMerging"));
+    }
+
+    /** A conversion service that no context has: the factory of a printer is asked once, inside of a conversion. */
+    @Test
+    void theFactoryOfAPrinterForAnAnnotationBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "FormatFirstRecorded", "FormatSecondRecorded");
+
+        assertEquals(List.of("printer"), names(members(shard, "boot").get("Once")), shard::toString);
+        assertUses(shard, "FormatSecondRecorded", List.of("MaskedFactory"), List.of("Once"));
+    }
+
+    /**
      * A method that overrides one of a library and returns a value: the library may keep the result. In a test class
      * that uses something that is kept, it belongs to the boot set; an interface of the JDK does not count.
      */

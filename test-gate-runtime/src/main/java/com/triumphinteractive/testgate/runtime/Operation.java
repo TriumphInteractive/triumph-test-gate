@@ -60,6 +60,14 @@ enum Operation {
     CREATED(null, "createBean|autowire", "(Ljava/lang/Class;*)Ljava/lang/Object;", false, Check.BEAN_FACTORY,
             new Entry("keepStartedIf", 1, "org.springframework.beans.factory.BeanFactory"),
             new Entry("keepFinished", 0)),
+    /**
+     * A bean factory shows the definition of a bean to its post processors, once, when it first creates the bean. What
+     * they do to the definition stays, also for a bean that is made for every caller.
+     */
+    MERGED_DEFINITION("org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory",
+            "applyMergedBeanDefinitionPostProcessors",
+            "(Lorg/springframework/beans/factory/support/RootBeanDefinition;Ljava/lang/Class;Ljava/lang/String;)V", true,
+            Check.OWNER, new Entry("keepStarted", 1), new Entry("keepFinished", 0)),
     /** A context sets up what it keeps. */
     REFRESH(null, "refresh", "()V", false, Check.NONE,
             new Entry("keepStartedIf", 1, "org.springframework.context.ConfigurableApplicationContext"),
@@ -79,18 +87,36 @@ enum Operation {
      */
     ARGUMENT_RESOLVER("org/springframework/web/method/support/HandlerMethodArgumentResolverComposite",
             "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true, Check.OWNER,
-            new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            new Entry("choicePending", 0), new Entry("keepFinished", 0),
             new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
                     "()V")),
     /** The same in the other modules of Spring that have such a class, for example for messages. */
     OTHER_ARGUMENT_RESOLVER(null, "getArgumentResolver", "(Lorg/springframework/core/MethodParameter;)*", true,
-            Check.NONE, new Entry("pendingStarted", 1), new Entry("keepFinished", 0),
+            Check.NONE, new Entry("choicePending", 0), new Entry("keepFinished", 0),
             new Inside(null, "supportsParameter", "(Lorg/springframework/core/MethodParameter;)Z", true, "choiceMade",
                     "()V")),
     /** A conversion service remembers which converter converts one type to another. Runs only when it does not know. */
     CONVERTER("org/springframework/core/convert/support/GenericConversionService$Converters", "find",
             "(Lorg/springframework/core/convert/TypeDescriptor;Lorg/springframework/core/convert/TypeDescriptor;)*", true,
             Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /**
+     * A conversion service asks the factory of a field annotation for a printer or a parser, inside of a conversion,
+     * and keeps it for the annotation and the type. The window opens at that question.
+     */
+    FORMAT_PRINTER("org/springframework/format/support/FormattingConversionService$AnnotationPrinterConverter",
+            "convert", "(Ljava/lang/Object;Lorg/springframework/core/convert/TypeDescriptor;"
+                    + "Lorg/springframework/core/convert/TypeDescriptor;)Ljava/lang/Object;", true, Check.OWNER,
+            new Entry("choicePending", 0), new Entry("keepFinished", 0),
+            new Inside("org/springframework/format/AnnotationFormatterFactory", "getPrinter",
+                    "(Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Printer;", true,
+                    "choiceMade", "()V")),
+    FORMAT_PARSER("org/springframework/format/support/FormattingConversionService$AnnotationParserConverter",
+            "convert", "(Ljava/lang/Object;Lorg/springframework/core/convert/TypeDescriptor;"
+                    + "Lorg/springframework/core/convert/TypeDescriptor;)Ljava/lang/Object;", true, Check.OWNER,
+            new Entry("choicePending", 0), new Entry("keepFinished", 0),
+            new Inside("org/springframework/format/AnnotationFormatterFactory", "getParser",
+                    "(Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Parser;", true,
+                    "choiceMade", "()V")),
     /** An event multicaster remembers which listeners get an event of a type. Runs only when it does not know. */
     LISTENERS("org/springframework/context/event/AbstractApplicationEventMulticaster", "retrieveApplicationListeners",
             "(Lorg/springframework/core/ResolvableType;*)Ljava/util/Collection;", true, Check.OWNER,
