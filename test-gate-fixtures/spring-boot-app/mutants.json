@@ -524,6 +524,111 @@
             "killedBy": [
                 
             ]
+        },
+        {
+            "id": "gift-ribbon-is-blue",
+            "category": "prototype-bean",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/GiftWrap.java",
+                    "find": "ribbon = \"red\"",
+                    "replace": "ribbon = \"blue\""
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.GiftServiceTest"
+            ]
+        },
+        {
+            "id": "basket-without-a-sample",
+            "category": "request-scoped-bean",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/Basket.java",
+                    "find": "teas.add(\"a free sample\");",
+                    "replace": "teas.add(\"nothing\");"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.BasketTest"
+            ]
+        },
+        {
+            "id": "sampler-has-fewer-cups",
+            "category": "factory-bean-for-each-caller",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/SamplerFactory.java",
+                    "find": "new Sampler(3)",
+                    "replace": "new Sampler(2)"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.gift.GiftServiceTest"
+            ]
+        },
+        {
+            "id": "print-shop-uses-other-paper",
+            "category": "context-of-one-test",
+            "expected": "SCOPED",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/print/PrintShopBeans.java",
+                    "find": "new Paper(\"A7\")",
+                    "replace": "new Paper(\"A8\")"
+                }
+            ],
+            "killedBy": [
+                "com.example.teashop.print.PrintShopTest"
+            ]
+        },
+        {
+            "id": "house-blend-recipe",
+            "category": "factory-bean",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/gift/HouseBlendFactory.java",
+                    "find": "\"Ceylon\"",
+                    "replace": "\"Keemun\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "delivery-slots-are-made-on-another-thread",
+            "category": "lazy-bean-on-another-thread",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/admin/DeliveryConfiguration.java",
+                    "find": "\"morning\"",
+                    "replace": "\"night\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
+        },
+        {
+            "id": "poster-is-kept-by-test-classes",
+            "category": "context-kept-by-tests",
+            "expected": "FULL",
+            "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/poster/PosterConfiguration.java",
+                    "find": "\"Open daily\"",
+                    "replace": "\"Closed\""
+                }
+            ],
+            "killedBy": [
+                
+            ]
         }
     ]
 }
