@@ -205,6 +205,55 @@ class MainTest {
                 + "source file of a class selects it.", project.output.lines().toList().getLast());
     }
 
+    /** Lists the classes of the package with JUnit, as a test of conventions does, and fails if one is final. */
+    private static String packageLister(String finder) {
+        return """
+                package p;
+                import java.util.List;
+                import java.util.function.Predicate;
+                import org.junit.jupiter.api.Test;
+                import org.junit.platform.commons.support.ReflectionSupport;
+                class UpperTest {
+                    interface Finder {
+                        List<Class<?>> find(String name, Predicate<Class<?>> type, Predicate<String> className);
+                    }
+                    @Test @SuppressWarnings("unchecked") void one() {
+                        new Upper().of("x");
+                        FINDER
+                        List<Class<?>> found = finder.find("p",
+                                type -> java.lang.reflect.Modifier.isFinal(type.getModifiers()), name -> true);
+                        if (!found.isEmpty()) {
+                            throw new AssertionError("final classes " + found);
+                        }
+                    }
+                }
+                """.replace("FINDER", finder);
+    }
+
+    /**
+     * The call that lists the classes is not always an instruction of its own: a method reference names the method
+     * in the arguments of a bootstrap method, and reflection names it in a string.
+     */
+    @Test
+    void listingOfClassesThroughAMethodReferenceOrByNameIsFound() throws Exception {
+        for (String finder : List.of("Finder finder = ReflectionSupport::findAllClassesInPackage;", """
+                Finder finder = (name, type, className) -> {
+                    try {
+                        return (List<Class<?>>) ReflectionSupport.class.getMethod("findAllClassesInPackage",
+                                String.class, Predicate.class, Predicate.class).invoke(null, name, type, className);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                };""")) {
+            project.recordUpperTest(packageLister(finder));
+            project.repo.write(ADDER, EngineProject.adder("a + b").replace("public class", "public final class"));
+            Map<String, Object> selection = project.planAfterUpperTestBroke("final classes [class p.Adder]");
+            assertEquals("SCOPED", selection.get("decision"), project.output);
+            assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"), finder);
+            project.restoreSources();
+        }
+    }
+
     /** Scans the package of the project with Spring, as a test with a context of the application does. */
     private static final String COMPONENT_SCAN = EngineProject.test("Upper", "one", """
             new Upper().of("x");

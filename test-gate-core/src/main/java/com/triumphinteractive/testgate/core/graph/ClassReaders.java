@@ -63,17 +63,18 @@ final class ClassReaders {
     /** @param inTestSourceSet whether the class comes from a class directory of a test task */
     static boolean usedBy(ScannedClass type, boolean inTestSourceSet) {
         return uses(type, TYPES) || inTestSourceSet && uses(type, TYPES_IN_TESTS) || type.listsClasses
-                // A dynamic call of Groovy has no owner. The class must also refer to the type.
-                || CALLS.stream().anyMatch(call -> type.dynamicListings.stream().anyMatch(isCalled(call))
+                // A call by name has no owner: reflection, and the dynamic calls and method pointers of Groovy. The
+                // class must also refer to the type.
+                || CALLS.stream().anyMatch(call -> type.listingNames.stream().anyMatch(isCalled(call))
                         && type.uses.stream().anyMatch(used -> used.startsWith(call.owner)));
     }
 
-    /** A call with a static type. */
+    /** A call or a method reference with a static type. */
     static boolean isListing(String owner, String method) {
         return CALLS.stream().anyMatch(call -> owner.startsWith(call.owner) && method.startsWith(call.method));
     }
 
-    /** A call of this name may be one of {@link #CALLS}. It depends on the receiver, which a dynamic call does not name. */
+    /** A call of this name may be one of {@link #CALLS}. It depends on the receiver, which a call by name lacks. */
     static boolean mayBeListing(String method) {
         return CALLS.stream().anyMatch(call -> method.startsWith(call.method));
     }

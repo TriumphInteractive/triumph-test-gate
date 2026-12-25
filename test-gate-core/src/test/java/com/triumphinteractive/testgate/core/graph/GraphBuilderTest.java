@@ -324,6 +324,52 @@ class GraphBuilderTest {
                 ofKind(project.graph(), EdgeKinds.SCANS));
     }
 
+    /** The method does not have to be called where it is named: a reference, a pointer, or its name is enough. */
+    @Test
+    void listingOfClassesThroughAReferenceOrByNameCounts() throws IOException {
+        project.library("nl/jqno/equalsverifier/EqualsVerifier.java", """
+                        package nl.jqno.equalsverifier;
+                        public class EqualsVerifier {
+                            public static Object forClass(Class<?> type) { return null; }
+                            public static Object forPackage(String name) { return null; }
+                        }""")
+                .write("src/main/java/p/Main.java", "package p; public class Main { }")
+                .write("src/test/java/p/ReferenceTest.java", """
+                        package p;
+                        class ReferenceTest {
+                            java.util.function.Function<String, Object> all = nl.jqno.equalsverifier.EqualsVerifier::forPackage;
+                        }""")
+                .write("src/test/java/p/OtherReferenceTest.java", """
+                        package p;
+                        class OtherReferenceTest {
+                            java.util.function.Function<Class<?>, Object> one = nl.jqno.equalsverifier.EqualsVerifier::forClass;
+                        }""")
+                .write("src/test/java/p/ReflectiveTest.java", """
+                        package p;
+                        class ReflectiveTest {
+                            Object find() throws Exception {
+                                return nl.jqno.equalsverifier.EqualsVerifier.class.getMethod("forPackage", String.class);
+                            }
+                        }""")
+                .write("src/test/java/p/NameOnlyTest.java", "package p; class NameOnlyTest { String name = \"forPackage\"; }")
+                .write("src/test/groovy/p/GroovyPointerSpec.groovy", """
+                        package p
+                        class GroovyPointerSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.&forPackage } }""")
+                .write("src/test/groovy/p/GroovyReferenceSpec.groovy", """
+                        package p
+                        class GroovyReferenceSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier::forPackage } }""")
+                .write("src/test/groovy/p/GroovyOtherPointerSpec.groovy", """
+                        package p
+                        class GroovyOtherPointerSpec { def check() { nl.jqno.equalsverifier.EqualsVerifier.&forClass } }""")
+                .compile();
+        assertEquals(Set.of(
+                new Edge("class:p/ReferenceTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/ReflectiveTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/GroovyPointerSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS),
+                new Edge("class:p/GroovyReferenceSpec", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
+                ofKind(project.graph(), EdgeKinds.SCANS));
+    }
+
     @Test
     void resourcePatternsCountInTestSourcesOnly() throws IOException {
         project.library("org/springframework/core/io/support/PathMatchingResourcePatternResolver.java", """
