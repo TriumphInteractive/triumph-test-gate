@@ -146,4 +146,75 @@ class RecordingTest {
         assertEquals(Set.of("test-gate-runtime"), ours);
         assertFalse(project.run("test").getOutput().contains("test-gate-"), "nothing without recording");
     }
+
+    /**
+     * The recorder cannot tell test classes apart that run at the same time in one JVM. The settings of the user
+     * stay what the engine compares, so a gate run after the recording finds them unchanged.
+     */
+    @Test
+    void recordingRunsParallelJupiterClassesOneAfterTheOther() {
+        String parallel = "junit.jupiter.execution.parallel.enabled";
+        TestProject project = TestProject.java(directory, "test { systemProperty '" + parallel + "', 'true' }");
+        project.write("src/test/resources/junit-platform.properties", parallel + """
+                =true
+                junit.jupiter.execution.parallel.mode.default=concurrent
+                junit.jupiter.execution.parallel.mode.classes.default=concurrent
+                junit.jupiter.execution.parallel.config.strategy=fixed
+                junit.jupiter.execution.parallel.config.fixed.parallelism=2
+                """);
+        // Writes how many test classes were running at once, and waits a while for the other one.
+        project.write("src/test/java/demo/Running.java", """
+                package demo;
+                class Running {
+                    private static final java.util.concurrent.atomic.AtomicInteger NOW =
+                            new java.util.concurrent.atomic.AtomicInteger();
+                    static void record(String name) throws Exception {
+                        int most = NOW.incrementAndGet();
+                        for (int i = 0; i < 150 && most < 2; i++) {
+                            Thread.sleep(10);
+                            most = Math.max(most, NOW.get());
+                        }
+                        Thread.sleep(200);
+                        NOW.decrementAndGet();
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("build/running-" + name), "" + most);
+                    }
+                }
+                """);
+        project.test("test", "AlphaTest", "Running.record(\"alpha\");");
+        project.test("test", "BetaTest", "Running.record(\"beta\");");
+
+        project.run("test");
+        assertEquals("2", project.read("build/running-alpha"), "the tests of this project run in parallel");
+
+        BuildResult recording = project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertEquals("1", project.read("build/running-alpha"));
+        assertEquals("1", project.read("build/running-beta"));
+        assertTrue(recording.getOutput().contains("The recording of :test turns parallel execution of JUnit Jupiter "
+                + "off (" + parallel + "=false)"), recording.getOutput());
+
+        project.run("testGateVerify");
+        assertEquals("2", project.read("build/running-alpha"));
+        assertEquals(setup(project, "merge"), setup(project, "plan"));
+        assertEquals("true", ((Map<?, ?>) setup(project, "plan").get("discovery")).get("systemProperty." + parallel));
+    }
+
+    /** Other engines than Jupiter keep their parallel classes, and the recorder reports them. */
+    @Test
+    void overlappingTestClassesComeWithAdvice() {
+        TestProject project = TestProject.java(directory, "");
+        project.write("stub/exit-merge", "2");
+        project.write("stub/stderr-merge", "Test classes overlapped: demo.AlphaTest, demo.BetaTest");
+
+        String output = project.fail("testGateMergeCoverage", "-PtestGateCollect=true").getOutput();
+
+        String failure = output.substring(output.indexOf("* What went wrong:"));
+        assertTrue(failure.contains("Test classes overlapped: demo.AlphaTest, demo.BetaTest"), output);
+        assertTrue(failure.contains("only while recording: test JVMs of a recording have the system property "
+                + "testgate.record=true"), output);
+        assertFalse(project.exists(BASELINE + "coverage.json"));
+    }
+
+    private static Map<?, ?> setup(TestProject project, String command) {
+        return (Map<?, ?>) ((Map<?, ?>) project.request(command).get("testTasks")).get(":test");
+    }
 }

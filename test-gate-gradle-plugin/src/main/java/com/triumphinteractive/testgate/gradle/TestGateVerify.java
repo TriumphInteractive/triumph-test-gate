@@ -74,7 +74,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     }
 
     @Override
-    String failureHint() {
+    String failureHint(String reasons) {
         return "\nThe receipt has the details: " + getReceiptFile().get().getAsFile()
                 + "\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>";
     }

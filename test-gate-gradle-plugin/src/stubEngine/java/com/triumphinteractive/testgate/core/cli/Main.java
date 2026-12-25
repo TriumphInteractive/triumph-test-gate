@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 /**
  * Stand-in for the engine. Validates every request against docs/CONTRACTS.md, section 9, keeps a copy of it in
  * {@code build/stub/<command>.json}, and does as much as the plugin tests need. A file {@code stub/plan.json} scripts
- * the plan, a file {@code stub/exit-<command>} the exit code.
+ * the plan, a file {@code stub/exit-<command>} the exit code, and {@code stub/stderr-<command>} what it says then.
  */
 public final class Main {
 
@@ -48,7 +48,8 @@ public final class Main {
         CanonicalJson.writeFile(projectDir.resolve("build/stub/" + command + ".json"), request);
         Path exit = projectDir.resolve("stub/exit-" + command);
         if (Files.exists(exit)) {
-            System.err.println("scripted failure");
+            Path message = projectDir.resolve("stub/stderr-" + command);
+            System.err.println(Files.exists(message) ? Files.readString(message).strip() : "scripted failure");
             System.exit(Integer.parseInt(Files.readString(exit).strip()));
         }
         Main main = new Main(request, projectDir);

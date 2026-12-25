@@ -47,4 +47,17 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
         request.put("outputReceipt", path(getReceiptFile()));
         runProjectEngine("merge", request);
     }
+
+    @Override
+    String failureHint(String reasons) {
+        // The recorder reports this for classes that ran at the same time in one JVM.
+        if (!reasons.contains("overlapped")) {
+            return "";
+        }
+        return "\nTest classes ran at the same time in one JVM, and the recorder cannot tell them apart. A "
+                + "recording turns that off for JUnit Jupiter. For another test engine turn it off yourself, "
+                + "only while recording: test JVMs of a recording have the system property "
+                + "testgate.record=true. In SpockConfig.groovy for example: runner { parallel { enabled("
+                + "!Boolean.getBoolean('testgate.record')) } }";
+    }
 }

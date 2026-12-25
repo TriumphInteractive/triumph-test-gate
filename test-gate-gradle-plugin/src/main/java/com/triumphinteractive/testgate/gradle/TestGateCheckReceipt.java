@@ -100,7 +100,7 @@ public abstract class TestGateCheckReceipt extends EngineTask {
     }
 
     @Override
-    String failureHint() {
+    String failureHint(String reasons) {
         return "\nThe receipt that was checked: " + getReceiptFile().get().getAsFile();
     }
 

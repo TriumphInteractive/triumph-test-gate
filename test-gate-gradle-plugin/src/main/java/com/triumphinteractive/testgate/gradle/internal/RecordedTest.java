@@ -15,11 +15,13 @@ import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.FileSystemLocation;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.tasks.testing.Test;
+import org.gradle.process.CommandLineArgumentProvider;
 
 /** Adds the recorder to one {@code Test} task. */
 public final class RecordedTest {
 
     private static final String RUNTIME_MODULE = "test-gate-runtime";
+    private static final String JUPITER_PARALLEL = "junit.jupiter.execution.parallel.enabled";
 
     private RecordedTest() {
     }
@@ -68,8 +70,23 @@ public final class RecordedTest {
         FileCollection original = test.getClasspath();
         test.setClasspath(objects.fileCollection().from(
                 original.getElements().map(new ReplaceJars(recorder.own)), recorder.runtime));
+        test.getJvmArgumentProviders().add(new SequentialJupiterClasses());
         test.doFirst("attachTestGateRecorder", new Attach(test.getPath(), recorder));
         test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker, recorder.own));
+    }
+
+    /**
+     * The recorder cannot tell test classes apart that run at the same time in one JVM. An argument provider, because
+     * Gradle turns a -D among the JVM arguments into a system property of the task, and those are settings that the
+     * engine compares and that a gate run does not have. Providers come last on the command line, so this goes
+     * before a value of the build script, and a system property goes before a junit-platform.properties file.
+     */
+    private static final class SequentialJupiterClasses implements CommandLineArgumentProvider {
+
+        @Override
+        public Iterable<String> asArguments() {
+            return List.of("-D" + JUPITER_PARALLEL + "=false");
+        }
     }
 
     private static final class ReplaceJars implements Transformer<List<File>, Set<FileSystemLocation>> {
@@ -137,6 +154,9 @@ public final class RecordedTest {
                     "-Dtestgate.task=" + path,
                     "-Dtestgate.shards=" + recorder.shards.getAbsolutePath(),
                     "-Dtestgate.classes=" + recorder.classesList.getAbsolutePath());
+            test.getLogger().lifecycle("The recording of {} turns parallel execution of JUnit Jupiter off ({}=false): "
+                    + "the recorder cannot tell test classes apart that run at the same time in one JVM.", path,
+                    JUPITER_PARALLEL);
         }
 
         private void rejectOtherArchives(Test test) {

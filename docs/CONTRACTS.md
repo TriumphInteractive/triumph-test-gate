@@ -437,6 +437,12 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
   of an included build, and so do the same patterns from a build script (`testNameIncludePatterns`), also in an action.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
+- A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
+  time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, so it goes
+  before a value in the build script and in `junit-platform.properties`, and it is not among the compared settings: a
+  gate run runs the tests as the project configures them and finds the settings of the recording unchanged. The task
+  prints one line about it. Other test engines (Spock with `runner.parallel`) are not changed: their recording fails,
+  and the failure of `testGateMergeCoverage` says how to turn parallel execution off while `testgate.record` is set.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
   to `testGateVerify`, but fails a recording.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.

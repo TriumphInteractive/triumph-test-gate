@@ -59,7 +59,7 @@ public abstract class EngineTask extends DefaultTask {
         int exit = result.getExitValue();
         if (exit == GATE_FAILED) {
             throw new GradleException("The test gate failed (" + command + "):\n"
-                    + (message.isEmpty() ? "The engine gave no reason." : message) + failureHint());
+                    + (message.isEmpty() ? "The engine gave no reason." : message) + failureHint(message));
         }
         if (exit != 0) {
             // A mistake in the configuration ends like this, too, so what the engine said comes first.
@@ -72,8 +72,8 @@ public abstract class EngineTask extends DefaultTask {
         }
     }
 
-    /** Where to look next after a failed gate, as lines that follow the reasons. */
-    String failureHint() {
+    /** Where to look next after a failed gate, as lines that follow the reasons of the engine. */
+    String failureHint(String reasons) {
         return "";
     }
 
