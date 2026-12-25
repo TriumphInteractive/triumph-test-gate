@@ -92,6 +92,25 @@ class SourceInventoryTest {
     }
 
     @Test
+    void externalDocumentationResourceCountsInEitherInventory() throws Exception {
+        String file = "../shared/message.md";
+        project.mainResourceDirs.add("../shared");
+        recordReading(file, "OK");
+        project.repo.write(file, "BAD");
+        isFullFor("other bytes", file);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "!one()");
+        project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
+        project.repo.delete(file);
+        project.mainResourceDirs.remove("../shared");
+        isFullFor("the file is missing", file);
+        project.mainResourceDirs.add("../extra");
+        project.repo.write("../extra/added.adoc", "new");
+        assertEquals(List.of("UNMAPPED_FILE", "UNMAPPED_FILE"), EngineProject.codes(plan()));
+    }
+
+    @Test
     void fileInAResourceDirectoryThatGitIgnoresAsAWholeIsCompared() throws Exception {
         project.repo.write(".gitignore", "build/\nsrc/test/resources/\n");
         recordReading(RESOURCE, "OK\n");

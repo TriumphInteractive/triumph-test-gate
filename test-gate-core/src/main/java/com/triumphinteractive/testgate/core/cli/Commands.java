@@ -151,7 +151,7 @@ final class Commands {
         Selection selection;
         try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
             selection = ImpactSelector.select(new SelectionInput(baseline.recorded(), baseline.recordedGraph(), head,
-                    baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
+                    baseline.problems(), testTasks, baseline.commit(), tree, weakened,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, canaries, sourceReadingTests, gateFiles),

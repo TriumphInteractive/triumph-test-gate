@@ -267,7 +267,7 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && (belowSourceDir(path) || !matches(DEFAULT_IGNORED, path))) {
+            } else if (!modeled.contains(path) && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
                 if (!matches(userIgnored, path)) {
                     problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
@@ -280,8 +280,9 @@ public final class ImpactSelector {
         }
     }
 
-    private boolean belowSourceDir(String path) {
-        return input.sourceDirs().stream().anyMatch(dir -> dir.isEmpty() || path.startsWith(dir + "/"));
+    private boolean inInventory(String path) {
+        return input.tree().sourceFiles().containsKey(path)
+                || input.baseline() != null && input.baseline().sourceFiles().containsKey(path);
     }
 
     private void checkTasks() {

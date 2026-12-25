@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.FileContent;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
@@ -53,6 +54,7 @@ class ImpactSelectorTest {
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
     private final SortedSet<String> localFiles = new TreeSet<>();
+    private final SortedMap<String, FileContent> sources = new TreeMap<>();
     private final SortedSet<String> canaries = new TreeSet<>();
     private final SortedMap<String, List<String>> readers = new TreeMap<>();
     @TempDir
@@ -94,9 +96,7 @@ class ImpactSelectorTest {
                 contextTests, inventory, new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), new TreeMap<>(), localFiles),
-                weakened,
-                List.of("src/main/java", "src/test/java", "src/main/resources"),
+                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), sources, localFiles), weakened,
                 new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
@@ -275,6 +275,7 @@ class ImpactSelectorTest {
         changed(".gitignore");
         scoped();
         changed("src/main/resources/help.md");
+        sources.put("src/main/resources/help.md", new FileContent("digest", null, null));
         full("UNMAPPED_FILE");
     }
 
