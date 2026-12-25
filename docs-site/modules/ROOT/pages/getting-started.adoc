@@ -2,10 +2,7 @@
 
 This page takes one Gradle project from nothing to a first scoped run. The steps need two complete runs of your test suite: one to record a baseline and one in shadow mode.
 
-[IMPORTANT]
-====
-Version `0.1.0` is the first planned release and is *not published yet*. Until it is, <<unreleased,build the plugin from source>> and use `0.1.0-SNAPSHOT`.
-====
+No project at hand? <<example,A tiny example project>> has everything that this page needs, and the outputs on this page come from it.
 
 == Before You Start
 
@@ -13,7 +10,7 @@ Version `0.1.0` is the first planned release and is *not published yet*. Until i
 |===
 |You need |Details
 |Gradle 9 |With or without the configuration cache
-|Java 21 or 25 |For the test tasks. The engine of the gate runs on Java 21 or later in a process of its own. If Gradle itself runs on an older Java, it needs a Java 21 toolchain
+|Java 21 or 25 |For Gradle itself and for the tests. With an older Java, Gradle can't load the plugin and says `Dependency requires at least JVM runtime version 21`. Java 25 needs Gradle 9.1 or later
 |Git |The `git` command on the `PATH`, and a repository with at least one commit
 |JUnit Platform |JUnit Jupiter or Spock, with `useJUnitPlatform()` on every `Test` task of the project
 |`.gitignore` |With `.gradle/` and `build/`. Untracked files count as changes
@@ -27,6 +24,41 @@ Spring Boot 4.1 or 4.2 and Grails 8 or 9 are the xref:compatibility.adoc[targets
 
 Apply it to the Gradle project that contains the tests. One gate covers one project.
 
+[#unreleased]
+=== Until the Release: Build the Plugin from Source
+
+Version `0.1.0` is the first planned release and is *not published yet*. Until it is, build the plugin from a checkout of {repo-url}/README.md[the repository]:
+
+[source,bash]
+----
+./gradlew publishToTestMavenRepo
+----
+
+This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`:
+
+[source,groovy]
+----
+// settings.gradle
+pluginManagement {
+    repositories {
+        maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+        gradlePluginPortal()
+    }
+}
+----
+
+[source,groovy]
+----
+// build.gradle
+repositories {
+    maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+    mavenCentral()
+}
+----
+
+A snapshot build is not a release. Its behavior and its file formats can change with every commit.
+
+[#java]
 === Java or Groovy
 
 [source,groovy]
@@ -94,7 +126,9 @@ The Grails adapter includes the Spring Boot adapter. It adds GSPs, layouts, tag 
 
 === What the Mode Line Does
 
-`shadow` runs all tests and reports what a selection would have chosen, so nothing depends on the selection yet. The line above makes `shadow` the default and lets you choose another xref:how-it-works.adoc#modes[mode] on the command line with `-PtestGateMode=...`. That matters because every edit of a build file means a full run until the next baseline.
+In xref:how-it-works.adoc#modes[shadow mode] all tests run, and the gate reports what a selection would have chosen, so nothing depends on the selection yet. Without the line, the mode is `authoritative`, and the gate selects from the first run on.
+
+The line makes `shadow` the default and lets you choose another mode on the command line with `-PtestGateMode=...`. That matters because every edit of a build file means a full run until the next baseline.
 
 All other options have defaults. See xref:configuration.adoc[configuration].
 
@@ -115,18 +149,31 @@ This runs all tests with the recorder attached. The last lines look like this:
 
 [source,text]
 ----
+> Task :testGateGraph
+Graph: 4 classes, 6 edges, 2 test classes
+
+> Task :test
+
 > Task :testGateMergeCoverage
-Baseline: 2 test classes at 8166217428e515125cab3abd5ea83b58168ff74d
+Baseline: 2 test classes at 7ee5335dc7223e078b4f1ab8429e5c89549d9813
 ----
 
-The baseline is three files in `.test-gate/baseline/`: `coverage.json`, `graph.json`, and `receipt.json`. It belongs to the commit that is named in the output.
+The baseline is three files in `.test-gate/baseline/`: `coverage.json`, `graph.json`, and `receipt.json`. It belongs to the commit that is named in the output, which is your last commit.
 
 The recording fails if a test fails, or if it is incomplete or uncertain. The message says why. See xref:troubleshooting.adoc#recording[when a recording fails].
 
 [#run]
 == 3. Run the Gate
 
-Change the body of a method in a main class, and run:
+Change the body of a method in a main class that a test covers. In the <<example,example>>, change one line of `PriceCalculator.java`:
+
+[source,diff]
+----
+-        return quantity * unitPrice;
++        return unitPrice * quantity;
+----
+
+Then run:
 
 [source,bash]
 ----
@@ -166,24 +213,28 @@ SCOPED: 1 of 2 test classes (50.0%)
 PASSED: 1 test classes ran as planned (SCOPED)
 ----
 
-Only the selected test classes ran, and `testGateVerify` checked that exactly those ran and passed.
+Only `PriceCalculatorTest` ran. `testGateVerify` then xref:how-it-works.adoc#verification[compared the run with the plan and the baseline].
 
-If the first line says `FULL` instead, the sentence after it is the reason. A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] explains every reason.
+If the first line says `FULL` instead, the message after it is the reason. A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] explains every message. A change that requires all tests keeps doing so until a newer baseline contains it, so commit the change and record again (step 2) to continue.
 
 [#why]
 == 5. Ask Why
+
+The plan says why each test was selected, under xref:files.adoc#selection[`testReasons`] in `build/test-gate/selection.json`.
 
 `testGateExplain` shows how a file and a test are connected. `--file` is relative to the root of the Git repository.
 
 [source,bash]
 ----
-./gradlew testGateExplain --file src/main/java/com/example/PriceCalculator.java --test com.example.OrderServiceTest
+./gradlew testGateExplain --file src/main/java/com/example/PriceCalculator.java --test com.example.PriceCalculatorTest
 ----
 
 [source,text]
 ----
-class:com/example/PriceCalculator -> test:com.example.OrderServiceTest
+class:com/example/PriceCalculator -> test:com.example.PriceCalculatorTest
 ----
+
+For the other test of the example, the answer is `No path from src/main/java/com/example/PriceCalculator.java to com.example.GreetingTest`.
 
 With only `--file`, it lists every test class that the file can affect. With only `--test`, it lists the files that the test depends on.
 
@@ -191,7 +242,6 @@ With only `--file`, it lists every test class that the file can affect. With onl
 
 * A plain `./gradlew test` works as before and is not gated.
 * `--tests`, `--test-dry-run`, and an excluded task (`-x`) can't be combined with the gate or a recording. The build fails if you try.
-* A change that escalates, such as an edited build file or a migration, keeps escalating until a newer baseline contains it. Record a new baseline after you have committed such a change.
 * A test that reads files of the repository, for example an architecture test, needs an entry in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`].
 * While recording, the test JVM may print `Sharing is only supported for boot loader classes because bootstrap classpath has been appended`. That comes from the recorder agent and is harmless.
 
@@ -199,8 +249,100 @@ With only `--file`, it lists every test class that the file can affect. With onl
 
 . Read the xref:known-limitations.adoc[known limitations]. A scoped run is not a proof that no other test would fail.
 . Set up xref:ci-setup.adoc[CI]: one job records a baseline on the main branch, and one runs the gate on changes.
-. Stay in shadow mode until enough real changes have run without a missed failure. Then xref:ci-setup.adoc#leave-shadow[leave shadow mode].
+. Stay in shadow mode until you have seen what xref:ci-setup.adoc#leave-shadow[leaving shadow mode] asks for.
 . If the gate is red, open xref:troubleshooting.adoc[troubleshooting].
+
+[#example]
+== A Tiny Example Project
+
+Two classes that don't know each other, each with one test. Use it if you have no project at hand, or if your own project answers `FULL` and you want to see a scoped run first.
+
+Create an empty directory with these seven files. `build.gradle` is the block under <<java>>.
+
+[source,groovy]
+----
+// settings.gradle
+rootProject.name = 'gate-example'
+----
+
+[source,text]
+----
+# .gitignore
+.gradle/
+build/
+----
+
+[source,java]
+----
+// src/main/java/com/example/Greeting.java
+package com.example;
+
+public class Greeting {
+
+    public String greet(String name) {
+        return "Hello, " + name + "!";
+    }
+}
+----
+
+[source,java]
+----
+// src/main/java/com/example/PriceCalculator.java
+package com.example;
+
+public class PriceCalculator {
+
+    public int total(int quantity, int unitPrice) {
+        return quantity * unitPrice;
+    }
+}
+----
+
+[source,java]
+----
+// src/test/java/com/example/GreetingTest.java
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class GreetingTest {
+
+    @Test
+    void greetsByName() {
+        assertEquals("Hello, Ada!", new Greeting().greet("Ada"));
+    }
+}
+----
+
+[source,java]
+----
+// src/test/java/com/example/PriceCalculatorTest.java
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class PriceCalculatorTest {
+
+    @Test
+    void multipliesQuantityAndPrice() {
+        assertEquals(12, new PriceCalculator().total(3, 4));
+    }
+}
+----
+
+Add a Gradle wrapper and a Git repository, and continue with <<record,step 2>>. Without an installed Gradle, copy `gradlew`, `gradlew.bat`, and the directory `gradle` from another project that uses Gradle 9 instead.
+
+[source,bash]
+----
+gradle wrapper
+git init
+----
+
+The outputs on this page are from a local run of exactly these files with a plugin built from source and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. The commit in the output of step 2 is different for you.
 
 [#agent-prompt]
 == With a Coding Agent
@@ -216,37 +358,3 @@ Set up Triumph Test Gate in this Gradle project:
 4. Commit, record a baseline with ./gradlew testGateMergeCoverage -PtestGateCollect=true on the clean checkout, and run ./gradlew testGateVerify.
 5. Report the decision, the escalation codes, and anything that made the recording uncertain.
 ----
-
-[#unreleased]
-== Try an Unreleased Build
-
-Nothing is published yet. To try the plugin, build it from a checkout of {repo-url}/README.md[the repository]:
-
-[source,bash]
-----
-./gradlew publishToTestMavenRepo
-----
-
-This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and use the version `0.1.0-SNAPSHOT`:
-
-[source,groovy]
-----
-// settings.gradle
-pluginManagement {
-    repositories {
-        maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
-        gradlePluginPortal()
-    }
-}
-----
-
-[source,groovy]
-----
-// build.gradle
-repositories {
-    maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
-    mavenCentral()
-}
-----
-
-A snapshot build is not a release. Its behavior and its file formats can change with every commit.
