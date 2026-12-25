@@ -178,9 +178,9 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
   cache. Inside a hit they are windows; an ordinary hit has none, so background threads of a test stay out of the boot set.
   Outside of a load (pause mode `always` after a class, `@DirtiesContext`) pausing and closing belong to the running test.
 - `getSingleton(String, ObjectFactory)Object` and `getObjectFromFactoryBean(FactoryBean, ...)Object` of bean factories
-  (**Changed**: late creation). A cached context creates lazy singletons (`@Lazy`, `spring.main.lazy-initialization`,
-  `ObjectProvider`, the services of Grails) and the objects of singleton factory beans in the test that asks first. Later
-  tests get them from the context and enter nothing that made them. Each such creation is therefore a window, if its bean
+  (**Changed**: late creation). A cached context creates lazy singletons, for example a `@Lazy` bean behind an
+  `ObjectProvider`, and the objects of singleton factory beans in the test that asks first. Later tests get them from the
+  context and enter nothing that made them. Each such creation is therefore a window, if its bean
   factory belongs to a cached context: the context that a load returned has it, or it created something inside a window
   (child contexts). Unlike a boot, such a window adds to the boot set and takes nothing from the running test classes,
   because a background thread may cause it at any time; it may span test classes and the end of the plan. Creations inside

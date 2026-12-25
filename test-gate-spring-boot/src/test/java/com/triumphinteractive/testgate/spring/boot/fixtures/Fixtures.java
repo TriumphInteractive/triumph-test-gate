@@ -561,14 +561,6 @@ class NestingUser {
     }
 }
 
-@SpringJUnitConfig
-class NothingConfigured {
-    @Test
-    void a() {
-        Named.body(this, "a");
-    }
-}
-
 @SpringJUnitConfig(Three.class)
 @ContextCustomizerFactories(factories = {}, mergeMode = ContextCustomizerFactories.MergeMode.REPLACE_DEFAULTS)
 class NoCustomizers {
