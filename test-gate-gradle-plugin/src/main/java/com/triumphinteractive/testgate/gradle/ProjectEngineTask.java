@@ -177,7 +177,8 @@ public abstract class ProjectEngineTask extends EngineTask {
             // Now and not when the build was configured: a task that this one depends on may have written a file.
             List<String> junitOptions = JunitOptions.read(path, test.getJunitSystemProperties().get(),
                     test.getJunitArguments().get(), test.getWorkingDirectory().get().getAsFile(),
-                    getProjectLayout().getProjectDirectory().get().getAsFile(), System::getenv);
+                    getProjectLayout().getProjectDirectory().get().getAsFile(), System::getenv,
+                    JunitOptions.isOpenJ9(test.getJavaLauncher().get().getMetadata()));
             testTasks.put(path, new TreeMap<>(Map.of(
                     "discovery", TestSetup.whenRun(test.getDiscovery().get(),
                             test.getJavaLauncher().get().getMetadata(), junitOptions),

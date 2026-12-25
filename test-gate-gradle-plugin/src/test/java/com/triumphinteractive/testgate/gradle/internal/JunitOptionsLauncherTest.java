@@ -45,7 +45,7 @@ class JunitOptionsLauncherTest {
         }
         Properties expected = new Properties();
         for (String option : JunitOptions.read(":test", Map.of(), options, directory.toFile(), directory.toFile(),
-                variables::get)) {
+                variables::get, false)) {
             String[] pair = option.substring(option.indexOf(": -D") + 4).split("=", 2);
             expected.setProperty(pair[0], pair[1]);
         }

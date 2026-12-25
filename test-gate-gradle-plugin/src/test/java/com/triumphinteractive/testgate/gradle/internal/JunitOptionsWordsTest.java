@@ -30,12 +30,12 @@ class JunitOptionsWordsTest {
     private List<String> ofFile(String content) throws IOException {
         Files.writeString(directory.resolve("extra.args"), content);
         return JunitOptions.read(":test", Map.of(), List.of("@extra.args"), directory.toFile(), directory.toFile(),
-                name -> null);
+                name -> null, false);
     }
 
     private List<String> ofVariable(String value) {
         return JunitOptions.read(":test", Map.of(), List.of(), directory.toFile(), directory.toFile(),
-                name -> name.equals("JAVA_TOOL_OPTIONS") ? value : null);
+                name -> name.equals("JAVA_TOOL_OPTIONS") ? value : null, false);
     }
 
     @Test
@@ -68,7 +68,25 @@ class JunitOptionsWordsTest {
         assertEquals(List.of("environment JAVA_TOOL_OPTIONS: " + value),
                 ofVariable("-Dtoken='a " + OPTION + "' \"" + value + "\""));
         assertEquals(List.of("jvmArgs: " + value), JunitOptions.read(":test", Map.of(),
-                List.of("-Dsecret=" + OPTION, value), directory.toFile(), directory.toFile(), name -> null));
+                List.of("-Dsecret=" + OPTION, value), directory.toFile(), directory.toFile(), name -> null, false));
+    }
+
+    @Test
+    void onlyAnOpenJ9TestLauncherUsesTheAdditionalVariables() {
+        Map<String, String> env = Map.of("OPENJ9_JAVA_OPTIONS", "-Dsecret=private -Djunit.one=1",
+                "IBM_JAVA_OPTIONS", "-Djunit.two=2 -Dsecret=private");
+        assertEquals(List.of(), JunitOptions.read(":test", Map.of(), List.of(), directory.toFile(),
+                directory.toFile(), env::get, false));
+        assertEquals(List.of("environment OPENJ9_JAVA_OPTIONS: -Djunit.one=1",
+                "environment IBM_JAVA_OPTIONS: -Djunit.two=2"), JunitOptions.read(":test", Map.of(), List.of(),
+                directory.toFile(), directory.toFile(), env::get, true));
+        for (String text : List.of("-Djunit.one='uncertain private'", "-Xoptionsfile=private")) {
+            GradleException failure = assertThrows(GradleException.class, () -> JunitOptions.read(":test", Map.of(),
+                    List.of(), directory.toFile(), directory.toFile(),
+                    name -> name.equals("OPENJ9_JAVA_OPTIONS") ? text : null, true));
+            assertTrue(failure.getMessage().contains("systemProperty"));
+            assertFalse(failure.getMessage().contains("private"));
+        }
     }
 
     @Test

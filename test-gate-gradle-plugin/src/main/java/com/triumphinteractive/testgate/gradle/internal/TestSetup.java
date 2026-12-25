@@ -143,20 +143,25 @@ public final class TestSetup {
                         + "the file with jvmArgs.");
             }
         }
+        JavaInstallationMetadata java = test.getJavaLauncher().get().getMetadata();
+        boolean openJ9 = JunitOptions.isOpenJ9(java);
         Map<String, Object> environment = test.getEnvironment();
         for (String variable : JunitOptions.VARIABLES) {
+            if (!openJ9 && JunitOptions.specificToOpenJ9(variable)) {
+                continue;
+            }
             String own = environment.get(variable) == null ? null : String.valueOf(environment.get(variable));
             String ofBuild = System.getenv(variable);
             if (!Objects.equals(own, ofBuild)
-                    && (JunitOptions.variableMatters(own) || JunitOptions.variableMatters(ofBuild))) {
+                    && (JunitOptions.variableMatters(variable, own) || JunitOptions.variableMatters(variable, ofBuild))) {
                 throw new GradleException(path + " has its own value of the environment variable " + variable
                         + ", and junit.* system properties or an argument file are in that value or in the value of "
                         + "the build. The test gate takes the variable from the environment of the build when it "
                         + "plans the tests. Set the property with systemProperty, or name the file with jvmArgs.");
             }
         }
-        return whenRun(settings(test, compared), test.getJavaLauncher().get().getMetadata(), JunitOptions.read(path,
-                junitSystemProperties(test), junitArguments(test), test.getWorkingDir(), projectDir, System::getenv));
+        return whenRun(settings(test, compared), java, JunitOptions.read(path, junitSystemProperties(test),
+                junitArguments(test), test.getWorkingDir(), projectDir, System::getenv, openJ9));
     }
 
     /**

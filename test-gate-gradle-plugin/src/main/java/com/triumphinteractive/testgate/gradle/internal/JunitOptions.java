@@ -7,10 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 import org.gradle.api.GradleException;
+import org.gradle.jvm.toolchain.JavaInstallationMetadata;
 
 /**
  * List each argument that sets a JUnit property in source order, including duplicates. Do not decide which wins.
@@ -25,25 +27,43 @@ public final class JunitOptions {
     private static final String JDK = "JDK_JAVA_OPTIONS";
     private static final String TOOL = "JAVA_TOOL_OPTIONS";
     private static final String LAST = "_JAVA_OPTIONS";
-    public static final List<String> VARIABLES = List.of(TOOL, JDK, LAST);
+    private static final String OPENJ9 = "OPENJ9_JAVA_OPTIONS";
+    private static final String IBM = "IBM_JAVA_OPTIONS";
+    private static final String J9_FILE = "-Xoptionsfile";
+    public static final List<String> VARIABLES = List.of(TOOL, JDK, OPENJ9, IBM, LAST);
 
     private final String task;
     private final File workingDir;
     private final Path projectDir;
+    private final boolean openJ9;
     private final List<String> found = new ArrayList<>();
 
-    private JunitOptions(String task, File workingDir, File projectDir) {
+    private JunitOptions(String task, File workingDir, File projectDir, boolean openJ9) {
         this.task = task;
         this.workingDir = workingDir;
         this.projectDir = projectDir.toPath();
+        this.openJ9 = openJ9;
+    }
+
+    public static boolean isOpenJ9(JavaInstallationMetadata java) {
+        return java.getJvmVersion().toLowerCase(Locale.ROOT).contains("openj9")
+                || java.isCurrentJvm() && System.getProperty("java.vm.name").contains("OpenJ9");
+    }
+
+    static boolean specificToOpenJ9(String variable) {
+        return variable.equals(OPENJ9) || variable.equals(IBM);
     }
 
     /** Read at execution time, after the tasks that can write argument files, and again around the tests. */
     public static List<String> read(String task, Map<String, String> systemProperties, List<String> jvmArgs,
-            File workingDir, File projectDir, UnaryOperator<String> environment) {
-        JunitOptions options = new JunitOptions(task, workingDir, projectDir);
+            File workingDir, File projectDir, UnaryOperator<String> environment, boolean openJ9) {
+        JunitOptions options = new JunitOptions(task, workingDir, projectDir, openJ9);
         options.variable(TOOL, environment.apply(TOOL));
         options.variable(JDK, environment.apply(JDK));
+        if (openJ9) {
+            options.variable(OPENJ9, environment.apply(OPENJ9));
+            options.variable(IBM, environment.apply(IBM));
+        }
         new TreeMap<>(systemProperties).forEach((name, value) -> options.found.add("systemProperty: " + name + "="
                 + value));
         // Gradle already gives us one argument at a time, including any spaces in its value.
@@ -54,16 +74,15 @@ public final class JunitOptions {
 
     public static boolean argumentMatters(String argument) {
         return argument.startsWith(OPTION) || argument.startsWith(VM_OPTIONS_FILE) || argumentFile(argument)
-                || argument.equals("--disable-@files");
+                || argument.equals("--disable-@files") || argument.startsWith(J9_FILE);
     }
 
     private static boolean argumentFile(String argument) {
         return argument.startsWith("@") && !argument.startsWith("@@") && argument.length() > 1;
     }
 
-    static boolean variableMatters(String value) {
-        return value != null && split(value, false, "the test environment").stream()
-                .anyMatch(JunitOptions::argumentMatters);
+    static boolean variableMatters(String name, String value) {
+        return value != null && variableWords(name, value).stream().anyMatch(JunitOptions::argumentMatters);
     }
 
     static Map<String, String> ofPlatform(Map<String, Object> systemProperties) {
@@ -78,9 +97,16 @@ public final class JunitOptions {
 
     private void variable(String name, String value) {
         if (value != null) {
-            String source = "environment " + name;
-            arguments(split(value, false, source), source, name.equals(JDK), true);
+            arguments(variableWords(name, value), "environment " + name, name.equals(JDK), true);
         }
+    }
+
+    private static List<String> variableWords(String name, String value) {
+        // OpenJ9 documents blank-delimited options, without a grammar for escaped or quoted blanks.
+        if (specificToOpenJ9(name) && (value.contains("\"") || value.contains("'") || value.contains("\\"))) {
+            throw unreadable("environment " + name);
+        }
+        return split(value, false, "environment " + name);
     }
 
     private void arguments(List<String> arguments, String source, boolean launcher, boolean vm) {
@@ -94,7 +120,7 @@ public final class JunitOptions {
                     throw unreadable(source);
                 }
                 follow(argument.substring(VM_OPTIONS_FILE.length()), source, false);
-            } else if (argument.equals("--disable-@files")) {
+            } else if (argument.equals("--disable-@files") || openJ9 && argument.startsWith(J9_FILE)) {
                 throw unreadable(source);
             }
         }
