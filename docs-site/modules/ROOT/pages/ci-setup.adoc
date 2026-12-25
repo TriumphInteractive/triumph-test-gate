@@ -1,6 +1,6 @@
 = CI Setup
 
-Three steps are enough: one job records a baseline on the main branch, one runs the gate on changes, and a release checks the receipt. The workflows are for GitHub Actions. This project has not run them, and it has not run the Gradle snippets of this page either. The steps are the same in every CI system.
+Three steps are enough: one job records a baseline on the main branch, one runs the gate on changes, and a release checks the receipt. The workflows are for GitHub Actions, and this project has not run them. The Gradle commands, the `gateTasks` lines, and the outputs of this page are from xref:getting-started.adoc#example[local runs]. The steps are the same in every CI system.
 
 On this page: <<mode,the mode>>, <<record,recording>>, <<refresh,how often>>, <<reuse,where a baseline is usable>>, <<gate,the gate job>>, <<leave-shadow,leaving shadow mode>>, <<storage,where the baseline lives>>, <<developers,developer machines>>, <<kill-switch,the kill-switch>>, <<receipts,receipts and releases>>, and <<hmac,the key>>.
 
@@ -71,7 +71,7 @@ A baseline narrows a run only if all of this is the same as in the recording. Ot
 |The seal key: set in both runs with the same value, or in neither |See <<hmac>> |xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for another key
 |===
 
-Line endings are no difference: a baseline that was recorded with `\n` is usable in a checkout with `\r\n`, and the reverse.
+Line endings are no difference: a baseline that was recorded with `\n` is usable in a checkout with `\r\n`, and the reverse. That holds for files as Git checks them out. A file that had other line endings in the recording than a checkout writes there, for example one that an editor saved with `\n` in a clone with `core.autocrlf=true`, is compared by its bytes. It counts as changed as soon as Git writes it again, until the next baseline.
 
 A baseline that may not narrow the run is still read. The run is then compared with its tests, so a test of the baseline that is missing or newly skipped fails the gate as always.
 
@@ -193,7 +193,7 @@ If the team commits its baseline, a local recording overwrites those three files
 
 === Only the Unit Tests
 
-Every test task of `testGate.testTasks` takes part in every gate run. `-x integrationTest`, `enabled = false`, and a condition that skips such a task fail the gate, because a task that had no turn can't be compared with the plan. To leave a task out, take it out of `testTasks`. A Gradle property keeps that out of the build file:
+Every test task of `testGate.testTasks` takes part in every gate run. `-x integrationTest`, `enabled = false`, and a condition that skips such a task fail the gate, because a task that did not run its checks can't be compared with the plan. To leave a task out, take it out of `testTasks`. A Gradle property keeps that out of the build file:
 
 [source,groovy]
 ----
@@ -206,8 +206,22 @@ testGate {
 
 `./gradlew testGateVerify -PgateTasks=test` then controls only `test`. Two things follow:
 
-* A baseline that has results of `integrationTest` then requires all tests of the remaining tasks, with xref:escalations.adoc#TEST_TASK_MISSING[`TEST_TASK_MISSING`]. For scoped runs, record the local baseline with the same property.
-* The receipt of such a run covers only `test`. <<receipts,A release must cover all tasks>>.
+* A baseline that has results of `integrationTest` then requires all tests of the remaining tasks. If the task has a source set of its own, its test sources are gone for the gate as well, so the plan names two reasons:
++
+[source,text]
+----
+> Task :testGatePlan
+FULL: TEST_WEAKENED: An existing test source changed: it was deleted or renamed.
+  also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
+----
++
+For scoped runs, record the local baseline with the same property.
+* The receipt of such a run covers only `test`. <<receipts,`testGateCheckReceipt`>> of a build with both tasks refuses it:
++
+[source,text]
+----
+> Participating test tasks missing from the checked plan: [":integrationTest"]. Run testGateVerify with these tasks included and supply its receipt and plan.
+----
 
 A plain `./gradlew test` is never gated and needs none of this.
 
@@ -245,7 +259,7 @@ A green build is not enough for a release. A build in which the tasks of the gat
 
 `GITHUB_SHA` stands for the commit that your pipeline releases. Both commands can also be one Gradle call: the check then runs after the gate.
 
-`testGateCheckReceipt` reads the receipt and the plan and nothing else. It compiles nothing, runs no test, and deletes nothing. It fails unless all of this holds:
+`testGateCheckReceipt` reads the receipt and the plan, and without `--commit` the commit that is checked out. It compiles nothing, runs no test, and deletes nothing. It fails unless all of this holds:
 
 [cols="1,3",options="header"]
 |===
@@ -258,35 +272,45 @@ A green build is not enough for a release. A build in which the tasks of the gat
 |It is for the commit of `--commit` |Without the option: the commit that is checked out
 |The run had no uncommitted changes |Otherwise the commit does not say what was tested. `--allow-dirty` accepts it
 |The mode is accepted |By default `authoritative` and `preflight`, not `shadow`
+|The plan has every test task of `testTasks` of this build |A run that left a suite out, for example with another value of a property, does not cover a release that has it
 |===
 
 [cols="2,3",options="header"]
 |===
 |Option |Meaning
-|`--commit <id>` |The full id of the commit that is released, 40 hexadecimal digits. A short id, a branch, or a tag is refused, because it can name another commit tomorrow
+|`--commit <id>` |The full id of the commit that is released: 40 hexadecimal digits, or 64 in a repository with SHA-256. A short id, a branch, or a tag is refused, because it can name another commit tomorrow
 |`--accept-mode <mode>` |A mode that the run may have had. Repeat it for several
 |`--require-hmac` |Accepts only a receipt that is sealed with the key in `TEST_GATE_SEAL_KEY`
 |`--allow-dirty` |Accepts a run with uncommitted changes
 |`--receipt <path>`, `--selection <path>` |Other places than `build/test-gate/`, relative to the project directory. For a release job that downloads both files from the job that ran the gate
 |===
 
-After a receipt is accepted, the output has this form:
+After a receipt is accepted, the output looks like this:
 
 [source,text]
 ----
 > Task :testGateCheckReceipt
-Receipt accepted: PASSED, mode authoritative, commit 7ee5335dc7223e078b4f1ab8429e5c89549d9813, decision SCOPED, seal sha256
+Receipt accepted: PASSED, mode authoritative, commit 2d4f65b93d62f4ec08f3320cd953228298fbcfea, decision SCOPED, seal sha256
 Note: The seal is a plain digest. It shows that the file is intact, not who wrote it.
-Test tasks covered by this receipt: [":integrationTest",":test"]
+Test tasks covered by this receipt: [":test"]
 ----
 
 Three things remain yours:
 
-* *Compare the list of test tasks with what the release needs.* A receipt covers only the tasks that took part in its run. The task does not know which suites your release requires.
+* *Check that the release build has all your suites.* The task compares the plan with the test tasks of the build that it runs in, and prints the tasks that the receipt covers. A suite that is missing in both builds, the one that ran the gate and the one that checks, stays invisible.
 * *Read the notes.* One names files in the source directories that the commit does not contain, such as a local settings file that Git ignores. They were part of what was tested.
 * *Decide whom you trust.* Without `--require-hmac` the seal is a checksum, and anybody who can write the receipt can write a matching one. The evidence is then the job itself: its log, and the protection of its branch. Run the gate that decides on reviewed code in a protected branch, not on a pull request from outside.
 
-If the check fails, the build fails with one line for each problem, such as `RECEIPT_COMMIT: ...`. xref:troubleshooting.adoc#check-receipt[Troubleshooting] lists the codes.
+If the check fails, the build fails with one line for each problem. This is the check of a run whose change was not committed:
+
+[source,text]
+----
+> The test gate failed (check-receipt):
+  RECEIPT_DIRTY: The run had changes that were not committed, so the commit alone does not say what was tested.
+  The receipt that was checked: <project>/build/test-gate/receipt.json
+----
+
+xref:troubleshooting.adoc#check-receipt[Troubleshooting] lists the codes.
 
 A gate run deletes the receipt of the run before it as soon as Gradle has its task graph, so a build that fails later leaves no old receipt. Two cases remain: a build that fails before that, for example because a build script does not compile, and a Gradle process that is killed. `--commit` and the comparison with the plan are what catches those. Never ignore the exit code of the gate.
 
