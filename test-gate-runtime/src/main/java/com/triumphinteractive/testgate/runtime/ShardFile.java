@@ -42,14 +42,19 @@ final class ShardFile {
         }
     }
 
-    /** After a failed write: an empty file fails the merge, whatever an earlier write left behind. */
-    void invalidate() {
+    /**
+     * After a failed write: an empty file fails the merge, whatever an earlier write left behind.
+     *
+     * @return a note for the build, or null
+     */
+    String invalidate() {
         try {
             if (file != null) {
                 Files.write(file, new byte[0]);
             }
+            return null;
         } catch (IOException e) {
-            System.err.println("Test Gate: the shard could not be invalidated: " + Failures.text(e));
+            return "Test Gate: the shard could not be invalidated: " + Failures.text(e);
         }
     }
 

@@ -670,11 +670,10 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    method returns an object, also when the window is nested in another one of its thread. A call that is no window
    and is inside of none has no such check: its result is the business of whoever called.
    - A result of the exact class `java.util.concurrent.CompletableFuture` that is not done keeps every enclosing window
-     that can decide its fate open until it completes, normally or not, on whatever thread: an object window stands for
-     all of them, while nested containers and callbacks each count on their own (`aFutureFollowsEveryEnclosingWindow`).
-     A boot that the thread is in needs no window of its own (**Changed**): its test class uses a context, so a
-     callback of the boot is the window of a context user, and the container of a boot is kept
-     (`whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet`).
+     that can decide its fate open until it completes, normally or not, on whatever thread: a boot, the restart of a
+     context, or an object window stands for all of them, while nested containers and callbacks each count on their own
+     (`aFutureFollowsEveryEnclosingWindow`). So a container that a boot makes for itself and destroys does not end the
+     window of a future that it returned (`whatCompletesAFutureOfATemporaryContainerOfABootBelongsToTheBootSet`).
      What completes it is in those windows. The recorder registers first after the return, so what the library attaches
      after the return runs inside of the window too. A future that never completes keeps its windows open to the end of
      the recording.
@@ -865,8 +864,9 @@ opened, since a boot runs inside of the test class that asked for the context. S
 openers are not merged (`aCallbackThatOutlivesItsTestClassKeepsItsOpeners`). `CallbackWindowModelTest` (**New**)
 plays 12,000 random orders of test classes, gaps, boots, callback windows that end on other threads, and hits against
 this rule, with fixed seeds: a hit while a window is open is in the boot set if a test class that opened one of the
-open windows, or the test class that runs, uses a context at the end, and a hit with no window open is not, unless it
-ran before the first test class or in a boot. Otherwise the library
+open windows, or the test class that runs, uses a context at the end. A hit with no window open is not, unless it
+ran before the first test class or in a boot, and neither is a hit in a window if no test class since the last moment
+without an open window uses a context: what is carried ends with the last window. Otherwise the library
 object is taken to end with the test class that made it, and the hits stay with the test classes.
 
 No callbacks are:
@@ -958,13 +958,18 @@ No callbacks are:
   a class of a project that implements the contract directly has no callback left for the method, while it has one
   for a contract that was refused; and no method that asks keeps the answer in a way that the scan sees. The scan
   follows an answer inside of the class that asked: through local variables and casts, through the methods of that
-  class and of its supertypes and subtypes that return it, through a call that makes a publisher, a future, an
-  optional, or a function of it, and through a lambda or a method reference that asks. It reports an answer that is
-  written to a field, one that is put into a collection of `java.util` that was read from a field, and one that gets
-  an operator of Reactor that remembers (`cache`, `share`, `replay`). It does not see an answer that is passed to
-  another class, or returned to one, and kept there; one that is wrapped into another object or put into an array
-  first; an answer that only decides what is kept, as a boolean does; a store behind a method, as the attributes of a
-  session; a call by reflection; and a caller outside of these jars. So it is a net below the reading of the callers,
+  class and of its supertypes and subtypes that return it or get it as an argument, through a call that makes a
+  publisher, a future, an optional, or a function of it, and through a lambda or a method reference that asks. A
+  lambda or a method reference of the class that is handed to a call together with an answer gets the answer too, as
+  with `doOnNext` or `thenAccept` (**Changed**). It reports an answer that is written to a field; one that is stored
+  in an array, a collection, or an atomic reference of `java.util`, a `ThreadLocal`, or a `VarHandle` that was read
+  from a field; and one that gets an operator of Reactor that remembers (`cache`, `share`, `replay`). A method that
+  asks or gets an answer and whose code cannot be followed fails the test, and all class files of a multi-release jar
+  are read. It does not see an answer that is passed to another class, or returned to one, and kept there, also in a
+  cache class of the library; one that is wrapped into another object, or put into an array or a collection that is
+  stored later; a store that a method hands out (`cache().put`, the attributes of a session); an answer that only
+  decides what is kept, as a boolean does; a call by reflection; and a caller outside of these jars. So it is a net
+  below the reading of the callers,
   and no proof: of what an RSocket requester does with `Encoder.encodeValue` it reports nothing. Ten findings were
   read in the code of both lanes and stay, each with its reason in the test: `FactoryBeanRegistrySupport`, which
   `OBJECT` decides; `AuthenticationConfiguration.getAuthenticationManager`, whose factory bean is one that it made
@@ -1027,7 +1032,8 @@ Cost, which is precision only:
   would depend on when the collector runs, and two recordings of one suite could differ. So the container stays
   kept, and the recorder names the cost: when a test class ends and leaves such a container, it writes a line to the
   standard error stream that names the class (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`), after it has
-  left the lock of the recorder (`theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder`). Destroying the
+  left the lock of the recorder (`theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder`; the note
+  about a shard that cannot be written does the same). Destroying the
   container in the test, for example with try-with-resources for a context, removes the cost.
 - A lookup condition and a lookup key of a cached method run for every call and are in the boot set all the same,
   because the window of the cache aspect is one.

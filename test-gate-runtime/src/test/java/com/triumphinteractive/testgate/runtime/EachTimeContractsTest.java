@@ -19,7 +19,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -397,6 +399,111 @@ class EachTimeContractsTest {
         }
     }
 
+    interface AskedLater {
+
+        CompletableFuture<Object> answer();
+    }
+
+    static class InAFunction {
+
+        private final Map<String, Object> kept = new ConcurrentHashMap<>();
+
+        CompletableFuture<Void> ask(AskedLater asked, String key) {
+            return asked.answer().thenAccept(answer -> kept.put(key, answer));
+        }
+    }
+
+    static class InACapturedMap {
+
+        private final Map<String, Object> field = new ConcurrentHashMap<>();
+
+        CompletableFuture<Void> ask(AskedLater asked) {
+            Map<String, Object> kept = field;
+            return asked.answer().thenAccept(answer -> kept.put("key", answer));
+        }
+    }
+
+    static class ByAMethodReference {
+
+        private Object kept;
+
+        CompletableFuture<Void> ask(AskedLater asked) {
+            return asked.answer().thenApply(this::same).thenAccept(this::keep);
+        }
+
+        private Object same(Object answer) {
+            return answer;
+        }
+
+        private void keep(Object answer) {
+            kept = answer;
+        }
+    }
+
+    static class ByAnArgument {
+
+        private Object kept;
+
+        void ask(Asked asked) {
+            keep(0L, same(asked.answer()));
+        }
+
+        private static Object same(Object answer) {
+            return answer;
+        }
+
+        private void keep(long time, Object answer) {
+            kept = answer;
+        }
+    }
+
+    static class InAReference {
+
+        private final AtomicReference<Object> kept = new AtomicReference<>();
+
+        void ask(Asked asked) {
+            kept.compareAndSet(null, asked.answer());
+        }
+    }
+
+    static class InAnArray {
+
+        private final Object[] kept = new Object[1];
+
+        void ask(Asked asked) {
+            kept[0] = asked.answer();
+        }
+    }
+
+    /** Not seen, as {@link ContractCallers} says: the map comes from a method. */
+    static class BehindAMethod {
+
+        private final Map<String, Object> kept = new HashMap<>();
+
+        private Map<String, Object> kept() {
+            return kept;
+        }
+
+        void ask(Asked asked) {
+            kept().put("key", asked.answer());
+        }
+    }
+
+    /** Gives an answer to a method that hands back what it gets, and keeps what the same method makes of a text. */
+    static class HandsBack {
+
+        private Object kept;
+
+        Object ask(Asked asked) {
+            kept = same("text");
+            return same(asked.answer());
+        }
+
+        private static Object same(Object value) {
+            return value;
+        }
+    }
+
     /** Keeps the question, not an answer. */
     static class AsksEachTime {
 
@@ -435,23 +542,18 @@ class EachTimeContractsTest {
     void theScanReportsAnAnswerInAFieldOrInACollectionAndNotAQuestionThatIsKept(@TempDir Path directory)
             throws Exception {
         List<Class<?>> classes = List.of(Asked.class, InAField.class, InAMap.class, Computed.class,
-                ThroughAMethod.class, InAnOptional.class, AsksEachTime.class, PassesOn.class, KeepsSomethingElse.class);
-        Path jar = directory.resolve("classes.jar");
-        try (OutputStream out = Files.newOutputStream(jar); JarOutputStream entries = new JarOutputStream(out)) {
-            for (Class<?> type : classes) {
-                String name = type.getName().replace('.', '/') + ".class";
-                entries.putNextEntry(new JarEntry(name));
-                try (InputStream in = type.getResourceAsStream('/' + name)) {
-                    in.transferTo(entries);
-                }
-                entries.closeEntry();
-            }
+                ThroughAMethod.class, InAnOptional.class, AsksEachTime.class, PassesOn.class, KeepsSomethingElse.class,
+                AskedLater.class, InAFunction.class, InACapturedMap.class, ByAMethodReference.class,
+                ByAnArgument.class, InAReference.class, InAnArray.class, BehindAMethod.class, HandsBack.class);
+        Map<String, byte[]> files = new TreeMap<>();
+        for (Class<?> type : classes) {
+            files.put(type.getName().replace('.', '/') + ".class", classFile(type));
         }
         String prefix = getClass().getName().replace('.', '/') + "$";
         String contract = prefix + "Asked#answer";
 
-        ContractCallers.Report report = new ContractCallers(List.of(jar.toFile())).scan(List.of(contract,
-                prefix + "Asked#other", prefix + "Missing#answer"));
+        ContractCallers.Report report = new ContractCallers(List.of(jar(directory, files))).scan(List.of(contract,
+                prefix + "AskedLater#answer", prefix + "Asked#other", prefix + "Missing#answer"));
 
         assertEquals(Set.of(prefix + "Asked#other", prefix + "Missing#answer"), report.missing());
         assertEquals(Set.of(), report.unread());
@@ -459,11 +561,134 @@ class EachTimeContractsTest {
                 "InAMap.ask puts it into a collection of a field, with put",
                 "Computed.ask puts it into a collection of a field, with computeIfAbsent",
                 "ThroughAMethod.ask writes it to the field " + prefix + "ThroughAMethod.kept",
-                "InAnOptional.ask writes it to the field " + prefix + "InAnOptional.kept"),
+                "InAnOptional.ask writes it to the field " + prefix + "InAnOptional.kept",
+                "InAFunction.ask puts it into a collection of a field, with put",
+                "InACapturedMap.ask puts it into a collection of a field, with put",
+                "ByAMethodReference.keep writes it to the field " + prefix + "ByAMethodReference.kept",
+                "ByAnArgument.keep writes it to the field " + prefix + "ByAnArgument.kept",
+                "InAReference.ask puts it into a reference of a field, with compareAndSet",
+                "InAnArray.ask puts it into an array of a field"),
                 report.keeps().stream().map(line -> line.substring(prefix.length(), line.indexOf(", after it asked")))
                         .collect(Collectors.toSet()));
         Set<String> callers = report.callers().get(contract);
         assertTrue(callers.containsAll(Set.of(prefix + "AsksEachTime.set", prefix + "PassesOn.ask",
                 prefix + "KeepsSomethingElse.ask")), callers.toString());
+    }
+
+    interface AskedText {
+
+        String text();
+    }
+
+    /** What {@code first} returns is known to come from the second contract only after its own callers were read. */
+    static class FromTwoContracts {
+
+        private Object kept;
+
+        void ask(Asked asked, AskedText text) {
+            kept = first(asked, text);
+        }
+
+        private Object first(Asked asked, AskedText text) {
+            return asked == null ? second(text) : asked.answer();
+        }
+
+        private Object second(AskedText text) {
+            return third(text);
+        }
+
+        private Object third(AskedText text) {
+            return text.text();
+        }
+    }
+
+    @Test
+    void aFindingNamesEveryContractWhoseAnswerIsKept(@TempDir Path directory) throws Exception {
+        String prefix = getClass().getName().replace('.', '/') + "$";
+        Map<String, byte[]> files = new TreeMap<>();
+        for (Class<?> type : List.of(Asked.class, AskedText.class, FromTwoContracts.class)) {
+            files.put(type.getName().replace('.', '/') + ".class", classFile(type));
+        }
+
+        assertEquals(Set.of(prefix + "FromTwoContracts.ask writes it to the field " + prefix
+                + "FromTwoContracts.kept, after it asked " + prefix + "Asked#answer and " + prefix + "AskedText#text"),
+                new ContractCallers(List.of(jar(directory, files))).scan(List.of(prefix + "Asked#answer",
+                        prefix + "AskedText#text")).keeps());
+    }
+
+    /** The class file for Java 21 keeps the answer, the one for older versions does not. */
+    @Test
+    void theScanReadsTheClassFilesOfAMultiReleaseJar(@TempDir Path directory) throws Exception {
+        Map<String, byte[]> files = Map.of("lib/Asked.class", contract(),
+                "lib/Caller.class", caller(false, false),
+                "META-INF/versions/21/lib/Caller.class", caller(true, false));
+
+        assertEquals(Set.of("lib/Caller.ask writes it to the static field lib/Caller.kept, after it asked "
+                + "lib/Asked#answer"), new ContractCallers(List.of(jar(directory, files)))
+                .scan(List.of("lib/Asked#answer")).keeps());
+    }
+
+    @Test
+    void aMethodWhoseCodeCannotBeFollowedIsReportedAlsoIfItFailsBeforeItAsks(@TempDir Path directory)
+            throws Exception {
+        Map<String, byte[]> files = Map.of("lib/Asked.class", contract(), "lib/Caller.class", caller(true, true));
+
+        ContractCallers.Report report = new ContractCallers(List.of(jar(directory, files)))
+                .scan(List.of("lib/Asked#answer"));
+
+        assertEquals(Set.of("lib/Caller.ask(Llib/Asked;)V"), report.unread());
+        assertEquals(Set.of(), report.keeps());
+    }
+
+    private static byte[] contract() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE, "lib/Asked",
+                null, "java/lang/Object", null);
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "answer", "()Ljava/lang/Object;", null, null)
+                .visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** @param broken takes a value from the empty stack before it asks */
+    private static byte[] caller(boolean keeps, boolean broken) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "lib/Caller", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_STATIC, "kept", "Ljava/lang/Object;", null, null).visitEnd();
+        MethodVisitor code = writer.visitMethod(Opcodes.ACC_STATIC, "ask", "(Llib/Asked;)V", null, null);
+        code.visitCode();
+        if (broken) {
+            code.visitInsn(Opcodes.POP);
+        }
+        code.visitVarInsn(Opcodes.ALOAD, 0);
+        code.visitMethodInsn(Opcodes.INVOKEINTERFACE, "lib/Asked", "answer", "()Ljava/lang/Object;", true);
+        if (keeps) {
+            code.visitFieldInsn(Opcodes.PUTSTATIC, "lib/Caller", "kept", "Ljava/lang/Object;");
+        } else {
+            code.visitInsn(Opcodes.POP);
+        }
+        code.visitInsn(Opcodes.RETURN);
+        code.visitMaxs(1, 1);
+        code.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] classFile(Class<?> type) throws IOException {
+        try (InputStream in = type.getResourceAsStream('/' + type.getName().replace('.', '/') + ".class")) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static File jar(Path directory, Map<String, byte[]> files) throws IOException {
+        Path jar = directory.resolve("classes.jar");
+        try (OutputStream out = Files.newOutputStream(jar); JarOutputStream entries = new JarOutputStream(out)) {
+            for (Map.Entry<String, byte[]> file : files.entrySet()) {
+                entries.putNextEntry(new JarEntry(file.getKey()));
+                entries.write(file.getValue());
+                entries.closeEntry();
+            }
+        }
+        return jar.toFile();
     }
 }
