@@ -312,6 +312,166 @@ class RecordedBootTest {
                 shard::toString);
     }
 
+    /**
+     * Spring MVC remembers which resolver supports a parameter. The second test class gets the answer of the first one
+     * and never enters the resolver. What runs for every request stays with the tests.
+     */
+    @Test
+    void theChoiceOfAnArgumentResolverBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ResolverFirstRecorded", "ResolverSecondRecorded",
+                "ResolverThirdRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "supportsParameter(Lorg/springframework/core/MethodParameter;)Z"),
+                boot.get("OwnResolver"), shard::toString);
+        assertEquals(List.of("resolver()Z"), boot.get("Chosen"), shard::toString);
+        assertUses(shard, "ResolverSecondRecorded", List.of("Greeting", "OwnHandler", "OwnInterceptor", "Used"),
+                List.of("OwnResolver", "Chosen"));
+        assertUses(shard, "ResolverThirdRecorded", List.of("OwnResolver", "Used"), List.of("Chosen"));
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("Greeting"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("OwnInterceptor"), shard::toString);
+        // The bean of a request ends with it.
+        assertTrue(!boot.get("ResolverConfiguration").contains("basket()Ljava/lang/StringBuilder;"), shard::toString);
+        // Asked for every call, so every test class enters it. Its contract is not known as such: see the callbacks.
+        assertEquals(List.of("<init>()V", "supportsReturnType(Lorg/springframework/core/MethodParameter;)Z"),
+                boot.get("OwnHandler"), shard::toString);
+    }
+
+    /** The second test class gets the result from the cache. Behind an interface of the JDK, nothing else leads to it. */
+    @Test
+    void aMethodWhoseResultACacheKeepsBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "CacheFirstRecorded", "CacheSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertTrue(boot.get("Price").contains("get()Ljava/lang/String;"), shard::toString);
+        assertEquals(List.of("price()Ljava/lang/String;", "refilled()Ljava/lang/String;"), boot.get("Chosen"),
+                shard::toString);
+        // A method without a cache, and one that only evicts, stay with their tests.
+        assertEquals(List.of("<init>()V", "refill()Ljava/lang/String;"), boot.get("OwnShelf"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "CacheSecondRecorded", List.of("OwnShelf", "Used"), List.of("Price", "Chosen"));
+    }
+
+    /** A scope that outlives a test class keeps its beans for the next one. */
+    @Test
+    void aBeanOfAScopeThatOutlivesTheTestClassBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ScopeFirstRecorded", "ScopeSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "discount()Ljava/lang/StringBuilder;",
+                "scopes()Lorg/springframework/beans/factory/config/CustomScopeConfigurer;"),
+                boot.get("ScopeConfiguration"), shard::toString);
+        assertEquals(List.of("discount()Ljava/lang/String;"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "ScopeSecondRecorded", List.of("ScopeConfiguration", "Used"), List.of("Chosen"));
+    }
+
+    /** A conversion service in a static field: no context is involved, and it still keeps its choice. */
+    @Test
+    void theChoiceOfAConverterBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ConverterFirstRecorded", "ConverterSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        // The other method is a callback, in a test class that uses something that is kept.
+        assertEquals(List.of("getConvertibleTypes()Ljava/util/Set;", "matches(Lorg/springframework/core/convert/"
+                + "TypeDescriptor;Lorg/springframework/core/convert/TypeDescriptor;)Z"), boot.get("OwnConverter"),
+                shard::toString);
+        assertEquals(List.of("converter()Z"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("PlainConverter"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "ConverterSecondRecorded", List.of("PlainConverter", "Used"),
+                List.of("OwnConverter", "Chosen"));
+        assertEquals(List.of("ConverterFirstRecorded"), strings(shard.get("contextTests")));
+    }
+
+    /**
+     * The second test class is the first one that finds the context in the cache, so Spring publishes an event more for
+     * it, and asks the listener about that one. The third test class gets all answers from the context.
+     */
+    @Test
+    void theChoiceOfTheListenersOfAnEventBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ListenerFirstRecorded", "ListenerSecondRecorded",
+                "ListenerThirdRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "supportsEventType(Ljava/lang/Class;)Z"), boot.get("OwnListener"),
+                shard::toString);
+        assertEquals(List.of("listener()Z"), boot.get("Chosen"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("PlainListener"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "ListenerSecondRecorded", List.of("PlainListener", "Used"), List.of("Chosen"));
+        assertUses(shard, "ListenerThirdRecorded", List.of("PlainListener", "Used"), List.of("OwnListener", "Chosen"));
+    }
+
+    @Test
+    void theLateInitializationOfAServletAndAFilterBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ServletFirstRecorded", "ServletSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V", "init()V"), boot.get("OwnServlet"), shard::toString);
+        assertEquals(List.of("<init>()V", "init(Ljakarta/servlet/FilterConfig;)V"), boot.get("OwnFilter"),
+                shard::toString);
+        assertEquals(List.of("filter()Ljava/lang/String;", "servlet()Ljava/lang/String;"), boot.get("Chosen"),
+                shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "ServletSecondRecorded", List.of("OwnFilter", "Used"), List.of("OwnServlet", "Chosen"));
+    }
+
+    /** Jackson makes the serializer and the deserializer of a type once. Writing and reading run each time. */
+    @Test
+    void theConstructionOfASerializerBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "JsonFirstRecorded", "JsonSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("<init>()V"), boot.get("OwnSerializer"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("OwnDeserializer"), shard::toString);
+        assertEquals(List.of("deserializer()I", "serializer()I"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "JsonSecondRecorded", List.of("OwnDeserializer", "OwnSerializer", "Used"), List.of("Chosen"));
+    }
+
+    /**
+     * A method that overrides one of a library and returns a value: the library may keep the result. In a test class
+     * that uses something that is kept, it belongs to the boot set; an interface of the JDK does not count.
+     */
+    @Test
+    void aCallbackOfAnUnknownLibraryBelongsToTheBootSetOfTheTestClassesThatUseAContext() throws Exception {
+        Map<String, Object> shard = record(List.of(), "CallbackAloneRecorded", "CallbackFirstRecorded",
+                "CallbackSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        String generate = "generate(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;";
+        assertEquals(List.of("<init>()V", generate), boot.get("OwnKeys"), shard::toString);
+        assertEquals(List.of("key()Ljava/lang/String;"), boot.get("Chosen"), shard::toString);
+        assertEquals(List.of(generate), boot.get("FailingKeys"), shard::toString);
+        assertEquals(null, boot.get("LoneKeys"), shard::toString);
+        assertEquals(null, boot.get("ByLength"), shard::toString);
+        // Also what follows a callback that threw.
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "CallbackSecondRecorded", List.of("Memo", "Used"), List.of("OwnKeys", "Chosen"));
+        assertUses(shard, "CallbackAloneRecorded", List.of("LoneKeys", "Used"), List.of());
+        assertEquals(List.of("CallbackFirstRecorded", "CallbackSecondRecorded"), strings(shard.get("contextTests")));
+    }
+
+    /** The price of asking: what the factory bean does for the answer is in the boot set, what it makes is not. */
+    @Test
+    void aFactoryBeanForEveryCallerIsAskedBeforeSpringKnowsThatItKeepsNothing() throws Exception {
+        Map<String, Object> shard = record(List.of(), "AskedPieceRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("isSingleton()Z"), boot.get("AskedPieceFactory"), shard::toString);
+        assertEquals(List.of("asked()Ljava/lang/String;"), boot.get("Chosen"), shard::toString);
+        assertEquals(null, boot.get("Used"), shard::toString);
+        assertUses(shard, "AskedPieceRecorded", List.of("AskedPieceFactory", "Chosen", "Used"), List.of());
+    }
+
+    private static void assertUses(Map<String, Object> shard, String test, List<String> with, List<String> without) {
+        List<String> used = members(shard, "tests").get(test);
+        assertTrue(used.containsAll(with) && without.stream().noneMatch(used::contains),
+                () -> test + " must use " + with + " and not " + without + ": " + shard);
+    }
+
     private static final List<String> NEVER_PAUSE = List.of("-Dspring.test.context.cache.pause=never");
 
     private static void assertMade(Map<String, Object> shard, String... methods) {
