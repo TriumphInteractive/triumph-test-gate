@@ -315,7 +315,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             spec.getClassesDirs().from(test.getTestClassesDirs());
             spec.getDiscovery().set(TestSetup.discovery(test));
             spec.getCandidates().from(test.getCandidateClassFiles());
-            spec.getExternalClasspath().from(test.getClasspath().minus(ownOutputs()).minus(runtime));
+            spec.getExternalClasspath().from(test.getClasspath().minus(ownFiles()));
             // The value, because the property itself would bring a dependency on the test task.
             spec.getJunitXml().set(test.getReports().getJunitXml().getOutputLocation().get());
             spec.getExecutionMarker().set(file("executions/" + test.getName() + ".txt"));
@@ -347,6 +347,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<File> result = new HashSet<>(outputDirs());
             result.addAll(ownJars().keySet());
             return project.files(result);
+        }
+
+        /** What is on a test class path, but does not count as a library of it. */
+        private FileCollection ownFiles() {
+            return ownOutputs().plus(runtime);
         }
 
         private Set<File> outputDirs() {
@@ -430,7 +435,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 File selection = file("selection.json").get().getAsFile();
                 for (Test test : planned) {
                     GatedTest.configure(test, selection, file("run.json").get().getAsFile(),
-                            file("executions/" + test.getName() + ".txt").get().getAsFile());
+                            file("executions/" + test.getName() + ".txt").get().getAsFile(), ownFiles());
                 }
             } else if (recording) {
                 for (Test test : planned) {
@@ -566,7 +571,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     file("shards").get().getAsFile(),
                     file("recording/" + test.getName() + "-classes.txt").get().getAsFile(),
                     file("run.json").get().getAsFile(),
-                    file("executions/" + test.getName() + ".txt").get().getAsFile());
+                    file("executions/" + test.getName() + ".txt").get().getAsFile(), ownFiles());
         }
     }
 }

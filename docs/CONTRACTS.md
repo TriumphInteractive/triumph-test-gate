@@ -105,7 +105,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
   framework, `scanForTestClasses`, `enableAssertions`, and system properties that begin with `junit.`. `excluded` has the
-  top-level classes that the patterns leave out, because a pattern can be a closure without a comparable name. `classpath`
+  classes that the patterns leave out, because a pattern can be a closure without a comparable name. Nested classes have
+  entries of their own: a helper can be a candidate although its test is not. `classpath`
   has the name and the SHA-256 of each file on the runtime class path, in order, without the outputs of the project itself.
 - Every participating task must have finished in this recording. The only exception is a task that has no class to look at,
   which Gradle does not run.
@@ -321,7 +322,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
-| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a class of both is now left out or no longer left out |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class nested in one, is now left out or no longer left out |
 | `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
@@ -409,7 +410,9 @@ holds the `planId`), so that reports of an earlier run cannot be used. The recei
   cache. A compiler with `failOnError = false` and a writer that `classes` does not depend on fail the build.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
-- A test task that changes its filters or options in an action (`doFirst`) fails, because the engine was told something else.
+- A test task fails if its filters, options, candidate classes, or the content of its libraries differ after its tests from
+  what the engine was told, for example because of a `doFirst`. It then writes no marker, so there is no receipt and no
+  baseline. An action of a task that the plan skips does not run, so it is not seen.
 - A `--tests` option on a participating task fails the build while the gate or the recording is active.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.

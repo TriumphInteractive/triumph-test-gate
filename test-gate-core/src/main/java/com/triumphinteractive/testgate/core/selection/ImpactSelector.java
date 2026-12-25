@@ -133,7 +133,16 @@ public final class ImpactSelector {
         SortedSet<String> tests = new TreeSet<>(input.base().tests().getOrDefault(task, new TreeSet<>()));
         tests.addAll(input.baseline().inventory().getOrDefault(task, new TreeMap<>()).keySet());
         tests.removeIf(test -> !head.classes().containsKey(test.replace('.', '/')));
-        return before.discoveryDifferences(now, tests);
+        // Gradle looks at the class file of a nested class on its own, so a pattern can leave out only that.
+        SortedSet<String> classes = new TreeSet<>(tests);
+        for (String name : head.classes().keySet()) {
+            for (int end = name.indexOf('$'); end > 0; end = name.indexOf('$', end + 1)) {
+                if (tests.contains(name.substring(0, end).replace('/', '.')) && input.base().classes().containsKey(name)) {
+                    classes.add(name.replace('/', '.'));
+                }
+            }
+        }
+        return before.discoveryDifferences(now, classes);
     }
 
     /**

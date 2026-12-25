@@ -37,6 +37,7 @@ public final class RecordedTest {
         private final File classesList;
         private final File state;
         private final File marker;
+        private final FileCollection own;
 
         /**
          * @param runtime      jars of the recorder
@@ -45,10 +46,11 @@ public final class RecordedTest {
          * @param otherArchives other archives that this project builds
          * @param state        what the recording started with
          * @param marker       says that the task finished
+         * @param own          what the class path has from the project itself and from the test gate
          */
         public Recorder(FileCollection runtime, FileCollection classesDirs,
                 Map<File, List<File>> ownJars, Set<File> otherArchives, File shards, File classesList, File state,
-                File marker) {
+                File marker, FileCollection own) {
             this.runtime = runtime;
             this.classesDirs = classesDirs;
             this.ownJars = ownJars;
@@ -57,6 +59,7 @@ public final class RecordedTest {
             this.classesList = classesList;
             this.state = state;
             this.marker = marker;
+            this.own = own;
         }
     }
 
@@ -73,7 +76,7 @@ public final class RecordedTest {
         test.setClasspath(objects.fileCollection().from(
                 original.getElements().map(new ReplaceJars(recorder.ownJars)), recorder.runtime));
         test.doFirst("attachTestGateRecorder", new Attach(test.getPath(), recorder));
-        test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker));
+        test.doLast("finishTestGateRecording", new Finish(recorder.state, recorder.marker, recorder.own));
     }
 
     private static final class ReplaceJars implements Transformer<List<File>, Set<FileSystemLocation>> {
@@ -98,16 +101,18 @@ public final class RecordedTest {
 
         private final File state;
         private final File marker;
+        private final FileCollection own;
 
-        Finish(File state, File marker) {
+        Finish(File state, File marker, FileCollection own) {
             this.state = state;
             this.marker = marker;
+            this.own = own;
         }
 
         @Override
         public void execute(Task task) {
             RunState recording = RunState.read(state);
-            recording.requireSameDiscovery((Test) task);
+            recording.requireSameSetup((Test) task, own, classFile -> true);
             RunState.writeMarker(marker, recording.id());
         }
     }

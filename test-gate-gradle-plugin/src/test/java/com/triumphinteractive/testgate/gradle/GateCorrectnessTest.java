@@ -141,6 +141,52 @@ class GateCorrectnessTest {
                 result.getOutput());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {VERIFY, MERGE})
+    void actionMustNotHideClassesWithAClosure(String task) {
+        TestProject project = TestProject.java(directory, "test.doFirst { exclude { it.name == 'BetaTest.class' } }");
+        BuildResult result = project.fail(task, "-PtestGateCollect=" + task.equals(MERGE));
+        assertTrue(result.getOutput().contains("The classes that :test looks at changed while the build ran"),
+                result.getOutput());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {VERIFY, MERGE})
+    void actionMustNotChangeTheClassPath(String task, @TempDir Path outside) throws Exception {
+        Path jar = outside.toRealPath().resolve("library.jar");
+        Path other = outside.toRealPath().resolve("other.jar");
+        jar(jar, "1");
+        jar(other, "2");
+        TestProject project = TestProject.java(directory, """
+                def library = file('%s')
+                def other = file('%s')
+                dependencies { testRuntimeOnly files(library) }
+                test.doFirst { library.bytes = other.bytes }
+                """.formatted(jar.toString().replace('\\', '/'), other.toString().replace('\\', '/')));
+        BuildResult result = project.fail(task, "-PtestGateCollect=" + task.equals(MERGE));
+        assertTrue(result.getOutput().contains("The class path of :test changed while the build ran"),
+                result.getOutput());
+    }
+
+    @Test
+    void helperOfAnExcludedTestDoesNotHideThatTheTestIsBack() throws Exception {
+        TestProject project = fixture("""
+                if (providers.gradleProperty('fast').isPresent()) {
+                    test.exclude { it.name == 'CircleTest.class' }
+                }
+                """);
+        String test = "src/test/java/com/example/shapes/CircleTest.java";
+        project.write(test, project.read(test).replace("class CircleTest {",
+                "class CircleTest {\n    static class Helper { }\n"));
+        assertEquals(0, new ProcessBuilder("git", "-c", "core.autocrlf=false", "-c", "user.name=test", "-c",
+                "user.email=test@example.com", "commit", "-q", "-a", "-m", "Add a helper")
+                .directory(directory.toFile()).inheritIO().start().waitFor());
+        project.run(MERGE, COLLECT, "-Pfast");
+        assertFalse(project.reports("test").contains("com.example.shapes.CircleTest"));
+        breakCircle(project);
+        expectRed(project, VERIFY);
+    }
+
     @Test
     void changedLibraryOutsideOfTheRepositoryRunsEverything(@TempDir Path outside) throws Exception {
         String jar = outside.toRealPath().resolve("library.jar").toString().replace('\\', '/');

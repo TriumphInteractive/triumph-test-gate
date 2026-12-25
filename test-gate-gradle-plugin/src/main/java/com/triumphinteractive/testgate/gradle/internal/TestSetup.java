@@ -62,27 +62,39 @@ public final class TestSetup {
         return new TreeSet<>(values).toString();
     }
 
-    /**
-     * Top-level classes in the class directories that the task does not look at. Patterns can also be closures, which
-     * have no name to compare.
-     */
-    public static SortedSet<String> excluded(Collection<File> classesDirs, Set<File> candidates) {
-        SortedSet<String> all = new TreeSet<>();
-        SortedSet<String> included = new TreeSet<>();
+    /** The class files that the task looks at, relative to their class directory and with forward slashes. */
+    public static SortedSet<String> candidates(Collection<File> classesDirs, Set<File> candidates) {
+        SortedSet<String> result = new TreeSet<>();
         for (File directory : classesDirs) {
             for (Path file : files(directory.toPath())) {
-                String name = relative(directory.toPath(), file);
-                if (name.endsWith(".class")) {
-                    String topLevel = name.replaceFirst("(\\$.*)?\\.class$", "").replace('/', '.');
-                    all.add(topLevel);
-                    if (candidates.contains(file.toFile())) {
-                        included.add(topLevel);
-                    }
+                if (candidates.contains(file.toFile())) {
+                    result.add(relative(directory.toPath(), file));
                 }
             }
         }
-        all.removeAll(included);
-        return all;
+        result.removeIf(name -> !name.endsWith(".class"));
+        return result;
+    }
+
+    /**
+     * Classes in the class directories that the task does not look at. Patterns can also be closures, which have no name
+     * to compare. Nested classes have entries of their own: a helper can be a candidate although its test is not.
+     */
+    public static SortedSet<String> excluded(Collection<File> classesDirs, Set<String> candidates) {
+        SortedSet<String> result = new TreeSet<>();
+        for (File directory : classesDirs) {
+            for (Path file : files(directory.toPath())) {
+                String name = relative(directory.toPath(), file);
+                if (name.endsWith(".class") && !candidates.contains(name)) {
+                    result.add(className(name));
+                }
+            }
+        }
+        return result;
+    }
+
+    static String className(String classFile) {
+        return classFile.substring(0, classFile.length() - ".class".length()).replace('/', '.');
     }
 
     /** Name and content of each entry, in order. */

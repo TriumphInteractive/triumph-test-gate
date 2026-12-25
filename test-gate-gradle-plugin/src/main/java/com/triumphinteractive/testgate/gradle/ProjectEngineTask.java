@@ -9,6 +9,7 @@ import java.io.File;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.gradle.api.GradleException;
@@ -96,14 +97,18 @@ public abstract class ProjectEngineTask extends EngineTask {
     /** Has to run before any test task: the setups are the ones that the user configured. */
     RunState startRun() {
         Map<String, Object> testTasks = new TreeMap<>();
+        Map<String, Object> candidates = new TreeMap<>();
         Map<File, String> digests = new HashMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            SortedSet<String> classFiles =
+                    TestSetup.candidates(test.getClassesDirs().getFiles(), test.getCandidates().getFiles());
+            candidates.put(test.getPath().get(), classFiles);
             testTasks.put(test.getPath().get(), new TreeMap<>(Map.of(
                     "discovery", new TreeMap<>(test.getDiscovery().get()),
-                    "excluded", TestSetup.excluded(test.getClassesDirs().getFiles(), test.getCandidates().getFiles()),
+                    "excluded", TestSetup.excluded(test.getClassesDirs().getFiles(), classFiles),
                     "classpath", TestSetup.classpath(test.getExternalClasspath().getFiles(), digests))));
         }
-        RunState state = new RunState(UUID.randomUUID().toString(), testTasks);
+        RunState state = new RunState(UUID.randomUUID().toString(), testTasks, candidates);
         state.write(getRunState().get().getAsFile());
         return state;
     }
