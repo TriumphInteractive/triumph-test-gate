@@ -181,6 +181,55 @@ class RunVerifierTest {
         problems("STALE_EXECUTION");
     }
 
+    /** Two tasks have the class, as with a split by tag. The baseline ran it in one, and this run in the other one. */
+    @Test
+    void classWhoseTestsRunInAnotherTaskNeedsNoResultInItsOwn() {
+        graph.test(":it", "p/ATest");
+        selected.put(":it", set("p.ATest"));
+        markers.put(":it", "plan");
+        reports.clear();
+        report(":it", "p.ATest", counts(0, "one()", "two()"));
+        // No edit is known that could have moved it.
+        assertEquals("p.ATest was selected for :test but did not run.", verify().problems().getFirst().message());
+        escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
+        problems();
+        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The plan names an edit of its "
+                + "sources, and the other test tasks ran every test that the baseline has of it."), verify().notices());
+
+        // What the other task ran of it in the baseline has to be there too. In that task alone the edit excuses it.
+        inventory.put(":it", new TreeMap<>(Map.of("p.ATest", counts(0, "three()"))));
+        problems("TEST_NOT_EXECUTED");
+        report(":it", "p.ATest", counts(0, "one()", "two()", "three()"));
+        problems();
+        report(":it", "p.ATest", counts(0, "one()", "three()", "four()"));
+        assertEquals(List.of("p.ATest was selected for :test but did not run. The plan names an edit of its sources, "
+                + "which explains a class whose tests run in another test task now. But p.ATest ran 'two()' 0 times "
+                + "in the other tasks, and 1 times in the baseline."),
+                verify().problems().stream().map(Reason::message).toList());
+        inventory.remove(":it");
+        report(":it", "p.ATest", counts(0, "one()", "two()"));
+        problems();
+
+        // A result of another plan is none.
+        markers.put(":it", "earlier plan");
+        assertTrue(verify().problems().stream().anyMatch(problem -> problem.message().endsWith(
+                "But no other task has a result of it.")));
+        markers.put(":it", "plan");
+        // Without a commit to compare with, the plan saw no edit.
+        base = null;
+        assertTrue(verify().problems().stream().anyMatch(problem -> problem.code().equals("TEST_NOT_EXECUTED")
+                && problem.subject().equals("p.ATest")));
+    }
+
+    @Test
+    void selectedClassInWhichTheGraphFindsNoTestSaysSo() {
+        graph.tests.get(":test").remove("p.ATest");
+        reports.clear();
+        assertEquals(List.of("p.ATest was selected for :test but did not run. The baseline has results of it, the graph "
+                + "finds no test in it any more, and the plan names no edit of its sources that explains that. Restore "
+                + "its tests, or delete the class."), verify().problems().stream().map(Reason::message).toList());
+    }
+
     @Test
     void selectedTestThatDidNotRunFails() {
         reports.clear();

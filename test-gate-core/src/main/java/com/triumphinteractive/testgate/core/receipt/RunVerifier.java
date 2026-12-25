@@ -162,8 +162,11 @@ public final class RunVerifier {
                         notices.add(test + " was selected for " + task + ", which found no test in it. The graph cannot "
                                 + "tell whether it is a test, because it depends on a library.");
                     } else {
-                        problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run."
-                                + (baselineCounts(task, test).isEmpty() ? "" : withoutComparison()));
+                        String why = missingResult(task, test);
+                        if (why != null) {
+                            problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task
+                                    + " but did not run." + why);
+                        }
                     }
                 } else if (executed(task, test) && expectedIn(task, test) && !excludedFrom(task, test)) {
                     String missing = missingRun(task, test);
@@ -208,6 +211,59 @@ public final class RunVerifier {
         boolean reported = input.reports().getOrDefault(task, new TreeMap<>()).containsKey(test);
         return input.head().undecidedTests().contains(test) && !hadTests && !reported
                 && input.plan().planId().equals(input.executions().get(task));
+    }
+
+    /**
+     * Why a selected class of the baseline without a result in its task is a problem. It is none if an edit that the
+     * plan names can have moved its tests to other tasks, for example a tag that this task leaves out, and these
+     * tasks ran every test that the baseline has of the class: then a notice says so.
+     *
+     * @return the end of a message, or {@code null} if the missing result is no problem
+     */
+    private String missingResult(String task, String test) {
+        if (baselineCounts(task, test).isEmpty()) {
+            return "";
+        }
+        if (selection.baseCommit() == null) {
+            return withoutComparison();
+        }
+        if (input.head().tests().values().stream().noneMatch(tests -> tests.contains(test))) {
+            return " The baseline has results of it, the graph finds no test in it any more, and the plan names no "
+                    + "edit of its sources that explains that. Restore its tests, or delete the class.";
+        }
+        if (!mayLoseTests(test)) {
+            return "";
+        }
+        String start = " The plan names an edit of its sources, which explains a class whose tests run in another test "
+                + "task now. But ";
+        List<String> others = input.reports().keySet().stream().filter(other -> currentResult(other, test)).toList();
+        if (others.isEmpty()) {
+            return start + "no other task has a result of it.";
+        }
+        TestCounts now = TestCounts.sum(others.stream().map(other -> input.reports().get(other).get(test)).toList());
+        List<TestCounts> recorded = new ArrayList<>();
+        input.baseline().inventory().forEach((known, tests) -> {
+            if (tests.containsKey(test)) {
+                recorded.add(expectation.of(known, others, test, now).counts());
+            }
+        });
+        TestCounts before = TestCounts.sum(recorded);
+        for (var ofClass : before.methods().entrySet()) {
+            for (var method : ofClass.getValue().entrySet()) {
+                int ran = count(now.methods(), ofClass.getKey(), method.getKey());
+                if (ran < method.getValue()) {
+                    return start + ofClass.getKey() + " ran '" + method.getKey() + "' " + ran
+                            + " times in the other tasks, and " + method.getValue() + " times in the baseline.";
+                }
+            }
+        }
+        if (now.tests() < before.tests()) {
+            return start + test + " ran " + now.tests() + " tests in the other tasks, and " + before.tests()
+                    + " in the baseline.";
+        }
+        notices.add(test + " did not run in " + task + ", where it ran in the baseline. The plan names an edit of its "
+                + "sources, and the other test tasks ran every test that the baseline has of it.");
+        return null;
     }
 
     /**

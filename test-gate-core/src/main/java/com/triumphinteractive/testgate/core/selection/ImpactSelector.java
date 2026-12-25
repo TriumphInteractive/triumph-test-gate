@@ -127,7 +127,7 @@ public final class ImpactSelector {
                 if (head.classes().containsKey(name)) {
                     // A test that the graph finds in another task and not in this one has moved there. A class that
                     // the graph does not take for a test stays: another test engine may run it.
-                    if (!head.movedFrom(task, test)) {
+                    if (!head.movedFrom(task, test) && !lostItsTests(task, test)) {
                         inTask.add(test);
                     }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
@@ -139,6 +139,26 @@ public final class ImpactSelector {
                 dropProvenNonTests(task, inTask, tests.keySet());
             }
         });
+    }
+
+    /**
+     * A class that the graph took for a test class of the task at the baseline, and takes for one in no task now: it
+     * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
+     * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
+     * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
+     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays.
+     */
+    private boolean lostItsTests(String task, String test) {
+        if (input.baseCommit() == null || !input.base().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                || head.tests().values().stream().anyMatch(tests -> tests.contains(test))) {
+            return false;
+        }
+        Set<String> edited = new HashSet<>(input.weakenedTests().keySet());
+        if (!input.appendOnlyEnforced()) {
+            input.tree().changes().forEach(change -> edited.add(change.path()));
+        }
+        return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
+                .map(ClassInfo::sourceFile).anyMatch(edited::contains);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */
