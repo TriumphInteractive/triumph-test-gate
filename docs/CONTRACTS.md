@@ -249,8 +249,11 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    method returns an object, also when the window is nested in another one of its thread. A call that is no window
    and is inside of none has no such check: its result is the business of whoever called.
    - A result of the exact class `java.util.concurrent.CompletableFuture` that is not done keeps every enclosing window
-     that can decide its fate open until it completes, normally or not, on whatever thread: a boot or object window
-     dominates everything, while nested containers and callbacks each count on their own (`aFutureFollowsEveryEnclosingWindow`).
+     that can decide its fate open until it completes, normally or not, on whatever thread: an object window stands for
+     all of them, while nested containers and callbacks each count on their own (`aFutureFollowsEveryEnclosingWindow`).
+     A boot that the thread is in needs no window of its own (**Changed**): its test class uses a context, so a
+     callback of the boot is the window of a context user, and the container of a boot is kept
+     (`whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet`).
      What completes it is in those windows. The recorder registers first after the return, so what the library attaches
      after the return runs inside of the window too. A future that never completes keeps its windows open to the end of
      the recording.
@@ -279,7 +282,8 @@ A keep window is one call, on any thread, of a method of the table. The rules:
      org.springframework.cache.interceptor.CacheAspectSupport.invokeOperation, for the cached method a.b.Streams.reactive,
      returned a org.reactivestreams.Publisher of the class reactor.core.publisher.MonoSupplier, whose value may be made
      after the method has returned: the recorder cannot follow that`. The reason of a callback ends with the hint to
-     name the contract as `a.b.Type.method` in `testGate.policy.perCallCallbacks` if its library asks each time.
+     name the contract as `a.b.Type.method` in `testGate.policy.perCallCallbacks` (section 10) if its library asks each
+     time.
    - Tests: `whatCompletesAFutureThatACallbackReturnedBelongsToTheBootSet` (the loader of an asynchronous cache of
      Caffeine, with a value that another thread makes and with one that the test completes),
      `whatCompletesAFutureStartedAtBootDuringAPlainTestBelongsToTheBootSet` and
@@ -431,11 +435,17 @@ file of the project whose supertypes cannot be read makes the recording uncertai
 identity, since a loader can define `equals` (`loadersAreToldApartByIdentity`).
 
 A callback window goes to the boot set if a test class of the window, or any test class that opened the window before
-it outlived its class, is a context user at the end of the recording. A callback window that is still open when its
-test class ends (on another thread, or because it returned a `CompletableFuture` that completes later) carries its
-opening test classes forward until all open callback windows close; one opened inside a boot or before the first test
-class belongs to the boot set until then, and one opened in a gap carries the preceding test class. Segments with
-different carried openers are not merged (`aCallbackThatOutlivesItsTestClassKeepsItsOpeners`). Otherwise the library
+it outlived its class, is a context user at the end of the recording. A callback window that is still open when the
+next test class starts (on another thread, or because it returned a `CompletableFuture` that completes later) is
+decided there, by one rule (**Changed**): the test class that ran last is carried as an opener until all open callback
+windows have closed, and a window that is open before the first test class belongs to the boot set until then. That
+covers a window that outlives its test class, one that was opened between two test classes, and one that a boot
+opened, since a boot runs inside of the test class that asked for the context. Segments with different carried
+openers are not merged (`aCallbackThatOutlivesItsTestClassKeepsItsOpeners`). `CallbackWindowModelTest` (**New**)
+plays 12,000 random orders of test classes, gaps, boots, callback windows that end on other threads, and hits against
+this rule, with fixed seeds: a hit while a window is open is in the boot set if a test class that opened one of the
+open windows, or the test class that runs, uses a context at the end, and a hit with no window open is not, unless it
+ran before the first test class or in a boot. Otherwise the library
 object is taken to end with the test class that made it, and the hits stay with the test classes.
 
 No callbacks are:
@@ -470,14 +480,16 @@ No callbacks are:
   `HandlerResultHandler.supports` and `handleResult`, `DispatchExceptionHandler.handleError`,
   `WebSocketHandler.handle`, the fifteen per-exchange handler and response methods of WebFlux
   `ResponseEntityExceptionHandler`, `HttpMessageReader.read` and `readMono`, `HttpMessageWriter.write`,
-  `Decoder.decode` and `decodeToMono`, `Encoder.encode` and `encodeValue`, Spring Security's
+  `Decoder.decode` and `decodeToMono`, `Encoder.encode`, Spring Security's
   `ServerAuthenticationConverter.convert`, `ServerAuthenticationSuccessHandler.onAuthenticationSuccess`,
   `ServerAuthenticationFailureHandler.onAuthenticationFailure`, `ServerAuthenticationEntryPoint.commence`,
   `ServerAccessDeniedHandler.handle`, `ServerLogoutHandler.logout`, `ServerLogoutSuccessHandler.onLogoutSuccess`,
-  `ServerWebExchangeMatcher.matches`, `ReactiveAuthorizationManager.authorize` and `verify`, and Spring Data's
+  `ServerWebExchangeMatcher.matches`, `ReactiveAuthorizationManager.authorize` and `verify`,
+  `ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, and
+  `ServerSecurityContextRepository.load` and `save` (**Changed**: these four are new), and Spring Data's
   `ReactiveAuditorAware.getCurrentAuditor`. An entry is a claim about a library, with these grounds in its bytecode
-  (Spring Framework 7.0.11 and 7.1.0, Spring Boot 4.1.3 and 4.2.0, Spring Security 7.1.1 and 7.2.1, Spring Data
-  Commons 4.1.1): `HandlerMethodReturnValueHandlerComposite.selectHandler` has no cache;
+  (Spring Framework 7.0.11 and 7.1.0, Spring Boot 4.1.3 and 4.2.0, Spring Security 7.1.3 and 7.2.0, Spring Data
+  Commons 4.1.3 and 4.2.0): `HandlerMethodReturnValueHandlerComposite.selectHandler` has no cache;
   `AbstractMessageConverterMethodArgumentResolver.readWithMessageConverters` and `writeWithMessageConverters` of its
   subclass ask the converters in a loop for every message; `JdbcTemplate.query` and `execute` return what the
   extractor or the callback returned; `TransactionTemplate.execute` and `TransactionalOperatorImpl.execute` return what
@@ -492,8 +504,14 @@ No callbacks are:
   exception; `HttpMessageReader`, `HttpMessageWriter`, `Decoder`, and `Encoder` read, write, decode, and encode methods
   are called per message; `AuthenticationWebFilter`, `ExceptionTranslationWebFilter`, `AuthorizationWebFilter`,
   `LogoutWebFilter`, and `MatcherSecurityWebFilterChain` call their reactive security strategies per exchange with no
-  cache; and `ReactiveAuditingHandler.getAuditor` calls `ReactiveAuditorAware.getCurrentAuditor` on every creation or
+  cache; `UserDetailsRepositoryReactiveAuthenticationManager.retrieveUser` asks the user service for every sign-in
+  with a password; `AuthenticationWebFilter` asks its authentication manager for every exchange for which its
+  converter has an authentication, and gives the security context of a sign-in to the repository;
+  `ReactorContextWebFilter` asks the repository to load for every exchange;
+  and `ReactiveAuditingHandler.getAuditor` calls `ReactiveAuditorAware.getCurrentAuditor` on every creation or
   modification with no cache. Methods that the framework asks once and keeps stay excluded: `supportsParameter`,
+  `Encoder.encodeValue` (**Changed**: `DefaultRSocketRequesterBuilder.getSetupPayload` asks it for the data of the
+  setup frame when a requester connects, once for a connection that later test classes go on using),
   `WebSocketHandler.getSubProtocols`, `ResponseEntityExceptionHandler.getMessageSource`, the media and MIME type
   getters of converters, readers, writers, decoders, and encoders (`DecoderHttpMessageReader`, `EncoderHttpMessageWriter`),
   and `canRead`, `canWrite`, `canDecode`, and `canEncode` on reactive readers, writers, decoders, and encoders (called
@@ -506,31 +524,63 @@ No callbacks are:
   `whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests`, and
   `webFluxArgumentResolverExceptionAdviceDecoderAndReactiveTxStayWithTheTests`). Without an entry, a reactive contract
   returning a publisher would make every recording of a project with such a class and a shared context uncertain under
-  rule 6. The statement callbacks and creators of a `JdbcTemplate`, `canWrite` on `HttpMessageConverter`, and the
-  WebFlux/Security/Data entries not covered by `RecordedBootTest` are on the list by bytecode verification alone. For
+  rule 6. `whatSpringSecurityAsksAReactiveApplicationForAnExchangeStaysWithTheTests` (**New**) shows it for a reactive
+  application with Spring Security, in both lanes: the user service, the matcher of the guarded paths, the
+  authorization manager, the entry point, the handler for a denied exchange, a sign-in of its own with converter,
+  authentication manager, success handler, and failure handler, the security context repository, and the two
+  handlers of a sign-out are entered by the second test class, the boot set has only their constructors, and the
+  recording is certain.
+
+  Every entry that names a type is also held against the class files of the libraries of both lanes (**New**,
+  `EachTimeContractsTest` with `ContractCallers`; the jars come through the test dependencies of the runtime module):
+  the type declares the method so that a subclass can override it; a class that the test names for the entry asks it;
+  a class of a project that implements the contract directly has no callback left for the method, while it has one
+  for a contract that was refused; and no method that asks keeps the answer in a way that the scan sees. The scan
+  follows an answer inside of the class that asked: through local variables and casts, through the methods of that
+  class and of its supertypes and subtypes that return it, through a call that makes a publisher, a future, an
+  optional, or a function of it, and through a lambda or a method reference that asks. It reports an answer that is
+  written to a field, one that is put into a collection of `java.util` that was read from a field, and one that gets
+  an operator of Reactor that remembers (`cache`, `share`, `replay`). It does not see an answer that is passed to
+  another class, or returned to one, and kept there; one that is wrapped into another object or put into an array
+  first; an answer that only decides what is kept, as a boolean does; a store behind a method, as the attributes of a
+  session; a call by reflection; and a caller outside of these jars. So it is a net below the reading of the callers,
+  and no proof: of what an RSocket requester does with `Encoder.encodeValue` it reports nothing. Ten findings were
+  read in the code of both lanes and stay, each with its reason in the test: `FactoryBeanRegistrySupport`, which
+  `OBJECT` decides; `AuthenticationConfiguration.getAuthenticationManager`, whose factory bean is one that it made
+  itself; and the form data and the multipart data that `DefaultServerWebExchange` and the exchange of
+  `DefaultServerRequestBuilder` keep of their own request (`HttpMessageReader.readMono` with `cache`).
+  `theScanFindsWhatSpringKeepsOfContractsThatAreNotOnTheList` (the singletons of a bean factory, the reason of a
+  response status) and `theScanReportsAnAnswerInAFieldOrInACollectionAndNotAQuestionThatIsKept` show what the scan
+  finds. The entries that no fixture of `RecordedBootTest` enters, among them the statement callbacks and creators of
+  a `JdbcTemplate`, `canWrite` of an `HttpMessageConverter`, the contracts that `DispatcherHandler` asks,
+  `WebSocketHandler.handle`, the readers and writers of messages, and `ReactiveAuditorAware`, are on the list by the
+  reading of the callers and by this scan alone. For
   `GenericConverter.convert` the scoped mutant `printed-coupon-in-small-letters` of the Spring sample shows it, for
   `RowMapper.mapRow` the scoped mutant `label-without-the-kind`, and for pages and the interceptors of Grails the
   scoped mutants `leaf-view`, `admin-token-check`, and `admin-checker-name` of the Grails sample do.
-  `UserDetailsService.loadUserByUsername`, `ReactiveUserDetailsService.findByUsername`,
-  `ReactiveAuthenticationManager.authenticate`, `ServerSecurityContextRepository.load` and `save`,
-  `ReactiveHealthIndicator.health` and `AbstractReactiveHealthIndicator.doHealthCheck`, `GatewayFilter.filter`, and
-  `AttributeConverter` are not on the list: caches around user details, authentication, and JPA converters are common
-  (`CachingUserDetailsService`, the second-level cache), `ServerSecurityContextRepository` persists state across
-  exchanges, Spring Boot Actuator's `CachingOperationInvoker` caches reactive health responses when
-  `management.endpoint.health.cache.time-to-live` is set without a row in `Operation`, and Spring Cloud Gateway is
-  outside the Spring 7.0/7.1 and Boot 4.1/4.2 jars verified here;
+  `UserDetailsService.loadUserByUsername`, `Encoder.encodeValue`, `ReactiveHealthIndicator.health` and
+  `AbstractReactiveHealthIndicator.doHealthCheck`, `GatewayFilter.filter`, and `AttributeConverter` are not on the
+  list (**Changed**): the servlet side of Spring Security can have a cache of users before the user service
+  (`CachingUserDetailsService` and the `UserCache` of `AbstractUserDetailsAuthenticationProvider` keep a user by
+  name, and the recorder does not see whether the cache is the one that keeps nothing), an RSocket requester asks
+  `encodeValue` once for a connection, Spring Boot Actuator's `CachingOperationInvoker` caches reactive health
+  responses when `management.endpoint.health.cache.time-to-live` is set without a row in `Operation`, the second-level
+  cache of a JPA provider may keep what a converter made, and Spring Cloud Gateway is outside the jars that were read
+  here. The reactive contracts of an authentication are on the list, because no class of Spring Security 7.1.3 and
+  7.2.0 that asks them keeps the answer: `CachingUserDetailsService` asks only the servlet `UserDetailsService`.
+  What a session keeps of a sign-in, and a cache that the project writes around a contract of the list, are known
+  limits below;
 - a method that a class of a library between the contract and the project declares again, for a contract of the list
   (**Changed**): `TypeBasedParameterResolver.resolveParameter` is still `ParameterResolver.resolveParameter`, and
   whoever asks through the contract asks each time (`aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary`);
-- the contracts that the project names itself (**New**). The recorder reads the system property
-  `testgate.perCallCallbacks`: entries with commas between them, each `a.b.Type.method` or `a.b.Type.*` with the binary
-  name of the library type that declares the method. Each part of the type name must be a name (**Changed**): an entry
-  of a project names one type, and only the list of the recorder may speak for all types. `*.load` would otherwise take
-  every method of that name out of the callbacks (`anEntryOfAProjectNamesOneType`). An entry that is not of this form
-  makes the recording uncertain and adds nothing
-  (`aProjectAddsContractsThatAreAskedEachTime`). The engine and the plugin do not pass this setting yet: it has to be a
-  policy entry that is part of the policy digest, so that a change of it is a full run. Until then it is a setting of
-  the recorder alone and no supported option.
+- the contracts that the project names itself (**New**), in `policy.perCallCallbacks`. The type of an entry is the
+  library type that declares the method. An entry of a project names one type, and only the list of the recorder
+  may speak for all types (**Changed**): `*.load` would otherwise take every method of that name out of the
+  callbacks (`anEntryOfAProjectNamesOneType`). Section 9 has the form of an entry and how the engine binds the
+  list to the baseline, section 10 how the plugin passes it. The recorder reads it from the system property
+  `testgate.perCallCallbacks`, with commas between the entries, and trims and skips nothing: an entry that is not
+  of that form, an empty one included, makes the recording uncertain and adds nothing
+  (`aProjectAddsContractsThatAreAskedEachTime`, `entriesFollowTheSharedTableOfCases`).
 
 Cost, which is precision only:
 
@@ -544,9 +594,9 @@ Cost, which is precision only:
   an `AttributeConverter`.
 - A callback that is not on the list and returns a publisher or a future that cannot be followed makes the recording
   of a project with a shared context uncertain, which is a full run each time (rule 6): a
-  `ReactiveUserDetailsService`, a `ReactiveAuthenticationManager`, a `GatewayFilter`. The reason names the callback. If
-  its library asks each time and keeps nothing, the contract belongs in `testGate.policy.perCallCallbacks` (passed to
-  the recorder through `testgate.perCallCallbacks`). The same holds for a singleton that is itself a publisher or such a future, for
+  `ReactiveHealthIndicator`, a `GatewayFilter`. The reason names the callback. If
+  its library asks each time and keeps nothing, the contract belongs into `policy.perCallCallbacks` (above). The
+  same holds for a singleton that is itself a publisher or such a future, for
   example a `FluxMessageChannel`; there is no setting for that.
 - A project with a context in a static field, or with an application that a test starts and leaves open, has every
   later test class as a context user, so the callbacks of all of them are in the boot set. The same holds for a bean
@@ -555,7 +605,8 @@ Cost, which is precision only:
   gone. It could see that the garbage collector has taken it, but then the context users, and with them the boot set,
   would depend on when the collector runs, and two recordings of one suite could differ. So the container stays
   kept, and the recorder names the cost: when a test class ends and leaves such a container, it writes a line to the
-  standard error stream that names the class (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`). Destroying the
+  standard error stream that names the class (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`), after it has
+  left the lock of the recorder (`theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder`). Destroying the
   container in the test, for example with try-with-resources for a context, removes the cost.
 - A lookup condition and a lookup key of a cached method run for every call and are in the boot set all the same,
   because the window of the cache aspect is one.
@@ -578,6 +629,22 @@ Known limits:
   the callback.
 - A class that is made at run time, and so has no class file in the project, and that gives an inherited method of
   the project to a library.
+- A cache that the project writes by hand around a contract that is asked each time (**New**), of the list of the
+  recorder or of the project: a wrapper that keeps what the object that it wraps answered, in a map or with
+  `Mono.cache()`. A later test class gets the answer from the wrapper and never enters the method that made it, and a
+  contract that is asked each time has no window that could put that method into the boot set
+  (`aCacheThatTheProjectWritesAroundAContractThatIsAskedEachTimeIsNotSeen`: the second test class does not use the
+  class behind the cache). What is left is the static graph (section 4), which follows the types that the code of
+  the project names: `dispatch:` has no edge for a type of a library, so a wrapper that knows what it wraps only as
+  the interface of the library does not lead there by itself. A cache through `@Cacheable` is seen, since
+  `CACHED_METHOD` is a row of the table. Without the entry, the wrapper and what it wraps are callbacks, with the
+  cost that is named above.
+- What a session keeps of a sign-in (**New**). With a `WebSessionServerSecurityContextRepository`, which form login
+  uses, Spring Security puts the `Authentication`, and with it the user that
+  `ReactiveUserDetailsService.findByUsername` returned, into the `WebSession` of the client. A later test class gets
+  it without a new sign-in only if it sends the session id of an earlier one, and that takes state that the test
+  classes share: a cookie in a static field, a client bean that keeps cookies. The scan of the callers does not see
+  it, because the answer is passed on to another class.
 - A scope object that several bean factories share. Each bean factory counts on its own.
 - A result that gets its value after its window has ended is followed only as a `CompletableFuture` of the JDK. Every
   other asynchronous result of the list of rule 6 makes the recording uncertain where its window is kept, which is a
@@ -710,7 +777,10 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   these two kinds are counters, and the segment of a set of open windows is looked up in an array. In
   `aCallbackWindowAllocatesNothing` of `RecorderStateTest`, 100,000 rounds of three such windows allocate less than
   100,000 bytes on their thread; at revision `5116a82` the same loop allocated 241,600,000 bytes (JDK 21 on Windows,
-  `ThreadMXBean.getCurrentThreadAllocatedBytes`, one run).
+  `ThreadMXBean.getCurrentThreadAllocatedBytes`, one run). That holds outside of a test class too (**Changed**):
+  in `aCallbackWindowOutsideOfATestClassAllocatesNothing`, 100,000 callback windows before the first test class,
+  100,000 while a context boots, and 100,000 between two test classes allocate less than 100,000 bytes each; at
+  revision `4b5079f` they allocated 41,600,000, 41,600,000, and 82,400,000 bytes (same method, one run).
 - `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6), for the
   rows of `Operation`. They use reflection and names, so that the jar has no dependency on a framework. Each call that
   the transformer adds passes the row and the method that it is in as a text, for the reasons of an uncertain
