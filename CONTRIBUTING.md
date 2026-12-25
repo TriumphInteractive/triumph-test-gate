@@ -6,7 +6,7 @@ Read [AGENTS.md](AGENTS.md), [the contracts](docs/CONTRACTS.md), [the architectu
 
 - Git, and a JDK that can run the checked-in Gradle wrapper. Sources compile with a Java 21 toolchain, which Gradle downloads if necessary.
 - PowerShell 7 for the repository checks.
-- Node.js for the documentation site. The Gradle task manages its packages.
+- Nothing else for the documentation site: Gradle downloads the Node.js version that Antora needs.
 
 ## Propose a Change
 
@@ -36,7 +36,9 @@ The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app` 
 
 `-PcrossCheck=true` also runs all tests after each scoped mutant, and `-Pgenerated=true -Psample=20` uses mutants derived from the main sources. All options are described in `docs-site/modules/ROOT/pages/contributing.adoc`.
 
-Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The site is not part of `check`. In a linked worktree, Antora reads the last commit of the branch, not uncommitted changes.
+Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The build fails on a cross reference to a page that does not exist. The site is not part of `check`. In a linked worktree, Antora reads the last commit of the branch, not uncommitted changes.
+
+User documentation states what the code does. Check each option, message, and command against the source, run each example, and copy output from a real run.
 
 ## Review Bar
 

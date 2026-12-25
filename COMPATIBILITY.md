@@ -13,11 +13,12 @@ One release line supports both lanes. Published modules compile for Java 21 and 
 
 | Dimension | Target |
 | --- | --- |
-| Gradle | 9.x, with the configuration cache |
-| Java | 21 and 25. This is also the Java that runs Gradle: the plugin does not load on an older one |
+| Gradle | 9.x. The configuration cache is supported, and not required |
+| Java | 21 and 25, for Gradle itself and for the tests: the plugin does not load on an older one. Java 25 needs Gradle 9.1 or later |
 | Operating systems | Linux and Windows |
-| Languages | Java and Groovy. Kotlin classes are mapped like all others, but edits of Kotlin tests always escalate, and no fixture application covers Kotlin |
+| Languages | Java and Groovy. Kotlin classes are mapped like all others, but every edit of a Kotlin test requires all tests, and no fixture application covers Kotlin |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
+| Template engines | Thymeleaf, FreeMarker, and Mustache with Spring Boot, and GSP with Grails |
 
 Grails 9.0.0-M1 is a milestone, so its API can still change.
 
@@ -38,4 +39,4 @@ Add a row only with a link to the CI run and its revision.
 - Test classes that run in parallel within one JVM, while recording a baseline
 - Android and Kotlin Multiplatform
 
-See also the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc).
+The [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc) have the complete list of setups that do not work.

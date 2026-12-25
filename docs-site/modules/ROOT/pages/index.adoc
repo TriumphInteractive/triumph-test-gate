@@ -1,19 +1,11 @@
 = Triumph Test Gate
 
-Triumph Test Gate runs the tests that a Git diff can affect, checks that exactly those tests ran and passed, and runs the complete suite whenever it can't be sure. It is a set of Gradle plugins for Java and Groovy projects, with adapters for Spring Boot and Grails. It needs no server and no account.
+Triumph Test Gate runs the tests that a Git diff can affect, xref:how-it-works.adoc#verification[checks the run] against its plan, and runs the complete suite whenever it can't be sure. It is a set of Gradle plugins for Java and Groovy projects, with adapters for Spring Boot and Grails. It needs no server and no account.
 
 [IMPORTANT]
 ====
-Nothing is released yet, and no version combination is verified. These pages describe the behavior that the first release is built for. See xref:compatibility.adoc[compatibility].
+Nothing is released yet, and no version combination is verified. These pages describe the behavior that the first release is built for. See xref:compatibility.adoc[compatibility], and xref:getting-started.adoc#unreleased[how to try a build from source].
 ====
-
-== When It Helps
-
-* The suite takes long enough that recording a baseline and planning are small in comparison.
-* Many changes are local: a service, a controller, a template, a helper.
-* The tests share Spring contexts, and one JVM per test class would be too slow.
-
-It helps little if most changes touch configuration, migrations, security code, layouts, or startup code, because those escalate to a full run on purpose. The same goes for changes in other Gradle projects of the repository.
 
 == How It Works in Short
 
@@ -21,12 +13,43 @@ It helps little if most changes touch configuration, migrations, security code, 
 . On a change, the plan compares the working tree with the commit of the baseline and follows both the recording and a static graph of classes, views, and routes.
 . The gate runs the selected tests, or everything, and writes a receipt that names the sources and the tests.
 
-Anything uncertain means a full run. Every such decision has a xref:escalations.adoc[reason code].
+[source,text]
+----
+> Task :testGatePlan
+SCOPED: 1 of 2 test classes (50.0%)
 
-== Start Here
+> Task :testGateVerify
+PASSED: 1 test class ran as planned (SCOPED)
+----
 
-. xref:getting-started.adoc[Set up the plugin], in shadow mode first.
-. Read the xref:known-limitations.adoc[known limitations] before a scoped run decides about a release.
-. xref:ci-setup.adoc[Record baselines in CI] and refresh them often.
+Anything uncertain means a full run, and the output then begins with `FULL:` and a xref:escalations.adoc[reason code].
+
+A baseline narrows runs only xref:ci-setup.adoc#reuse[on a system like the one that recorded it]. A plain `./gradlew test` is never gated.
+
+== When It Helps
+
+* The suite takes long enough that recording a baseline and planning are small in comparison.
+* Many changes are local: the body of a method in a service or a controller, a template, a helper class.
+* The tests share Spring contexts, and one JVM per test class would be too slow.
+
+It helps little if most changes touch build files, configuration, migrations, security code, layouts, or startup code, or add members to Spring beans, because those require all tests on purpose. The same goes for changes in other Gradle projects of the repository.
+
+On the two small applications that this project has measured, the gate saved little or no time. See the {repo-url}/docs/PROOF-REPORT.md[proof report] for the numbers and what they do not show.
+
+== Find Your Way
+
+[cols="2,3",options="header"]
+|===
+|You want to |Read
+|Try it in a project |xref:getting-started.adoc[Getting started]
+|Run it in CI, and leave shadow mode |xref:ci-setup.adoc[CI setup]
+|Fix a red gate or a failed recording |xref:troubleshooting.adoc[Troubleshooting]
+|Know why everything ran |xref:escalations.adoc[Escalations]
+|Look up an option, a task, or a rule |xref:configuration.adoc[Configuration]
+|Read a plan or a receipt |xref:files.adoc[Files and receipts]
+|Know what a scoped run does not prove |xref:known-limitations.adoc[Known limitations]
+|Understand the design |xref:how-it-works.adoc[How it works]
+|Choose between tools |xref:comparison.adoc[Comparison]
+|===
 
 Triumph Test Gate is open source under the {repo-url}/LICENSE[Apache License 2.0].

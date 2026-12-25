@@ -14,6 +14,7 @@ Environment: Windows 11, 16 logical processors, 64 GB, Gradle 9.9.4, Java 21.0.1
 
 The harness records a baseline, applies one mutant at a time, and lets the gate decide. If the decision is `SCOPED`, it then runs the complete
 suite without the gate. Each test class that fails there must have been selected, otherwise the mutant counts as escaped.
+If the decision is `FULL`, the harness checks only the decision and runs no test.
 
 - **Catalog:** mutants written by hand, with a known expected decision. A `SCOPED` one must also fail in the selected tests, and a boundary change must be `FULL`.
 - **Generated:** derived from the main sources: a method throws, a string, number, or boolean constant changes, or a text in a template changes. There is no expected decision, and `FULL` counts as safe.
@@ -28,6 +29,8 @@ suite without the gate. Each test class that fails there must have been selected
 | spring-boot-app | `grails9` | generated | 174 | 114 | 92 | 60 | 0 | 16% |
 | grails-app | `grails8` | generated | 148 | 81 | 62 | 67 | 0 | 21% |
 | grails-app | `grails9` | generated | 148 | 81 | 62 | 67 | 0 | 21% |
+
+Both lanes run the same mutants. The rows add up to 762 mutant runs: 450 `SCOPED`, 312 `FULL`, and 0 escaped.
 
 The Spring app has 31 test classes, the Grails app 23. Every generated mutant compiled.
 
@@ -66,7 +69,7 @@ only with a reason. It passed in both lanes, at commit `41cd6f1` in `grails9`, a
 
 ## 5. Repeat It
 
-```
+```bash
 ./gradlew publishToTestMavenRepo
 ./gradlew :test-gate-fixtures:proveMutations -Papp=spring-boot-app -Plane=grails8 -PcrossCheck=true
 ./gradlew :test-gate-fixtures:proveMutations -Papp=spring-boot-app -Plane=grails8 -Pgenerated=true

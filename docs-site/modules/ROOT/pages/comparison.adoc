@@ -20,10 +20,10 @@ Several open-source and commercial tools select tests for JVM projects. This pag
 
 * *Shared Spring contexts.* Startup is recorded separately, by method, without one JVM per test class.
 * *Views and routes.* Templates, GSPs, layouts, tag libraries, and URL mappings are part of the graph.
-* *A gate, not only a filter.* The gate checks that the planned tests ran on the planned sources, and that existing tests were not weakened, and writes a sealed receipt.
+* *A gate, not only a filter.* After the tests, the gate xref:how-it-works.adoc#verification[checks] that every planned test class ran on the planned sources and that no test went missing compared with the baseline. An edit that can weaken an existing test requires all tests and is named in the plan. The result is a sealed receipt.
 
 == What Speaks Against It
 
 * It is not released, and has only been measured on two small applications. There it saved little or no time: see the {repo-url}/docs/PROOF-REPORT.md[proof report].
 * It supports only Gradle 9 and recent framework versions, and one project per gate.
-* It runs everything more often than a tool that accepts a missed test.
+* Many kinds of change require all tests on purpose: build files, configuration, migrations, security code, layouts, startup code, and files that it knows nothing about. xref:known-limitations.adoc#full-runs[Known limitations] has the list.
