@@ -618,7 +618,8 @@ public final class ContextLoads {
         if (type == null || Asynchronous.isComplete(result)) {
             return;
         }
-        recorder.uncertainIfKept(source(where, callback) + (callback ? "" : subject(thread, call)) + " returned a " + type + " of the class " + Asynchronous.className(result.getClass())
+        recorder.uncertainIfKept(source(where, callback) + (callback ? "" : subject(thread, call))
+                + " returned a " + type + " of the class " + Asynchronous.className(result.getClass())
                 + ", whose value may be made after the method has returned: the recorder cannot follow that"
                 + (callback ? ". If its library asks the method each time and keeps nothing, name the contract in "
                         + Callbacks.SETTING : ""));
