@@ -79,6 +79,13 @@ tasks.named('test') {
     maxParallelForks = Math.min(4, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)
     // Published for real, to test the plugin marker, the POM, and the module metadata.
     dependsOn rootProject.tasks.named('publishToTestMavenRepo')
+    // What the tests load from that repository: the engine, the recorder, the adapters, and the plugin. By content
+    // only, because the name of a snapshot file has the time of its publication in it. The files of Maven with that
+    // time and the checksums are left out, and so are the archives that no test resolves.
+    inputs.files(fileTree(rootProject.layout.buildDirectory.dir('test-maven-repo')) {
+        include '**/*.jar', '**/*.pom', '**/*.module'
+        exclude '**/*-sources.jar', '**/*-javadoc.jar'
+    }).withPropertyName('testRepository').withPathSensitivity(PathSensitivity.NONE)
     inputs.files(stubEngineJar, stubRuntimeJar).withPropertyName('stubs').withNormalizer(ClasspathNormalizer)
     systemProperty 'testgate.stubEngine', stubEngineJar.get().archiveFile.get().asFile.path
     systemProperty 'testgate.stubRuntime', stubRuntimeJar.get().archiveFile.get().asFile.path
