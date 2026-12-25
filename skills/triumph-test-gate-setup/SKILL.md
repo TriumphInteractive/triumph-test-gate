@@ -8,14 +8,14 @@ license: Apache-2.0
 
 Use this skill to add [Triumph Test Gate](https://github.com/triumphtestgate/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
 
-**Status:** version `0.1.0` is not released yet. Check that the plugin resolves before you change a build, and stop if it doesn't.
+**Status:** version `0.1.0` is not released yet. Check that the plugin resolves before you change a build, and stop if it doesn't. A build from source is `0.1.0-SNAPSHOT` in `build/test-maven-repo` of a checkout, after `./gradlew publishToTestMavenRepo` there.
 
 ## Requirements
 
 - Gradle 9.x and Java 21 or 25. Don't upgrade either without being asked.
 - Tests on the JUnit Platform: JUnit Jupiter or Spock, with `useJUnitPlatform()` on every `Test` task. Name the tasks in `testGate.testTasks` if some can't use it.
 - Spring Boot 4.1 or 4.2, or Grails 8 or 9, if an adapter is used. Spring Boot 3 and Grails 7 are not supported.
-- A Git checkout that contains the commit of the baseline, and a `.gitignore` with `.gradle/` and `build/`.
+- The `git` command on the `PATH`, a Git checkout that contains the commit of the baseline, and a `.gitignore` with `.gradle/` and `build/`.
 
 ## Step 1: Apply the Plugin
 
@@ -31,18 +31,19 @@ plugins {
 }
 
 testGate {
-    mode = 'shadow'
+    mode = providers.gradleProperty('testGateMode').orElse('shadow')
 }
 ```
 
 - Make sure that the project has `mavenCentral()` in `repositories`.
 - Don't add `com.triumphinteractive.testgate:*` dependencies yourself.
 - Don't change `forkEvery`. Shared Spring contexts are supported.
+- The mode line makes `shadow` the default and lets a command choose another mode with `-PtestGateMode=preflight` or `-PtestGateMode=authoritative`. Every edit of a build file means full runs until the next baseline, so don't switch modes by editing.
 
 ## Step 2: Check the Tests
 
 1. Look for parallel execution within a JVM (`junit.jupiter.execution.parallel.enabled=true`, or Spock's `runner.parallel`). It must be off while recording. `maxParallelForks` can stay.
-2. Look for tests that read repository files (`Files.walk`, `new File('src/...')`, architecture tests). Declare them:
+2. Look for tests that read repository files (`Files.walk`, `new File('src/...')`, architecture tests). Declare them. If the files are not sources or templates, for example test data, they also need an entry in `policy.ignored`, or every change to them is a full run. Ask before you add one:
 
    ```groovy
    testGate {
@@ -56,7 +57,7 @@ testGate {
 
 ## Step 3: Record a Baseline
 
-Ask before you commit. The checkout must be clean, or the recording can't become a baseline.
+Ask before you commit. The checkout must be clean and must contain the build file with the plugin, or the recording can't become a baseline.
 
 ```bash
 ./gradlew testGateMergeCoverage -PtestGateCollect=true
@@ -72,7 +73,7 @@ Decide with the user whether `.test-gate/baseline/` is committed or ignored by G
 ./gradlew testGateVerify
 ```
 
-Read `build/test-gate/selection.json`: `decision`, `naturalDecision`, `escalations`, `wouldSelect`. In shadow mode the decision is always `FULL`.
+The output has `SCOPED:` or `FULL:` with the reason in a sentence. Read `build/test-gate/selection.json` for the codes: `decision`, `naturalDecision`, `escalations`, `wouldSelect`. In shadow mode the decision is always `FULL`. To see a scoped run, add `-PtestGateMode=preflight`.
 
 - Don't use `--tests` with the gate, and don't exclude tasks with `-x`. The gate fails.
 - A plain `./gradlew test` is not gated.
@@ -89,12 +90,14 @@ Read `build/test-gate/selection.json`: `decision`, `naturalDecision`, `escalatio
 | `TOOLCHAIN_MISMATCH` | Same Java runtime, Gradle version, and operating system as the recording? |
 | `NEW_TEST_TASK`, `TEST_TASK_MISSING`, `UNMAPPED_TEST` | Did the test tasks or `testTasks` change? Record a new baseline |
 | `TEST_DISCOVERY_CHANGED`, `TEST_CLASSPATH_CHANGED` | The message names the setting or the file. Use the same Gradle properties in both runs, and fixed library versions |
-| `UNANALYZABLE_FILE` | The message says why, for example a fragment name that is computed at run time |
+| `UNANALYZABLE_FILE` | The message says why, for example a template that can't be parsed or that no class names |
 | `FORCED`, `SHADOW_MODE` | Requested by `-PtestGateForceFull=true` or `mode = 'shadow'` |
 | `POLICY_PATH`, `BOOT_*`, `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `MODULE_CHANGED` | Intended. If the change was merged long ago, the baseline is old: record a new one |
-| `UNMAPPED_FILE` | Does a test read the file? Then use `sourceReadingTests`, otherwise ask about `ignored` |
+| `UNMAPPED_FILE` | The gate knows nothing about the file. If no test depends on it, ask about `ignored`. If tests read it, it needs `sourceReadingTests` for those tests and `ignored` |
 | `TEST_WEAKENED` | An existing test was edited. A full run is correct |
-| `KILLSWITCH_ACTIVE` | A selection missed a failing test. Find the cause before anybody clears it |
+| `KILLSWITCH_ACTIVE` | A selection missed a failing test. `.test-gate/killswitch.json` names it. Find the cause before anybody clears it |
+
+If `testGateVerify` fails, its last lines start with a code such as `TEST_FAILED` or `FEWER_TESTS`. The troubleshooting page of the documentation explains each one.
 
 ## Rules
 
