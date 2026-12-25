@@ -1,22 +1,25 @@
 = Escalations
 
-An escalation is a reason to run all tests. `testGatePlan` prints `FULL:` and the sentence of the first reason, up to four more after `also:`, and stores all of them in `build/test-gate/selection.json`. A full run is always correct. This page is for the case that you expected a scoped one.
+A change that requires all tests is called an escalation. `testGatePlan` then prints `FULL:` with the message of the first reason and up to four more after `also:`, and stores all of them in `build/test-gate/selection.json`. A full run is always correct. This page is for the case that you expected a scoped one.
+
+On this page: <<find,from the message to the code>>, then the codes about <<baseline,the baseline>>, <<files,files>>, <<tests,tests>>, <<startup-code,startup code>>, and <<requested,requested full runs>>, and <<test-reasons,why a test was selected>>.
 
 [TIP]
 ====
-Look at the age of the baseline first. The diff starts at the baseline commit, so a migration or a build file that was merged after it escalates in every run. The way out is a xref:ci-setup.adoc#refresh[new baseline], not a change of the configuration.
+Look at the age of the baseline first. A change that was merged after the baseline requires all tests in every run until xref:ci-setup.adoc#refresh[a newer baseline] contains it. The way out is a new baseline, not a change of the configuration.
 ====
 
+[#find]
 == Find the Code
 
-The console shows the sentence, and `selection.json` shows the code with it. This table leads from one to the other.
+The console shows the message, and `selection.json` shows the code with it. This table leads from one to the other.
 
 [cols="3,2",options="header"]
 |===
 |The plan says |Code
 |`There is no complete baseline`, `There is no baseline to compare with` |<<BASELINE_MISSING>>
 |`The baseline cannot be read`, `... its content does not match its seal`, `... is not the one that the receipt describes`, `... not from the same clean commit`, `... not recorded from a green run` |<<BASELINE_INVALID>>
-|`The baseline has no receipt`, `The receipt of the baseline is not acceptable: it has no seal`, or a sentence about `TEST_GATE_SEAL_KEY` |<<BASELINE_UNSEALED>>
+|`The baseline has no receipt`, `The receipt of the baseline is not acceptable: it has no seal`, or a message about `TEST_GATE_SEAL_KEY` |<<BASELINE_UNSEALED>>
 |`The baseline commit ... is not in this clone` |<<BASELINE_COMMIT_UNAVAILABLE>>
 |`The baseline was recorded with another toolchain` |<<TOOLCHAIN_MISMATCH>>
 |`... matches the rule ...` |<<POLICY_PATH>>
@@ -42,6 +45,7 @@ The console shows the sentence, and `selection.json` shows the code with it. Thi
 
 Each reason in `selection.json` has a `code`, a `subject`, a `message`, and the `path` from the change to the subject. `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch. xref:files.adoc#selection[Files] has the other members.
 
+[#baseline]
 == Baseline
 
 [#BASELINE_MISSING]
@@ -67,43 +71,70 @@ The clone doesn't contain the commit of the baseline. Fetch the complete history
 [#TOOLCHAIN_MISMATCH]
 === `TOOLCHAIN_MISMATCH`
 
-The Gradle version, the plugin version, the operating system, the architecture, or the Java runtime of a test task (version and vendor) differs from the recording. The sentence names what differs. Record with the same toolchain, and one baseline per combination.
+The Gradle version, the plugin version, the operating system, the architecture, or the Java runtime of a test task (version and vendor) differs from the recording. The message names what differs. Record with the same toolchain, and one baseline per combination.
 
+[#files]
 == Files
 
 [#POLICY_PATH]
 === `POLICY_PATH`
 
-A changed file, under its old or new name, matches a rule: a xref:configuration.adoc#rules[built-in one] or one of your `alwaysFullRun` paths. The sentence names the rule. This is intended for build files, configuration, migrations, security code, and layouts.
+A changed file, under its old or new name, matches a rule: a xref:configuration.adoc#rules[built-in one] or one of your `alwaysFullRun` paths. The message names the rule, and only the first rule that matches a file. This is intended for build files, configuration, migrations, security code, and layouts.
 
-If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file. The file can then still escalate as <<UNMAPPED_FILE>>.
+If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file. The file can then still require all tests as <<UNMAPPED_FILE>>.
 
 [#UNMAPPED_FILE]
 === `UNMAPPED_FILE`
 
 Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. Resource files, static files, test data, front-end sources, scripts, and files of other Gradle projects in the repository are typical.
 
-* If the file can't affect any test, add it to xref:configuration.adoc#ignored[`ignored`].
-* If only certain tests read it, add it to `ignored` *and* declare those tests in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The entry in `sourceReadingTests` alone selects the tests, but the run stays a full one.
-* If production code reads it, or you don't know who does, the full run is right.
+* If you know that the file can't affect any test and that no code of the project reads it, add exactly that file to xref:configuration.adoc#ignored[`ignored`]. A wide glob there hides files that you did not think of.
+* If tests read it, and you can name *every* test that does, and no production code reads it, add it to `ignored` and declare those tests in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The entry in `sourceReadingTests` alone selects the tests, but the run stays a full one. One reader that you forget is a missed test.
+* If production code reads it, or you are not sure who does, keep the full run. It is the right result.
 
-Two other sentences have this code. `... was deleted, but compiled classes still come from it` means that old class files are left in the build directory: build again. `... is ignored by Git but below a source directory` means that the file takes part in the build, but Git can't say whether it changed. Move it out of the source directory, or add it to `ignored`.
+Two other messages have this code. `... was deleted, but compiled classes still come from it` means that old class files are left in the build directory: build again. `... is ignored by Git but below a source directory` means that the file takes part in the build, but Git can't say whether it changed. Track the file in Git, or move it out of the source directory. Don't add it to `ignored`: the build uses it.
 
 [#UNANALYZABLE_FILE]
 === `UNANALYZABLE_FILE`
 
-Either a scanner gave up on the file, for example because it can't be parsed or because the template settings of the application can't be resolved, or it is unknown what uses the file: a template that no class names, or one that Spring Boot renders by convention, such as an error page. The sentence says which.
+Either a scanner gave up on the file, for example because it can't be parsed or because the template settings of the application can't be resolved, or it is unknown what uses the file: a template that no class names, or one that Spring Boot renders by convention, such as an error page. The message says which.
 
 Fix the syntax, or refer to the template by a constant name. For a template that is rendered by convention there is no way around the full run.
 
+[#tests]
 == Tests
 
 [#TEST_WEAKENED]
 === `TEST_WEAKENED`
 
-An existing test file changed in a way that is not a pure addition, or was deleted or renamed. New tests, new data rows at the end of a Spock table, comments, and imports are fine. A changed assertion, helper, fixture method, or annotation is not. Kotlin and other languages without a verifier always escalate.
+An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted or renamed. The check is strict on purpose: an edit of a test can make it pass without testing anything.
 
-If the edit is right, the full run is the price. It is over with the next baseline.
+These edits of an existing test file stay scoped:
+
+* a new test method or Spock feature, or a new nested test class, while the existing members keep their order
+* a comment
+* a single import of a name that the file did not use before
+* literal rows at the end of the only data table of a Spock feature
+
+Everything else requires all tests. Common cases:
+
+* a change to something that exists: a test, an assertion, a helper, a field, an annotation, a signature, the order of members
+* a new member that is not a test: a helper method, a field, a setup or cleanup method (it runs around the existing tests), a static initializer
+* a new test with an annotation that can affect other tests, or one that existing code could call
+* a new top-level class in the file, or changed annotations, modifiers, or supertypes of a class
+* an import on demand (`.*`) that was added, removed, or moved, a removed or changed import, and an import of a name that the file already uses
+* in a Spock table: a changed row, a new row that is not at the end, a cell that is not a literal, a second table, or a data pipe
+
+A new test also requires all tests where the gate can't know what the addition does:
+
+* a new JUnit test in a Java class whose superclass or interface comes from a library, or declares a method with the name of the test
+* a new JUnit test in any Groovy class with a superclass or interface
+* a new test or nested class in an abstract class, or in a class that has a subclass
+* a new test in a class with a fixed order of methods or classes, such as `@TestMethodOrder` or Spock's `@Stepwise`
+* a new Spock feature or row in a class that is not proven to be a specification
+* a test in Kotlin or another language without a verifier: every edit
+
+The message says which rule the edit broke. If the edit is right, the full run is the price. It is over with the next baseline.
 
 [#NEW_TEST_TASK]
 === `NEW_TEST_TASK`
@@ -118,14 +149,14 @@ The baseline has results of a test task that does not take part any more. Its te
 [#TEST_DISCOVERY_CHANGED]
 === `TEST_DISCOVERY_CHANGED`
 
-A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties. The sentence names the setting. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both.
+A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties, or a test class or a class nested in one that a pattern now leaves out or no longer leaves out. The message names the setting or the class. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both.
 
 If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
 [#TEST_CLASSPATH_CHANGED]
 === `TEST_CLASSPATH_CHANGED`
 
-The content or the order of the libraries of a test task differs from the recording, although no file in the repository may have changed. Snapshots, dynamic versions, versions from the command line, and jars of included builds do that. The sentence names the files. Use fixed versions, and reproducible archives in included builds.
+The content or the order of the libraries of a test task differs from the recording, although no file in the repository may have changed. Snapshots, dynamic versions, versions from the command line, and jars of included builds do that. The message names the files. Use fixed versions, and reproducible archives in included builds.
 
 [#UNMAPPED_TEST]
 === `UNMAPPED_TEST`
@@ -136,9 +167,9 @@ The baseline has results of a test that is not a compiled class of the project, 
 
 The first four codes are about frameworks such as Spring. The others apply to every project.
 
-A changed method body stays a local change. What escalates is a change to code that ran while a context started, and a change to what a framework can see without running it: a new, removed, or renamed method, field, or annotation of a bean.
+A changed method body stays a local change. What requires all tests is a change to code that ran while a context started, and a change to what a framework can see without running it: a new, removed, or renamed method, field, or annotation of a bean.
 
-With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first five codes select all tests that use a Spring context instead of everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always escalate.
+With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first five codes select all tests that use a Spring context instead of everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always require all tests.
 
 [#BOOT_METHOD_CHANGED]
 === `BOOT_METHOD_CHANGED`
@@ -153,7 +184,11 @@ The members, hierarchy, or annotations changed in a class that took part in the 
 [#FRAMEWORK_CLASS_CHANGED]
 === `FRAMEWORK_CLASS_CHANGED`
 
-A class with Spring or Jakarta annotations was added or deleted, or its shape changed. Component scanning and auto-configuration can react to it.
+A class that a framework can find without any reference to it was added or deleted, or its shape changed. The message names the type that makes it visible.
+
+A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too. If the baseline showed a shared context, an annotation of any other library counts as well, except those of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations: an unknown annotation may carry a Spring annotation.
+
+In a test class, annotations that only configure that test, such as `@SpringBootTest`, `@Autowired`, or `@Transactional`, do not count.
 
 [#BOOT_VIEW_CHANGED]
 === `BOOT_VIEW_CHANGED`
@@ -162,12 +197,12 @@ The changed view was rendered during startup, for example by code that warms a c
 
 For GSP files, the recording shows which pages ran. For a page that was added, deleted, or cannot be analyzed, for one that a class may read as text, and for all other template engines, a reference is enough: code that ran during startup, or a view that did, refers to the changed file.
 
-The views of a controller count if a method of the controller other than constructors and setters ran during startup, for example one with `@PostConstruct`. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
+The views of a controller count if a method of the controller other than constructors and setters ran during startup, for example one with `@PostConstruct`. A constructor or setter that renders a view itself is xref:known-limitations.adoc#startup-views[not noticed]. A class that computes the name of a Thymeleaf, FreeMarker, or Mustache template refers to every template, but for those that only the computed part can reach, this counts only if the method with the lookup ran during startup.
 
 [#DISCOVERABLE_CLASS]
 === `DISCOVERABLE_CLASS`
 
-A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or Grails finds it by convention, or no class refers to it at all. In each case a framework can find it without a visible reference, so its effect is not known. For a new class that is not used yet, the escalation ends as soon as other code refers to it.
+A production class was added or deleted, and either another class names it in a string, as in `@ConditionalOnClass(name = "...")`, or Grails finds it by convention, or no class refers to it at all. In each case a framework can find it without a visible reference, so its effect is not known. For a new class that is not used yet, this ends as soon as other code refers to it.
 
 [#INITIALIZER_CHANGED]
 === `INITIALIZER_CHANGED`
@@ -179,6 +214,7 @@ The static initializer of a class that was initialized during the recording has 
 
 A `module-info` class was added, deleted, or changed. It decides what every class can access and which services it finds.
 
+[#requested]
 == Requested
 
 [#FORCED]
