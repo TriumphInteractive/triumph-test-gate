@@ -189,8 +189,29 @@ rows are about the contexts of the TestContext framework:
 - `MANAGER`: the constructors of `TestContextManager`, only for the checks.
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
-The recorder calls no method of the application. What it needs to know, it reads from the calls that Spring makes, or
-asks a method that a class of Spring declares.
+
+**What the recorder asks (Changed).** The recorder calls no method of an object of the application, and that includes
+`equals`, `hashCode`, and `toString`. The key of a context is a `MergedContextConfiguration`, which asks the
+`ContextCustomizer`s of the project when it is compared or hashed; so the recorder puts no key into a table and compares
+none (`theRecorderCallsNoMethodOfTheKeyOfAContext`). A window has an id that the recorder counts itself (`load-1`,
+`container-1`). Contexts, containers, configurations, and class loaders are compared by identity and held weakly. A
+type is found by its name among the superclasses and interfaces that the JVM has loaded with a class, without a class
+loader. An exception that is not of the JDK is named by its class, without its text. What remains:
+
+- methods that a class of Spring declares: `isActive()` and `getBeanFactory()` of a context, each only if the class of
+  Spring declares the method that the context has, and `AotDetector.useGeneratedArtifacts()`. No lock of the recorder is
+  held meanwhile;
+- `isDone()` and `whenComplete` of a future of the JDK (rule 6 below);
+- the fields of the test context objects of Spring, which are read and not called;
+- class loaders: the loader of a project class for the class files of its supertypes as resources and for the question
+  whether it sees the recorder, both while that loader defines the class, and the loader of the TestContext framework
+  for the class `AotDetector`;
+- JUnit Platform and Spock, for the test class of what runs.
+
+A consequence for the statistics: `reboots` counts a boot for a configuration object that has booted before, which is
+the same test class once more, for example after `@DirtiesContext`. A context that the cache has evicted and that
+another test class boots again counts in `boots` and in `evictions`, because only the classes of the project could say
+that the two configurations are equal (`returningToAnEvictedContextIsABootAndAnEviction`).
 
 **What a framework keeps (Changed, replaces the keep windows of containers alone).** The principle: the result of project
 code that a framework may keep beyond the test class belongs to the boot set as well, with everything that this code
@@ -222,6 +243,48 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    belongs to a context that ends with its test class. A test class of such a window is a context user if project code
    ran in the window.
 5. A **callback** window is the net for libraries that the table does not know. It has a paragraph of its own below.
+6. **What a window returns (Changed).** A window ends when its method returns. A result whose value is made after that
+   would get it from code that the window never saw. So the result of every window that can put hits into the boot
+   set goes through one place, `ContextLoads.returned`: of a callback, of an object row, and of a container row whose
+   method returns an object, also when the window is nested in another one of its thread. A call that is no window
+   and is inside of none has no such check: its result is the business of whoever called.
+   - A result of the exact class `java.util.concurrent.CompletableFuture` that is not done keeps a window of the same
+     kind open until it completes, normally or not, on whatever thread. What completes it is in the window. The
+     recorder registers first, so what the library does at the completion runs inside of the window too. A future
+     that never completes keeps its window open to the end of the recording.
+   - Every other asynchronous result cannot be followed. The types are known by name, through the superclasses and
+     interfaces of the result, and no library is needed: `Future`, `CompletionStage`, and `Flow.Publisher` of the JDK,
+     `org.reactivestreams.Publisher` (so `Mono` and `Flux`), `kotlinx.coroutines.Job` (so `Deferred`),
+     `kotlinx.coroutines.flow.Flow`, `kotlin.coroutines.intrinsics.CoroutineSingletons` (what a suspended function
+     returns), `ObservableSource`, `SingleSource`, `MaybeSource`, and `CompletableSource` of RxJava 2 and 3,
+     `io.smallrye.mutiny.Uni`, and `scala.concurrent.Future`. A future of the JDK that says that it is done is fine.
+     No other object is asked anything.
+   - Such a result makes the recording uncertain **only if its window belongs to the boot set**, by the same rule
+     that decides about the hits: at once in a boot and in an object window, for a container if the container is
+     kept, and for a callback if a test class of the window is a context user at the end. The recorder notes the doubt
+     at the segment that runs (`uncertainIfKept`), and the shard lists it if that segment counts for the boot set. A
+     test class without anything that is kept may therefore call a reactive callback, and so may a container that
+     ends with its test class.
+   - Not windows, and so never uncertain for this reason: an `@Async` method, a controller that returns a
+     `CompletableFuture` or a `Mono`, a `WebClient` call of a test, a bean that is made for every caller
+     (`anAsynchronousMethodStaysWithTheTests`, `controllersWhoseResultsAreMadeLaterStayWithTheTests`,
+     `whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests`).
+   - The reason names where it came from: the callback as `a.b.Type.method`, or the row and the method of the framework,
+     and with them the bean (`SINGLETON`) or the cached method, where the thread is inside of the cache aspect for
+     one. It names the asynchronous type and the class of the result; the name of a hidden class is cut before the
+     part that differs from run to run. For example: `The operation CACHED_METHOD
+     org.springframework.cache.interceptor.CacheAspectSupport.invokeOperation, for the cached method a.b.Streams.reactive,
+     returned a org.reactivestreams.Publisher of the class reactor.core.publisher.MonoSupplier, whose value may be made
+     after the method has returned: the recorder cannot follow that`. The reason of a callback ends with the hint to
+     name the contract in `testgate.perCallCallbacks` if its library asks each time.
+   - Tests: `whatCompletesAFutureThatACallbackReturnedBelongsToTheBootSet` (the loader of an asynchronous cache of
+     Caffeine, with a value that another thread makes and with one that the test completes),
+     `whatCompletesAFutureThatIsABeanBelongsToTheBootSet`, `aBeanWhoseValueCannotBeFollowedIsUncertain`,
+     `aCallbackWhoseResultCannotBeFollowedIsUncertainWhereSomethingIsKept`,
+     `aCallbackWhoseResultCannotBeFollowedIsNoProblemWhereNothingIsKept`,
+     `aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain`, and `AsynchronousTest` for the names. The mutant
+     `wish-from-another-book` of the Spring sample edits what a delayed executor runs for such a loader, and is a full
+     run.
 
 **The table of observed operations.** `Operation` in `test-gate-runtime` is the only list. `ContextLoadTransformer` reads
 it to add the calls to the recorder, and `ContextLoads` reads it for the checks that an operation could be observed, so
@@ -236,7 +299,7 @@ run time (`BeanFactory`, `ConfigurableApplicationContext`). And it names the che
 | `LOAD` | any class | `loadContext(MergedContextConfiguration)ApplicationContext`, with the result of its call of `ContextCache.get(MergedContextConfiguration)` | boot, on a miss |
 | `SWITCH` | any class | `restart()V`, `pause()V` | boot, inside a hit and while the cache answers |
 | `MANAGER` | `TestContextManager` | constructors | none |
-| `SINGLETON` | any class | `getSingleton(String, ObjectFactory)Object` | container: a singleton |
+| `SINGLETON` | any class | `getSingleton(String, ObjectFactory)Object`, with the name of the bean for the reasons | container: a singleton |
 | `OBJECT` | any class | `getObjectFromFactoryBean(FactoryBean, ...)Object` | container: the object of a factory bean, until Spring says that it does not keep it |
 | `OBJECT_TYPE` | any class | `getTypeForFactoryBean` with any parameters, returning a type of Spring | container: what a factory bean says about its object |
 | `QUESTION` | any `BeanFactory` | `isSingleton(String)Z`, `isPrototype(String)Z` | container: the same, and the names of the beans of a type |
@@ -253,7 +316,6 @@ run time (`BeanFactory`, `ConfigurableApplicationContext`). And it names the che
 | `ADVICE` | `DefaultAdvisorChainFactory` | `getInterceptorsAndDynamicInterceptionAdvice(Advised, Method, Class)List` | object: which advice applies to a method of a proxy |
 | `CACHE` | `CacheAspectSupport` | `execute(CacheOperationInvoker, Object, Method, Object[])Object`, from the result of its call of `CacheOperationSource.getCacheOperations(Method, Class)` | object: everything that decides what a cache gets for a method with `@Cacheable` or `@CachePut`, from the operations to the write |
 | `CACHED_METHOD`, `CACHE_EVALUATION`, `CACHE_PUT`, `CACHE_EVICTION` | `CacheAspectSupport` and its `CachePutRequest` | `invokeOperation(CacheOperationInvoker)Object`, `evaluate(Object, CacheOperationInvoker, Method, CacheOperationContexts)Object`, `performCachePut(Object)V`, `performCacheEvicts(List, Object)V` | object: the parts of the same decision that Spring may run after `execute` has returned, when a future is complete, and the condition and the key of an eviction |
-| `CACHE_REACTIVE_PUT`, `CACHE_REACTIVE_SYNC` | `CacheAspectSupport$ReactiveCachingHandler` | `processPutRequest`, `executeSynchronized` | none: a result of these other than "not handled" makes the recording uncertain |
 | `JCACHE_RESULT` | `CacheResultInterceptor` | `invoke(CacheOperationInvocationContext, CacheOperationInvoker)Object` | object: the result of a method with `@CacheResult`, with its key generator and its cache resolver |
 | `CONSTRAINT_VALIDATOR` | `AbstractConstraintValidatorManagerImpl` of Hibernate Validator | `createAndInitializeValidator(...)ConstraintValidator` | object: a validator, and what its `initialize` did |
 | `SERVLET`, `FILTER` | any class | `init(ServletConfig)V`, `init(FilterConfig)V` | object: a servlet or a filter that is initialized with the first request |
@@ -261,16 +323,30 @@ run time (`BeanFactory`, `ConfigurableApplicationContext`). And it names the che
 | `SERIALIZER`, `DESERIALIZER_CONTEXT`, `SERIALIZER_2`, `DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2` | `SerializationContext` and `DeserializationContext` of Jackson 3, `SerializerProvider`, `DeserializationContext`, and `deser.BasicDeserializerFactory` of Jackson 2 | `handle*Contextualization`, `findTypeSerializer`, `findTypeDeserializer`, and for Jackson 3 `findPropertyTypeSerializer`, `findPropertyTypeDeserializer`, `findPropertyContentTypeDeserializer` | object: what Jackson asks after it has a serializer or a deserializer and then keeps with the one that asked: which one to use for a property or a root value (`createContextual`), and the resolver of the type ids of a base type |
 | `URL_MAPPING` | `DefaultUrlMappingsHolder` of Grails | `matchMapping(UrlMapping, ...)UrlMappingInfo` | object: which mapping matches an address, with the constraints that it asked |
 
-`OperationTest` reads the class files of the lowest and of the newest versions that the tests use (Spring Framework 7.0.11
-and 7.1.0, Spring Boot 4.1.3 and 4.2.0, Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6,
-the URL mappings of Grails 8.1.1 and 9.0.0-M1, Servlet API 6.1.0) and fails if a row matches no method there, if one
-of the method names of a row with a class matches none, or if a method whose window opens at a call inside of it does
-not have that call. At run time, a class that a row names and that does not have the method of the row makes the
-recording uncertain, so another version of a library does not go unobserved. The rows `SERIALIZER_2`,
-`DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2`, `JCACHE_RESULT`, `OTHER_ARGUMENT_RESOLVER`, `CACHE_REACTIVE_SYNC`, and
-`FORMAT_PARSER` are tested in this way only; the others also have a test with test classes that share what is kept
-(`RecordedBootTest`). `URL_MAPPING` has the mutant `tracking-code-rule` of the Grails sample, and the veto of a cache
-entry has the mutant `samples-run-low-sooner` of the Spring sample.
+A row with a class is observed only as a whole (**Changed**): the class must have a method for **each** method name
+of the row, and each such method must contain every call inside of it that the row needs (`Inside.required`). One
+validation says so, `ContextLoadTransformer.problems`, and both sides use it. At run time each of its findings makes
+the recording uncertain and names the row, the method, and the missing call or name, so a version of a library that
+renames one of several methods, or a call inside of a method, does not go half observed
+(`aClassThatLacksAPartOfItsRowMakesTheRecordingUncertain`, with `getCacheOperations` renamed in the cache aspect and
+`findPropertyTypeSerializer` renamed in Jackson). `OperationTest` asks the same question about the class files of the
+lowest and of the newest versions that the tests use (Spring Framework 7.0.11 and 7.1.0, Spring Boot 4.1.3 and 4.2.0,
+Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6, the URL mappings of Grails 8.1.1 and
+9.0.0-M1, Servlet API 6.1.0), and fails if a row is not observed there. The exceptions are explicit in the table:
+
+- Two calls inside are not required, because the recorder is on the safe side without them: a `loadContext` without
+  the question to the context cache is a boot each time, and a `getObjectFromFactoryBean` without an answer about the
+  singleton keeps its object.
+- The names of a row without a class are alternatives, and a class may have only some of them (`destroySingletons` and
+  `destroyBeans` are in different classes of Spring). A method of such a row that lacks a required call is another
+  method with the same signature and is not the operation: `doGetBean` without the question to a scope,
+  `getArgumentResolver` without `supportsParameter`. For the bean factory of a context that the TestContext framework
+  loads, the checks below still require that every class that declares such a method was observed.
+
+The rows `SERIALIZER_2`, `DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2`, `JCACHE_RESULT`, `OTHER_ARGUMENT_RESOLVER`,
+and `FORMAT_PARSER` are tested in this way only; the others also have a test with test classes that share what is
+kept (`RecordedBootTest`). `URL_MAPPING` has the mutant `tracking-code-rule` of the Grails sample, and the veto of a
+cache entry has the mutant `samples-run-low-sooner` of the Spring sample.
 
 Details that follow from the rules:
 
@@ -302,13 +378,12 @@ Details that follow from the rules:
   `execute` is no window. Operations that are no collection of the JDK count as keeping.
 - A method that only evicts keeps nothing, so its body stays with its test, like the deletion of a row. The condition
   and the key of the eviction decide what stays in the cache and are a window (`CACHE_EVICTION`).
-- A result that is a `CompletableFuture` gets its value later, and Spring then asks the veto and writes on the thread
-  that completes it. For the exact class `java.util.concurrent.CompletableFuture`, a window stays open from the return
-  of the method until the future is complete, so the code that makes the value is in the boot set, on whatever thread;
-  `CACHE_EVALUATION` and `CACHE_PUT` are windows of their own for what Spring does after that. Every other `Future` or
-  `CompletionStage` that is not a complete future of the JDK, and every reactive result that the cache aspect handles
-  (`Mono`, `Flux`), makes the recording uncertain (`aResultOfACacheThatIsMadeLaterAndCannotBeFollowedIsUncertain`):
-  the recorder calls no method of an object of the project, and nothing tells it when a subscriber gets a value.
+- A cached method that returns a `CompletableFuture` gets its value later, and Spring then asks the veto and writes on
+  the thread that completes it. Rule 6 keeps the window open until then, and `CACHE_EVALUATION` and `CACHE_PUT` are
+  windows of their own for what Spring does after that. Every path of the cache aspect that runs the method goes
+  through `invokeOperation` (`CACHED_METHOD`), also the reactive ones, so what the method returned is checked there
+  and the two rows for the reactive handler are gone (**Changed**). The whole call of `execute` and the evaluation
+  have no check of their own: they return what the method returned or what the cache had.
 - Jackson asks project code also after it has built a serializer or a deserializer: `createContextual` says which one
   to use for a property or a root value, and the resolver of the type ids of a base type is created and initialized.
   The object that asked keeps the answer (`whatJacksonAsksAfterItHasMadeASerializerBelongsToTheBootSet`).
@@ -367,18 +442,27 @@ No callbacks are:
   callbacks and creators of statements of a `JdbcTemplate` (`ConnectionCallback`, `StatementCallback`,
   `PreparedStatementCallback`, `CallableStatementCallback`, `PreparedStatementCreator`, `CallableStatementCreator`),
   `TransactionCallback.doInTransaction`, `ValueDeserializer.deserialize` of Jackson 3 and `JsonDeserializer.deserialize`
-  of Jackson 2, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, and `before`
-  and `after` of a Grails interceptor. An entry is a claim about a library, with these grounds in its source (Spring
+  of Jackson 2, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before`
+  and `after` of a Grails interceptor, and of the reactive stack of Spring (**New**) `WebFilter.filter`,
+  `WebHandler.handle`, `WebExceptionHandler.handle`, `HandlerFunction.handle`, `HandlerFilterFunction.filter`, and
+  `ExchangeFilterFunction.filter`. An entry is a claim about a library, with these grounds in its source (Spring
   Framework 7.0.11): `HandlerMethodReturnValueHandlerComposite.selectHandler` has no cache;
   `AbstractMessageConverterMethodArgumentResolver.readWithMessageConverters` and `writeWithMessageConverters` of its
   subclass ask the converters in a loop for every message; `JdbcTemplate.query` and `execute` return what the
-  extractor or the callback returned; and `TransactionTemplate.execute` returns what the callback returned. The media
+  extractor or the callback returned; `TransactionTemplate.execute` returns what the callback returned;
+  `DefaultWebFilterChain` calls the next filter and then the handler for every exchange,
+  `ExceptionHandlingWebHandler.handle` asks its exception handlers for every failed exchange,
+  `HandlerFunctionAdapter.handle` calls the handler function for every request, and `HandlerFilterFunction.apply` and
+  `ExchangeFilterFunction.apply` return a function that calls `filter` for every request. The media
   types of a message converter are not on the list, because a resolver reads them when it is constructed and keeps
   them. `RecordedBootTest` shows for the entries of Spring, Jackson, and Hibernate Validator that a later test class
   enters the method and that it is not in the boot set
   (`whatAJdbcTemplateAndATransactionTemplateAskStaysWithTheTests` for `mapRow`, `extractData`, and `doInTransaction`,
   `whatSpringAsksAMessageConverterForARequestStaysWithTheTests`, `theChoiceOfAnArgumentResolverBelongsToTheBootSet`
-  for the return value handler, `theConstructionOfADeserializerOfJackson2BelongsToTheBootSet`). The statement
+  for the return value handler, `theConstructionOfADeserializerOfJackson2BelongsToTheBootSet`,
+  `whatSpringAsksAReactiveContractForAnExchangeStaysWithTheTests` for the six reactive contracts). These six return a
+  publisher, so without an entry rule 6 would make every recording of a project with such a class and a shared context
+  uncertain. The statement
   callbacks and creators of a `JdbcTemplate` and `canWrite` are on the list by the source alone. For
   `GenericConverter.convert` the scoped mutant `printed-coupon-in-small-letters` of the Spring sample shows it, for
   `RowMapper.mapRow` the scoped mutant `label-without-the-kind`, and for pages and the interceptors of Grails the
@@ -390,7 +474,10 @@ No callbacks are:
   whoever asks through the contract asks each time (`aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary`);
 - the contracts that the project names itself (**New**). The recorder reads the system property
   `testgate.perCallCallbacks`: entries with commas between them, each `a.b.Type.method` or `a.b.Type.*` with the binary
-  name of the library type that declares the method. An entry that is not of this form makes the recording uncertain
+  name of the library type that declares the method. Each part of the type name must be a name (**Changed**): an entry
+  of a project names one type, and only the list of the recorder may speak for all types. `*.load` would otherwise take
+  every method of that name out of the callbacks (`anEntryOfAProjectNamesOneType`). An entry that is not of this form
+  makes the recording uncertain and adds nothing
   (`aProjectAddsContractsThatAreAskedEachTime`). The engine and the plugin do not pass this setting yet: it has to be a
   policy entry that is part of the policy digest, so that a change of it is a full run. Until then it is a setting of
   the recorder alone and no supported option.
@@ -403,10 +490,23 @@ Cost, which is precision only:
   lazy bean that a background thread creates can therefore add methods that have nothing to do with it, and two
   recordings of such a suite may differ. That can only escalate more.
 - An edit of a callback that is not on the list, or of anything that it calls, is a full run in a project whose test
-  classes share a context. A callback that wraps much code puts all of it into the boot set: a `HandlerFunction`
-  written as a class, a `UserDetailsService`, an `AttributeConverter`.
+  classes share a context. A callback that wraps much code puts all of it into the boot set: a `UserDetailsService`,
+  an `AttributeConverter`.
+- A callback that is not on the list and returns a publisher or a future that cannot be followed makes the recording
+  of a project with a shared context uncertain, which is a full run each time (rule 6): a
+  `ReactiveUserDetailsService`, a `ReactiveAuthenticationManager`, a `GatewayFilter`. The reason names the callback. If
+  its library asks each time and keeps nothing, the contract belongs into `testgate.perCallCallbacks`, which is no
+  supported option yet (above). The same holds for a singleton that is itself a publisher or such a future, for
+  example a `FluxMessageChannel`; there is no setting for that.
 - A project with a context in a static field, or with an application that a test starts and leaves open, has every
-  later test class as a context user, so the callbacks of all of them are in the boot set.
+  later test class as a context user, so the callbacks of all of them are in the boot set. The same holds for a bean
+  factory or a context that a test makes for itself and does not destroy, also one in a local variable
+  (`aBeanFactoryThatATestLeavesMakesTheLaterTestClassesItsUsers`). Nothing tells the recorder that such a container is
+  gone. It could see that the garbage collector has taken it, but then the context users, and with them the boot set,
+  would depend on when the collector runs, and two recordings of one suite could differ. So the container stays
+  kept, and the recorder names the cost: when a test class ends and leaves such a container, it writes a line to the
+  standard error stream that names the class (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`). Destroying the
+  container in the test, for example with try-with-resources for a context, removes the cost.
 - A lookup condition and a lookup key of a cached method run for every call and are in the boot set all the same,
   because the window of the cache aspect is one.
 - What an object window records does not end with a container, so a context that a test makes and closes still puts
@@ -425,9 +525,16 @@ Known limits:
 - A class that is made at run time, and so has no class file in the project, and that gives an inherited method of
   the project to a library.
 - A scope object that several bean factories share. Each bean factory counts on its own.
-- A cached result that gets its value after the method has returned is followed only as a `CompletableFuture` of the
-  JDK. Every other future and every reactive result makes the recording uncertain, which is a full run each time,
-  and not a miss.
+- A result that gets its value after its window has ended is followed only as a `CompletableFuture` of the JDK. Every
+  other asynchronous result of the list of rule 6 makes the recording uncertain where its window is kept, which is a
+  full run each time, and not a miss. Not seen: an asynchronous type that is not on that list; a result that only
+  holds a future or a publisher, in a field or in a collection; a method without a result that starts work on another
+  thread; and a value that is lazy without being asynchronous, for example a `Supplier` that remembers. For all of
+  these, what runs after the window has ended is credited to the test class that runs then, and not to the boot set.
+- A future that never completes keeps its window open, so everything that runs after it is in the boot set. That can
+  only escalate more.
+- The reason of an uncertain cached result names the cached method only where the thread is inside of the cache
+  aspect for it. A cache that asks for the value later, on another thread, has only the row.
 - The body of a method that only evicts is not in the boot set. A test class that depends on an entry being gone is
   selected only through its own recording.
 - Caches that an application switches on and that are not in the table: the cache of an actuator operation
@@ -462,11 +569,13 @@ Jackson, Hibernate Validator, and Grails 8.1.1 and 9.0.0-M1:
 `uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
 delegate's `loadContext` was not observed, if the class that declares `restart()` or `pause()` of a loaded context was not
 observed, if `getBeanFactory()` of a loaded context is not declared by Spring, or a class that declares one of the
-methods of the container rows of its bean factory was not observed, if a class that a row names does not have the method
-of the row, if a context that no observed load has made came from the context cache, if a context was loaded although
+methods of the container rows of its bean factory was not observed, if a class that a row names lacks a method for one
+of the names of the row or a required call inside of one, if a context that no observed load has made came from the
+context cache, if a context was loaded although
 the context cache gave no answer to a delegate that asks it, if a window ends that never began, if a class whose
-observed method names a type of Spring cannot call the recorder, if a cache keeps a future that cannot be followed or
-a reactive result, if a class file of the project or an entry of `testgate.perCallCallbacks` cannot be read, if a
+observed method names a type of Spring cannot call the recorder, if a window that belongs to the boot set returned an
+asynchronous result that cannot be followed (rule 6), if a class file of the project or an entry of
+`testgate.perCallCallbacks` cannot be read, if a
 class that was loaded before the agent could not be observed afterwards (section 7), and in Spring AOT mode. "Observed"
 means the class of
 this name and this class loader, so another delegate says nothing about the one in use. Hidden classes cannot be
@@ -504,8 +613,9 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   there is one copy of the classes). It contains a relocated ASM and no other dependency.
 - The transformer inserts one static call at the entry of every method with code, including `<clinit>`, constructors, and
   synthetic methods. It adds no member, so reflection, Spring, and serialization see unchanged classes, and it coexists with
-  the `jacoco` plugin. A callback (section 6) gets two more static calls: one before the hit, and one at every return and
-  in a handler for every exception, which throws the exception again.
+  the `jacoco` plugin. A callback (section 6) gets more static calls: one before the hit, one at every return, which gets
+  a copy of the result and the name of the method if the result is an object, and one in a handler for every exception,
+  which throws the exception again.
 - Classes that were loaded before the agent started (**Changed**), for example by another agent that is named earlier
   on the command line, did not go through the transformers. At its start the agent therefore asks the JVM for all
   loaded classes. A project class among them makes the recording uncertain, because its entries were not counted.
@@ -540,8 +650,10 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   100,000 bytes on their thread; at revision `5116a82` the same loop allocated 241,600,000 bytes (JDK 21 on Windows,
   `ThreadMXBean.getCurrentThreadAllocatedBytes`, one run).
 - `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6), for the
-  rows of `Operation`. They use reflection and names, so that the jar has no dependency on a framework. Statistics are
-  observed facts: contexts returned by a load, returned again for an equal configuration, and closed during a load.
+  rows of `Operation`. They use reflection and names, so that the jar has no dependency on a framework. Each call that
+  the transformer adds passes the row and the method that it is in as a text, for the reasons of an uncertain
+  recording. Statistics are observed facts: contexts returned by a load, returned again for the same configuration
+  object, and closed during a load.
 
 ```java
 public final class TestGateRecorder {
@@ -558,12 +670,18 @@ public final class TestGateRecorder {
     public void keepStarted(String container);     // a window that also stays with the running test classes
     public void keepFinished(String container);
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
-    public void contextRebooted();                 // stats only: that boot was not the first of its configuration
+    public void contextRebooted();                 // stats only: that boot was not the first of its configuration object
     public void contextEvicted();                  // stats only
     public void contextUsed();                     // marks the running test class, or both neighbors of a gap
     public void uncertain(String reason);          // the recording cannot become a baseline
+    public void uncertainIfKept(String reason);    // the same, but only if what runs now belongs to the boot set
 }
 ```
+
+`uncertainIfKept` attaches the reason to the segment that gets the hits at that moment. The shard lists the reason if
+that segment counts for the boot set when the shard is written: a boot, an object window, a container that is kept or
+undecided, a callback of a context user, or what ran before the first test class. Segments that become one keep the
+reasons of both (`aDoubtCountsOnlyWhereItsWindowBelongsToTheBootSet`, `aDoubtStaysWhenSegmentsBecomeOne`).
 
 Two container names are reserved: `kept` for an object that nothing sees end, whose windows are always in the boot set,
 and `callbacks`, whose windows are in the boot set if a test class of the window is a context user at the end.
