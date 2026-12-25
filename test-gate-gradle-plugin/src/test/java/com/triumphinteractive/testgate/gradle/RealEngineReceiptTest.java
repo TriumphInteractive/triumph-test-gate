@@ -67,9 +67,10 @@ class RealEngineReceiptTest {
 
         // What the engine added to its two files, and what the plugin has to leave alone when it reads them.
         assertEquals("", project.json(SELECTION).get("project"));
-        assertTrue(project.json(SELECTION).containsKey("ignoredFiles"));
+        assertTrue(project.json(SELECTION).containsKey("sourceFiles"));
+        assertTrue(project.json(SELECTION).containsKey("localFiles"));
         assertEquals("", project.json(RECEIPT).get("project"));
-        assertTrue(project.json(RECEIPT).containsKey("ignoredFilesSha256"));
+        assertTrue(project.json(RECEIPT).containsKey("sourceFilesSha256"));
 
         // Twice from the configuration cache, and nothing but the task itself.
         String receipt = project.read(RECEIPT);

@@ -287,8 +287,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
     and the files are committed, so the commit shows it.
-  - The toolchain keys of the Gradle plugin contain the path of the test task (`java:<task path>`), so a renamed
-    task and a patch update of Java are both a `TOOLCHAIN_MISMATCH`. Tested with these keys: after either, a test of
+  - The toolchain keys of the Gradle plugin contained the path of the test task (`java:<task path>`), so a renamed
+    task and a patch update of Java were both a `TOOLCHAIN_MISMATCH`; the plugin sends no Java in the toolchain any
+    more (section 10). The engine is tested with keys of that form: after either, a test of
     the baseline that is disabled fails with `NEW_SKIP`, and one that is missing fails with `FEWER_TESTS`; the same
     for a deleted receipt, a receipt with another seal, a receipt that describes other files, and a baseline whose
     commit is not in the clone.
@@ -1111,18 +1112,18 @@ named as limits in this section.
   the run stays scoped if no framework type is behind it; an annotation that is on the compile class path only
   cannot be read and gives a full run (`FRAMEWORK_CLASS_CHANGED`).
 - The plugin reads of a plan only the members that it needs (`planId`, `decision`, `selectedTests`, `escalations`)
-  and nothing of a receipt, so `project` and `ignoredFiles` in a plan and `project` and `ignoredFilesSha256` in a
+  and nothing of a receipt, so `project`, `sourceFiles`, and `localFiles` in a plan and `project` and
+  `sourceFilesSha256` in a
   receipt need nothing from it. `output` of a request is an absolute, normalized path that no other member of the
   request has; the stub engine of the tests of the plugin refuses every request that breaks this.
 - The toolchain that the engine gets has `gradle`, `os`, `arch`, and `plugin`, and no Java (**Changed**). The Java
   that runs the tests of a task, its runtime version and vendor, is the entry `java` of the discovery settings of
   that task, read when the tasks run. So another Java, or another vendor of the same version, has one reason,
   `TEST_DISCOVERY_CHANGED` with the name of the task, and no longer `TOOLCHAIN_MISMATCH` as well. The run is a
-  full run in both cases. The difference: with `TOOLCHAIN_MISMATCH` the baseline counted as unusable and `verify`
-  compared the run with nothing; now the run is compared with the baseline, as for every other changed setting.
-  So a test that the baseline has and that the other Java leaves out is expected to fail the gate until a new
-  baseline is recorded; no test here runs that case. Two tasks that exchange their Java run everything, and a task
-  with a new name keeps the baseline usable, as before.
+  full run in both cases, and `verify` compares it with the baseline in both (section 5, readable and trusted).
+  Tested with the engine: a test of the baseline that the other Java leaves out fails the gate with `NEW_SKIP`,
+  and the only reason of the plan is `TEST_DISCOVERY_CHANGED`. Two tasks that exchange their Java run everything,
+  and a task with a new name keeps the baseline usable, as before.
   A baseline of an earlier version of the plugin has `java` in its toolchain, which gives one full run
   (`TOOLCHAIN_MISMATCH`) and then needs a new baseline.
 - A configuration error of the engine (exit code 4, any command) fails the task with the one line that the engine
@@ -1160,6 +1161,27 @@ named as limits in this section.
   Gradle refuses an older JVM by name when it resolves the plugin. The engine runs on a toolchain of the same Java
   version as Gradle.
 - Production configurations and archives are identical with and without the plugin.
+- The source and resource directories that the plugin names in a request are those of the source sets: of the
+  production code, and of every participating test task, with the directories that a build adds to a source set,
+  also a directory of generated sources or resources below the build directory. The engine compares every file
+  below them with the baseline (section 5), so these directories decide what is compared. Tested with the engine,
+  end to end (**Changed**):
+  a file in `src/test/resources`, a directory that Git ignores as a whole, that changes or is deleted is a full
+  run (`UNMAPPED_FILE`, with `Git does not track it`), it is in `localFiles` of the plan, and
+  `testGateCheckReceipt` names it;
+  a baseline that was recorded with `\n` stays `SCOPED` with nothing selected in a clone with
+  `core.autocrlf=true`, where every source file and the committed baseline have `\r\n`, and an edit there selects
+  its tests;
+  a test class that moves to the source set of another suite gives a full run that passes (`TEST_WEAKENED`), and
+  the same move with the test disabled fails with `NEW_SKIP`;
+  sources that a task generates below `build/` with a new time in a comment in every build change nothing, other
+  code in a generated production source selects the test of that code, which fails, and a generated test with a
+  weaker assertion is `TEST_WEAKENED`.
+  Named cost: a generated resource that is new in every build is a changed file in every run. For the build
+  information of Spring Boot (`springBoot { buildInfo() }`, `build/bootBuildInfo/META-INF/build-info.properties`
+  with the time of the build) that is a full run each time, and `policy.ignored` does not help, because the file
+  also matches the rule `core:meta-inf` (`POLICY_PATH`); a test shows it. Without the time
+  (`buildInfo { excludes = ['time'] }`) the file is the same in every build and the run stays `SCOPED`.
 - One project per gate. Changes in other Gradle projects of the repository are unmapped and escalate. A changed jar of an
   included build outside of the repository is `TEST_CLASSPATH_CHANGED`. Gate files of an included build count as changes.
 

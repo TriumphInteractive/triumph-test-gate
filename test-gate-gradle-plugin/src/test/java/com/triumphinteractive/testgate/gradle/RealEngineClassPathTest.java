@@ -112,14 +112,14 @@ class RealEngineClassPathTest {
                 project.reports("integrationTest"));
 
         project.run(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("integrationTest"));
         assertTrue(project.passed());
 
         String circle = project.read(CIRCLE);
         project.write(CIRCLE, circle.replace("Math.PI", "3.0"));
         BuildResult red = project.fail(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertTrue(red.getOutput().contains("TEST_FAILED: flow.CircleFlowTest"), red.getOutput());
         assertEquals(Set.of("flow.CircleFlowTest"), project.reports("integrationTest"));
         project.write(CIRCLE, circle);
@@ -132,7 +132,7 @@ class RealEngineClassPathTest {
 
         // The manifest is in the jar only. Nothing knows which tests read it, so all of them run.
         BuildResult other = project.run(VERIFY, "-Prev=1.1");
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("The class path of :integrationTest differs from the baseline: "
                 + "java-library-app.jar!META-INF/MANIFEST.MF."), project.read(SELECTION));
         assertEquals(3, project.reports("integrationTest").size(), other.getOutput());
@@ -141,7 +141,7 @@ class RealEngineClassPathTest {
         assertTrue(project.passed());
 
         BuildResult wrong = project.fail(VERIFY, "-Prev=2.0");
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(wrong.getOutput().contains("TEST_FAILED: flow.VersionFlowTest"), wrong.getOutput());
     }
 
@@ -178,7 +178,7 @@ class RealEngineClassPathTest {
         project.runTwice(MERGE, COLLECT);
         assertTrue(project.exists(".test-gate/baseline/receipt.json"));
         project.runTwice(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("integrationTest"));
         assertEquals(Set.of(), project.reports("test"));
         assertTrue(project.passed());
@@ -186,7 +186,7 @@ class RealEngineClassPathTest {
         String circle = project.read(CIRCLE);
         project.write(CIRCLE, circle.replace("Math.PI", "3.0"));
         BuildResult red = project.fail(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertTrue(red.getOutput().contains("TEST_FAILED: flow.CircleFlowTest"), red.getOutput());
         assertEquals(Set.of("flow.CircleFlowTest"), project.reports("integrationTest"));
         project.write(CIRCLE, circle);
@@ -194,7 +194,7 @@ class RealEngineClassPathTest {
         // The license is in every jar, and no test is known to read it.
         project.write("LICENSE", "Another license.\n");
         project.run(VERIFY);
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("java-library-app.jar!META-INF/LICENSE"), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("lib.jar"), project.read(SELECTION));
         assertTrue(project.passed());
@@ -215,11 +215,11 @@ class RealEngineClassPathTest {
         Set<String> all = project.reports("test");
         assertTrue(all.size() > 1, all.toString());
         project.run(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("test"));
 
         project.run(VERIFY, "-PmainFirst");
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("The class path of :test differs from the baseline: the order."),
                 project.read(SELECTION));
         assertEquals(all, project.reports("test"));
@@ -228,7 +228,7 @@ class RealEngineClassPathTest {
         project.write("src/test/resources/junit-platform.properties",
                 "junit.jupiter.testinstance.lifecycle.default=per_class\n");
         project.run(VERIFY);
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("junit-platform.properties"), project.read(SELECTION));
         assertEquals(all, project.reports("test"));
     }
@@ -253,12 +253,12 @@ class RealEngineClassPathTest {
         project.run(MERGE, COLLECT);
         Set<String> all = project.reports("test");
         project.runTwice(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("test"));
 
         project.write("extra.args", option + "\n");
         project.run(VERIFY);
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("TEST_DISCOVERY_CHANGED"), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("file extra.args: " + option), project.read(SELECTION));
         assertEquals(all, project.reports("test"));
@@ -266,7 +266,7 @@ class RealEngineClassPathTest {
 
         ClassPathTest.archive(project, "vendor/support.jar", null, java.util.Map.of("value.txt", "broken"));
         project.run(VERIFY);
-        assertEquals("FULL", decision(project));
+        assertEquals("FULL", decision(project), project.read(SELECTION));
         assertTrue(project.read(SELECTION).contains("The class path of :test differs from the baseline: "
                 + "library.jar -> support.jar."), project.read(SELECTION));
         assertFalse(project.read(SELECTION).contains("UNMAPPED_FILE"), project.read(SELECTION));
@@ -301,9 +301,19 @@ class RealEngineClassPathTest {
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
                 }
                 test { useJUnitPlatform() }
-                // An ordinary task that writes into the resources of the project, with a time that is new in every
-                // build, and a condition for one build of this test.
-                springBoot { buildInfo() }
+                // An ordinary task that writes into the resources of the project, and a condition for one build of
+                // this test. The engine compares every file of a resource directory with the baseline, also a
+                // generated one, so the file must be the same in every build: without the time of the build.
+                springBoot {
+                    buildInfo {
+                        if (!providers.gradleProperty('time').isPresent()) {
+                            excludes = ['time']
+                        }
+                    }
+                }
+                if (providers.gradleProperty('time').isPresent()) {
+                    testGate.policy.ignored = ['build/bootBuildInfo/**']
+                }
                 if (providers.gradleProperty('noInfo').isPresent()) {
                     tasks.named('bootBuildInfo') { onlyIf { false } }
                 }
@@ -357,13 +367,22 @@ class RealEngineClassPathTest {
         assertTrue(project.exists(".test-gate/baseline/receipt.json"));
         assertEquals(Set.of("flow.GreeterFlowTest", "flow.OtherFlowTest"), project.reports("integrationTest"));
         project.run(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertEquals(Set.of(), project.reports("integrationTest"));
+
+        // With the time of the build in it, the file is another one in every build, and below META-INF: a full run,
+        // also for a project that says that no test depends on the file.
+        project.run(VERIFY, "-Ptime");
+        assertEquals("FULL", decision(project), project.read(SELECTION));
+        assertEquals(List.of("POLICY_PATH"), RealEngineSelectionTest.codes(project, SELECTION));
+        assertTrue(project.read(SELECTION).contains("build/bootBuildInfo/META-INF/build-info.properties matches the "
+                + "rule core:meta-inf"), project.read(SELECTION));
+        assertTrue(project.passed());
 
         // The context creates every bean, and only the tests of this one call the changed method.
         project.write(greeter, service("Greeter", "bye"));
         BuildResult red = project.fail(VERIFY);
-        assertEquals("SCOPED", decision(project));
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
         assertTrue(red.getOutput().contains("TEST_FAILED: flow.GreeterFlowTest"), red.getOutput());
         assertEquals(Set.of("flow.GreeterFlowTest"), project.reports("integrationTest"));
         assertEquals(Set.of("demo.GreeterTest"), project.reports("test"));

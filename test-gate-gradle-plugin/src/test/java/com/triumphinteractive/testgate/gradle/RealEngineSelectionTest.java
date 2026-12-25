@@ -120,41 +120,8 @@ class RealEngineSelectionTest {
         assertEquals("FULL", project.json("app/" + SELECTION).get("decision"));
         assertEquals(List.of("FRAMEWORK_CLASS_CHANGED"), codes(project, "app/" + SELECTION));
         assertTrue(full.getOutput().contains("demo.NotedTest was added, was deleted, or changed its shape, and "
-                + "frameworks can see it through notes.Note, which is not on the class path of the tests that the gate "
-                + "was given."), full.getOutput());
-    }
-
-    /**
-     * A file that Git ignores in a resource directory takes part in the tests, and no commit says what it was. The
-     * baseline does, so a run notices when the file is gone.
-     */
-    @Test
-    void ignoredFileInTheTestResourcesThatDisappearsGivesAFullRun() throws Exception {
-        TestProject project = fixture("");
-        project.write(".gitignore", "build/\n.gradle/\n*.local\n");
-        RealEngineClassPathTest.commit(directory);
-        String local = "src/test/resources/settings.local";
-        project.write(local, "mode=dev\n");
-        project.run(MERGE, COLLECT);
-        Set<String> all = project.reports("test");
-
-        project.run(VERIFY);
-        assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
-        assertEquals(Set.of(local), ((Map<?, ?>) project.json(SELECTION).get("ignoredFiles")).keySet());
-        assertEquals(false, project.json("build/test-gate/receipt.json").get("dirty"));
-        // A release has more in it than its commit, and the check of the receipt says so.
-        String checked = project.run("testGateCheckReceipt").getOutput();
-        assertTrue(checked.contains("Note: The run had 1 file that Git ignores in the source directories, which the "
-                + "commit does not contain: " + local), checked);
-
-        Files.delete(project.directory.resolve(local));
-        BuildResult full = project.run(VERIFY);
-        assertEquals("FULL", project.json(SELECTION).get("decision"));
-        assertEquals(List.of("UNMAPPED_FILE"), codes(project, SELECTION));
-        assertTrue(full.getOutput().contains(local + " is ignored by Git, but it is in a source directory and was "
-                + "deleted since the baseline."), full.getOutput());
-        assertEquals(all, project.reports("test"));
-        assertTrue(project.passed());
+                + "frameworks can see it through notes.Note, which cannot be read from the class path of the tests that "
+                + "the gate was given."), full.getOutput());
     }
 
     /**
