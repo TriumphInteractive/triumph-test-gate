@@ -95,8 +95,7 @@ class CoverageMergerTest {
         List<String> problems = problems();
         assertEquals(5, problems.size(), problems.toString());
         assertTrue(problems.contains(":other: Test classes overlapped: a, b"));
-        assertTrue(problems.contains("Test class p.ATest of :test ran but is in no shard. It ran tests of "
-                + "p.ATest."));
+        assertTrue(problems.contains("Test class p.ATest of :test ran but is in no shard"));
     }
 
     @Test

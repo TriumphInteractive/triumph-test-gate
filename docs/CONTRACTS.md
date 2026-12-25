@@ -1058,8 +1058,8 @@ default path. A request without the member is a usage error (exit code 3), as fo
 
 *The recorder names the same class.* A shard names the test class that ran: the outermost class of the chain. `merge`
 compares the two: a class that ran a test and is in no shard of its task, and a class that a shard names and that has
-no result, refuse the recording. The message for the first one names the classes whose tests it ran. For a JUnit 4 suite (`@RunWith(Suite.class)`,
-`Enclosed`) the recorder names the suite. For a suite of the JUnit Platform (`@Suite`) it has to name the suite as well
+no result, refuse the recording. The message for the first one names the other classes whose tests it
+ran, if there are any. For a JUnit 4 suite (`@RunWith(Suite.class)`, `Enclosed`) the recorder names the suite. For a suite of the JUnit Platform (`@Suite`) it has to name the suite as well
 (**Changed**; it named the listed classes, "a suite class only lists test classes"). The reasons: a member class of a
 suite normally runs on its own too. If the results of both runs count for the member, every run that selects only
 the member has half of the results that the baseline has, and fails with `FEWER_TESTS`; a suite that is selected

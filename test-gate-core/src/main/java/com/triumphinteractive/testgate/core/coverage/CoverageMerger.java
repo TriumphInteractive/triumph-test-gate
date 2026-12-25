@@ -248,8 +248,10 @@ public final class CoverageMerger {
                 problems.add("Test class " + test + " of " + task + " failed");
             }
             if (counts.tests() > counts.skipped() && !recorded.contains(test)) {
-                problems.add("Test class " + test + " of " + task + " ran but is in no shard. It ran tests of "
-                        + String.join(", ", counts.methods().keySet()) + ".");
+                List<String> others = counts.methods().keySet().stream()
+                        .filter(name -> !TestOwners.topLevel(name).equals(test)).toList();
+                problems.add("Test class " + test + " of " + task + " ran but is in no shard"
+                        + (others.isEmpty() ? "" : ". It ran tests of " + String.join(", ", others) + "."));
             }
         });
         // Without this, a lost report would look like a class without tests.
