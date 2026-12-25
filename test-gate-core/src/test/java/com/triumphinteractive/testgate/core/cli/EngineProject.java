@@ -58,6 +58,7 @@ final class EngineProject {
      * {@code build/classes/it}, its results in {@code build/itresults}, and its marker is {@code build/itmarker}.
      */
     String secondTask;
+    boolean splitByTag;
     /** The class path of the second task in a plan request; that of the first task if {@code null}. */
     List<String> secondTestClasspath;
     String output;
@@ -276,7 +277,8 @@ final class EngineProject {
         Map<String, Object> setup = Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath);
         Map<String, Object> tasks = new TreeMap<>(Map.of(task, setup));
         if (secondTask != null) {
-            tasks.put(secondTask, setup);
+            tasks.put(secondTask, splitByTag ? Map.of("discovery", Map.of("includeTags", "[slow]"),
+                    "excluded", excluded, "classpath", classpath) : setup);
         }
         return tasks;
     }
@@ -413,7 +415,8 @@ final class EngineProject {
         Map<String, Object> testClassDirs = new TreeMap<>(Map.of(task, List.of(path("build/classes/test"))));
         List<String> testSources = new ArrayList<>(testSourceDirs);
         if (secondTask != null) {
-            testClassDirs.put(secondTask, List.of(path("build/classes/it")));
+            testClassDirs.put(secondTask, splitByTag ? List.of(path("build/classes/test"), path("build/classes/it"))
+                    : List.of(path("build/classes/it")));
             testSources.add(SECOND_SOURCES);
         }
         project.put("testClassDirs", testClassDirs);

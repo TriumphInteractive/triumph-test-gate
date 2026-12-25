@@ -125,7 +125,7 @@ public final class ImpactSelector {
                 if (head.classes().containsKey(name)) {
                     // A test that the graph finds in another task and not in this one has moved there. A class that
                     // the graph does not take for a test stays: another test engine may run it.
-                    if (inTask.contains(test) || head.tests().values().stream().noneMatch(of -> of.contains(test))) {
+                    if (!head.movedFrom(task, test)) {
                         inTask.add(test);
                     }
                 } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
@@ -296,6 +296,14 @@ public final class ImpactSelector {
             if (!tests.isEmpty() && !known.containsKey(task)) {
                 escalations.add(new Reason("TEST_TASK_MISSING", task, "The baseline has results of the test task "
                         + task + ", which does not take part any more.", List.of()));
+            }
+            if (known.containsKey(task)) {
+                List<String> moved = tests.keySet().stream().filter(test -> head.movedFrom(task, test)).toList();
+                if (!moved.isEmpty()) {
+                    escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, task
+                            + " no longer includes these tests of the baseline: " + String.join(", ", moved) + ".",
+                            List.of()));
+                }
             }
             if (!input.testTasks().containsKey(task)) {
                 return;

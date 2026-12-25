@@ -1,18 +1,24 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClasspathRoots;
 
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
@@ -88,5 +94,63 @@ class TaggedTestsTest {
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperTest");
         project.report("UpperTest", "!fast()");
         project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void movedTestMustRunSomewhereEvenWhenTheDestinationUsedToExcludeIt(boolean moveSource) throws Exception {
+        project.secondTask = ":integrationTest";
+        project.splitByTag = true;
+        project.repo.write(EngineProject.SECOND_SOURCES + "/p/SlowTest.java", """
+                package p;
+                @org.junit.jupiter.api.Tag("slow")
+                class SlowTest { @org.junit.jupiter.api.Test void two() { new Upper().of("x"); } }
+                """);
+        project.repo.commit();
+        project.graph();
+        assertEquals(2, run(false, "test").getTestsSucceededCount());
+        assertEquals(1, run(true, "test", "it").getTestsSucceededCount());
+        var second = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
+        second.put("task", project.secondTask);
+        second.put("tests", Map.of("p.SlowTest", List.of("p/Upper")));
+        CanonicalJson.writeFile(project.root.resolve("build/shards/worker-2-1.json"), second);
+        project.reportSecond("SlowTest", "two()");
+        project.repo.write("build/itrecorded", "recording\n");
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.commit();
+        assertEquals("SCOPED", project.plan().get("decision"));
+        project.clearResults();
+        project.expect(0, "verify", project.verifyRequest());
+
+        String destination = EngineProject.SECOND_SOURCES + "/p/UpperTest.java";
+        if (moveSource) {
+            project.repo.git("mv", EngineProject.UPPER_TEST, destination);
+            project.repo.commit();
+            project.graph();
+        } else {
+            Files.move(project.root.resolve("build/classes/test/p/UpperTest.class"),
+                    project.root.resolve("build/classes/it/p/UpperTest.class"));
+            project.expect(0, "graph", project.graphRequest());
+        }
+        // The full run is green but neither task runs UpperTest.
+        assertEquals(1, run(false, "test").getTestsSucceededCount());
+        assertEquals(1, run(true, "test", "it").getTestsSucceededCount());
+        var plan = project.plan();
+        assertEquals("FULL", plan.get("decision"), project.output);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.reportSecond("SlowTest", "two()");
+        project.expectRefusedReceipt("FEWER_TESTS: p.UpperTest");
+        assertTrue(EngineProject.codes(plan).contains("TEST_DISCOVERY_CHANGED"), plan.toString());
+        project.reportSecond("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+
+        project.repo.delete(moveSource ? destination : EngineProject.UPPER_TEST);
+        project.graph();
+        assertEquals("FULL", project.plan().get("decision"));
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.reportSecond("SlowTest", "two()");
+        project.expect(0, "verify", project.verifyRequest());
     }
 }

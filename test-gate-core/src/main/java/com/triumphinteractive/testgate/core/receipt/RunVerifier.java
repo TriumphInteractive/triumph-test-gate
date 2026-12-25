@@ -236,34 +236,41 @@ public final class RunVerifier {
             return;
         }
         input.baseline().inventory().forEach((task, tests) -> tests.forEach((test, before) -> {
-            boolean compared = input.reports().entrySet().stream().anyMatch(
-                    reports -> reports.getValue().containsKey(test) && baselineTasks(reports.getKey()).contains(task));
+            boolean compared = input.reports().keySet().stream().anyMatch(other ->
+                    currentResult(other, test) && baselineTasks(other).contains(task));
             if (compared || selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)) {
                 return;
             }
-            List<TestCounts> elsewhere = input.reports().values().stream().map(reports -> reports.get(test))
-                    .filter(Objects::nonNull).toList();
-            if (!elsewhere.isEmpty() && lostBy(task, test)) {
+            List<TestCounts> elsewhere = input.reports().keySet().stream()
+                    .filter(other -> currentResult(other, test))
+                    .map(other -> input.reports().get(other).get(test)).toList();
+            boolean moved = input.head().movedFrom(task, test);
+            if (!elsewhere.isEmpty() && moved) {
                 checkCounts(test, TestCounts.sum(elsewhere), "in the other tasks", before, "in the baseline of " + task
                         + ", which does not have the class any more");
-            } else if (selection.baseCommit() == null) {
+            } else if (selection.baseCommit() == null || moved && selection.decision() == Decision.FULL
+                    && !expectedSomewhere(test)) {
                 problem("FEWER_TESTS", test, test + " ran " + before.tests() + " tests in " + task
                         + " in the baseline, and this run has no result of it." + withoutComparison());
             }
         }));
     }
 
-    /** Whether the class is a test of other tasks and not of this one any more. */
-    private boolean lostBy(String task, String test) {
-        return !input.head().tests().getOrDefault(task, new TreeSet<>()).contains(test)
-                && input.head().tests().values().stream().anyMatch(of -> of.contains(test));
+    private boolean currentResult(String task, String test) {
+        return executed(task, test) && input.plan().planId().equals(input.executions().get(task));
+    }
+
+    /** A missing report for one of these is already a failure in checkExecution. */
+    private boolean expectedSomewhere(String test) {
+        return selection.selectedTests().entrySet().stream().anyMatch(entry -> entry.getValue().contains(test)
+                && !selection.mayNotRun().getOrDefault(entry.getKey(), new TreeSet<>()).contains(test));
     }
 
     /** What the baseline counted for a class in the tasks that do not have it as a test any more. */
     private List<TestCounts> countsOfLostTasks(String test) {
         List<TestCounts> counts = new ArrayList<>();
         input.baseline().inventory().forEach((task, tests) -> {
-            if (tests.containsKey(test) && lostBy(task, test)) {
+            if (tests.containsKey(test) && input.head().movedFrom(task, test)) {
                 counts.add(tests.get(test));
             }
         });
