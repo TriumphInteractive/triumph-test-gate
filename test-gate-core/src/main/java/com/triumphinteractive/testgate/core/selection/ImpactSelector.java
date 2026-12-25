@@ -70,8 +70,7 @@ public final class ImpactSelector {
         requireKnown("policy.sourceReadingTests", input.policy().sourceReadingTests().keySet());
         List<ChangedFile> changes = input.tree().changes().stream()
                 .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
-        checkPolicy(changes);
-        checkFiles(changes);
+        checkFiles(changes, checkPolicy(changes));
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
         // A file that is a reason for a complete run after all was not left out.
@@ -223,7 +222,9 @@ public final class ImpactSelector {
         }
     }
 
-    private void checkPolicy(List<ChangedFile> changes) {
+    /** @return the local files that a rule already gave a reason for */
+    private Set<String> checkPolicy(List<ChangedFile> changes) {
+        Set<String> local = new HashSet<>();
         for (ChangedFile change : changes) {
             String path = change.path();
             boolean ignored = matches(userIgnored, path);
@@ -243,9 +244,13 @@ public final class ImpactSelector {
                                 ? " policy.ignored leaves this rule in place for files in the checked-out commit "
                                         + "and deletions reported by Git."
                                 : ""), List.of(node)));
+                if (isLocal(path)) {
+                    local.add(path);
+                }
                 break;
             }
         }
+        return local;
     }
 
     /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
@@ -254,7 +259,11 @@ public final class ImpactSelector {
                 && !(input.tree().digests().containsKey(path) && input.tree().digests().get(path) == null);
     }
 
-    private void checkFiles(List<ChangedFile> changes) {
+    /**
+     * @param explained local files with a reason of a rule. That reason says what the file is and what to do about it,
+     *                  and a second one about the same file would only say that nothing uses it
+     */
+    private void checkFiles(List<ChangedFile> changes, Set<String> explained) {
         List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
         Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
@@ -287,7 +296,8 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (!modeled.contains(path) && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
+            } else if (!modeled.contains(path) && !explained.contains(path)
+                    && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
                 if (!matches(userIgnored, path)) {
                     problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {

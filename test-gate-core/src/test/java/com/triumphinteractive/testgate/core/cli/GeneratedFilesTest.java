@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -118,10 +119,8 @@ class GeneratedFilesTest {
     private void isFull(Map<String, Object> selection, String file, String rule) {
         assertTrue(project.output.startsWith("FULL: POLICY_PATH: " + file + " matches the rule " + rule),
                 project.output);
-        List<String> codes = EngineProject.codes(selection);
-        // The file is unknown as well, unless the build configuration names it.
-        assertTrue(codes.equals(List.of("POLICY_PATH")) || codes.equals(List.of("POLICY_PATH", "UNMAPPED_FILE")),
-                project.output);
+        // One reason for a file that the commit does not have: the rule says what it is, and what to do about it.
+        assertEquals(List.of("POLICY_PATH"), EngineProject.codes(selection), project.output);
     }
 
     @Test
@@ -222,9 +221,12 @@ class GeneratedFilesTest {
 
         // Git reports the edit, and what Git reports is a change.
         project.repo.write(committed, "build.time=2\nbuild.version=1.0\n");
-        isFull(committed, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it.");
-        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"),
-                EngineProject.codes(project.json("build/selection.json")));
+        Map<String, Object> selection = plan();
+        assertTrue(project.output.startsWith("FULL: POLICY_PATH: " + committed + " matches the rule core:meta-inf "
+                + "(**/META-INF/**): Services and frameworks are discovered from it."), project.output);
+        assertFalse(project.output.contains("The checked-out commit does not contain this path"), project.output);
+        // A file of the commit that nothing is known to use says that as well.
+        assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(selection));
     }
 
     @Test
