@@ -23,7 +23,6 @@ import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import javax.inject.Inject;
-import org.gradle.TaskExecutionRequest;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
 import org.gradle.api.JavaVersion;
@@ -466,9 +465,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         planned.add(test);
                     }
                 }
-                if (gating || !planned.isEmpty()) {
-                    rejectTestOptions();
-                }
             }
             rejectExclusions(taskGraph, planned, gating);
             if (isPlanned(taskGraph, graph)) {
@@ -486,7 +482,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     GatedTest.configure(test, selection, state, marker(test), own);
                 }
             } else {
-                Set<File> otherArchives = otherArchives();
+                Set<File> otherArchives = otherArchives(taskGraph);
                 for (Test test : planned) {
                     RecordedTest.configure(test, new RecordedTest.Recorder(runtime,
                             project.files((Callable<Object>) this::classesDirs), own, otherArchives,
@@ -512,19 +508,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private boolean isPlanned(TaskExecutionGraph taskGraph, TaskProvider<?> task) {
             return taskGraph.hasTask(project.absoluteProjectPath(task.getName()));
-        }
-
-        private void rejectTestOptions() {
-            for (TaskExecutionRequest request : project.getGradle().getStartParameter().getTaskRequests()) {
-                for (String argument : request.getArgs()) {
-                    if (argument.equals("--tests") || argument.startsWith("--tests=")
-                            || argument.equals("--test-dry-run")) {
-                        throw new GradleException(argument.split("=")[0] + " does not work together with "
-                                + (recording ? "-PtestGateCollect=true: a recording must be complete."
-                                        : "testGateVerify: the plan decides which tests run."));
-                    }
-                }
-            }
         }
 
         // Without a compile task the engine would compare old class files with new sources and see no change.
@@ -629,11 +612,17 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             && groovy.getGroovyOptions().isFailOnError());
         }
 
-        /** Archives of this project that the recorder cannot look into, unlike the jars of the source sets. */
-        private Set<File> otherArchives() {
+        /**
+         * Archives that this build makes of the project and that the recorder cannot look into, unlike the jars of
+         * the source sets. By name and only from the task graph, so that no archive task is configured for this: an
+         * archive that is on a test class path together with its task is in the graph.
+         */
+        private Set<File> otherArchives(TaskExecutionGraph taskGraph) {
             Set<File> result = new HashSet<>();
-            for (AbstractArchiveTask archive : project.getTasks().withType(AbstractArchiveTask.class)) {
-                if (archive.getArchiveFile().isPresent()) {
+            for (String name : project.getTasks().withType(AbstractArchiveTask.class).getNames()) {
+                if (taskGraph.hasTask(project.absoluteProjectPath(name))
+                        && project.getTasks().getByName(name) instanceof AbstractArchiveTask archive
+                        && archive.getArchiveFile().isPresent()) {
                     result.add(archive.getArchiveFile().get().getAsFile());
                 }
             }

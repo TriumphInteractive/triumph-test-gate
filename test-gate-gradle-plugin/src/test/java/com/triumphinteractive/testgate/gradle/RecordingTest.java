@@ -101,8 +101,10 @@ class RecordingTest {
     void rejectsCommandLinesThatCannotGiveABaseline() {
         TestProject project = TestProject.java(directory, "");
         Map<String, List<String>> rejected = Map.of(
-                "--tests does not work together with -PtestGateCollect=true",
+                "does not work together with the test gate: :test would run only [*AlphaTest]",
                 List.of("test", "--tests", "*AlphaTest", "-PtestGateCollect=true"),
+                ":test is a dry run and would not execute any test",
+                List.of("test", "--test-dry-run", "-PtestGateCollect=true"),
                 "testGateMergeCoverage needs -PtestGateCollect=true",
                 List.of("testGateMergeCoverage"),
                 "do not work in one build",
@@ -128,6 +130,16 @@ class RecordingTest {
                 """);
         BuildResult result = project.fail("test", "-PtestGateCollect=true");
         assertTrue(result.getOutput().contains("which this project builds itself"), result.getOutput());
+    }
+
+    /** Only archives that the build makes anyway are looked at. Gradle configures the others when they are needed. */
+    @Test
+    void recordingConfiguresNoArchiveTaskThatDoesNotRun() {
+        TestProject project = TestProject.java(directory, """
+                tasks.register('docsZip', Zip) { throw new GradleException('configured an archive that does not run') }
+                """);
+        project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true");
+        assertTrue(project.exists(BASELINE + "receipt.json"));
     }
 
     @Test

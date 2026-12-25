@@ -86,6 +86,10 @@ tasks.named('test') {
     def fixture = rootProject.layout.projectDirectory.dir('test-gate-fixtures/java-library-app')
     inputs.dir(fixture).withPropertyName('fixture').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'testgate.fixture', fixture.asFile.path
+    // One table of cases for the glob check of the plugin and of the engine.
+    def globCases = rootProject.layout.projectDirectory.file('docs/glob-cases.json')
+    inputs.file(globCases).withPropertyName('globCases').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.globCases', globCases.asFile.path
     systemProperty 'testgate.testKitDir', layout.buildDirectory.dir('testkit').get().asFile.path
     systemProperty 'testgate.group', project.group
     systemProperty 'testgate.version', project.version

@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
+import groovy.json.JsonOutput;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -60,8 +62,12 @@ public final class TestSetup {
         return result;
     }
 
+    /**
+     * As a JSON array. The engine compares the settings as text, and a plain list would make two patterns look like
+     * one pattern with a comma in it.
+     */
     private static String sorted(Collection<String> values) {
-        return new TreeSet<>(values).toString();
+        return JsonOutput.toJson(new ArrayList<>(new TreeSet<>(values)));
     }
 
     /** The class files in the class directories, relative to their directory and with forward slashes. */

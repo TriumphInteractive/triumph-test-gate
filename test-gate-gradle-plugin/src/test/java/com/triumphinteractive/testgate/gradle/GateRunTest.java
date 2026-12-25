@@ -127,13 +127,42 @@ class GateRunTest {
     void rejectsTestsOption() {
         TestProject project = TestProject.java(directory, "");
         BuildResult result = project.fail("testGateVerify", "test", "--tests", "*AlphaTest");
-        assertTrue(result.getOutput().contains("--tests does not work together with testGateVerify"),
-                result.getOutput());
-        assertNull(result.task(":test"));
+        assertTrue(result.getOutput().contains("--tests, or testNameIncludePatterns in a build script, does not "
+                + "work together with the test gate: :test would run only [*AlphaTest]"), result.getOutput());
+        assertNull(result.task(":compileJava"));
         assertFalse(project.passed());
 
         project.run("test", "--tests", "*AlphaTest");
         assertEquals(Set.of("demo.AlphaTest"), project.reports("test"));
+    }
+
+    /** The option belongs to the task that it follows. A test task outside of the gate is none of its business. */
+    @ParameterizedTest
+    @ValueSource(strings = {"--tests,*BetaTest", "--test-dry-run"})
+    void optionsOfATestTaskOutsideOfTheGateAreLeftAlone(String option) {
+        TestProject project = TestProject.java(directory, """
+                tasks.register('smoke', Test) {
+                    testClassesDirs = sourceSets.test.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath
+                }
+                testGate.testTasks = ['test']
+                """);
+        List<String> smoke = new java.util.ArrayList<>(List.of("smoke"));
+        smoke.addAll(List.of(option.split(",")));
+
+        List<String> gate = new java.util.ArrayList<>(List.of("testGateVerify"));
+        gate.addAll(smoke);
+        project.run(gate.toArray(String[]::new));
+        assertEquals(Set.of("demo.AlphaTest", "demo.BetaTest"), project.reports("test"));
+        if (option.startsWith("--tests")) {
+            assertEquals(Set.of("demo.BetaTest"), project.reports("smoke"));
+        }
+        assertTrue(project.passed());
+
+        List<String> recording = new java.util.ArrayList<>(List.of("testGateMergeCoverage", "-PtestGateCollect=true"));
+        recording.addAll(smoke);
+        project.run(recording.toArray(String[]::new));
+        assertTrue(project.exists(".test-gate/baseline/receipt.json"));
     }
 
     @Test
@@ -357,7 +386,10 @@ class GateRunTest {
             "testGate.policy.alwaysFullRun.paths('src/[ab]/**') "
                     + "-> testGate.policy.alwaysFullRun.paths has the glob 'src/[ab]/**'",
             "testGate.policy.sourceReadingTests = ['demo.AlphaTest': ['../x.sql']] "
-                    + "-> testGate.policy.sourceReadingTests has the glob '../x.sql'",
+                    + "-> testGate.policy.sourceReadingTests has the glob '../x.sql', which has the path segment '..'",
+            "testGate.policy.alwaysFullRun.paths('src/./main/**') "
+                    + "-> testGate.policy.alwaysFullRun.paths has the glob 'src/./main/**', which has the path "
+                    + "segment '.'",
             "testGate.policy.sourceReadingTests = ['demo.AlphaTes': ['x.sql']] "
                     + "-> testGate.policy.sourceReadingTests names demo.AlphaTes",
             "testGate.policy.canaries = ['demo.AlphaTest', 'demo.Missing'] "

@@ -171,14 +171,22 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     }
 
     /**
-     * The engine checks globs as well. Here the failure can name the option.
+     * The engine checks globs as well. Here the failure can name the option. Both follow the cases in
+     * docs/glob-cases.json: a glob that is accepted but can match no path would turn a rule off without a word.
      */
-    private static void requireGlobs(String option, Iterable<String> globs) {
+    static void requireGlobs(String option, Iterable<String> globs) {
         for (String glob : globs) {
             String problem = null;
-            if (glob.isBlank() || glob.startsWith("/") || glob.startsWith("./") || glob.startsWith("../")
-                    || glob.endsWith("/") || glob.contains("//")) {
+            if (glob.isBlank() || glob.startsWith("/") || glob.endsWith("/") || glob.contains("//")) {
                 problem = "which is not a path below the root of the Git repository without a slash at its end";
+            } else if (!glob.equals(glob.strip())) {
+                problem = "which starts or ends with white space";
+            }
+            // Git reports no path with such a segment, so the glob would match nothing.
+            for (String segment : glob.split("/")) {
+                if (segment.equals(".") || segment.equals("..")) {
+                    problem = "which has the path segment '" + segment + "'";
+                }
             }
             for (char unsupported : "?{}[]\\!".toCharArray()) {
                 if (glob.indexOf(unsupported) >= 0) {

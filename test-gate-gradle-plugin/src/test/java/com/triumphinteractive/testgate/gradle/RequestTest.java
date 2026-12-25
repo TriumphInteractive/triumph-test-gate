@@ -100,6 +100,35 @@ class RequestTest {
         assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));
     }
 
+    /** The engine compares the settings of a task as text, so two patterns must not read like one with a comma. */
+    @Test
+    void listsOfPatternsAreUnambiguous() {
+        TestProject project = TestProject.java(directory, """
+                test.filter {
+                    if (providers.gradleProperty('one').isPresent()) {
+                        excludeTestsMatching '*GammaTest, *DeltaTest'
+                    } else {
+                        excludeTestsMatching '*GammaTest'
+                        excludeTestsMatching '*DeltaTest'
+                    }
+                }
+                test.useJUnitPlatform { includeTags 'fast', 'a "b"' }
+                """);
+        project.run("testGatePlan");
+        Map<?, ?> two = discovery(project);
+        assertEquals("[\"*DeltaTest\",\"*GammaTest\"]", two.get("filter.excludePatterns"));
+        assertEquals("[\"a \\\"b\\\"\",\"fast\"]", two.get("includeTags"));
+        assertEquals("[]", two.get("includes"));
+
+        project.run("testGatePlan", "-Pone");
+        assertEquals("[\"*GammaTest, *DeltaTest\"]", discovery(project).get("filter.excludePatterns"));
+    }
+
+    private static Map<?, ?> discovery(TestProject project) {
+        Map<?, ?> tasks = (Map<?, ?>) project.request("plan").get("testTasks");
+        return (Map<?, ?>) ((Map<?, ?>) tasks.get(":test")).get("discovery");
+    }
+
     /** An edit of the build script is a full run until the next baseline, so the mode can come from outside. */
     @Test
     void modeCanComeFromAGradleProperty() {

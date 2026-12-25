@@ -453,6 +453,11 @@ named as limits in this section.
   stay as it is.
 - A `--tests` option on a participating task fails the build while the gate or the recording is active, also for a task
   of an included build, and so do the same patterns from a build script (`testNameIncludePatterns`), also in an action.
+  The plugin reads them from the task and does not search the command line (**Changed**), so `--tests` and
+  `--test-dry-run` on a `Test` task that does not participate are left alone.
+- The lists among the discovery settings of a task (`includes`, `excludes`, the filter patterns, tags, and engines) are
+  sorted JSON arrays in a string (**Changed**), for example `["*ATest","*BTest"]`. The engine compares the settings as
+  text, and two patterns must not read like one pattern with a comma.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
@@ -463,10 +468,11 @@ named as limits in this section.
   unchanged. The task prints one line about it. What decides in the end is what the test JVM does: code in that JVM
   that turns parallel execution on again (a launcher session listener that sets the system property, for example) is
   not prevented here, and the recorder then reports the overlap and the recording fails.
+  Other test engines (Spock with `runner.parallel`) are not changed: their recording fails, and the failure of
+  `testGateMergeCoverage` says how to turn parallel execution off while `testgate.record` is set.
   Known limit: a test that runs only while parallel execution of Jupiter is on, for example with
   `@EnabledIfSystemProperty` on that property, is skipped in a recording. The baseline has no coverage of it, so a
-  change that only this test would catch does not select it. Other test engines (Spock with `runner.parallel`) are not changed: their recording fails,
-  and the failure of `testGateMergeCoverage` says how to turn parallel execution off while `testgate.record` is set.
+  change that only this test would catch does not select it.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build. An excluded `Test` task is left
   to `testGateVerify`, but fails a recording.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
@@ -477,6 +483,10 @@ named as limits in this section.
 - The plugin checks the globs of `alwaysFullRun.paths`, `ignored`, and `sourceReadingTests`, and that every canary and
   source-reading test is a class that a participating task looks at, and names the option in the failure. The engine
   checks them again, and alone knows the ids for `disabledRules`.
+  A glob is rejected if it is blank, starts or ends with white space, starts or ends with `/`, contains `//`, has a
+  path segment that is `.` or `..` (**Changed**: also inside the path, where `src/./main/**` was accepted and matched
+  nothing), or uses one of `? { } [ ] \ !`. [`glob-cases.json`](glob-cases.json) lists globs that are accepted and
+  globs that are rejected. The plugin is tested against that table, and the engine has to follow the same one.
 - `testGateCheckReceipt` asks the engine (`check-receipt`) whether a run receipt covers a release: `--receipt` and
   `--selection` (default: the files of the last run, relative paths from the project directory), `--require-hmac`
   (key only from `TEST_GATE_SEAL_KEY`), `--commit` (default `HEAD`; an empty value fails), `--allow-dirty`, and
@@ -485,7 +495,9 @@ named as limits in this section.
   build with `testGateVerify` it runs after it. A missing receipt or plan fails in the plugin. Tested with the stub
   engine only: the engine command is not in this revision.
 - A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
-  because the recorder knows project classes by directory. The order stays, and the recorder is the last entry. Any other archive that the project builds itself fails the recording.
+  because the recorder knows project classes by directory. The order stays, and the recorder is the last entry.
+  Any other archive that this build makes of the project fails the recording if it is on the class path of a recorded
+  task. Only archive tasks of the task graph are looked at, so none is configured that would not run.
   The jar of a source set on a test class path must be a plain copy of the class and resource directories of that
   source set (**Changed**): the same entries with the same content (CRC-32), apart from `META-INF/MANIFEST.MF`. A jar
   that excludes or renames entries, filters their content, or has added files fails the test task before its tests,
