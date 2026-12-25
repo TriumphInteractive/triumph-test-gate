@@ -199,8 +199,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - **One inventory of the source directories (Changed).** Git compares a file with a commit after its own
   conversions and says nothing about a file that it ignores; a test reads bytes. So there is one inventory of what
   takes part in the build: every file below the source and resource directories of the request, with its path as it
-  is spelled on disk and the SHA-256 of its bytes, whatever Git knows about it. An entry with the name `.git` is left
-  out, a link to a file counts with the content that it leads to, and a file outside of the repository has the path
+  is spelled on disk and the SHA-256 of its bytes, whatever Git knows about it (the one part of a file that does not
+  count is the time of the build in `META-INF/build-info.properties`, see "Time of the build"). An entry with the name
+  `.git` is left out, a link to a file counts with the content that it leads to, and a file outside of the repository has the path
   that leads there from the top level (`../shared/src/A.java`). `sourcesDigest` of the graph is the digest of this
   inventory.
   **Links to directories (Changed).** A build reads through a symbolic link to a directory and through a junction
@@ -249,6 +250,44 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     (**Changed**: it was ignored by default). It decides which bytes a checkout writes for other files, Git calls
     those files the same afterwards, and case 2 takes the ending of a checkout for granted. No option turns this
     off, `policy.ignored` included.
+  - *Time of the build (Changed).* `springBoot { buildInfo() }` writes `META-INF/build-info.properties` into a
+    directory that it adds to the resources, with the time of each build. Git ignores the file, the inventory has
+    it, and it matches the rule `core:meta-inf`, so every plan of such a project was `FULL`. The inventory
+    therefore leaves out one part of one file: in a file with the name `build-info.properties` in a directory with
+    the name `META-INF`, every line that begins with `build.time=`, and every line that is the comment with the
+    date that `java.util.Properties` writes (`#` and the text of `Date.toString()`). The digest of such a file is
+    that of its other bytes, in the baseline, in the plan, and in the verification alike, so `localFiles` and
+    `sourceFilesSha256` have it in this form too. The names count as they are spelled, on every system. A line
+    after one that ends with a backslash stays, because it can be the rest of another entry, and so does a line
+    with the key in another form (`build.time:`, a blank before the key): the writers do not produce such lines,
+    and a file that has one is compared with it. A file of more than 64 KiB is compared with all of its bytes.
+    Everything else in the file counts. If Git tracks the file and
+    reports an edit, the edit is a change whatever it is. Tested with the writer that the Gradle task of Spring
+    Boot 4.1.3 uses (`BuildPropertiesWriter`), which writes no comment, and with `Properties.store`: with only
+    another time the plan is `SCOPED` with no test and no changed file, and a verification in a later build
+    passes; another version, with which a test that reads it fails, is `FULL` with `POLICY_PATH`, and after the
+    plan `WORKING_TREE_CHANGED`. Limit: a test that depends on the time of the build is not selected by a new time.
+  - *Other files that a build writes.* Decided for each, with no other rule than the one above:
+    - `META-INF/grails.build.info`: Grails 8.0.2 and 9.0.0-M1 write it into the output directory of the resources,
+      which is not in the inventory, and without a time (seen in the builds of the fixtures, whose proofs select).
+      `grails-plugin.xml` is written for a plugin; the fixtures are applications, so it was not seen here.
+    - `git.properties` of the gradle-git-properties plugin: its commit and its time are new with every commit, and a
+      test can read each entry, so no part of it can be left out safely. Where it is written is a setting of that
+      plugin. In a resource directory of the request it is a change with each commit, and `policy.ignored` can
+      name it. Not tested with that plugin.
+    - `spring-configuration-metadata.json` and other output of an annotation processor next to the classes: the
+      class directories are not in the inventory. A source that a processor writes into a source directory counts
+      by its classes: another time in a comment or in `@Generated(date = ...)`, which is not in the class, changes
+      nothing (tested, "Test sources that Git does not track").
+    - The manifest of the asset pipeline, and every other file below the build directory: not in the inventory
+      unless the build names its directory as a source or resource directory. Then an entry that follows the
+      content of another file changes with it, which is a change.
+    - The manifest of a jar: no file of the inventory. A jar on the class path of the tests counts with the name
+      and the digest that the build sends in `testTasks`, and the engine compares these strings; whether a time in
+      a manifest changes that digest is decided where it is computed.
+
+    For a file that changes with each build and that no rule can decide, the build configuration names it in
+    `policy.ignored` (section 8, "Ignored files"), and the plan lists it in `ignoredChanges`.
   - A file that Git calls added, because `B` does not have it, but that the inventory of the baseline has (Git
     ignored it then and tracks it now) is the file of the baseline: with the same bytes it is no change, with other
     bytes it is modified, so that a test in it is an existing test and no new one.
@@ -256,8 +295,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a file system that ignores case).
   - Such a change is a changed file like any other: it is in `changedFiles`, the policy rules, `policy.ignored`, and
     `sourceReadingTests` apply to it, and if nothing models it, it is an `UNMAPPED_FILE`. For a file that the
-    checked-out commit does not contain, the message adds that Git does not track it and that it was compared with
-    what the baseline recorded.
+    checked-out commit does not contain, the message of `UNMAPPED_FILE` and of `POLICY_PATH` adds that Git does not
+    track the file, that it was compared with what the baseline recorded, and that `policy.ignored` can name it if
+    each build writes it with other bytes (**Changed**: the last part is new, and `POLICY_PATH` said nothing).
   - *Test sources that Git does not track.* The append-only check needs the earlier text, and `B` does not have it.
     An existing test source of that kind that was deleted is `TEST_WEAKENED`, and so is one that changed, with one
     exception for generated sources, which is decided with the compiled classes: every class that differs between
@@ -319,7 +359,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     name as deleted and added; this is not tested. The inventory is that of the source directories of
     the request: a build that adds or removes one adds or removes its files. A generated file in a source
     directory that is no source of a class, such as a resource with a time stamp, is a change each time it is
-    written with other bytes: name it in `policy.ignored`. A checkout whose directories are spelled in another case
+    written with other bytes: name it in `policy.ignored`, which for a file that Git does not track also leaves out
+    the rules of the core and of the adapters (**Changed**: a file below `META-INF` stayed `POLICY_PATH`, so this
+    advice did not help for it). The time in `META-INF/build-info.properties` needs no setting ("Time of the
+    build"). A checkout whose directories are spelled in another case
     than in the commit (possible where the file system ignores case, after a rename that changed only the case)
     shows their files as deleted and added until the directory is renamed. The inventory is that of the checkout
     that recorded the baseline: with a baseline from another machine, a local file that Git ignores counts as added
@@ -356,8 +399,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
     and the files are committed, so the commit shows it.
-  - The toolchain keys of the Gradle plugin contain the path of the test task (`java:<task path>`), so a renamed
-    task and a patch update of Java are both a `TOOLCHAIN_MISMATCH`. Tested with these keys: after either, a test of
+  - The engine compares the toolchain as a map of strings and knows none of its keys: another key and another
+    value are both a `TOOLCHAIN_MISMATCH`. Which keys there are is decided by the build that sends them
+    (**Changed**: this said that the Gradle plugin sends `java:<task path>`). Tested with such a key for each test
+    task, a renamed key, and another value: after either, a test of
     the baseline that is disabled fails with `NEW_SKIP`, and one that is missing fails with `FEWER_TESTS`; the same
     for a deleted receipt, a receipt with another seal, a receipt that describes other files, and a baseline whose
     commit is not in the clone. For a baseline with a key that the run lacks and for one whose commit is not in the
@@ -670,7 +715,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 |---|---|
 | `KILLSWITCH_ACTIVE` | the kill-switch file exists, also if it cannot be parsed |
 | `BASELINE_MISSING`, `BASELINE_INVALID`, `BASELINE_UNSEALED`, `BASELINE_COMMIT_UNAVAILABLE`, `TOOLCHAIN_MISMATCH` | section 5 |
-| `POLICY_PATH` | a changed path (old or new name) matches a rule |
+| `POLICY_PATH` | a changed path (old or new name) matches a rule; not for a rule of the core or of an adapter if `policy.ignored` names the file and Git does not track it ("Ignored files" below) |
 | `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it; or a `.gitattributes` file in any directory, which no option ignores (section 5) |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
@@ -716,6 +761,20 @@ a **library** class in a package of the project, or a member class inherited fro
 imported name. The verifier checks only edited files, so it does not report a new class that hides a
 name in an unedited test. An existing test source that Git does not track has no earlier text to compare with:
 section 5, "Test sources that Git does not track".
+
+**Ignored files (Changed).** `policy.ignored` has globs of files that need no model: a changed file that matches is
+no `UNMAPPED_FILE`. For a file of a source or resource directory that the checked-out commit does not contain (a
+local setting, or a file that the build writes), it also leaves out every rule of the core and of the adapters
+(**Changed**: such a file stayed `POLICY_PATH`, so a generated file below `META-INF` made every plan `FULL` and no
+option helped). Nothing tells such a file apart from one that tests depend on, so the build configuration decides,
+and only by naming it. For a file of the commit a rule still applies, and the message says that `policy.ignored`
+does not reach it; `policy.disabledRules` turns a whole rule off. `alwaysFullRun`, `sourceReadingTests`, the model
+of the graph, `UNANALYZABLE_FILE`, and the rule for `.gitattributes` are untouched. The plan shows what was left out:
+`selection.json` has `ignoredChanges`, the sorted changed files that `policy.ignored` names and that are no reason
+for a complete run because of it (a file that is the subject of an escalation after all is not among them), and the
+summary names up to five of them. Tested: a generated file below `META-INF` that Git ignores is `POLICY_PATH` with
+the advice, `SCOPED` once it is named, and `FULL` again if `alwaysFullRun` names it too; a committed file below
+`META-INF` stays `POLICY_PATH` with `**/META-INF/**` in `policy.ignored`.
 
 Ignored files by default: `**/*.md`, `**/*.adoc`, `LICENSE`, `NOTICE`, `.gitignore`, `.editorconfig`, unless
 they are below a source or resource directory of the project. A `.gitattributes` file is not ignored and cannot be
@@ -876,7 +935,9 @@ require `authoritative`. The engine itself rejects nothing because of `preflight
 
 **Summary of `plan`.** One line `SCOPED: <n> of <m> test classes (<p>%)`, or `FULL: <CODE>: <sentence>` for the first
 escalation, `  also: <CODE>: <sentence>` for up to four more, the number of the others, and what the selector alone would have
-chosen if only `FORCED`, `SHADOW_MODE`, or `KILLSWITCH_ACTIVE` made the run full. The codes are those of section 8. The
+chosen if only `FORCED`, `SHADOW_MODE`, or `KILLSWITCH_ACTIVE` made the run full. After that, in both cases, one line
+`  policy.ignored leaves out <n> changed files: <path>, ...` with up to five of `ignoredChanges` and the number of the
+others, if there are any (**Changed**: new). The codes are those of section 8. The
 share is rounded to the nearest tenth of a percent, but is never `0.0%` for a selection and never `100.0%` for less than
 everything.
 
