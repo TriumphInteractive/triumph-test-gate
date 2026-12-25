@@ -428,10 +428,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a tag passes without a report until it gets another test.
 - A dirty recording is refused by `merge`.
 - `merge` refuses a recording with a test class that a shard names and no report has. The message names the two
-  possible causes (**Changed**: it named none): a report is missing, or the class started and ran no test. The second
-  one depends on the Gradle version. For a class whose only test is a `@TestFactory` without tests, Gradle 9.4.1,
-  9.8.0, and 9.9.4 report the method as one test, and a baseline can be recorded and checked; Gradle 9.0.0 writes
-  no report, and nothing tells that class from one whose report is lost, so the recording stays refused.
+  possible causes (**Changed**: it named none): a result is missing, or the class started and Gradle reported nothing
+  of it. A class whose only test is a `@TestFactory` without tests is no such case (**Changed**): Gradle 9.0.0 writes no
+  report of it, but the test owners have the factory with every version (section 9), as one test that ran.
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
 
@@ -945,18 +944,13 @@ that lost its last test (both with and without the append-only check), a class t
 test for each task whose test moves by tag.
 
 **Test owners (Changed: new, in place of the rules for inherited nested classes).** A report names a result by the
-class that declares the test. In one case that is not the test class that ran it: a test class that inherits a
-`@Nested` class from a base class runs it, and the report says `p.Base$Cases`, in the suite and in every test case,
-whichever class ran it. Seen with JUnit 6.0.3: Gradle 9.4.1, 9.8.0, and 9.9.4 write one file for each run
-(`TEST-p.Base$Cases-1.xml`, `-2`, and one without a number if there is only one run), Gradle 9.0.0 writes one file with
-a test case for each run, and none of them writes a file for a test class that has no test of its own. Nothing in the
-reports says which class ran such a result, and no rule can find it out afterwards (**Changed**: the engine first gave
-the results to every class that could have run them, then compared them once for the group of these classes. Both
-passed runs in which a class had lost its tests, and the second one also failed runs that were right). Gradle knows it
-while the tests run: the descriptors of a result form a chain, for example `Gradle Test Run :test > Gradle Test
-Executor 1 > p.LowerTest > p.Base$Cases > p.Base$Cases$Inner > deep()`, and the outermost one with a class name is the
-test class that ran. The build writes that down for each test task, and the engine counts every result for the class
-that ran it. The recorder is unchanged: its shards already name the test class that ran.
+class that declares the test. That is not always the test class that ran it: a test class that inherits a `@Nested`
+class from a base class runs it, and the report says `p.Base$Cases`, whichever class ran it; a suite class runs the
+tests of other classes. No rule can find that out from the reports afterwards. Gradle knows it while the tests run:
+the descriptors of a result form a chain, for example `Gradle Test Run :test > Gradle Test Executor 1 > p.LowerTest >
+p.Base$Cases > p.Base$Cases$Inner > deep()`. So each test task writes down **all** its results with their chains. That
+file is the evidence, and the XML reports are the cross-check: `merge` and `verify` compare the two completely, and
+then count every result for the test class that ran it.
 
 *The file.* One file for each participating `Test` task, written by that task, canonical JSON (section 11):
 
@@ -965,90 +959,128 @@ that ran it. The recorder is unchanged: its shards already name the test class t
   "schemaVersion": 1,
   "task": ":test",
   "run": "<the id in the execution marker of this task: the planId, or the recordingId>",
-  "owners": [
-    {"testClass": "p.LowerTest", "reportedClass": "p.Base$Cases", "name": "one()",
-     "executed": 1, "skipped": 0, "failed": 0}
+  "results": [
+    {
+      "classes": ["p.LowerTest", "p.Base$Cases"],
+      "executed": {"a()": 1, "[1] x": 2},
+      "skipped": {"b()": 1},
+      "failed": {"a()": 1},
+      "childless": [
+        {"name": "shown template", "descriptor": "check(int)", "executed": 0, "skipped": 1, "failed": 0}
+      ]
+    }
   ]
 }
 ```
 
-- A *result* is what Gradle writes as one `<testcase>` of the XML report of the task: a test descriptor that is not
-  composite, with its outcome. `reportedClass` is the attribute `classname` of that test case, `name` is its attribute
-  `name`, and `testClass` is the class name of the outermost descriptor above the result that has a class name. If no
-  descriptor above it has one, `testClass` is `reportedClass`.
-- A result is *foreign* if its `reportedClass` is neither its `testClass` nor a class nested in it, which is a name
-  that begins with `testClass` and `$`. The file has the results of every reported class that has a foreign result in
-  this task: all results of such a class, also the ones that are not foreign, as when a concrete base class runs its
-  own nested class next to a subclass. It needs no result of any other class, so `owners` is empty for a task without
-  an inherited nested class, which is the normal case.
-- One row for each `testClass`, `reportedClass`, and `name` that has a result, sorted by these three in the order of
-  Java strings. `executed` is the number of its results that were not skipped, a failed one included, `skipped` the
-  number of skipped ones, and `failed` the number of those in `executed` that failed. The three are integers,
-  `executed + skipped` is at least 1, and `failed` is at most `executed`.
-- *Names.* `reportedClass`, `testClass`, and `name` are the strings that an XML parser reads from the report, written
-  as JSON strings with the escapes of canonical JSON and nothing else: no trimming, no Unicode normalization, no
-  shortening. A report cannot contain every character (XML 1.0 has none for most control characters), so the build
-  writes the name as the report has it after that, not as the test engine gave it. The engine replaces identity hash
-  codes in the names of both files in the same way (`p.Row@1fa3c` is `p.Row#`) before it compares or stores them, so
-  the build must not. A name that the build writes in another way than the report has it fails rule 3: nothing is
-  guessed.
+- *Results* are the descriptors without children: every one that is not composite, which is a test, and every composite
+  one that ended without a child, which is a *childless* one, for example a disabled `@ParameterizedTest`, an aborted
+  or an empty `@TestFactory`, and a `@ParameterizedClass` that is disabled or has no invocation. The file has all of
+  them, whatever their outcome, apart from the test run and the test JVM (the descriptors `Gradle Test Run ...` and
+  `Gradle Test Executor ...`).
+- `classes` is the chain: the class names of the class descriptors from the outermost one down to the result. A class
+  descriptor is one whose `getName()` is its `getClassName()`. If the class name of the result itself is not null, not
+  blank, and not the last one of the chain, it is added at the end. Levels without a class, as an invocation of a
+  `@ParameterizedClass`, are left out. The chain is empty if nothing in it has a class.
+- One entry of `results` for each chain that has a result, sorted by `classes` as lists of Java strings (a list that is
+  the beginning of another one comes first). An entry always has all five members.
+- `executed`, `skipped`, and `failed` have the tests of the chain: the display name (`getDisplayName()`) and how many
+  results have it. `executed` counts the results that were not skipped, a failed one included, and `failed` those of
+  them that failed. Every number is an integer of at least 1, a name without such a result is left out, and each name in
+  `failed` is in `executed` with at least the same number.
+- `childless` has one row for each `name` (`getDisplayName()`) and `descriptor` (`getName()`) of childless composites,
+  sorted by these two, with their numbers of the three kinds; `executed + skipped` is at least 1 and `failed` at most
+  `executed`. If `descriptor` is the last class of the chain, the row is a **class** that ran without any test.
+- *Characters.* XML 1.0 has no way to write most control characters, a surrogate without its partner, and U+FFFE and
+  U+FFFF, and Gradle writes `?` for each of them. The task writes the same into the file, in class names and names.
+  Everything else is as the descriptors have it: no trimming, no Unicode normalization, no shortening. Two names that
+  are equal after that are one name. The engine replaces identity hash codes in the names of file and reports in the
+  same way (`p.Row@1fa3c` is `p.Row#`), so the task must not.
 - The task writes the file each time it runs for a recording or for the gate, also if it found no test and also if a
-  test failed, after its tests and before its execution marker. It is deleted wherever the marker is deleted
-  (section 10). A task that writes no marker need not write it.
+  test failed, after its tests and before its execution marker, and with the id of that marker. It is deleted wherever
+  the marker is deleted (section 10). A task that writes no marker need not write it.
 
 *Request.* `merge` and `verify` have `"testOwners": {task: file}`, with the tasks of `junitXml`. The engine knows no
 default path. A request without the member is a usage error (exit code 3), as for any member.
 
 *Rules of the engine*, the same code for `merge` and `verify` (`TestOwners`):
 
-1. The file of a task is required if the task has an execution marker with the id of this run (`recordingId`, or the
-   `planId` of the plan), or if its report directory has a `TEST-*.xml` file. A file that exists is always read, also
-   if it is not required.
-2. It must be a JSON object with exactly the members above, `schemaVersion` 1, the `task` under which the request names
-   it, the `run` of this run, rows with exactly the members above and with numbers in the limits above, and no two
-   rows with the same `testClass`, `reportedClass`, and `name`.
-3. For every reported class that the file names, the reports and the rows must agree, name by name, with the identity
-   hash codes replaced: the sums of `executed`, of `skipped`, and of `failed` over the rows of a name are the numbers of test cases of that class and
-   name in the reports of the task that were not skipped, that were skipped, and that have a failure or an error. A
-   name with rows and without a test case, and a name of such a class with a test case and without a row, do not agree.
-   A test case with a failure counts as executed, also if it is marked as skipped too.
-4. The results of a reported class that the file names count for the top-level class of the `testClass` of each row.
-   The results of any other reported class count for its own top-level class, as before. A top-level class is the part
-   of the name before the first `$`. A failure that a report has for a suite and not for a test case counts for the
-   top-level class of the suite and, if the file names that class, for every test class that has a row of it.
-5. Anything else fails closed. `merge` refuses the recording. `verify` ends with exit code 2, one line
-   `TEST_OWNERS: <sentence>` for each problem, and no receipt. The sentence names the task and the file, and for rule 3
-   the reported class, the name, and both numbers, and it names the remedy: run the build again, so that the task
-   writes reports and file together, and keep other tasks from writing `TEST-*.xml` files into the report directory.
-   A file with another `run` is stale: it is the file of an earlier build that nothing deleted.
+1. **Marker, file, and reports belong together.** A task with an execution marker needs the file, and its `run` is the id
+   in the marker. Whether that is the id of this run is the question of the marker, as before (`STALE_EXECUTION`). A task
+   without a marker did not finish: if it has a `TEST-*.xml` file, nothing says who ran it, and it is refused.
+2. **The form is exact:** the members above and no others, the numbers in the limits above, no chain twice, no childless
+   row twice, `schemaVersion` 1, the `task` under which the request names the file. Sums that an `int` cannot hold are
+   refused as well.
+3. **File and reports agree**, in both directions: for every reported class and name the numbers of results that were
+   executed, skipped, and failed are equal, with the identity hash codes replaced. A test is in the reports under the
+   last class of its chain and its display name. What Gradle does with a childless composite depends on its version,
+   and the reports must agree with one of the two forms as a whole:
+   - Gradle 9.4.1 and 9.9.4 write a test case for each one with its display name. The class is the last one of the
+     chain. For a class without any test, it is the class before it in the chain, or `Gradle Test Run <task>` if there
+     is none.
+   - Gradle 9.0.0 writes one only for a skipped one that is not a class, and names it by its `descriptor`.
+4. **A result counts for the outermost class of its chain**, more exactly for the top-level class of it, which is the
+   part of the name before the first `$`. A childless composite counts as its numbers say, with its display name and
+   under the last class of the chain, whether the reports have it or not. A **class** without any test counts as one
+   skipped test of itself with its display name for each time: Gradle reports it as a success also if it was
+   disabled or its `@BeforeAll` gave up. A failure that a report has for a suite and not for a test case counts for every
+   test class with a result under that name, or for the top-level class of the name if there is none.
+5. **Anything else fails closed.** `merge` refuses the recording. `verify` ends with exit code 2, one line
+   `TEST_OWNERS: <sentence>` for each problem, and no receipt. The sentence names the task and the file, for rule 3
+   the reported class, the name, and both numbers, and the remedy: run the build again, so that the task writes
+   reports and file together, and keep other tasks from writing `TEST-*.xml` files into the report directory. If the
+   reports have a merged retry (`flakyFailure`, `rerunFailure`, and the same with `Error`), the sentence says to turn
+   `reports.junitXml.mergeReruns` off, which writes several results as one test case. A result with an empty chain is
+   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it.
+
+*The recorder names the same class.* A shard names the test class that ran: the outermost class of the chain. `merge`
+compares the two: a class that ran a test and is in no shard of its task, and a class that a shard names and that has
+no result, refuse the recording, and the message has the chain. For a JUnit 4 suite (`@RunWith(Suite.class)`,
+`Enclosed`) the recorder names the suite. For a suite of the JUnit Platform (`@Suite`) it has to name the suite as well
+(**Changed**; it named the listed classes, "a suite class only lists test classes"). The reasons: a member class of a
+suite normally runs on its own too. If the results of both runs count for the member, every run that selects only
+the member has half of the results that the baseline has, and fails with `FEWER_TESTS`; a suite that is selected
+because its source changed never has a result, and fails with `TEST_NOT_EXECUTED`; and a suite that runs its members
+with other options of the platform is credited to a class that ran without them. With the suite as the test class,
+nothing about it is special: it is selected for everything that it ran in the recording, the classes of its members
+included, and it has its own results to show.
 
 After rule 4 every test class has exactly the results that it ran, in `coverage.json` and in a receipt. The format of
-both is unchanged: the inventory entry of `p.LowerTest` has the counts of `p.Base$Cases` that `p.LowerTest` ran. All
-rules of this section then hold for an inherited nested class as for a test that the class declares itself, without
-an exception:
+both is unchanged: the inventory entry of `p.LowerTest` has the counts of `p.Base$Cases` that `p.LowerTest` ran, and that
+of `p.OldSuite` those of `p.OldTest` that the suite ran. All rules of this section then hold for an inherited nested class
+and for a member of a suite as for a test that the class declares itself, without an exception:
 
 - A class is executed if it has a result, and that can be a result of an inherited nested class alone.
 - A new class, a deleted class, a renamed class, a class that moves to another task by its source set or by a tag,
   and a class that no task runs after a typing error in its tag are found by the rules above (`TEST_NOT_EXECUTED`,
-  `FEWER_TESTS`, `NEW_SKIP`, moved tests, classes without a result), each for the class that it happened to.
+  `FEWER_TESTS`, `NEW_SKIP`, moved tests, classes without a result), each for the class that it happened to. The
+  message adds the class that ran if the reported class does not say it: `p.Base$Cases (run by p.LowerTest)`.
 - The plan selects a test class for the reasons that every class has. It does not select the other classes that inherit
   the same nested class with it any more (`SHARED_RESULTS` is gone, **Changed**).
 - An edit of the base class that can take tests away (`TEST_WEAKENED` for its source, or a changed file without the
   append-only check) excuses a lower count of every class that inherits from it, as it does for a test that the base
   class declares for its subclasses. It does not excuse a class without any result, and no additional skip.
-- A base class in a library needs nothing special: the rows name the test class of the project that ran its nested
+- A base class in a library needs nothing special: the chain names the test class of the project that ran its nested
   class.
-- A member class of an interface is static: JUnit runs it on its own, once, and report and recorder both lead to its
-  top-level class, without a row. Spock reports an inherited feature under the specification that ran (seen with Spock
-  2.4-groovy-5.0 and Gradle 9.9.4), so it has no row either.
+- A `@ParameterizedClass` that is disabled or has no invocation does not disturb a recording. If it ran tests in the
+  baseline, its additional skip is `NEW_SKIP`, as for every other disabled test.
 
 A baseline that an engine between the commits `ac43475` and `8551354` of this repository recorded for a project with an
 inherited nested class has the results of all classes in the entry of each of them. No release contains such an
 engine. A run against such a baseline fails with `FEWER_TESTS`; record the baseline again.
 
+*Seen*, not promised by Gradle: the chains and both forms of the reports, in probe builds with Gradle 9.0.0, 9.4.1, and
+9.9.4 and JUnit 6.0.3 (two levels of inherited nested classes, both kinds of suites, a suite in a suite, `Enclosed`,
+disabled, aborted, empty, and failing factories, templates, and parameterized classes, failing and aborting
+`@BeforeAll` and `@AfterAll`). A version that writes something else is refused by rule 3 where it matters. Known limits,
+all of them refused and not passed: with Gradle 9.0.0, a factory that aborts after its first tests, because this
+version writes a test case for it although it has children; tests of an engine without classes in a `@Suite`, with
+Gradle 9.4.1, which reports them under the suite and not under the name that their descriptor has; and with Gradle 9.4
+and later, descriptors with the same names on the whole path, which are one node there.
+
 **Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
 in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
-class and name in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
+class and name for this test class in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
 is missing if its class is no test class of the head graph any more, if its class has no report in its task although it
 was selected there or ran in another task, or if one of its names ran less often than in the baseline. This check does
 not ask whether an edit explains the loss, unlike `FEWER_TESTS`: a test that is renamed and disabled, moved to another
@@ -1145,15 +1177,15 @@ everything.
   what the engine was told, for example because of a `doFirst`. It then writes no marker, so there is no receipt and no
   baseline. An action of a task that the plan skips does not run, so it is not seen.
 - Test owners (section 9): while the gate or a recording is active, a `TestListener` on every participating `Test` task
-  notes for each result the test class that ran it, from the chain of its descriptors, and the task writes the file from
-  that in the `doLast` that writes the marker, before the marker and with the same id. The task writes it also without a
-  result and after a failed test, with an empty `owners` if no reported class has a foreign result. A task that writes
-  no marker, because its setup differed, writes no file either. The file is next to the markers, one for each task, and
-  is an output of the task as its reports are. Such a task is never up to date or from the cache (above), so nothing
-  restores an old file; if something did, its `run` is the id of an earlier build and the engine refuses it. A plain
-  `test` run has no listener and writes nothing. That the chain names the class that ran, two levels of nested classes
-  deep, was seen in a probe build with Gradle 9.0.0, 9.4.1, and 9.9.4; the functional tests of the plugin have to show
-  it, and that the names are those of the report, for each Gradle version that it supports.
+  notes every result with its chain, and the task writes the file from that in the `doLast` that writes the marker,
+  before the marker and with the same id, also without a result and after a failed test. A childless composite ends
+  with `afterSuite` and has no `afterTest`, so the listener has to follow both. A task that writes no marker, because
+  its setup differed, writes no file either. The file is next to the markers, one for each task, and is an output of
+  the task as its reports are. Such a task is never up to date or from the cache (above), so nothing restores an old
+  file; if something did, its `run` is not the id in the marker and the engine refuses it. A plain `test` run has no
+  listener and writes nothing.
+- `reports.junitXml.mergeReruns` is off for a participating task while the gate or a recording is active: it writes all
+  attempts of a retried test as one test case, which does not agree with the results (section 9).
 - A `--tests` option on a participating task fails the build while the gate or the recording is active.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
