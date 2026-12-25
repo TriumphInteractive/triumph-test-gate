@@ -40,6 +40,22 @@ Results that a library keeps::
 The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; the cache of an actuator operation; the second-level and query caches of Hibernate; and a `Scope` object that several application contexts share, because each context counts on its own. +
 *What to do:* add the path of such code to `alwaysFullRun`.
 
+A cache that you write yourself::
+Some callbacks count as xref:escalations.adoc#kept[asked each time], from the list of the gate or from your `perCallCallbacks`. If your own code keeps the answer of such a method, in a map or with `Mono.cache()`, a later test class gets it without a trace in its recording. A cache through `@Cacheable` is seen. The same holds for the user that a web session keeps after a sign-in, if test classes share the session cookie. +
+*What to do:* use `@Cacheable`, or add the path of the method to `alwaysFullRun`. Let each test class sign in on its own.
+
+[#late]
+Results that arrive later::
+The gate xref:escalations.adoc#late-results[follows a `CompletableFuture`] and fails the recording for the other asynchronous types that it knows, if a framework may keep the result. It does not notice these cases, and the code that runs later counts for whichever test runs then:
+
+* an action that was attached to the `CompletableFuture` with `whenComplete` or `thenApply` before the method returned it
+* asynchronous types that it does not know, such as the `Future` of Vert.x or Vavr, a Kotlin `ReceiveChannel`, and a `DeferredResult` or `WebAsyncTask` that does not come from a controller
+* an object that only holds a future or a publisher in a field or a collection
+* a method without a result that starts work on another thread, and a `Supplier` that computes its value once, when it is first asked
+
++
+*What to do:* add the path of the code that makes such a value to `alwaysFullRun`.
+
 Background work of an earlier test::
 If work that test A started still runs while test B runs, the entered methods count for B. A change to them selects B but not A. Work that ends between two test classes counts for both. +
 *What to do:* wait for background work in the test that starts it.
@@ -54,8 +70,8 @@ A changed GSP file requires all tests if its page ran during startup, or if a cl
 *What to do:* add the path of such a page to `alwaysFullRun`.
 
 Line numbers and the build time::
-Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. The build time in Spring Boot's `build-info.properties` is left out of the comparison, so a test that depends on it is not selected by a new time. +
-*What to do:* don't assert on either. If you must, declare the test in `sourceReadingTests`.
+Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. The build time and the line endings of Spring Boot's `build-info.properties` are left out of the comparison, so a test that depends on them is not selected by them. +
+*What to do:* don't assert on them. If you must, declare the test in `sourceReadingTests`.
 
 Tests that run only in parallel mode::
 A recording turns the parallel execution of JUnit Jupiter off. A test that is enabled only while it is on is skipped in the recording, so the baseline has no coverage of it, and a change that only this test would catch does not select it. +
@@ -112,7 +128,7 @@ The default seal detects accidents and is not a signature. Neither the seal nor 
 == A Run Can Fail Although No Test Is Broken
 
 A known test that you skip::
-No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. +
+No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. A test that moves to another test task and gets another name at the same time counts as missing. +
 *What to do:* record a baseline with the change. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
 
 Test names that change::
@@ -158,6 +174,10 @@ Code whose result a framework keeps::
 An edit of a cached method, of a lazy bean, or of a callback such as a `UserDetailsService` or a JPA `AttributeConverter` requires all tests if test classes share a context. +
 *What to do:* xref:escalations.adoc#kept[what a framework keeps] lists what stays scoped. Close every context that a test opens itself.
 
+Reactive callbacks and caches::
+If test classes share a context, a cached method that returns a `Mono`, or a reactive callback that the gate does not know, makes every recording fail. Without a baseline, every run is a full run. The common contracts of WebFlux and of reactive Spring Security are known. +
+*What to do:* see xref:escalations.adoc#late-results[results that arrive later] and xref:troubleshooting.adoc#uncertain-async[the ways out].
+
 Startup code that reads classes::
 If code that runs during startup scans the classes of the project, every changed class xref:escalations.adoc#BOOT_READS_CLASSES[requires all tests]. +
 *What to do:* see the entry of that code.
@@ -186,7 +206,8 @@ Most of these stop the build or the recording with a message. xref:troubleshooti
 * Tests that run in parallel within one JVM, while recording. The recording turns that off for JUnit Jupiter. For Spock, turn `runner.parallel` off yourself. Parallel forks are fine.
 * Recording with load-time weaving, or with another Java agent that changes or loads project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes fails the recording.
 * Recording of Spring tests in AOT mode.
-* A cached method that returns a reactive type, or a future other than `CompletableFuture`. The recording fails, so there is no baseline.
+* In a project whose test classes share a context: a cached method that returns a reactive type or a future other than `CompletableFuture`, and a singleton bean that is itself a publisher, such as a `FluxMessageChannel`. xref:escalations.adoc#late-results[The recording fails], so there is no baseline, and no setting changes that.
+* A `@TestFactory` that makes no tests, as the only test of its class, with Gradle 9.0.0. That version writes no report for it, so the recording fails. Gradle 9.4.1, 9.8.0, and 9.9.4 are fine.
 * A test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures. That jar must contain xref:configuration.adoc#project-jar[exactly the compiled classes], so a multi-release jar is not supported either.
 * `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), and tasks with `dryRun` or `testDefinitionDirs`.
 * A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`.

@@ -123,7 +123,7 @@ Some messages with this code say more:
 [cols="2,3",options="header"]
 |===
 |The message says |Meaning and remedy
-|`Git does not track the file, so it is compared with what the baseline recorded` |See <<generated>>
+|`The checked-out commit does not contain this path. The gate compares it with the baseline inventory` |See <<generated>>
 |`... changed. It decides which bytes a checkout writes for other files` |A `.gitattributes` file changed, in any directory. No option turns this off. Record a new baseline after the merge
 |`... was deleted, but compiled classes still come from it` |Old class files are left in the build directory. Build again
 |The path of a Git submodule |The submodule is not checked out, is at another commit than the one that is recorded, or has changed files. Check the submodules out for the recording and for every run
@@ -132,14 +132,14 @@ Some messages with this code say more:
 [#generated]
 === Files That Git Does Not Track
 
-Every file below a source or resource directory of the project takes part in the build, also one that Git ignores or that is not added yet. The gate therefore compares these files with what the baseline recorded. A difference is a changed file like any other, with <<POLICY_PATH>> or <<UNMAPPED_FILE>> and the addition `Git does not track the file`.
+Every file below a source or resource directory of the project takes part in the build, also one that Git ignores or that is not added yet. The gate therefore compares these files with what the baseline recorded. A difference is a changed file like any other, with <<POLICY_PATH>> or <<UNMAPPED_FILE>> and the addition `The checked-out commit does not contain this path`.
 
 [cols="2,3",options="header"]
 |===
 |The file is |What to do
 |A local settings file that tests can read, such as an ignored `application-local.yml` |The full run is right: your tests run against something that the baseline did not have. For scoped runs, record a xref:ci-setup.adoc#developers[baseline of your own], or move the file out of the source directories
 |A file that your build writes with other bytes each time, such as a generated resource with a time stamp |Name exactly that file in xref:configuration.adoc#ignored[`policy.ignored`]. For a file that Git does not track, the entry also leaves out the built-in rules. The plan then lists the file under `ignoredChanges`, and the output says `policy.ignored leaves out 1 changed file: ...`
-|`META-INF/build-info.properties` of Spring Boot (`buildInfo()`) |Nothing. The time of the build in it is left out of the comparison. Any other change of the file counts
+|`META-INF/build-info.properties` of Spring Boot (`buildInfo()`) |Nothing. The time of the build and the line endings of the file are left out of the comparison, so a baseline from Linux also works on Windows. Any other change of the file counts, also a property that you add
 |`git.properties` of a Git properties plugin, in a resource directory |It changes with each commit, so name it in `policy.ignored`, unless a test reads it. This project has not tried that plugin
 |A generated source whose classes stay the same, for example with a new time in a comment |Nothing. Equal classes are no change
 |===
@@ -176,7 +176,7 @@ Everything else requires all tests. Common cases:
 * a new top-level class in the file, or changed annotations, modifiers, or supertypes of a class
 * an import on demand (`.*`) that was added, removed, or moved, a removed or changed import, and an import of a name that the file already uses
 * in a Spock table: a changed row, a new row that is not at the end, a cell that is not a literal, a second table, or a data pipe
-* a test file that moves, including to the source set of another test task: for the gate, one file was deleted and one was added. A class that moves between test tasks must still run in one of them, or the run xref:troubleshooting.adoc#missing-tests[fails with `FEWER_TESTS`]
+* a test file that moves, including to the source set of another test task: for the gate, one file was deleted and one was added. All tests of a class that moves between test tasks must still run in one of them, or the run xref:troubleshooting.adoc#missing-tests[fails]
 
 A new test also requires all tests where the gate can't know what the addition does:
 
@@ -286,15 +286,33 @@ For libraries that this table does not know, the gate looks at _callbacks_: meth
 [cols="1,3",options="header"]
 |===
 |Stays scoped |Callbacks that a library asks each time and whose result it does not keep. The common ones: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
-|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
+|Stays scoped, WebFlux |`WebFilter`, `WebHandler`, `WebExceptionHandler`, `HandlerFunction`, `HandlerFilterFunction`, `ExchangeFilterFunction`, and `WebSocketHandler`, the use of an argument resolver, `decode` and `encode` of a codec, reading and writing of an HTTP message, and `ReactiveAuditorAware` of Spring Data
+|Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `ServerSecurityContextRepository`, `ServerAuthenticationConverter`, `ServerAuthenticationEntryPoint`, `ServerAccessDeniedHandler`, `ServerWebExchangeMatcher.matches`, and the handlers for the success and the failure of a sign-in and for a sign-out
+|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
 |Not a callback |Lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
 |===
 
 Three setups make this much wider:
 
-* *A context that a test leaves open*, for example in a static field, or an application that a test starts and does not close. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. Close what a test opens.
-* *Cached results that arrive later.* A cached method that returns a `Mono`, a `Flux`, or a future other than `CompletableFuture` can't be followed. The recording then fails as uncertain, so there is no baseline, and every run is a full run.
+* *A context that a test makes and does not close*, in a static field or in a local variable, or an application that a test starts and leaves running. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. The recording writes a line that begins with `Test Gate: a bean factory or an application context` and names the test class to the error output of the tests, which is in the test report. Close what a test opens, for example with try-with-resources.
+* *Results that arrive later.* See <<late-results>>.
 * *Slow lazy beans on background threads.* While such a bean is created, code that other threads run counts as startup too.
+
+[#late-results]
+==== Results That Arrive Later
+
+A method can return before its result exists: it returns a future or a publisher, and other code makes the value later. If a framework may keep that result, the gate has to know that code too.
+
+[cols="2,3",options="header"]
+|===
+|The method returns |What the gate does
+|A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more full runs
+|Another asynchronous result: `Mono`, `Flux`, and every other Reactive Streams publisher, `Flow` and `Deferred` of Kotlin, the types of RxJava and Mutiny, a `Future` of Guava, Netty, or Scala, or a Grails `Promise` |It can't follow the result. If a framework may keep it, xref:troubleshooting.adoc#uncertain-async[the recording fails as uncertain], so there is no baseline, and every run is a full run
+|===
+
+A framework may keep the result of a cached method, of a bean that it keeps, and of a callback that is not in the rows `Stays scoped` above, if test classes share a context. Not affected are `@Async` methods, controllers that return a `Mono` or a future, calls with `WebClient` in a test, and test classes without a shared context.
+
+xref:known-limitations.adoc#late[Known limitations] names the late results that the gate does not notice.
 
 [#BOOT_SHAPE_CHANGED]
 === `BOOT_SHAPE_CHANGED`

@@ -54,7 +54,7 @@ plugins {
 
    Tests that read compiled classes with ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, or a similar library need no entry.
 5. A file that the gate knows nothing about, for example test data, requires all tests when it changes. That is the safe result, so leave it. Suggest `policy.ignored` only for a single known file, only if no production code reads it and every test that reads it is declared, and let the user decide. Never ignore a whole directory such as `.github/**`.
-6. A file below a source or resource directory counts even if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `Git does not track the file`. Then, and only then, name exactly that file in `policy.ignored`, and tell the user. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
+6. A file below a source or resource directory counts even if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `The checked-out commit does not contain this path`. Then, and only then, name exactly that file in `policy.ignored`, and tell the user. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
 7. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
 
 ## Step 3: Record a Baseline
@@ -65,7 +65,7 @@ Ask before you commit. The checkout must be clean and must contain the build fil
 ./gradlew testGateMergeCoverage -PtestGateCollect=true
 ```
 
-If it fails, read the reason: a failed test, parallel test classes, or a class that could not be recorded. Fix the cause. Never edit the JSON files.
+If it fails, read the reason: a failed test, parallel test classes, a class that could not be recorded, or a reactive result that `the recorder cannot follow`. For the last one, `policy.perCallCallbacks` helps only if the library asks the method each time and keeps nothing. Check that in the library, and let the user decide. Fix the cause. Never edit the JSON files.
 
 A baseline narrows runs only with the operating system, architecture, Gradle version, and plugin version of the recording, and with the same Java for the tests, by exact version and vendor. Record it where the gate will run. On another system, record another one.
 

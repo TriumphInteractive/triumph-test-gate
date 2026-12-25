@@ -43,7 +43,7 @@ testGate {
         // ]
         // ignored = ['design/**']
         // disabledRules = ['spring-boot:layout-file']
-        // perCallCallbacks = ['com.example.lib.Formatter.format']
+        // perCallCallbacks = ['org.springframework.cloud.gateway.filter.GatewayFilter.filter']
     }
 
     shadow {
@@ -157,16 +157,19 @@ If test classes share a context, an edit of a method that overrides a method of 
 ----
 testGate {
     policy {
-        perCallCallbacks = ['com.example.lib.Formatter.format', 'com.example.lib.Rule.*']
+        perCallCallbacks = [
+            'org.springframework.cloud.gateway.filter.GatewayFilter.filter',
+            'com.example.lib.Rule.*'
+        ]
     }
 }
 ----
 
-An entry is the binary name of the library type that declares the method, a dot, and the name of the method, or `+*+` for all its methods. A name covers all overloads, and a nested type is written with `$`. Any other form is an error.
+An entry is the binary name of the library type that declares the method, a dot, and the name of the method, or `+*+` for all its methods. A name covers all overloads, and a nested type is written with `$`. Every part must be a Java identifier. White space, a Java keyword, a comma, and any other wildcard fail the build.
 
-The gate can't check this statement. If the library does keep a result, a test that only reads the kept result is not selected, so a wrong entry can hide a failing test. A change of the list requires all tests until a baseline was recorded with it.
+The first entry is an example of a reactive callback. Such a method returns a `Mono`, and xref:escalations.adoc#late-results[the gate can't follow that]. If the gate does not know the contract, the recording fails. The message names the method of your class, and the entry needs the library type that declares it. This project has not checked the libraries in this example. Look up first whether the library asks the method each time, in your version and with your settings: the answer of a `ReactiveHealthIndicator`, for example, is kept if `management.endpoint.health.cache.time-to-live` is set.
 
-This option is described from the specification and was not run for this page.
+The gate can't check this statement. If the library does keep a result, a test that only reads the kept result is not selected, so a wrong entry can hide a failing test. The same holds for a cache that you write yourself around such a method, for example a map or `Mono.cache()`. A change of the list requires all tests, with xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`], until a baseline was recorded with it. The gate passes the list to the recorder, so don't set the system property `testgate.perCallCallbacks` yourself: that is an error.
 
 [#rules]
 === Built-In Rules
@@ -338,12 +341,10 @@ testGate {
 }
 ----
 
-* Give names, not values. For each name, the gate stores the value that `systemProperties` of each test task has, and compares it like a JUnit option: another value, a new entry, or a removed one requires all tests, and a change while the build runs fails the task.
+* Give names, not values: `spring.profiles.active=test` is an error. For each name, the gate stores the value that `systemProperties` of each test task has, and compares it like a JUnit option: another value, a new entry, or a removed one requires all tests, and a change while the build runs fails the task.
 * The values are in the baseline, the plan, and messages as clear text. Never name a property that holds a secret.
 * Only `systemProperties` of the test tasks count. A value from an argument file, an environment variable, an argument provider, or test code is not compared.
 * With `--info`, the plan and the recording print `Test system properties not compared: [...]` with the names that the tasks set and that you did not name.
-
-This option is described from the source and was not run for this page.
 
 [#project-jar]
 === The Jar of the Project

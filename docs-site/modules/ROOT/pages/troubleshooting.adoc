@@ -58,6 +58,7 @@ While the gate is active, a `Test` task with failing tests does not fail by itse
 |`TEST_FAILED` |A test class has a failed test. Gradle names the test under the heading of the test task, and its report is in `build/reports/tests` |Fix the code or the test. This is the gate doing its job
 |`TASK_NOT_EXECUTED` |A test task with selected tests did not run, or did not finish |Look for the failure that stopped it, above in the output
 |`TEST_NOT_EXECUTED`, `FEWER_TESTS`, `NEW_SKIP` |A test that the plan or the baseline expects has no result, ran less often, or was skipped |See <<missing-tests>>
+|`TEST_OWNERS` |The file in which a test task notes which class ran each inherited `@Nested` test is missing, is from another run, or does not fit the reports. This failure writes no receipt |Run the build again, so that the task writes its reports and the file together. If it happens again, look for another task that writes `TEST-*.xml` files into the report directory
 |`UNSELECTED_TEST_EXECUTED` |In a scoped run, a test class has a result in a test task although the plan did not select it. Or a result belongs to a test task that the plan does not know |Look for something that starts test classes apart from the filter of the task, or that writes JUnit XML into the report directory of the task while its tests run. If nothing does, report it
 |`STALE_EXECUTION` |The results of a test task belong to another plan |Two builds shared the build directory. Run again, one build at a time
 |`HEAD_CHANGED`, `WORKING_TREE_CHANGED`, `HEAD_GRAPH_CHANGED` |A file or the commit changed between the plan and the check |See <<tree-changed>>
@@ -109,22 +110,33 @@ Note: com.example.LaterTest skipped 'waits()' 1 times in :test. The baseline doe
 PASSED: 1 test class ran as planned (SCOPED)
 ----
 
+A test class that moved to another test task by a tag, and one whose tag no task includes:
+
+[source,text]
+----
+Note: com.example.GreetingTest did not run in :test, where it ran in the baseline. The plan names an edit of its sources, and the other test tasks ran every test that the baseline has of it.
+
+TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not run. The plan names an edit of its sources, which explains a class whose tests run in another test task now. But no other task has a result of it.
+----
+
 [cols="2,3,3",options="header"]
 |===
 |What happened |What the gate does |What to do
-|You deleted a test, a test class, or changed a test |The plan runs everything, with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. The check accepts the smaller number, because the plan saw the edit |Nothing. The review sees the reason in the plan
+|You deleted a test or a test class, changed a test, or left a class without any test, for example as an abstract class or a helper |The plan runs everything, with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. The check accepts the smaller number, also zero, because the plan saw the edit |Nothing. The review sees the reason in the plan
 |A test ran less often, and no edit of its file explains it |`FEWER_TESTS`, with both numbers |Find what took the test away: a tag, a data file with fewer rows, a test factory that makes fewer tests, or <<names,a name that changes>>
-|A selected test class has no result |`TEST_NOT_EXECUTED` |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
+|A selected test class has no result |`TEST_NOT_EXECUTED`. For a class of the baseline that you edited, the message says why the edit does not explain it |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
+|The baseline has results of a class, the graph finds no test in it, and you did not edit it |`TEST_NOT_EXECUTED` with `the graph finds no test in it` |Something else took its tests away, for example a change in a base class or a library. Restore them, or delete the class
 |A test of the baseline is skipped now |`NEW_SKIP`, with the name and both numbers |Something that the test assumes is missing here, for example a service or an environment variable: provide it. If you disabled it on purpose, see below
 |You added a test that is disabled, or a class of disabled tests |The run passes with a `Note:`, if the baseline does not know the name and no test of the baseline is missing in this run |Nothing
 |You renamed a test and disabled it, or replaced a test by a disabled one |`NEW_SKIP`: the old name is missing in the same run, so the skipped test may stand in for it |Do it in two steps: first the rename, then a baseline, then the skip. Or accept the cost below
-|You moved a test class to another test task |Everything runs (`TEST_WEAKENED`, xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The class must run in one of the tasks, with every test that the old task ran, or `FEWER_TESTS` names the task that lost it |Make sure that the new task does not leave the class out, for example by a tag or a pattern. If the moved test is also disabled, `NEW_SKIP`
+|You moved a test class to another test task, by its source set or by a tag |Everything runs (`TEST_WEAKENED`, for another source set also xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The check passes if the other tasks ran every test that the baseline has of the class. For a tag it prints a `Note:` |Nothing
+|You moved a test class, and a test got lost, or no task runs the class, for example because of a typing error in the tag |`TEST_NOT_EXECUTED` or `FEWER_TESTS`, with the first name that is missing, or `no other task has a result of it` |Correct the tag or the pattern, so that one task runs the class. If you also renamed a test, do it in two steps with a baseline in between. A test that is also disabled now is a `NEW_SKIP`
 |You renamed a test task |Everything runs (xref:escalations.adoc#NEW_TEST_TASK[`NEW_TEST_TASK`], xref:escalations.adoc#TEST_TASK_MISSING[`TEST_TASK_MISSING`]), and its classes are compared with those of the old task |Nothing, if no test got lost on the way
 |===
 
 *A skip or a smaller number that you want.* No mode accepts a known test that is skipped now, and none accepts a missing test that no edit explains. The way out is a baseline that was recorded with the change, because a recording compares with nothing. Until then the gate is red for that change, on purpose: a skip is the cheapest way to turn a red test green.
 
-*Without a usable baseline commit.* If the plan says xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`], xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for its receipt, the gate cannot compare the sources with the baseline, so it knows no edit. Then also a deleted or edited test fails with `FEWER_TESTS`, and the message ends with that reason and what to do: fetch the history, or let the run decide that has the seal key, normally the one of CI.
+*Without a usable baseline commit.* If the plan says xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`], xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for its receipt, the gate cannot compare the sources with the baseline, so it knows no edit. Then also a deleted or edited test fails with `FEWER_TESTS`, and a class that has no test any more with `TEST_NOT_EXECUTED`, and the message ends with that reason and what to do: fetch the history, or let the run decide that has the seal key, normally the one of CI.
 
 [#tree-changed]
 === A File Changed During the Run
@@ -190,7 +202,7 @@ A controlled task makes this comparison in every run, even if the plan selects n
 |`policy.canaries`, `policy.sourceReadingTests` with `... is not a test class of this project` |Give the fully qualified name of a top-level test class of a controlled test task
 |`policy.ignored`, `policy.alwaysFullRun`, `policy.sourceReadingTests` with `Glob '...'` |See xref:configuration.adoc#globs[globs]
 |`policy.disabledRules` |Use one of the ids that the message lists. See xref:configuration.adoc#rules[built-in rules]
-|`policy.perCallCallbacks` |Write each entry as `a.b.Type.method` or `a.b.Type.*`. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
+|`policy.perCallCallbacks` with `Invalid callback` |Write each entry as `a.b.Type.method` or `a.b.Type.*`, without white space. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
 |`adapters` |The engine did not find an enabled adapter on its class path. The adapter plugins add it themselves, so report this with your build file
 |`repository` with `is not in a Git working tree` |Run the build in a checkout. A bare repository is not enough
 |`repository` with `has no commit that is checked out` |Commit first
@@ -249,7 +261,9 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |`... did not run in this recording. Take a task that can be skipped out of testGate.testTasks` |A condition skipped a test task. Run it in the recording, or name the other tasks in `testGate.testTasks`
 |`The test reports of ... are missing` |The task ran, but its JUnit XML directory does not exist. Look for a task or a test that deletes or moves it
 |`Test class ... ran but is in no shard` |The class has a report, but the recorder did not see it run. It ran outside the recorded test JVM
-|`Test class ... is in a shard but has no report` |The recorder saw the class, but there is no JUnit XML for it. Look for something that deletes or filters reports
+|`Test class ... is in a shard but has no report` |The recorder saw the class, but there is no JUnit XML for it. Look for something that deletes or filters reports. With Gradle 9.0.0, a class whose only test is a `@TestFactory` without tests has no report either: use a newer Gradle, let the factory make a test, or leave the class out of the task
+|`... returned a ... whose value may be made after the method has returned: the recorder cannot follow that` |See <<uncertain-async>>
+|A message about the test owners of a task, with a file `....owners.json` |Record again. The causes are those of `TEST_OWNERS` in <<verify>>
 |`Class ... differs from its class file`, `Class ... has no class file`, or `Class ... was loaded before the recording agent` |Another Java agent, load-time weaving, or a class that is generated at run time changed or added project classes. See xref:known-limitations.adoc#not-supported[what is not supported]
 |`Class ... was recorded with two different contents` |The recording saw one project class with two different contents. Look for two class directories or jars with the same class
 |`Spring AOT mode is not supported`, or a message about a context load that cannot be observed |The recorder could not follow Spring. Record without AOT. If the message is about a delegate or a context class, report it
@@ -260,6 +274,20 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |===
 
 `No tests ran in ... test classes` after a successful recording is information, not a failure: those classes had nothing to run, for example because their tags are excluded.
+
+[#uncertain-async]
+=== The Recorder Can't Follow a Result
+
+[source,text]
+----
+:test: The callback com.example.Sessions.getSession returned a org.reactivestreams.Publisher of the class reactor.core.publisher.MonoSupplier, whose value may be made after the method has returned: the recorder cannot follow that. If its library asks the method each time and keeps nothing, name the contract as a.b.Type.method in testGate.policy.perCallCallbacks
+----
+
+A method of your code returned a `Mono`, a `Flux`, or another result that arrives later, and a framework may keep it for later test classes. xref:escalations.adoc#late-results[Results that arrive later] says when that is so. What to do depends on the beginning of the message:
+
+* `The callback ...`: find the library type that declares the method. If the library asks it each time and keeps nothing, add that type and method to xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`].
+* `The operation CACHED_METHOD ...`: the message names the cached method. Cache the value itself instead of the `Mono`, or return a `CompletableFuture`.
+* Another operation, for example a bean that is itself a publisher: there is no setting for it. The project can't have a baseline as long as test classes share a context with that bean.
 
 [#build]
 == Messages of the Plugin
