@@ -1811,6 +1811,21 @@ named as limits in this section.
   that is no name fails `testGatePlan` with the line of the engine and leaves no plan; and recorded without
   the entry, the same method is in the boot set, the same edit is `FULL` with `BOOT_METHOD_CHANGED`, and a
   list that is added afterwards is `FULL` with `TOOLCHAIN_MISMATCH`.
+- Results under another name or in another task (**New**, tests only). Two rules of section 9 depend on what a
+  test task of Gradle writes into its reports, so the plugin runs them with the engine and the recorder
+  (`RealEngineResultsTest`, with the Gradle version of the build that runs the tests):
+  - Two test classes inherit a `@Nested` class, and one of them has no test of its own. The recording is accepted,
+    and each of the two has the results of both in the inventory. An edit of a class that only the recording links
+    to one of them is `SCOPED` with both, the other one with `SHARED_RESULTS`. The run passes, and its receipt is
+    accepted once the edit is committed. A failure of the inherited test is `TEST_FAILED` for both. The test class
+    reaches the edited class by a name that it puts together while it runs: with a reference in the source of one
+    subclass the graph selects all subclasses already (`DEPENDENCY_CHANGED`), so the new reason shows only for
+    what the recording alone knows.
+  - Two test tasks share their classes and split them by tag, and the baseline was recorded on a commit. A class
+    that gets the tag of the other task is `FULL` with `TEST_WEAKENED` alone and has no result in its old task. The
+    run passes with the notice of the engine, and its receipt is accepted once the edit is committed. If the test
+    also gets another name, the run fails with `TEST_NOT_EXECUTED`, which names the test that the other task did
+    not run.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
   time in one JVM make a recording `uncertain`. It is a JVM option after the system properties of the task, and the last
   argument provider, added directly before the tests start. So it goes before a value in the build script and in

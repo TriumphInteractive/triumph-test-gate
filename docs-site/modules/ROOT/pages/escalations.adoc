@@ -2,7 +2,7 @@
 
 A full run always has at least one reason. The plan prints all of them and stores them in `build/test-gate/selection.json`, each with a code, a subject, a sentence, and the path from the change to the subject.
 
-`testReasons` says for each selected test why it was chosen: `TEST_CHANGED`, `NEW_TEST`, `DEPENDENCY_CHANGED`, `SOURCE_READING_TEST`, `CANARY`, `NO_COVERAGE` (the recording does not know what the test depends on), or a startup code if `escalateOnBootSetTouch` is off.
+`testReasons` says for each selected test why it was chosen: `TEST_CHANGED`, `NEW_TEST`, `DEPENDENCY_CHANGED`, `SOURCE_READING_TEST`, `CANARY`, `NO_COVERAGE` (the recording does not know what the test depends on), `SHARED_RESULTS` (the class inherits a `@Nested` class that a selected test class inherits too, and the reports do not say which of them ran a test of it), or a startup code if `escalateOnBootSetTouch` is off.
 
 `decision` is what the gate does. `naturalDecision` is what the selector would have done without shadow mode, a forced run, or the kill-switch.
 
@@ -188,7 +188,7 @@ The receipt then has the outcome `FAILED` and lists the problems. A pipeline tha
 |===
 |Code in the receipt |Meaning
 |`TEST_FAILED` |A test failed
-|`TEST_NOT_EXECUTED`, `TASK_NOT_EXECUTED` |A planned test has no result, or its task did not finish
+|`TEST_NOT_EXECUTED`, `TASK_NOT_EXECUTED` |A planned test has no result, or its task did not finish. A class that an edit left without a test, or whose tests run in another test task now, needs no result; the message says why an edit does not explain a missing one
 |`UNSELECTED_TEST_EXECUTED` |A test ran that the plan does not contain
 |`FEWER_TESTS`, `NEW_SKIP` |A test class has fewer invocations or more skips than in the baseline
 |`STALE_EXECUTION` |The results belong to another plan
