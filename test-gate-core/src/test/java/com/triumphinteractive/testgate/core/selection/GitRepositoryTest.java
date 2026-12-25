@@ -6,11 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -93,6 +98,71 @@ class GitRepositoryTest {
     }
 
     @Test
+    void editThatKeepsSizeAndTimeIsFound() throws Exception {
+        Path file = repo.root.resolve("src/a.txt");
+        FileTime committed = Files.getLastModifiedTime(file);
+        repo.git("status");
+        Files.writeString(file, "b\n");
+        Files.setLastModifiedTime(file, committed);
+        assertEquals("", repo.git("status", "--porcelain"), "Git itself trusts the size and the time");
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void submoduleCommitAndEditsInsideItAreChanges() throws Exception {
+        TemporaryRepository library = new TemporaryRepository(temp.resolve("library"));
+        library.write("lib.txt", "1\n");
+        library.commit();
+        repo.git("submodule", "add", "-q", library.root.toUri().toString(), "lib");
+        base = repo.commit();
+        assertEquals(Map.of(), changes());
+
+        repo.write("lib/untracked.txt", "x\n");
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+        repo.delete("lib/untracked.txt");
+        repo.write("lib/lib.txt", "2\n");
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+        TemporaryRepository checkout = new TemporaryRepository(repo.root.resolve("lib"));
+        checkout.commit();
+        assertEquals(Map.of("lib", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void changedLinkTargetIsFound() throws Exception {
+        Path link = repo.root.resolve("src/link.txt");
+        try {
+            Files.createSymbolicLink(link, Path.of("a.txt"));
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "This user cannot create symbolic links");
+        }
+        repo.git("config", "core.symlinks", "true");
+        base = repo.commit();
+        assertEquals(Map.of(), changes());
+        Files.delete(link);
+        Files.createSymbolicLink(link, Path.of("c.txt"));
+        assertEquals(Map.of("src/link.txt", Status.MODIFIED), changes());
+        Files.delete(link);
+        Files.writeString(link, "a.txt");
+        assertEquals(Map.of("src/link.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void executableFlagIsAChangeWhereTheFileSystemHasIt() throws Exception {
+        Path file = repo.root.resolve("src/a.txt");
+        assumeTrue(Files.getFileStore(file).supportsFileAttributeView("posix"));
+        repo.git("config", "core.fileMode", "true");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertEquals(Map.of("src/a.txt", Status.MODIFIED), changes());
+    }
+
+    @Test
+    void fileThatBecameADirectoryIsDeletionAndAddition() throws Exception {
+        repo.delete("src/a.txt");
+        repo.write("src/a.txt/inner.txt", "x\n");
+        assertEquals(Map.of("src/a.txt", Status.DELETED, "src/a.txt/inner.txt", Status.ADDED), changes());
+    }
+
+    @Test
     void trackedFileThatMatchesGitignoreIsReported() throws Exception {
         repo.write("x.local", "x\n");
         repo.git("add", "-f", "x.local");
@@ -161,7 +231,21 @@ class GitRepositoryTest {
         assertEquals(List.of(new ChangedFile("src/a.txt", Status.MODIFIED)),
                 GitRepository.open(linked).changes(base, List.of()));
         assertThrows(GitException.class, () -> GitRepository.open(repo.root.resolve("src")));
-        assertThrows(GitException.class, () -> GitRepository.open(Files.createDirectory(temp.resolve("plain"))));
+    }
+
+    @Test
+    void directoryWithoutRepositoryAndRepositoryWithoutCommitNameTheRepository() throws Exception {
+        Path plain = Files.createDirectory(temp.resolve("plain"));
+        ConfigurationException none = assertThrows(ConfigurationException.class, () -> GitRepository.open(plain));
+        assertEquals("repository", none.option());
+        assertTrue(none.getMessage().startsWith(plain + " is not in a Git working tree."), none.getMessage());
+
+        TemporaryRepository unborn = new TemporaryRepository(temp.resolve("unborn"));
+        ConfigurationException empty = assertThrows(ConfigurationException.class,
+                () -> GitRepository.open(unborn.root).head());
+        assertEquals("repository", empty.option());
+        assertTrue(empty.getMessage().startsWith(unborn.root + " has no commit that is checked out."),
+                empty.getMessage());
     }
 
     @Test

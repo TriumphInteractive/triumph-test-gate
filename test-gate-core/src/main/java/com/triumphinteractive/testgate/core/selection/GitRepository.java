@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.selection;
 
+import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,11 +19,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -33,12 +38,17 @@ import java.util.regex.Pattern;
  */
 public final class GitRepository {
 
-    private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    /** What {@link ConfigurationException} names instead of an option of the build. */
+    private static final String REPOSITORY = "repository";
+    private static final Pattern COMMIT =Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final List<String> SETTINGS = List.of(
             "core.quotepath=false", "core.fsmonitor=false", "core.untrackedCache=false", "core.sparseCheckout=false",
             "core.splitIndex=false", "core.safecrlf=false", "core.hooksPath=/dev/null", "diff.autoRefreshIndex=true");
 
+    private static final Executor THREADS = call -> Thread.ofPlatform().daemon().name("test-gate-git").start(call);
+
     private final Path root;
+    private final Queue<CompletableFuture<?>> calls = new ConcurrentLinkedQueue<>();
 
     private GitRepository(Path root) {
         this.root = root;
@@ -47,16 +57,24 @@ public final class GitRepository {
     /** @param root top level of the working tree */
     public static GitRepository open(Path root) {
         GitRepository git = new GitRepository(root);
-        String prefix = git.text(git.run(Map.of(), null, "rev-parse", "--show-prefix").checked()).strip();
-        if (!prefix.isEmpty()) {
+        Result found = git.run(Map.of(), null, "rev-parse", "--show-prefix");
+        if (found.exitCode() != 0) {
+            throw new ConfigurationException(REPOSITORY, root + " is not in a Git working tree. The gate compares the "
+                    + "files with a commit. Git said: " + found.error());
+        }
+        if (!git.text(found.output()).isBlank()) {
             throw new GitException(root + " is not the top level of a Git working tree");
         }
         return git;
     }
 
     public String head() {
-        return text(run(Map.of(), null, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}").checked())
-                .strip();
+        Result head = run(Map.of(), null, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}");
+        if (head.exitCode() != 0) {
+            throw new ConfigurationException(REPOSITORY, root + " has no commit that is checked out. The gate compares "
+                    + "the files with a commit, so a new repository needs its first commit. Git said: " + head.error());
+        }
+        return text(head.output()).strip();
     }
 
     /** False for a commit that a shallow clone does not have. */
@@ -87,43 +105,96 @@ public final class GitRepository {
      *                   (generated sources)
      */
     public List<ChangedFile> changes(String commit, Collection<String> sourceDirs) {
-        return changes(commit, listFiles(sourceDirs));
-    }
-
-    /** Names of the files on disk. They do not depend on a commit, so one listing serves several comparisons. */
-    Listing listFiles(Collection<String> sourceDirs) {
-        CompletableFuture<Set<String>> tracked = CompletableFuture.supplyAsync(
-                () -> names(run(Map.of(), null, "ls-files", "-z").checked()));
-        CompletableFuture<Set<String>> untracked = CompletableFuture.supplyAsync(
-                () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
-        List<String> visibleDirs = withoutIgnored(sourceDirs);
-        Set<String> inSources = Set.of();
-        if (!visibleDirs.isEmpty()) {
-            List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
-            command.addAll(visibleDirs);
-            inSources = names(run(Map.of(), null, command.toArray(String[]::new)).checked());
-        }
         try {
-            return new Listing(tracked.join(), untracked.join(), inSources);
-        } catch (CompletionException e) {
-            throw e.getCause() instanceof GitException cause ? cause : e;
+            return changes(commit, listFiles(sourceDirs));
+        } finally {
+            settle();
         }
     }
 
-    List<ChangedFile> changes(String commit, Listing listing) {
+    /**
+     * The checked-out commit with what differs from it, and what differs from {@code baseCommit}. The two comparisons
+     * run side by side.
+     *
+     * @param baseCommit {@code null} to compare with the checked-out commit only
+     */
+    Comparison compare(String baseCommit, Collection<String> sourceDirs) {
+        try {
+            CompletableFuture<Listing> files = listFiles(sourceDirs);
+            CompletableFuture<List<ChangedFile>> sinceBase = baseCommit == null ? null
+                    : start(() -> changes(baseCommit, files));
+            String head = head();
+            List<ChangedFile> uncommitted = head.equals(baseCommit) ? join(sinceBase) : changes(head, files);
+            return new Comparison(head, uncommitted, sinceBase == null ? uncommitted : join(sinceBase), join(files));
+        } finally {
+            settle();
+        }
+    }
+
+    /**
+     * Starts to list the names of the files on disk. They do not depend on a commit, so one listing serves several
+     * comparisons.
+     */
+    private CompletableFuture<Listing> listFiles(Collection<String> sourceDirs) {
+        CompletableFuture<Set<String>> tracked = start(() -> names(run(Map.of(), null, "ls-files", "-z").checked()));
+        CompletableFuture<Set<String>> untracked = start(
+                () -> names(run(Map.of(), null, "ls-files", "-z", "--others", "--exclude-standard").checked()));
+        return start(() -> {
+            List<String> visibleDirs = withoutIgnored(sourceDirs);
+            Set<String> inSources = Set.of();
+            if (!visibleDirs.isEmpty()) {
+                List<String> command = new ArrayList<>(List.of("ls-files", "-z", "--others", "--"));
+                command.addAll(visibleDirs);
+                inSources = names(run(Map.of(), null, command.toArray(String[]::new)).checked());
+            }
+            return new Listing(join(tracked), join(untracked), inSources);
+        });
+    }
+
+    /** Runs next to the caller. Git waits for its pipes, so each call has a thread of its own. */
+    private <T> CompletableFuture<T> start(Supplier<T> call) {
+        CompletableFuture<T> started = CompletableFuture.supplyAsync(call, THREADS);
+        calls.add(started);
+        return started;
+    }
+
+    /** The result, or the failure as the call threw it. */
+    private static <T> T join(CompletableFuture<T> call) {
+        try {
+            return call.join();
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof RuntimeException cause ? cause : e;
+        }
+    }
+
+    /** Waits for every call that was started. After a failure, no process may still use the directory. */
+    private void settle() {
+        for (CompletableFuture<?> call = calls.poll(); call != null; call = calls.poll()) {
+            call.handle((result, failure) -> null).join();
+        }
+    }
+
+    private List<ChangedFile> changes(String commit, CompletableFuture<Listing> files) {
         Path scratch = null;
         try {
             scratch = Files.createTempDirectory("test-gate-git");
             Map<String, String> index = Map.of("GIT_INDEX_FILE", scratch.resolve("index").toString());
-            run(index, null, "read-tree", requireCommit(commit)).checked();
-            Set<String> before = names(run(index, null, "ls-files", "-z").checked());
+            String tree = requireCommit(commit);
+            // From the commit and not from the index, which the next commands write.
+            CompletableFuture<Set<String>> names = start(() -> names(
+                    run(Map.of(), null, "ls-tree", "-r", "-z", "--name-only", "--full-tree", tree).checked()));
+            run(index, null, "read-tree", tree).checked();
+            // A new index knows no file, and the comparison would read each one twice: to compare it, and to note
+            // that it is the same. Noting it first leaves one read.
+            run(index, null, "update-index", "-q", "--refresh").checked();
             TreeMap<String, Status> changes = new TreeMap<>();
             List<String> fields = split(run(index, null, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
                     "--no-textconv", "--no-color", "--no-relative", "--ignore-submodules=none").checked());
             for (int i = 0; i < fields.size(); i += 2) {
                 changes.put(fields.get(i + 1), fields.get(i).equals("D") ? Status.DELETED : Status.MODIFIED);
             }
-
+            Set<String> before = join(names);
+            Listing listing = join(files);
             add(changes, listing.tracked(), before, Status.ADDED);
             add(changes, listing.untracked(), before, Status.ADDED);
             add(changes, listing.inSources(), before, Status.GIT_IGNORED);
@@ -214,7 +285,7 @@ public final class GitRepository {
         builder.environment().putAll(environment);
         try {
             Process process = builder.start();
-            CompletableFuture<byte[]> error = CompletableFuture.supplyAsync(() -> readAll(process.getErrorStream()));
+            CompletableFuture<byte[]> error = start(() -> readAll(process.getErrorStream()));
             try (OutputStream stdin = process.getOutputStream()) {
                 if (input != null) {
                     stdin.write(input);
@@ -223,9 +294,10 @@ public final class GitRepository {
             byte[] output = readAll(process.getInputStream());
             int exitCode = process.waitFor();
             return new Result(arguments[0], exitCode, output,
-                    new String(error.join(), StandardCharsets.UTF_8).strip());
+                    new String(join(error), StandardCharsets.UTF_8).strip());
         } catch (IOException e) {
-            throw new GitException("Cannot run git: " + e.getMessage());
+            throw new ConfigurationException(REPOSITORY, "Cannot run git, which the gate needs on the PATH: "
+                    + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new GitException("Interrupted while git was running");
@@ -252,6 +324,13 @@ public final class GitRepository {
         } catch (IOException e) {
             scratch.toFile().deleteOnExit();
         }
+    }
+
+    /**
+     * @param uncommitted differences from {@code head}
+     * @param sinceBase   differences from the base commit, or {@code uncommitted} without one
+     */
+    record Comparison(String head, List<ChangedFile> uncommitted, List<ChangedFile> sinceBase, Listing listing) {
     }
 
     /** @param inSources untracked files below source directories, whether Git ignores them or not */
