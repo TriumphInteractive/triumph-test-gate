@@ -63,7 +63,10 @@ unless the owner did more at boot than being created (section 6).
   Spring's copy, BCEL (`org/apache/bcel/`), Javassist (`javassist/`), JDepend (`jdepend/`), Jandex (`org/jboss/jandex/`),
   the class file API of the JDK (`java/lang/classfile/`), and OpenPojo (`com/openpojo/`). The use counts in every source
   set, as a typed reference, an annotation, or a supertype. Tested with stand-ins of these names and with the real ASM
-  reader, not with the other real libraries, and no fixture application or mutant has such a test.
+  reader. The Spring Boot fixture proves two of them with the real library in both lanes: ArchUnit (`LayerRulesTest`,
+  mutant `pricing-reaches-into-orders`) and Spring's `ClassPathScanningCandidateComponentProvider` (`FinalClassesTest`,
+  mutant `price-tag-can-be-extended`). Each mutant breaks only that test, which refers to no class of the application.
+  The other libraries of the list are not tested with the real library.
   Three more uses count, each narrower than a type, so that ordinary tests are not marked:
   a call of a method `forPackage*` of EqualsVerifier (`nl/jqno/equalsverifier/`), a call of `findAllClassesIn*` or
   `streamAllClassesIn*` of `ReflectionSupport` or `ReflectionUtils` of the JUnit Platform, and any use of Spring's
