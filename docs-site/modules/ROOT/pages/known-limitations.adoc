@@ -17,7 +17,7 @@ Tests can depend on what earlier tests left behind: static fields, a system prop
 
 [#outside]
 Things outside the repository::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. A process that a test starts is not recorded. +
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+`, and values from outside the repository that `processResources` or a generator writes into the build output. A process that a test starts is not recorded. +
 *What to do:* keep a value that matters in a file of the repository. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
 
 Flaky tests::
