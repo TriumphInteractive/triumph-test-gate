@@ -5,6 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -14,15 +16,27 @@ import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Publisher;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.cache.interceptor.KeyGenerator;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.MethodParameter;
+import org.springframework.core.ResolvableType;
+import org.springframework.core.codec.AbstractDecoder;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerCodecConfigurer;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
@@ -32,9 +46,20 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.ReactiveTransaction;
+import org.springframework.transaction.ReactiveTransactionManager;
+import org.springframework.transaction.reactive.TransactionCallback;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import org.springframework.util.MimeType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.reactive.BindingContext;
+import org.springframework.web.reactive.config.EnableWebFlux;
+import org.springframework.web.reactive.config.WebFluxConfigurer;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
@@ -46,6 +71,10 @@ import org.springframework.web.reactive.function.server.RequestPredicates;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.reactive.result.method.HandlerMethodArgumentResolver;
+import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer;
+import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebExceptionHandler;
@@ -126,6 +155,26 @@ final class Later {
 
     static String plainLoaded() {
         return "plain-loaded";
+    }
+
+    static boolean badgeSupported(Class<?> type) {
+        return type == Badge.class;
+    }
+
+    static String badgeRead(String raw) {
+        return "badge:" + raw;
+    }
+
+    static String errorHandled(String reason) {
+        return "handled:" + reason;
+    }
+
+    static String decoded(String raw) {
+        return "decoded:" + raw;
+    }
+
+    static String inReactiveTx() {
+        return "tx-ok";
     }
 }
 
@@ -749,5 +798,160 @@ class PlainFutureRecorded {
         CompletableFuture<String> future = cache.get("tea");
         PlainFutureLoader.RETURNED.countDown();
         assertEquals("plain-loaded", future.get(1, TimeUnit.MINUTES));
+    }
+}
+
+/** Ordinary WebFlux contracts asked per exchange: argument resolver, exception handler advice, decoder, reactive tx. */
+record Badge(String label) {
+}
+
+class BadgeResolver implements HandlerMethodArgumentResolver {
+
+    @Override
+    public boolean supportsParameter(MethodParameter parameter) {
+        return Later.badgeSupported(parameter.getParameterType());
+    }
+
+    @Override
+    public Mono<Object> resolveArgument(MethodParameter parameter, BindingContext bindingContext,
+            ServerWebExchange exchange) {
+        String header = exchange.getRequest().getHeaders().getFirst("X-Badge");
+        return Mono.just(new Badge(Later.badgeRead(header == null ? "none" : header)));
+    }
+}
+
+record Ticket(String body) {
+}
+
+class TicketDecoder extends AbstractDecoder<Ticket> {
+
+    TicketDecoder() {
+        super(new MimeType("application", "x-ticket"));
+    }
+
+    @Override
+    public boolean canDecode(ResolvableType elementType, MimeType mimeType) {
+        return Ticket.class.isAssignableFrom(elementType.toClass()) && super.canDecode(elementType, mimeType);
+    }
+
+    @Override
+    public Flux<Ticket> decode(Publisher<DataBuffer> inputStream, ResolvableType elementType, MimeType mimeType,
+            Map<String, Object> hints) {
+        return Flux.from(inputStream).map(buffer -> {
+            byte[] bytes = new byte[buffer.readableByteCount()];
+            buffer.read(bytes);
+            org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
+            return new Ticket(Later.decoded(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+        });
+    }
+
+    @Override
+    public Mono<Ticket> decodeToMono(Publisher<DataBuffer> inputStream, ResolvableType elementType, MimeType mimeType,
+            Map<String, Object> hints) {
+        return decode(inputStream, elementType, mimeType, hints).next();
+    }
+}
+
+@RestControllerAdvice
+class GlobalReactiveErrors extends ResponseEntityExceptionHandler {
+
+    @Override
+    protected Mono<ResponseEntity<Object>> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+            HttpStatusCode status, ServerWebExchange exchange) {
+        return Mono.just(ResponseEntity.status(status).body(Later.errorHandled(ex.getMessage())));
+    }
+}
+
+@RestController
+class WebFluxDemoController {
+
+    @GetMapping("/badge")
+    Mono<String> badge(Badge badge) {
+        return Mono.just(badge.label());
+    }
+
+    @PostMapping(path = "/ticket", consumes = "application/x-ticket")
+    Mono<String> ticket(@RequestBody Ticket ticket) {
+        return Mono.just(ticket.body());
+    }
+
+    @GetMapping("/fail")
+    Mono<String> fail() {
+        return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "bad"));
+    }
+}
+
+class ReactiveTxWork implements TransactionCallback<String> {
+
+    @Override
+    public Publisher<String> doInTransaction(ReactiveTransaction status) {
+        return Mono.just(Later.inReactiveTx());
+    }
+}
+
+@Configuration
+@EnableWebFlux
+class WebFluxContractsConfiguration implements WebFluxConfigurer {
+
+    @Override
+    public void configureArgumentResolvers(ArgumentResolverConfigurer configurer) {
+        configurer.addCustomResolver(new BadgeResolver());
+    }
+
+    @Override
+    public void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {
+        configurer.customCodecs().register(new TicketDecoder());
+    }
+
+    @Bean
+    WebFluxDemoController webFluxDemoController() {
+        return new WebFluxDemoController();
+    }
+
+    @Bean
+    GlobalReactiveErrors globalReactiveErrors() {
+        return new GlobalReactiveErrors();
+    }
+
+    static void exercise(ApplicationContext context) {
+        WebTestClient client = WebTestClient.bindToApplicationContext(context).build();
+        client.get().uri("/badge").header("X-Badge", "vip").exchange()
+                .expectStatus().isOk().expectBody(String.class).isEqualTo("badge:vip");
+        client.post().uri("/ticket").contentType(MediaType.parseMediaType("application/x-ticket"))
+                .bodyValue("row7").exchange()
+                .expectStatus().isOk().expectBody(String.class).isEqualTo("decoded:row7");
+        client.get().uri("/fail").exchange().expectStatus().isBadRequest();
+        ReactiveTransaction tx = (ReactiveTransaction) Proxy.newProxyInstance(
+                ReactiveTransaction.class.getClassLoader(), new Class<?>[] {ReactiveTransaction.class},
+                (proxy, method, args) -> method.getReturnType() == boolean.class ? false : null);
+        ReactiveTransactionManager manager = (ReactiveTransactionManager) Proxy.newProxyInstance(
+                ReactiveTransactionManager.class.getClassLoader(), new Class<?>[] {ReactiveTransactionManager.class},
+                (proxy, method, args) -> method.getName().equals("getReactiveTransaction")
+                        ? Mono.just(tx) : Mono.empty());
+        assertEquals("tx-ok", TransactionalOperator.create(manager).execute(new ReactiveTxWork()).blockFirst());
+    }
+}
+
+@SpringJUnitConfig(WebFluxContractsConfiguration.class)
+class WebFluxContractsFirstRecorded {
+
+    @Autowired
+    ApplicationContext context;
+
+    @Test
+    void test() {
+        WebFluxContractsConfiguration.exercise(context);
+    }
+}
+
+@SpringJUnitConfig(WebFluxContractsConfiguration.class)
+class WebFluxContractsSecondRecorded {
+
+    @Autowired
+    ApplicationContext context;
+
+    @Test
+    void test() {
+        WebFluxContractsConfiguration.exercise(context);
     }
 }

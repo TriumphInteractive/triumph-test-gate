@@ -759,6 +759,27 @@ class RecordedBootTest {
                 List.of("Later", "Stamp", "Tag", "Answer", "Recovery", "Routed", "Around"), List.of());
     }
 
+    /**
+     * WebFlux argument resolution, ResponseEntityExceptionHandler advice, reactive decoders, and reactive transaction
+     * callbacks run per exchange and keep no publisher; only parameter support and codec capability checks stay in boot.
+     */
+    @Test
+    void webFluxArgumentResolverExceptionAdviceDecoderAndReactiveTxStayWithTheTests() throws Exception {
+        Map<String, Object> shard = record(List.of(), "WebFluxContractsFirstRecorded",
+                "WebFluxContractsSecondRecorded");
+
+        Map<String, List<String>> boot = members(shard, "boot");
+        assertEquals(List.of("badgeSupported"), names(boot.get("Later")), shard::toString);
+        assertEquals(List.of("<init>", "supportsParameter"), names(boot.get("BadgeResolver")), shard::toString);
+        assertEquals(List.of("<init>"), names(boot.get("GlobalReactiveErrors")), shard::toString);
+        assertTrue(names(boot.get("TicketDecoder")).contains("canDecode"), shard::toString);
+        assertFalse(names(boot.get("TicketDecoder")).contains("decode"), shard::toString);
+        assertFalse(names(boot.get("TicketDecoder")).contains("decodeToMono"), shard::toString);
+        assertEquals(null, boot.get("ReactiveTxWork"), shard::toString);
+        assertUses(shard, "WebFluxContractsSecondRecorded",
+                List.of("Later", "BadgeResolver", "GlobalReactiveErrors", "TicketDecoder", "ReactiveTxWork"), List.of());
+    }
+
     /** A context keeps a bean that is a future, and with it the value that the future gets after the boot. */
     @Test
     void whatCompletesAFutureThatIsABeanBelongsToTheBootSet() throws Exception {

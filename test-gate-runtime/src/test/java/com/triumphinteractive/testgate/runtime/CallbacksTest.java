@@ -239,6 +239,34 @@ class CallbacksTest {
         assertTrue(callbacks.isEachTime("groovy/lang/GroovyObject", "getMetaClass"));
         assertTrue(callbacks.isEachTime("a/Any", "$getStaticMetaClass"));
         assertFalse(callbacks.isEachTime("org/springframework/beans/factory/FactoryBean", "getObjectType"));
+        // Verified reactive per-exchange contracts, without kept configuration or capability checks.
+        assertTrue(callbacks.isEachTime("org/springframework/web/reactive/result/method/HandlerMethodArgumentResolver",
+                "resolveArgument"));
+        assertFalse(callbacks.isEachTime("org/springframework/web/reactive/result/method/HandlerMethodArgumentResolver",
+                "supportsParameter"));
+        assertTrue(callbacks.isEachTime(
+                "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler",
+                "handleExceptionInternal"));
+        assertFalse(callbacks.isEachTime(
+                "org/springframework/web/reactive/result/method/annotation/ResponseEntityExceptionHandler",
+                "getMessageSource"));
+        assertTrue(callbacks.isEachTime("org/springframework/core/codec/Decoder", "decode"));
+        assertTrue(callbacks.isEachTime("org/springframework/core/codec/Decoder", "decodeToMono"));
+        assertFalse(callbacks.isEachTime("org/springframework/core/codec/Decoder", "getDecodableMimeTypes"));
+        assertFalse(callbacks.isEachTime("org/springframework/core/codec/Decoder", "canDecode"));
+        assertTrue(callbacks.isEachTime("org/springframework/core/codec/Encoder", "encode"));
+        assertFalse(callbacks.isEachTime("org/springframework/core/codec/Encoder", "getEncodableMimeTypes"));
+        assertFalse(callbacks.isEachTime("org/springframework/core/codec/Encoder", "canEncode"));
+        assertTrue(callbacks.isEachTime("org/springframework/http/codec/HttpMessageReader", "readMono"));
+        assertFalse(callbacks.isEachTime("org/springframework/http/codec/HttpMessageReader", "canRead"));
+        assertTrue(callbacks.isEachTime("org/springframework/http/codec/HttpMessageWriter", "write"));
+        assertFalse(callbacks.isEachTime("org/springframework/http/codec/HttpMessageWriter", "canWrite"));
+        assertTrue(callbacks.isEachTime("org/springframework/web/reactive/socket/WebSocketHandler", "handle"));
+        assertFalse(callbacks.isEachTime("org/springframework/web/reactive/socket/WebSocketHandler", "getSubProtocols"));
+        assertTrue(callbacks.isEachTime("org/springframework/transaction/reactive/TransactionCallback", "doInTransaction"));
+        assertFalse(callbacks.isEachTime("org/springframework/boot/health/contributor/ReactiveHealthIndicator", "health"));
+        assertFalse(callbacks.isEachTime("org/springframework/security/core/userdetails/ReactiveUserDetailsService",
+                "findByUsername"));
     }
 
     /** A project names the contracts of its libraries that are asked each time, as the policy has them. */
