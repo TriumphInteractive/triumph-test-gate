@@ -149,6 +149,82 @@ class RecorderStateTest {
     }
 
     @Test
+    void aLateCreationBelongsToTheBootSetAndToItsTestClass() {
+        recorder.testStarted("a.One");
+        run("a/Before");
+        recorder.creationStarted("x");
+        run("a/Made");
+        recorder.creationFinished("x");
+        run("a/After");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Made"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Before", "a/Made", "a/After")), shard().get("tests"));
+    }
+
+    /** A thread in the background may make a shared context create a bean at any time. */
+    @Test
+    void aLateCreationMayOverlapTestClasses() {
+        recorder.testStarted("a.One");
+        recorder.creationStarted("x");
+        run("a/InOne");
+        recorder.testFinished("a.One");
+        run("a/Between");
+        recorder.testStarted("a.Two");
+        run("a/InTwo");
+        recorder.creationFinished("x");
+        run("a/After");
+        recorder.testFinished("a.Two");
+
+        assertEquals(Set.of("a/InOne", "a/Between", "a/InTwo"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/InOne", "a/Between"), "a.Two", Set.of("a/Between", "a/InTwo", "a/After")),
+                shard().get("tests"));
+        assertEquals(Set.of(), uncertain());
+    }
+
+    @Test
+    void aBootDuringALateCreationBelongsToTheBootSetOnly() {
+        recorder.testStarted("a.One");
+        recorder.creationStarted("x");
+        recorder.bootStarted("y");
+        run("a/Boot");
+        recorder.bootFinished("y");
+        recorder.creationFinished("x");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Boot"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of()), shard().get("tests"));
+    }
+
+    /** Otherwise a test that asks a context in a loop for something that it does not keep would fill the memory. */
+    @Test
+    void manyWindowsNeedFewSegments() {
+        recorder.testStarted("a.One");
+        for (int i = 0; i < 1000; i++) {
+            recorder.creationStarted("x");
+            run("a/Made");
+            recorder.creationFinished("x");
+            run("a/Test");
+            recorder.bootStarted("y");
+            run("a/Boot");
+            recorder.bootFinished("y");
+        }
+        recorder.testFinished("a.One");
+        for (int i = 0; i < 1000; i++) {
+            recorder.creationStarted("x");
+            run("a/Between");
+            recorder.creationFinished("x");
+        }
+        recorder.testStarted("a.Two");
+        recorder.testFinished("a.Two");
+
+        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertEquals(Set.of("a/Made", "a/Boot", "a/Between"), boot().keySet());
+        assertEquals(Map.of("a.One", Set.of("a/Made", "a/Test", "a/Between"), "a.Two", Set.of("a/Between")),
+                shard().get("tests"));
+    }
+
+    @Test
     void initializersAreListedWhereverTheyRan() {
         int id = state.store().register("a/X", "1", List.of("<clinit>()V"), false).get("<clinit>()V");
         recorder.testStarted("a.One");
@@ -164,11 +240,13 @@ class RecorderStateTest {
         assertEquals(1, uncertain().size());
         recorder.bootFinished("x");
         assertEquals(2, uncertain().size());
+        recorder.creationFinished("x");
+        assertEquals(3, uncertain().size());
         recorder.testStarted("a.One");
         recorder.testStarted("a.Two");
         assertTrue(uncertain().contains("Test classes overlapped: a.One, a.Two"), uncertain().toString());
         recorder.testStarted(null);
-        assertEquals(4, uncertain().size(), uncertain().toString());
+        assertEquals(5, uncertain().size(), uncertain().toString());
         assertTrue(uncertain().stream().anyMatch(reason -> reason.startsWith("Internal error")));
     }
 
@@ -227,7 +305,9 @@ class RecorderStateTest {
         }
         started.await();
         for (int i = 0; IntStream.range(0, threads).anyMatch(thread -> workers[thread].isAlive()); i++) {
-            segments.add(state.store().next());
+            Segment next = new Segment();
+            state.store().switchTo(next);
+            segments.add(next);
             Thread.sleep(1);
         }
         state.store().collect();
@@ -250,6 +330,7 @@ class RecorderStateTest {
         recording.shutdown();
         assertEquals(false, CanonicalJson.readFile(file).get("complete"));
         recording.testFinished("a.One");
+        recording.creationStarted("in the background");
         recording.planFinished();
         assertEquals(true, CanonicalJson.readFile(file).get("complete"));
         recording.planStarted();

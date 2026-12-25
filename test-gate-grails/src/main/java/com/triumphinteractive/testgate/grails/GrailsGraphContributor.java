@@ -31,11 +31,6 @@ public final class GrailsGraphContributor implements GraphContributor {
 
     static final String ADAPTER = "grails";
 
-    /**
-     * Grails discovers artefacts through the application class. The edges of kind {@code name} that start here make the
-     * selector treat an added or deleted artefact like a class that is named in a string.
-     */
-
     @Override
     public String adapter() {
         return ADAPTER;
@@ -159,6 +154,8 @@ public final class GrailsGraphContributor implements GraphContributor {
                 if (artefact == null || context.classes().get(name).testClass()) {
                     continue;
                 }
+                // Grails discovers artefacts by convention. With this edge, the selector treats an added or deleted
+                // artefact like a class that is named in a string.
                 sink.edge(NodeIds.GRAILS_ARTEFACTS, NodeIds.classNode(name), "name");
                 if (artefact.equals("Controller")) {
                     ClassStrings strings = withInherited(name);

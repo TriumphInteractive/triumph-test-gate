@@ -214,13 +214,27 @@ ours, because tests can replace and reorder those. `ContextLoadTransformer` brac
 - `restart()` and `pause()`. Spring 7.0 and 7.1 run application code during a hit only through these two, called by the context
   cache. Inside a hit they are windows; an ordinary hit has none, so background threads of a test stay out of the boot set.
   Outside of a load (pause mode `always` after a class, `@DirtiesContext`) pausing and closing belong to the running test.
+- `getSingleton(String, ObjectFactory)Object` and `getObjectFromFactoryBean(FactoryBean, ...)Object` of bean factories
+  (**Changed**: late creation). A cached context creates lazy singletons, for example a `@Lazy` bean behind an
+  `ObjectProvider`, and the objects of singleton factory beans in the test that asks first. Later tests get them from the
+  context and enter nothing that made them. Each such creation is therefore a window, if its bean
+  factory belongs to a cached context: the context that a load returned has it, or it created something inside a window
+  (child contexts). Unlike a boot, such a window adds to the boot set and takes nothing from the running test classes,
+  because a background thread may cause it at any time; it may span test classes and the end of the plan. Creations inside
+  a boot, a restart, or another creation are part of that window. A factory bean is asked `isSingleton()` like the bean
+  factory does; an object that is made for every caller has no window. A context that a test makes itself has none either.
+  Cost: an edit of code that creates a lazy bean, including its constructor, is a full run, as for every other bean.
+  Known limit: a bean of another scope is credited to the test class that created it. That is right for scopes that end
+  with a request or a step, and misses later users of a scope that outlives the test class, for example the refresh scope
+  of Spring Cloud, when only the code that created the bean changes.
 - The constructors of `TestContextManager`, only for the checks below.
 
 The running test class is the context user. We never load a context, so the order of everything stays as it is without us.
 
 `uncertain` is called if a `TestContextManager` was created and its delegate was not found, or the class that declares the
-delegate's `loadContext` was not observed, if a context class has a `restart()` that was not observed, if a context
-booted during a load that began as a hit, and in Spring AOT mode. "Observed" means the class of this name and this class
+delegate's `loadContext` was not observed, if a context class has a `restart()` that was not observed, if the class that
+declares one of the two creating methods of a context's bean factory was not observed, if a context booted during a load
+that began as a hit, and in Spring AOT mode. "Observed" means the class of this name and this class
 loader, so another delegate says nothing about the one in use. Hidden classes cannot be observed.
 
 While a context boots, hits of other threads go to the boot set and not to a test. That can only escalate more.
@@ -281,6 +295,8 @@ public final class TestGateRecorder {
     public void testFinished(String testClass);
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
+    public void creationStarted(String contextId); // a window that also stays with the running test classes
+    public void creationFinished(String contextId);
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
     public void contextRebooted();                 // stats only: that boot was not the first of its configuration
     public void contextEvicted();                  // stats only

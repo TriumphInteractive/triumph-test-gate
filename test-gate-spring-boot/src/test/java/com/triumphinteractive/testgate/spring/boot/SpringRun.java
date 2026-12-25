@@ -39,7 +39,7 @@ import org.springframework.test.context.cache.DefaultContextCache;
 final class SpringRun {
 
     private static final String PACKAGE = "com.triumphinteractive.testgate.spring.boot.fixtures.";
-    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "context test ", "uncertain ");
+    private static final List<String> RECORDER_CALLS = List.of("-> ", "<- ", "+> ", "<+ ", "context test ", "uncertain ");
 
     private final Map<String, String> springProperties = new LinkedHashMap<>();
     private final Map<String, String> junitProperties = new LinkedHashMap<>();

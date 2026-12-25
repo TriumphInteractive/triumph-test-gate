@@ -34,6 +34,16 @@ public final class RecorderCalls {
         }
 
         @Override
+        public void creationStarted(String contextId) {
+            log.accept("+> " + contextId);
+        }
+
+        @Override
+        public void creationFinished(String contextId) {
+            log.accept("<+ " + contextId);
+        }
+
+        @Override
         public void contextBooted() {
             log.accept("booted");
         }
