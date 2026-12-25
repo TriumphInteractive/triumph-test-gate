@@ -293,6 +293,11 @@ public abstract class CurrentBuild
         gatedTests.add(taskPath);
     }
 
+    /** The plan of this build has tests to run, so the build needs the verdict of {@code testGateVerify}. */
+    public void plannedWork() {
+        plannedWork = true;
+    }
+
     /** {@code testGateVerify} has its say now: it passes, or it fails the build itself. */
     public void verdictStarted() {
         verdict = true;
@@ -341,12 +346,13 @@ public abstract class CurrentBuild
      */
     @Override
     public void close() {
-        if (!gatedTests.isEmpty() && !verdict && !taskFailed) {
+        if ((plannedWork || !gatedTests.isEmpty()) && !verdict && !taskFailed) {
             SortedSet<String> tasks = new TreeSet<>(gatedTests);
-            throw new GradleException("The test gate ran " + String.join(", ", tasks) + " for testGateVerify, but that "
-                    + "task did not run: it is disabled, or a condition skipped it. In a gate run the tests do not fail "
-                    + "the build themselves, so nothing has checked them, and there is no receipt. To run tests "
-                    + "without the gate, leave testGateVerify out of the build.");
+            throw new GradleException((tasks.isEmpty() ? "testGatePlan selected tests"
+                    : "The test gate ran " + String.join(", ", tasks)) + " for testGateVerify, but that task did not "
+                    + "run: it is disabled, or a condition skipped it. In a gate run the tests do not fail the build "
+                    + "themselves, so nothing has checked that the selected tests ran and passed, and there is no "
+                    + "receipt. To run tests without the gate, leave testGateVerify out of the build.");
         }
     }
 

@@ -62,6 +62,40 @@ class VerdictTest {
         }
     }
 
+    /**
+     * A plan with tests to run needs the verdict, whatever becomes of the tests: with a condition that skips them,
+     * too, the build would be green and nothing would have run.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"true | onlyIf { false }", "false | enabled = false"})
+    void buildFailsIfThePlanSelectedTestsAndNeitherTheyNorTheVerdictRan(boolean configurationCache, String script)
+            throws java.io.IOException {
+        TestProject project = TestProject.java(directory, """
+                test { %1$s }
+                tasks.named('testGateVerify') { %1$s }
+                """.formatted(script));
+        if (!configurationCache) {
+            project.withoutConfigurationCache();
+        }
+        for (int run = 0; run < 2; run++) {
+            BuildResult result = project.fail(VERIFY, "-PtestGateForceFull=true");
+            assertEquals(configurationCache && run == 1,
+                    result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+            assertEquals(SKIPPED, result.task(":test").getOutcome());
+            assertEquals(SKIPPED, result.task(":testGateVerify").getOutcome());
+            assertTrue(result.getOutput().contains("testGatePlan selected tests for testGateVerify, but that task did "
+                    + "not run: it is disabled, or a condition skipped it."), result.getOutput());
+            assertFalse(project.exists("build/test-gate/receipt.json"));
+        }
+
+        // A plan alone is a preview, and a plan without tests asks for nothing.
+        BuildResult preview = project.run("testGatePlan");
+        assertFalse(preview.getOutput().contains("did not run"), preview.getOutput());
+        project.plan(java.util.Map.of());
+        BuildResult nothing = project.run(VERIFY);
+        assertFalse(nothing.getOutput().contains("did not run"), nothing.getOutput());
+    }
+
     /** Nothing ran, so nothing is missing. */
     @Test
     void aDryRunOrABuildWithoutTestsOfTheGateIsLeftAlone() {

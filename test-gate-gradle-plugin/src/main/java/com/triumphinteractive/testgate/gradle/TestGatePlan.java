@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.gradle;
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -162,7 +163,12 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
         if (!getPreview().get()) {
-            getCurrentBuild().get().runStarted(PlannedTests.planId(getSelectionFile().get().getAsFile()));
+            File selection = getSelectionFile().get().getAsFile();
+            getCurrentBuild().get().runStarted(PlannedTests.planId(selection));
+            // From here on the build is green only with a verdict, also if a condition skips the tests themselves.
+            if (run.testTasks().keySet().stream().anyMatch(task -> !PlannedTests.read(selection, task).nothingToRun())) {
+                getCurrentBuild().get().plannedWork();
+            }
         }
         adviseOnJarContent();
         if (!getBaselineCoverage().get().getAsFile().isFile()) {

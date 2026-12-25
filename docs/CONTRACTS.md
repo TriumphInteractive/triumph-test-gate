@@ -446,12 +446,15 @@ named as limits in this section.
   tasks with `--parallel` and the configuration cache, and that they do run at the same time with separate
   directories. Not covered: something that writes reports into that directory without declaring it as an output while
   the tests of the task run.
-- The build fails if tests of a participating task ran in a gate run and `testGateVerify` did not start (**Changed**):
-  it is disabled, or a condition skips it. Those tests cannot fail the build themselves, so the build would be green
-  whatever they did. The build service of the project fails when Gradle closes it at the end of the build, with and
+- The build fails if the plan of a gate run selected something, or tests of a participating task ran, and
+  `testGateVerify` did not start (**Changed**): it is disabled, or a condition skips it. That holds also if the test
+  tasks were skipped in the same way, so that nothing ran at all. The tests cannot fail the build themselves, so the
+  build would be green whatever they did, and without a receipt. The build service of the project fails when Gradle
+  closes it at the end of the build, with and
   without the configuration cache and with `--continue`; tested on Gradle 9.0.0, 9.4.1, and the version of the
-  wrapper. It stays quiet if a task failed, because the build is red then, in a dry run, and if the plan gave the tasks
-  nothing to do. Not covered: `-x testGateVerify` is no gate run at all, and the tests then fail the build themselves.
+  wrapper. It stays quiet if a task failed, because the build is red then, in a dry run, in a preview, and if the plan
+  gave the tasks nothing to do. Not covered: `-x testGateVerify` is no gate run at all, and the tests then fail the
+  build themselves.
 - The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes it
   (`receiptFile` of `testGateVerify`, by default `build/test-gate/receipt.json`) when the task graph is ready, before any check of the plugin can fail the build, and
   again when the first task of the build ends, whatever the task and its outcome: a build from the configuration cache
