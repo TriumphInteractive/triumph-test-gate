@@ -501,4 +501,107 @@ class InheritedNestedChangesTest {
         run.without(ran -> ran.runner().equals("p.LowerTest"));
         run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
     }
+
+    /** Probe B: the child inherits what the base class ran itself, and its own run of that is all that is left. */
+    @Test
+    void baseClassMadeAbstractLeavesItsTestsToTheSubclass() throws Exception {
+        start(Tasks.ONE);
+        String file = "src/test/java/p/ConcreteBaseTest.java";
+        String source = base("", "inherited").replace("abstract class Base {\n",
+                "class ConcreteBaseTest {\n" + RealRun.test("own"));
+        run.write(file, source);
+        run.write("src/test/java/p/ChildTest.java", "package p;\nclass ChildTest extends ConcreteBaseTest { }\n");
+        run.record();
+        run.write(file, source.replace("class ConcreteBaseTest", "abstract class ConcreteBaseTest"));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertDecision("FULL", plan);
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.ChildTest", "p.UpperTest")), plan.get("selectedTests"));
+        run.passes();
+        run.without(ran -> ran.runner().equals("p.ChildTest"));
+        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.");
+    }
+
+    /** Probe A: a bridge or a type argument changes nothing about the class that runs the nested class. */
+    @Test
+    void genericBaseClassCountsForEachSubclass() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited").replace("class Base", "class Base<T>")
+                .replace("    @Nested", "    abstract T value();\n    @Nested"));
+        run.write(UPPER_TEST, heir("UpperTest", null, "    String value() { return \"x\"; }\n")
+                .replace("extends Base", "extends Base<String>"));
+        run.write(LOWER_TEST, heir("LowerTest", null, "    Integer value() { return 1; }\n")
+                .replace("extends Base", "extends Base<Integer>"));
+        run.record();
+        run.editUpper();
+        assertDecision("SCOPED", run.commitPlanAndRun());
+        run.passes();
+        run.withoutRunOf("p.LowerTest", NESTED);
+        run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
+    }
+
+    /** ADV 4: the baseline has nothing of a new task, so nothing says which classes it has to run. */
+    @Test
+    void newTaskOwesNothingThatOnlyTheOldTaskRan() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited"));
+        run.write(UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        run.project.secondTask = ":integrationTest";
+        run.project.splitByTag = true;
+        run.project.graph();
+        assertDecision("FULL", run.project.plan());
+        run.writeResults();
+        run.project.reportSecond("AdderTest", "one()");
+        run.passes();
+        run.project.reportSecond("AdderTest", "!one()");
+        run.fails("TEST_FAILED: p.AdderTest failed in :integrationTest.");
+    }
+
+    /** ADV 7c: the annotation of JUnit 4, which Jupiter does not run. The graph does not know which engines there are. */
+    @Test
+    void testThatNoEngineRunsAfterAWrongImportFails() throws Exception {
+        start(Tasks.ONE);
+        run.project.library("junit4", "org/junit/Test.java", "package org.junit;\nimport java.lang.annotation.*;\n"
+                + "@Retention(RetentionPolicy.RUNTIME)\npublic @interface Test { }\n");
+        run.record();
+        run.write(UPPER_TEST, "package p;\nclass UpperTest {\n    @org.junit.Test public void one() { }\n}\n");
+        assertDecision("FULL", run.commitPlanAndRun());
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
+    }
+
+    /**
+     * A skipped test that the baseline does not know takes nothing away, unless a test of the baseline is missing:
+     * then it may be that one with another name.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void skippedTestThatReplacesARemovedOneIsANewSkip(boolean inherited) throws Exception {
+        start(Tasks.ONE);
+        String off = "    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test void later() { }\n";
+        String before = base("", "inherited", "removed");
+        if (inherited) {
+            run.write(BASE, before);
+            run.write(UPPER_TEST, heir("UpperTest", null, "own"));
+            run.write(LOWER_TEST, heir("LowerTest", null, "own"));
+        } else {
+            run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + RealRun.test("removed")));
+        }
+        run.record();
+        if (inherited) {
+            run.write(BASE, base("", "inherited").replace("class Cases {\n", "class Cases {\n" + off));
+        } else {
+            run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + off));
+        }
+        assertDecision("FULL", run.commitPlanAndRun());
+        String lost = " 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but ";
+        if (inherited) {
+            String why = "p.Base$Cases (run by p.LowerTest) ran 'removed()' 0 times in :test and 1 times in the baseline";
+            run.fails("NEW_SKIP: p.Base$Cases (run by p.LowerTest) skipped 'later()'" + lost + why,
+                    "NEW_SKIP: p.Base$Cases (run by p.UpperTest) skipped 'later()'" + lost + why);
+        } else {
+            run.fails("NEW_SKIP: p.UpperTest skipped 'later()'" + lost
+                    + "p.UpperTest ran 'removed()' 0 times in :test and 1 times in the baseline");
+        }
+    }
 }
