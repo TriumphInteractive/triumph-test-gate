@@ -88,6 +88,11 @@ class IsolationTest {
                 .task(":testGateCheckReceipt").getOutcome());
         assertTrue(project.fail("testGateVerify", "test", "--tests", "*Beta*").getOutput()
                 .contains("does not work together with the test gate: :test would run only [*Beta*]"));
+
+        // The build service of the gate fails the build when it is closed, if the verdict is missing.
+        project.append("build.gradle", "tasks.named('testGateVerify') { enabled = false }\n");
+        assertTrue(project.fail("testGateVerify").getOutput()
+                .contains("The test gate ran :test for testGateVerify, but that task did not run"));
     }
 
     @Test
@@ -112,6 +117,13 @@ class IsolationTest {
         BuildResult result = project.runTwice("testGateVerify", "--parallel", isolated);
         assertEquals(SUCCESS, result.task(":a:testGateVerify").getOutcome());
         assertEquals(SUCCESS, result.task(":b:testGateVerify").getOutcome());
+        // Gradle does not let a project look at the tasks of another one then, and the gate says what that means.
+        assertEquals(2, result.getOutput().split("Isolated projects are on: the test gate cannot see the tasks of other "
+                + "projects that build the class paths of the test tasks", -1).length - 1, result.getOutput());
+        project.append("a/build.gradle", "compileJava.onlyIf { false }\n");
+        assertEquals(SUCCESS, project.run(":b:testGateVerify", isolated).task(":b:testGateVerify").getOutcome());
+        assertTrue(project.fail(":b:testGateVerify").getOutput().contains("A condition skipped :a:compileJava."));
+        project.write("a/build.gradle", project.read("a/build.gradle").replace("compileJava.onlyIf { false }\n", ""));
         project.runTwice("testGateMergeCoverage", "-PtestGateCollect=true", "--parallel", isolated);
         assertTrue(project.exists("a/.test-gate/baseline/receipt.json"));
         assertFalse(project.exists(".test-gate"));

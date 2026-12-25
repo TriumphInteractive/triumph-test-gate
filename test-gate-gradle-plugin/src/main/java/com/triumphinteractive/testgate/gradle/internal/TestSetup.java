@@ -3,19 +3,12 @@ package com.triumphinteractive.testgate.gradle.internal;
 import groovy.json.JsonOutput;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
@@ -28,6 +21,9 @@ import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
 
 /** What decides, apart from the code of the project, which tests a task finds and what they run against. */
 public final class TestSetup {
+
+    /** Environment variables from which a JVM takes options, in the environment of a test task. */
+    public static final List<String> JVM_OPTION_VARIABLES = JunitProperties.VARIABLES;
 
     private static final String CLASS = ".class";
 
@@ -52,13 +48,9 @@ public final class TestSetup {
         } else {
             result.put("framework", "other");
         }
-        // They turn conditions, extensions, and parallel execution on and off. Other system properties can hold paths,
-        // times, and secrets, so they are not compared.
-        test.getSystemProperties().forEach((name, value) -> {
-            if (name.startsWith("junit.")) {
-                result.put("systemProperty." + name, String.valueOf(value));
-            }
-        });
+        // They turn conditions, extensions, and parallel execution on and off. Other system properties and arguments
+        // can hold paths, times, and secrets, so they are neither compared nor stored.
+        JunitProperties.of(test).forEach((name, value) -> result.put("systemProperty." + name, value));
         return result;
     }
 
@@ -108,42 +100,6 @@ public final class TestSetup {
 
     static String className(String classFile) {
         return classFile.substring(0, classFile.length() - CLASS.length()).replace('/', '.');
-    }
-
-    /**
-     * Each entry that exists, in order, to its name and content.
-     *
-     * @param digests entries that are known already; a digest reads the whole file
-     */
-    public static Map<File, String> classpath(Iterable<File> files, Map<File, String> digests) {
-        Map<File, String> result = new LinkedHashMap<>();
-        for (File file : files) {
-            if (file.exists()) {
-                result.put(file, digests.computeIfAbsent(file, entry -> entry.getName() + " " + digest(entry)));
-            }
-        }
-        return result;
-    }
-
-    private static String digest(File file) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            if (file.isDirectory()) {
-                for (Map.Entry<String, Path> child : files(file.toPath()).entrySet()) {
-                    digest.update((child.getKey() + "\n" + digest(child.getValue().toFile()) + "\n").getBytes(
-                            StandardCharsets.UTF_8));
-                }
-            } else {
-                try (InputStream in = new DigestInputStream(Files.newInputStream(file.toPath()), digest)) {
-                    in.transferTo(OutputStream.nullOutputStream());
-                }
-            }
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read " + file, e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     /** The files below a directory by their relative path with forward slashes. */

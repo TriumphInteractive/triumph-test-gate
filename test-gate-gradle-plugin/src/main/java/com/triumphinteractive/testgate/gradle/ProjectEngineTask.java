@@ -5,21 +5,20 @@ import com.triumphinteractive.testgate.gradle.internal.GateFiles;
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
+import com.triumphinteractive.testgate.gradle.internal.TestClassPaths;
 import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
-import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.Nested;
@@ -66,6 +65,18 @@ public abstract class ProjectEngineTask extends EngineTask {
     @Internal
     public abstract Property<CurrentBuild> getCurrentBuild();
 
+    /** Tells what the entries of a test class path are. */
+    @Internal
+    public abstract Property<TestClassPaths> getClassPaths();
+
+    /** Tasks of this build that the class paths of the test tasks are built by. */
+    @Internal
+    public abstract SetProperty<String> getClassPathProducers();
+
+    /** Whether Gradle keeps the tasks of other projects out of sight: with isolated projects. */
+    @Internal
+    public abstract Property<Boolean> getOtherProjectsUnknown();
+
     void runProjectEngine(String command, Map<String, ?> members) {
         Map<String, Object> request = new TreeMap<>(members);
         request.put("project", getProjectLayout().toJson());
@@ -85,10 +96,11 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
+    /** Test task path to the copies of its reports, which nothing else writes. */
     Map<String, String> junitXml() {
         Map<String, String> result = new TreeMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            result.put(test.getPath().get(), Json.path(test.getJunitXml().get().getAsFile()));
+            result.put(test.getPath().get(), Json.path(test.getOwnReports().get().getAsFile()));
         }
         return result;
     }
@@ -112,15 +124,23 @@ public abstract class ProjectEngineTask extends EngineTask {
 
     /**
      * The setups as the user configured them. A run starts with them, so this has to happen before any test task, and
-     * with the test classes that the graph of this build describes.
+     * with the test classes that the graph of this build describes. Every task is described, also one that the plan
+     * then gives nothing to do: a changed class path is a reason to run it.
      */
     RunState describeRun() {
+        CurrentBuild build = getCurrentBuild().get();
+        build.requireReached(getName(), getClassPathProducers().get());
+        if (getOtherProjectsUnknown().get()) {
+            getLogger().lifecycle("Isolated projects are on: the test gate cannot see the tasks of other projects "
+                    + "that build the class paths of the test tasks, so it does not notice if a condition skips one "
+                    + "of them and its old output is tested.");
+        }
         Map<String, SortedSet<String>> classFiles = classFiles();
-        getCurrentBuild().get().requireGraph(getName(), classFiles);
+        build.requireGraph(getName(), classFiles);
         Map<String, Object> testTasks = new TreeMap<>();
         Map<String, Object> candidates = new TreeMap<>();
-        // Tasks share most of their libraries, and a digest reads the whole file.
-        Map<File, String> digests = new HashMap<>();
+        TestClassPaths classPaths = getClassPaths().get();
+        long start = System.nanoTime();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
             String path = test.getPath().get();
             Set<File> directories = test.getClassesDirs().getFiles();
@@ -130,23 +150,20 @@ public abstract class ProjectEngineTask extends EngineTask {
             testTasks.put(path, new TreeMap<>(Map.of(
                     "discovery", new TreeMap<>(test.getDiscovery().get()),
                     "excluded", TestSetup.excluded(all, looked),
-                    "classpath", new ArrayList<>(
-                            TestSetup.classpath(test.getExternalClasspath().getFiles(), digests).values()))));
+                    "classpath", classPaths.entries(test.getClasspath().getFiles(), path, build.digests()))));
         }
+        getLogger().info("Described {} test tasks in {} ms. Class paths of this build so far: {}.", testTasks.size(),
+                (System.nanoTime() - start) / 1_000_000, build.digests().counts());
         return new RunState(UUID.randomUUID().toString(), testTasks, candidates, new TreeMap<>(classFiles));
     }
 
     void deleteEarlierRun() {
         RunFiles.delete(getRunState().get().getAsFile());
-        Map<File, String> owners = new HashMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            File reports = test.getJunitXml().get().getAsFile();
-            String other = owners.put(reports, test.getPath().get());
-            if (other != null) {
-                throw new GradleException(other + " and " + test.getPath().get() + " write their reports to " + reports
-                        + ". The test gate cannot tell them apart. Give each task its own directory.");
-            }
-            RunFiles.deleteIn(reports, "TEST-*.xml");
+            // Also where the task itself writes, so that nobody reads the reports of an earlier run as new ones. The
+            // directory can be that of another task as well; only the reports go.
+            RunFiles.deleteIn(test.getJunitXml().get().getAsFile(), "TEST-*.xml");
+            RunFiles.deleteIn(test.getOwnReports().get().getAsFile(), "*");
             RunFiles.delete(test.getExecutionMarker().get().getAsFile());
         }
         RunFiles.deleteIn(getShardsDirectory().get().getAsFile(), "*");

@@ -1,0 +1,66 @@
+package com.triumphinteractive.testgate.gradle.internal;
+
+import java.io.File;
+import java.util.function.Predicate;
+import org.gradle.api.provider.Provider;
+import org.gradle.api.tasks.testing.Test;
+
+/**
+ * What a test task of a gate run or of a recording does directly before and directly after its tests. Both kinds of
+ * run compare the task with what the engine was told about it, at both moments, and take the reports of the task
+ * aside before anything else can write there.
+ */
+public final class TaskRun {
+
+    private final File state;
+    private final File marker;
+    private final File reports;
+    private final TestClassPaths classPaths;
+    private final Provider<CurrentBuild> build;
+
+    /**
+     * @param state   the setups of the test tasks when the run started
+     * @param marker  says that the task finished, and with which plan or recording
+     * @param reports directory of the gate for the JUnit XML of this task
+     */
+    public TaskRun(File state, File marker, File reports, TestClassPaths classPaths, Provider<CurrentBuild> build) {
+        this.state = state;
+        this.marker = marker;
+        this.reports = reports;
+        this.classPaths = classPaths;
+        this.build = build;
+    }
+
+    /** The id of the recording, or nothing that means something in a gate run. */
+    String id() {
+        return RunState.read(state).id();
+    }
+
+    void beforeTests(Test test) {
+        // Nothing is left out yet: the selection is applied after this.
+        requireSameSetup(test, classFile -> true);
+        build.get().reportsBefore(test.getPath(), OwnReports.state(publicReports(test)));
+    }
+
+    /**
+     * @param planned tells which of the class files the test gate left in the task
+     * @param id      the plan or the recording that the task followed
+     */
+    void afterTests(Test test, Predicate<String> planned, String id) {
+        // First, so that the reports are those of these tests whatever happens next.
+        OwnReports.keep(publicReports(test), build.get().reportsBefore(test.getPath()), reports);
+        requireSameSetup(test, planned);
+        RunState.writeMarker(marker, id);
+    }
+
+    private void requireSameSetup(Test test, Predicate<String> planned) {
+        long start = System.nanoTime();
+        RunState.read(state).requireSameSetup(test, classPaths, build.get().digests(), planned);
+        test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
+                + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, build.get().digests().counts());
+    }
+
+    private static File publicReports(Test test) {
+        return test.getReports().getJunitXml().getOutputLocation().get().getAsFile();
+    }
+}

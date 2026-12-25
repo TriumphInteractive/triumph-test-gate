@@ -31,12 +31,17 @@ public abstract class TestTaskSpec {
     @Internal
     public abstract ConfigurableFileCollection getCandidates();
 
-    /** The class path without what the project builds itself. */
+    /** The class path of the task, in order. */
     @Internal
-    public abstract ConfigurableFileCollection getExternalClasspath();
+    public abstract ConfigurableFileCollection getClasspath();
 
+    /** Where the task writes its reports. Other tasks may write there, too. */
     @Internal
     public abstract DirectoryProperty getJunitXml();
+
+    /** Where the task puts copies of the reports of its tests directly after them. Nothing else writes there. */
+    @Internal
+    public abstract DirectoryProperty getOwnReports();
 
     /** Written after the task has run. Holds the id of the plan or of the recording that the task followed. */
     @Internal

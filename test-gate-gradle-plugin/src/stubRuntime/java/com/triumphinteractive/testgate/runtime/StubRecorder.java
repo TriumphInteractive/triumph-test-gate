@@ -4,11 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
-import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentSkipListSet;
@@ -28,19 +29,22 @@ public final class StubRecorder implements TestExecutionListener {
 
     public static void premain(String arguments, Instrumentation instrumentation) throws IOException {
         agent = true;
-        Set<Path> directories = Files.readAllLines(Path.of(System.getProperty("testgate.classes"))).stream()
-                .map(Path::of).collect(Collectors.toSet());
+        List<Path> directories = Files.readAllLines(Path.of(System.getProperty("testgate.classes"))).stream()
+                .map(Path::of).toList();
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> type, ProtectionDomain domain,
                     byte[] bytes) {
-                try {
-                    if (domain != null && domain.getCodeSource() != null
-                            && directories.contains(Path.of(domain.getCodeSource().getLocation().toURI()))) {
-                        CLASSES.add(name);
+                // As the recorder: a class of the project is one whose bytes are in a class directory under its
+                // name, wherever it was loaded from. A suite can get the project as a jar.
+                for (Path directory : directories) {
+                    try {
+                        if (name != null && Arrays.equals(bytes, Files.readAllBytes(directory.resolve(name + ".class")))) {
+                            CLASSES.add(name);
+                        }
+                    } catch (IOException | RuntimeException e) {
+                        // Not a class of this directory.
                     }
-                } catch (URISyntaxException | RuntimeException e) {
-                    // Not a file.
                 }
                 return null;
             }

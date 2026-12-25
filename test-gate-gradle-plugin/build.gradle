@@ -94,4 +94,12 @@ tasks.named('test') {
     systemProperty 'testgate.group', project.group
     systemProperty 'testgate.version', project.version
     systemProperty 'testgate.junit', libs.versions.junit.get()
+    // The Spring Boot of the first lane, for a project that a test writes.
+    def lanes = rootProject.layout.projectDirectory.file('test-gate-fixtures/lanes.properties')
+    inputs.file(lanes).withPropertyName('lanes').withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'testgate.springBoot', providers.fileContents(lanes).asText.map { text ->
+        def properties = new Properties()
+        properties.load(new StringReader(text))
+        properties.getProperty('grails8.springBoot')
+    }.get()
 }

@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.gradle.api.GradleException;
@@ -33,6 +35,20 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) {
             throw new GradleException("No planId in " + selection);
         }
         return planId;
+    }
+
+    /** What the reasons of the plan with a code say. */
+    public static List<String> reasons(File selection, String code) {
+        List<String> result = new ArrayList<>();
+        if (json(selection).get("escalations") instanceof Collection<?> reasons) {
+            for (Object reason : reasons) {
+                if (reason instanceof Map<?, ?> entry && code.equals(entry.get("code"))
+                        && entry.get("message") instanceof String message) {
+                    result.add(message);
+                }
+            }
+        }
+        return result;
     }
 
     public static PlannedTests read(File selection, String taskPath) {

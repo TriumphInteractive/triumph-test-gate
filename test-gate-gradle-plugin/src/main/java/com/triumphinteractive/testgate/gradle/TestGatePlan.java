@@ -164,9 +164,27 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         if (!getPreview().get()) {
             getCurrentBuild().get().runStarted(PlannedTests.planId(getSelectionFile().get().getAsFile()));
         }
+        adviseOnJarContent();
         if (!getBaselineCoverage().get().getAsFile().isFile()) {
             getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
                     + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());
+        }
+    }
+
+    /**
+     * The engine says which entry of a class path differs from the baseline. A value in a jar of the project that is
+     * new in every build makes every run a full run, and what to do about that is the business of a build script.
+     */
+    private void adviseOnJarContent() {
+        List<String> reasons = PlannedTests.reasons(getSelectionFile().get().getAsFile(), "TEST_CLASSPATH_CHANGED");
+        for (String jar : getClassPaths().get().jarNames()) {
+            if (reasons.stream().anyMatch(reason -> reason.contains(jar + "!"))) {
+                getLogger().lifecycle("Note: {} of this project has other content than in the baseline, apart from "
+                        + "its classes, so all tests run. A value that is new in every build, such as a build time or "
+                        + "a commit in the manifest, does that in every run. Add such values only to the archive that "
+                        + "is released, or give the test task the directories in the place of the jar "
+                        + "(sourceSets.main.output).", jar);
+            }
         }
     }
 

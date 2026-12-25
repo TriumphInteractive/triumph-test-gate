@@ -380,7 +380,7 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
@@ -392,7 +392,9 @@ build that have a gate. Exactly these files do not make the working tree dirty; 
 `otherGateFiles` are those of the other projects. They are no change of this one.
 
 `merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. The
-setups in `testTasks` are those from before the first test task ran.
+setups in `testTasks` are those from before the first test task ran. The directories in `junitXml`, for `merge` and for
+`verify`, are those of the gate with the copies of the reports of each task (**Changed**, section 10), not the
+directories that the tasks write to.
 
 `selection.json` contains the content digest of every changed file (`null` if deleted) and the SHA-256 of `headGraph`, and a
 unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
@@ -425,9 +427,27 @@ named as limits in this section.
   earlier build left cannot stand in for it. The plan and the start of a recording also fail if the class files of a
   test task are not the ones that `testGateGraph` found; the start of a recording runs after `testGateGraph` for that.
 - In a gate run, `testGatePlan` deletes the run receipt, shards, markers, and `TEST-*.xml` of all participating tasks, also of
-  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too. The start
+  tasks that are then excluded (`-x`), and no other file: the report directory can belong to something else, too. It also
+  empties the directories with the copies of the reports. The start
   of a recording deletes the same, apart from the receipt. `testGatePlan` without `testGateVerify` in the task graph is a
   preview: it writes `selection.json` and deletes nothing else.
+- The engine reads copies of the reports, one directory of the gate for each task
+  (`build/test-gate/reports/<task name>`) (**Changed**). Gradle lets several `Test` tasks write their JUnit XML into one
+  directory, and when it writes the reports of a task it removes the `TEST-*.xml` that it finds there. So a task
+  outside of the gate that runs later replaced the report of a failed test with its own green one. Directly before
+  Gradle's action, a participating task notes the reports in its directory (size, time, SHA-256); directly after it,
+  before the checks and the marker, it copies those that are new or different. A report that is wrongly taken for an
+  old one is missing in the copy, which fails the gate. Two participating tasks may share a directory. This relies on
+  Gradle not running two tasks at the same time that declare one output directory; a test shows that for three test
+  tasks with `--parallel` and the configuration cache, and that they do run at the same time with separate
+  directories. Not covered: something that writes reports into that directory without declaring it as an output while
+  the tests of the task run.
+- The build fails if tests of a participating task ran in a gate run and `testGateVerify` did not start (**Changed**):
+  it is disabled, or a condition skips it. Those tests cannot fail the build themselves, so the build would be green
+  whatever they did. The build service of the project fails when Gradle closes it at the end of the build, with and
+  without the configuration cache and with `--continue`; tested on Gradle 9.0.0, 9.4.1, and the version of the
+  wrapper. It stays quiet if a task failed, because the build is red then, in a dry run, and if the plan gave the tasks
+  nothing to do. Not covered: `-x testGateVerify` is no gate run at all, and the tests then fail the build themselves.
 - The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes it
   (`receiptFile` of `testGateVerify`, by default `build/test-gate/receipt.json`) when the task graph is ready, before any check of the plugin can fail the build, and
   again when the first task of the build ends, whatever the task and its outcome: a build from the configuration cache
@@ -446,13 +466,50 @@ named as limits in this section.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
   Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
-- A test task fails if its filters, options, candidate classes, or the content of its libraries differ after its tests from
-  what the engine was told, for example because of a `doFirst`. It then writes no marker, so there is no receipt and no
-  baseline. No other action runs between this check and the tests, so an action that narrows the task and a later one
-  that puts it back are seen. An action of a task that the plan skips does not run, so it is not seen. A class file that was not there
+- The same holds for every task that builds what is on the class path of a participating test task (**Changed**): the
+  archive, compiler, and resource tasks of the projects that this one depends on, in the same build and in included
+  builds, and the jar of the project itself. They are the task dependencies of the class paths, followed through all
+  projects. `testGatePlan` and the start of a recording fail if a condition skipped one
+  (`A condition skipped :lib:compileJava`, with `(of another build)` for an included build), because the old archive
+  would be compared with the baseline, found unchanged, and tested in the place of the code. `-x` on such a task and a
+  compiler there with `failOnError = false` fail the build, too.
+  Not supported: with isolated projects Gradle does not let a project ask for task dependencies, so nothing of this is
+  checked for other projects, and `testGatePlan` and the start of a recording say so in one line of their output. A
+  test shows the line and the skipped compiler that is not noticed.
+- A test task fails if its filters, options, candidate classes, or its class path differ from what the engine was
+  told, directly before its tests (**Changed**) and directly after them, for example because of a `doFirst` or of a
+  task that ran in between. It then writes no marker, so there is no receipt and no
+  baseline. No other action runs between these checks and the tests, so an action that narrows the task and a later one
+  that puts it back are seen. An action of a task that the plan skips does not run, so it is not seen; its setup is
+  still described and compared with the baseline when the run is planned (**Changed**), so a changed or missing jar
+  of the project is noticed although the plan selects nothing for the task. A class file that was not there
   when the run started does not count: tests may write into the class and resource directories of the project, and no
   pattern can have hidden a file that did not exist. A directory on the class path that the project does not build must
   stay as it is.
+- The class path of a task, as the engine gets it and as the two checks compare it, is one ordered list of entries
+  (**Changed**). One model in the plugin (`TestClassPaths`) makes it for the plan, for the recording, and for the
+  checks. The engine shows an entry without its last word and compares the whole list, so another order alone is
+  `TEST_CLASSPATH_CHANGED` ("the order").
+  - A class or resource directory of the project that the graph knows: `<name> (project)`. Its content is the business
+    of the graph. The name does not depend on the machine: `build:<path below the build directory>`,
+    `project:<path below the project directory>`, or `outside:<directory name>`. The entry keeps its place, also if
+    the directory does not exist yet, because the first of two files with one name wins: main resources before test
+    resources is another class path.
+  - The jar of a source set of the project: `<jar name> (project)`, followed by one entry for each thing in the jar
+    that the directories of its source set do not explain: `<jar>!<entry> <SHA-256>` for an entry that is not in the
+    directories or has other content there (manifest, license, notice, index, filtered resource),
+    `<jar>!<entry> duplicate` for a second entry with one name, and `<jar>!<entry> absent` for a file of the directories
+    that the jar leaves out. An entry that equals the file of that name in the directories gives nothing, so an edit of
+    a plain resource does not change the class path and stays with the rules for resources.
+  - Any other file or directory: `<file name> <SHA-256>`, for a directory of the names and digests of its files.
+  - The jars of the recorder are left out.
+  A baseline of an earlier version of the plugin has other entries, which gives one full run and then needs a new
+  baseline.
+- One cache of digests lives as long as the build, in the build service of the project: the tasks of a project share
+  most libraries, and each class path is read when the run is planned and before and after the tests of its task. A
+  file is read again unless its size, modification time, and file key are the same, and it was more than three
+  seconds old when it was read (the rule of Git for its index, with the coarsest clock of a file system). Not
+  noticed: a file that is changed in place to the same size and gets its old modification time back.
 - A `--tests` option on a participating task fails the build while the gate or the recording is active, also for a task
   of an included build, and so do the same patterns from a build script (`testNameIncludePatterns`), also in an action.
   The plugin reads them from the task and does not search the command line (**Changed**), so `--tests` and
@@ -460,6 +517,20 @@ named as limits in this section.
 - The lists among the discovery settings of a task (`includes`, `excludes`, the filter patterns, tags, and engines) are
   sorted JSON arrays in a string (**Changed**), for example `["*ATest","*BTest"]`. The engine compares the settings as
   text, and two patterns must not read like one pattern with a comma.
+- The discovery settings have every `junit.*` system property that the test JVM gets (`systemProperty.<name>`), with
+  the value that wins there (**Changed**): the JUnit Platform reads its configuration from them. The sources, in the
+  order in which the JVM reads them, where the last value wins: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` in the
+  environment of the task, its system properties, its `jvmArgs`, its argument providers
+  (`CommandLineArgumentProvider`) in their order, and `_JAVA_OPTIONS`. An argument file (`@file`, or
+  `-XX:VMOptionsFile=`) is read in its place, split at white space outside of quotes. Nothing else of the arguments
+  is kept or sent to the engine: they can hold secrets. A test compares the result with the properties that the test
+  JVM has. The three variables are also read through Gradle, so a build from the configuration cache starts anew when
+  one changes. An argument provider that cannot answer when the run is planned fails the build with the name of its
+  class; one that answers differently when the tests start fails the task before its tests.
+  Not read: comments and escapes in an argument file (a commented option counts, which can only cause a needless
+  full run), and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
+  an edit is a changed file that no test is known to read (a full run, tested with the engine), in a library it
+  changes the digest of the library, and which of two such files wins is the order of the class path.
 - While recording: our agent is added, `forkEvery` and `maxParallelForks` stay as the user set them, same rules for
   up-to-date and cache. A test task that a condition skips fails the recording.
 - A recorded test JVM gets `-Djunit.jupiter.execution.parallel.enabled=false`, because test classes that run at the same
@@ -503,19 +574,34 @@ named as limits in this section.
 - A configuration error of the engine (exit code 4, any command) fails the task with the one line that the engine
   wrote, `Configuration error (<option>): <message>`, and nothing else (**Changed**). For the other codes apart from 2,
   what the engine said comes first and a line with the exit code follows.
-- A `JvmTestSuite` gets the project as a jar. While recording, the class path has the class directories in the place of the jar,
-  because the recorder knows project classes by directory. The order stays, and the recorder is the last entry.
+- A `JvmTestSuite` gets the project as a jar, and the tests use that jar, in its place on the class path, in a
+  recording as in a gate run (**Changed**: a recording no longer puts the class directories there). The recorder
+  knows a class of the project by its name and its bytes in the class directories, wherever it is loaded from; the
+  recorder is the last entry of the class path.
+  The class entries of the jar must be the compiled classes of its source set (**Changed**): every class file of the
+  class directories is in the jar once and with the same bytes (SHA-256), and the jar has no other class and no class
+  below `META-INF/versions/`. Otherwise the run fails with the names of up to five entries, when it is planned or
+  when the recording starts, and again before and after the tests: the graph and the recorder know the code of the
+  project by its class directories, so the tests would run other code than the gate reasons about. A jar that is
+  expected and not there fails in the same way.
+  Everything else in the jar is allowed and is part of the class path that is compared with the baseline, as described
+  above: a manifest, `LICENSE`, `NOTICE`, an index, a filtered or left out resource. A change there is a full run
+  (`TEST_CLASSPATH_CHANGED`, with the name of the entry, for example `app.jar!META-INF/MANIFEST.MF`).
+  A value in the jar that is different in every build, such as a build time or a commit in the manifest, makes every
+  run a full run, and the reason names the entry. The usual remedy is to add such values only to the archive that is
+  released (in a release build, or in `bootJar` and not in `jar`), or to give the test task
+  `sourceSets.main.output` in the place of the jar.
+  Tested with the engine: a suite on the jar gets complete coverage and is selected by method, also a
+  `@SpringBootTest` suite on Spring Boot 4.1.4, and a build with several projects with a license and a notice in every jar.
   Any other archive that this build makes of the project fails the recording if it is on the class path of a recorded
   task. Only archive tasks of the task graph are looked at, so none is configured that would not run.
-  The jar of a source set on a test class path must be a plain copy of the class and resource directories of that
-  source set (**Changed**): the same entries with the same content (CRC-32), apart from `META-INF/MANIFEST.MF`. A jar
-  that excludes or renames entries, filters their content, or has added files fails the test task before its tests,
-  in a recording and in a gate run, and the message names the entries. In a gate run the tests use the jar, and the
-  compared class path leaves it out because the directories stand for it; that is only right for a plain copy.
 - `testGateTools` and `testGateRuntime` are resolved through detached configurations, so that plugins which align versions in
   all configurations cannot change them. A gate run does not resolve `testGateRuntime`.
 - Only the JUnit Platform is supported. Another framework, `testDefinitionDirs`, and `dryRun` fail the build when the task
-  graph is ready, a shared report directory when the run starts.
+  graph is ready. A shared report directory is no failure any more (**Changed**).
+- A plugin that replaces the test executer of the task is covered as far as one is tested: `org.gradle.test-retry`
+  1.6.6, which sets its own executer, runs retries within the selection in a gate run. Executers of products that need
+  an account (Develocity test distribution and predictive selection) are not tested, and nothing is claimed for them.
 - The JVM that runs Gradle must be Java 21 or later. The published plugin declares that (`org.gradle.jvm.version`), so
   Gradle refuses an older JVM by name when it resolves the plugin. The engine runs on a toolchain of the same Java
   version as Gradle.

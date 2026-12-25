@@ -1,9 +1,7 @@
 package com.triumphinteractive.testgate.gradle;
 
-import java.util.List;
 import java.util.Map;
 import java.util.SortedSet;
-import org.gradle.api.GradleException;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Input;
@@ -24,12 +22,7 @@ public abstract class TestGateGraph extends ProjectEngineTask {
 
     @TaskAction
     void writeGraph() {
-        List<String> skipped = getProducers().get().stream()
-                .filter(path -> !getCurrentBuild().get().hasReached(path)).sorted().toList();
-        if (!skipped.isEmpty()) {
-            throw new GradleException("A condition skipped " + String.join(", ", skipped)
-                    + ". The test gate cannot compare class files or resources that may be older than their sources.");
-        }
+        getCurrentBuild().get().requireReached(getName(), getProducers().get());
         // Before the engine reads them: a later step compares what it finds with this.
         Map<String, SortedSet<String>> classFiles = classFiles();
         runProjectEngine("graph", Map.of(

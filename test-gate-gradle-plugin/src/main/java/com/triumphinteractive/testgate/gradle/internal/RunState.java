@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -65,11 +64,12 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     }
 
     /**
-     * Called directly after the tests: an action can have changed the task since the engine was told about it.
+     * Called directly before the tests and directly after them: an action can have changed the task since the engine
+     * was told about it, and a task of the build or a test can have changed a file on the class path.
      *
      * @param planned tells which of the class files the test gate left in the task
      */
-    void requireSameSetup(Test test, OwnFiles own, Predicate<String> planned) {
+    void requireSameSetup(Test test, TestClassPaths classPaths, Digests digests, Predicate<String> planned) {
         String path = test.getPath();
         TestChecks.check(test);
         Map<?, ?> before = testTasks.get(path) instanceof Map<?, ?> setup ? setup : Map.of();
@@ -106,20 +106,18 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
         }
 
         List<String> planClasspath = strings(before.get("classpath"));
-        Map<File, String> classpath = TestSetup.classpath(own.libraries(test.getClasspath()), new HashMap<>());
-        if (!planClasspath.equals(List.copyOf(classpath.values()))) {
+        List<String> classpath = classPaths.entries(test.getClasspath().getFiles(), path, digests);
+        if (!planClasspath.equals(classpath)) {
             List<String> changes = new ArrayList<>();
             Set<String> names = new TreeSet<>();
-            classpath.forEach((file, entry) -> {
-                if (!planClasspath.contains(entry)) {
-                    changes.add(file + " is new or has other content");
-                    names.add(file.getName());
+            for (String entry : classpath) {
+                if (!planClasspath.contains(entry) && names.add(TestClassPaths.name(entry))) {
+                    changes.add(TestClassPaths.name(entry) + " is new or has other content");
                 }
-            });
+            }
             for (String entry : planClasspath) {
-                String name = entry.substring(0, entry.lastIndexOf(' '));
-                if (!classpath.containsValue(entry) && names.add(name)) {
-                    changes.add(name + " is gone");
+                if (!classpath.contains(entry) && names.add(TestClassPaths.name(entry))) {
+                    changes.add(TestClassPaths.name(entry) + " is gone");
                 }
             }
             throw new GradleException("The class path of " + path + " changed while the build ran: "

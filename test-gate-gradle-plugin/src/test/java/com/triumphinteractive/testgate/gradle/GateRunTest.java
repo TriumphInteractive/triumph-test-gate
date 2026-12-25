@@ -398,8 +398,6 @@ class GateRunTest {
             "test { useJUnit() } -> supports only the JUnit Platform",
             "test { dryRun = true } -> is a dry run",
             "test { testDefinitionDirs.from('src/test/features') } -> does not support tests that are not classes",
-            "tasks.register('copy', Test) { reports.junitXml.outputLocation = file('build/test-results/test') } "
-                    + "-> write their reports to",
             "testGate.testTasks = ['nope'] -> names 'nope', which is not a Test task",
             "testGate.mode = 'fast' -> testGate.mode is 'fast'",
             "testGate.policy.ignored = ['docs/'] -> testGate.policy.ignored has the glob 'docs/'",

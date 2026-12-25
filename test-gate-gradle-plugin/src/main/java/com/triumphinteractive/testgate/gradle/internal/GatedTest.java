@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.gradle.internal;
 import java.io.File;
 import org.gradle.api.Action;
 import org.gradle.api.Task;
+import org.gradle.api.provider.Provider;
 import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.testing.Test;
 
@@ -12,7 +13,7 @@ public final class GatedTest {
     private GatedTest() {
     }
 
-    public static void configure(Test test, File selection, File state, File marker, OwnFiles own) {
+    public static void configure(Test test, File selection, TaskRun run, Provider<CurrentBuild> build) {
         String path = test.getPath();
         // A later plain run has the same inputs otherwise, and would count as up to date after a partial run.
         test.getInputs().property("testGate", "gate");
@@ -21,9 +22,9 @@ public final class GatedTest {
         test.getReports().getJunitXml().getRequired().set(true);
         test.getFailOnNoDiscoveredTests().set(false);
         TestChecks.check(test);
+        test.usesService(build);
         test.onlyIf("the test gate selected tests for this task", new HasTests(selection, path));
-        AroundTests.add(test, new ApplySelection(selection, path, own),
-                new WriteMarker(selection, state, path, marker, own));
+        AroundTests.add(test, new ApplySelection(selection, path, run), new WriteMarker(selection, path, run, build));
     }
 
     // Plain classes, because the configuration cache of older Gradle versions cannot restore records.
@@ -47,19 +48,18 @@ public final class GatedTest {
 
         private final File selection;
         private final String path;
-        private final OwnFiles own;
+        private final TaskRun run;
 
-        ApplySelection(File selection, String path, OwnFiles own) {
+        ApplySelection(File selection, String path, TaskRun run) {
             this.selection = selection;
             this.path = path;
-            this.own = own;
+            this.run = run;
         }
 
         @Override
         public void execute(Task task) {
             Test test = (Test) task;
-            TestChecks.check(test);
-            own.requireJarsLikeDirectories(test.getClasspath().getFiles(), path);
+            run.beforeTests(test);
             // testGateVerify reads the reports and fails the build. It must also run after a failure.
             test.setIgnoreFailures(true);
             // A selected class can turn out to have no tests. testGateVerify knows which ones may.
@@ -76,24 +76,23 @@ public final class GatedTest {
     private static final class WriteMarker implements Action<Task> {
 
         private final File selection;
-        private final File state;
         private final String path;
-        private final File marker;
-        private final OwnFiles own;
+        private final TaskRun run;
+        private final Provider<CurrentBuild> build;
 
-        WriteMarker(File selection, File state, String path, File marker, OwnFiles own) {
+        WriteMarker(File selection, String path, TaskRun run, Provider<CurrentBuild> build) {
             this.selection = selection;
-            this.state = state;
             this.path = path;
-            this.marker = marker;
-            this.own = own;
+            this.run = run;
+            this.build = build;
         }
 
         @Override
         public void execute(Task task) {
+            // From here on the build is green only if testGateVerify has its say: these tests could not fail it.
+            build.get().gatedTestsRan(path);
             PlannedTests planned = PlannedTests.read(selection, path);
-            RunState.read(state).requireSameSetup((Test) task, own, planned::includes);
-            RunState.writeMarker(marker, planned.planId());
+            run.afterTests((Test) task, planned::includes, planned.planId());
         }
     }
 }

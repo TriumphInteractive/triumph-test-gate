@@ -50,6 +50,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
 
     @TaskAction
     void verify() {
+        getCurrentBuild().get().verdictStarted();
         // After this, the end of a task cannot remove the new receipt any more.
         getCurrentBuild().get().removeEarlierReceipt();
         RunFiles.delete(getReceiptFile().get().getAsFile());
