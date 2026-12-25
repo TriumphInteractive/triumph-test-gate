@@ -29,6 +29,8 @@ suite without the gate. Each test class that fails there must have been selected
 | grails-app | `grails8` | generated | 148 | 81 | 62 | 67 | 0 | 21% |
 | grails-app | `grails9` | generated | 148 | 81 | 62 | 67 | 0 | 21% |
 
+Both lanes run the same mutants. The rows add up to 762 mutant runs: 450 `SCOPED`, 312 `FULL`, and 0 escaped.
+
 The Spring app has 31 test classes, the Grails app 23. Every generated mutant compiled.
 
 ## 2. What Does It Cost?
@@ -66,7 +68,7 @@ only with a reason. It passed in both lanes, at commit `41cd6f1` in `grails9`, a
 
 ## 5. Repeat It
 
-```
+```bash
 ./gradlew publishToTestMavenRepo
 ./gradlew :test-gate-fixtures:proveMutations -Papp=spring-boot-app -Plane=grails8 -PcrossCheck=true
 ./gradlew :test-gate-fixtures:proveMutations -Papp=spring-boot-app -Plane=grails8 -Pgenerated=true
