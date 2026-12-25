@@ -150,7 +150,7 @@ final class Commands {
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
         Selection selection;
         try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
-            selection = ImpactSelector.select(new SelectionInput(baseline.coverage(), baseline.graph(), head,
+            selection = ImpactSelector.select(new SelectionInput(baseline.recorded(), baseline.recordedGraph(), head,
                     baseline.problems(), testTasks, baseline.commit(), tree, weakened, paths.sourceDirs(),
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,

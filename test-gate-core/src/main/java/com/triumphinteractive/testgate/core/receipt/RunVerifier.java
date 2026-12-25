@@ -61,6 +61,7 @@ public final class RunVerifier {
         checkExecution();
         input.reports().forEach((task, reports) -> reports.forEach(
                 (test, counts) -> checkResult(task, test, counts)));
+        checkTestsWithoutResult();
         SortedMap<String, SortedSet<String>> missed = sameSources ? missedFailures() : new TreeMap<>();
         missed.forEach((task, tests) -> tests.forEach(test -> problem("MISSED_FAILURE", test, test + " failed in "
                 + task + ", but the selector would not have chosen it.")));
@@ -152,7 +153,8 @@ public final class RunVerifier {
                         notices.add(test + " was selected for " + task + ", which found no test in it. The graph cannot "
                                 + "tell whether it is a test, because it depends on a library.");
                     } else {
-                        problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run.");
+                        problem("TEST_NOT_EXECUTED", test, test + " was selected for " + task + " but did not run."
+                                + (baselineCounts(task, test).isEmpty() ? "" : withoutComparison()));
                     }
                 }
             }
@@ -197,11 +199,6 @@ public final class RunVerifier {
         return reports != null && reports.containsKey(test) && reports.get(test).tests() > 0;
     }
 
-    /**
-     * Counts are compared per reported class and name. Gradle reports an invocation of a parameterized test as {@code [1] value},
-     * without its method, so methods with equal indexes and values share a count. The sum still shows a missing invocation unless a
-     * new one with the same value takes its place, which needs an edit of the test; then the result has a notice.
-     */
     private void checkResult(String task, String test, TestCounts counts) {
         if (counts.failed() > 0) {
             problem("TEST_FAILED", test, test + " failed in " + task + ".");
@@ -211,23 +208,62 @@ public final class RunVerifier {
         }
         List<TestCounts> known = baselineCounts(task, test);
         if (known.isEmpty()) {
-            known = countsBeforeMove(test);
+            // A class that came from another task was skipped there, or was not.
+            List<TestCounts> elsewhere = countsOfLostTasks(test);
+            if (elsewhere.isEmpty() && !baselineTasks(task).isEmpty()) {
+                checkSkips(task, test, counts, null);
+            }
+            elsewhere.forEach(before -> checkSkips(task, test, counts, before));
         }
-        if (known.isEmpty() && !baselineTasks(task).isEmpty()) {
-            compare(task, test, counts, null);
-        }
-        known.forEach(before -> compare(task, test, counts, before));
+        known.forEach(before -> {
+            checkSkips(task, test, counts, before);
+            checkCounts(test, counts, "in " + task, before, "in the baseline");
+        });
     }
 
     /**
-     * What the baseline counted for a class in the tasks that do not have it as a test any more. A test that moved to
-     * the source set of another task is the same test, and the move must not hide that it lost one or skips one.
+     * The tests of the baseline that no result of their task stands for. {@link #checkResult} compares the results of
+     * a task with the baseline of that task, and a selected test without a result is a problem of its own.
+     *
+     * <p>A task that had a class and does not have it any more, while other tasks do: the class moved, or it was
+     * shared and one task lost it. What the task ran of it must have run in the other tasks.
+     *
+     * <p>Without a commit to compare with, nothing explains a test of the baseline that is not there: the plan saw no
+     * edit, so each one has to show a result.
      */
-    private List<TestCounts> countsBeforeMove(String test) {
+    private void checkTestsWithoutResult() {
+        if (input.baseline() == null) {
+            return;
+        }
+        input.baseline().inventory().forEach((task, tests) -> tests.forEach((test, before) -> {
+            boolean compared = input.reports().entrySet().stream().anyMatch(
+                    reports -> reports.getValue().containsKey(test) && baselineTasks(reports.getKey()).contains(task));
+            if (compared || selection.selectedTests().getOrDefault(task, new TreeSet<>()).contains(test)) {
+                return;
+            }
+            List<TestCounts> elsewhere = input.reports().values().stream().map(reports -> reports.get(test))
+                    .filter(Objects::nonNull).toList();
+            if (!elsewhere.isEmpty() && lostBy(task, test)) {
+                checkCounts(test, TestCounts.sum(elsewhere), "in the other tasks", before, "in the baseline of " + task
+                        + ", which does not have the class any more");
+            } else if (selection.baseCommit() == null) {
+                problem("FEWER_TESTS", test, test + " ran " + before.tests() + " tests in " + task
+                        + " in the baseline, and this run has no result of it." + withoutComparison());
+            }
+        }));
+    }
+
+    /** Whether the class is a test of other tasks and not of this one any more. */
+    private boolean lostBy(String task, String test) {
+        return !input.head().tests().getOrDefault(task, new TreeSet<>()).contains(test)
+                && input.head().tests().values().stream().anyMatch(of -> of.contains(test));
+    }
+
+    /** What the baseline counted for a class in the tasks that do not have it as a test any more. */
+    private List<TestCounts> countsOfLostTasks(String test) {
         List<TestCounts> counts = new ArrayList<>();
         input.baseline().inventory().forEach((task, tests) -> {
-            if (tests.containsKey(test) && !input.head().tests().getOrDefault(task, new TreeSet<>()).contains(test)
-                    && input.head().tests().values().stream().anyMatch(of -> of.contains(test))) {
+            if (tests.containsKey(test) && lostBy(task, test)) {
                 counts.add(tests.get(test));
             }
         });
@@ -235,7 +271,7 @@ public final class RunVerifier {
     }
 
     /** @param before what the baseline counted for the class, or {@code null} */
-    private void compare(String task, String test, TestCounts counts, TestCounts before) {
+    private void checkSkips(String task, String test, TestCounts counts, TestCounts before) {
         counts.skippedMethods().forEach((reportedClass, methods) -> methods.forEach((method, now) -> {
             int then = before == null ? 0 : count(before.skippedMethods(), reportedClass, method);
             if (now > then) {
@@ -243,24 +279,37 @@ public final class RunVerifier {
                         then, knownToBaseline(reportedClass, method));
             }
         }));
-        if (before == null || mayLoseTests(test)) {
+    }
+
+    /**
+     * Counts are compared per reported class and name. Gradle reports an invocation of a parameterized test as
+     * {@code [1] value}, without its method, so methods with equal indexes and values share a count. The sum still
+     * shows a missing invocation unless a new one with the same value takes its place, which needs an edit of the
+     * test; then the result has a notice.
+     *
+     * @param where  the tasks of {@code counts}, for a message: {@code in :test}
+     * @param origin where {@code before} is from, for a message: {@code in the baseline}
+     */
+    private void checkCounts(String test, TestCounts counts, String where, TestCounts before, String origin) {
+        if (mayLoseTests(test)) {
             return;
         }
         before.methods().forEach((reportedClass, methods) -> methods.forEach((method, then) -> {
             int now = count(counts.methods(), reportedClass, method);
             if (now < then) {
-                problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times in " + task
-                        + ", and " + then + " times in the baseline." + withoutComparison());
+                problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times " + where
+                        + ", and " + then + " times " + origin + "." + withoutComparison());
             }
         }));
         if (counts.tests() < before.tests()) {
-            problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
-                    + before.tests() + " in the baseline." + withoutComparison());
+            problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests " + where + ", and "
+                    + before.tests() + " " + origin + "." + withoutComparison());
         }
         if (sourceChanged(test) && before.methods().values().stream().flatMap(methods -> methods.keySet().stream())
                 .anyMatch(name -> UNNAMED.matcher(name).find())) {
-            notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its source "
-                    + "changed: an invocation of a new method could stand in for a missing one of an old method.");
+            notices.add("The reports of " + test + " do not name the methods of its parameterized tests, and its "
+                    + "source changed: an invocation of a new method could stand in for a missing one of an old "
+                    + "method.");
         }
     }
 
@@ -363,10 +412,20 @@ public final class RunVerifier {
                 .filter(Objects::nonNull).map(NodeIds::fileNode).anyMatch(editedSources::contains);
     }
 
-    /** Why an edit of the test does not excuse a missing test, as the end of a message. */
+    /**
+     * Why an edit of the test does not excuse a missing test, as the end of a message: the reason for which the plan
+     * had no commit to compare with, and what to do about it.
+     */
     private String withoutComparison() {
-        return selection.baseCommit() != null ? "" : " The plan could not compare the sources with the commit of "
-                + "the baseline, so an edit of the test cannot explain it: see the reasons for the complete run.";
+        if (selection.baseCommit() != null) {
+            return "";
+        }
+        String cause = selection.escalations().stream().filter(reason -> reason.code().startsWith("BASELINE_"))
+                .findFirst().map(reason -> reason.message() + (reason.code().equals("BASELINE_UNSEALED")
+                        ? " A run that can check the seal of the baseline decides, normally that of CI with the seal key."
+                        : "")).orElse("See the reasons for the complete run.");
+        return " The plan could not compare the sources with the commit of the baseline, so an edit of the test "
+                + "cannot explain it: " + cause;
     }
 
     private SortedMap<String, SortedSet<String>> missedFailures() {

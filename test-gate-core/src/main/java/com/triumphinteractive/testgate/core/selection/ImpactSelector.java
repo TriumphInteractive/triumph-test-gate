@@ -41,10 +41,13 @@ public final class ImpactSelector {
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
+    /** Whether the baseline may narrow the run. One that can only be read still says which tests there are. */
+    private final boolean comparable;
 
     private ImpactSelector(SelectionInput input) {
         this.input = input;
         this.head = input.head();
+        this.comparable = input.baseline() != null && input.base() != null && input.baseCommit() != null;
     }
 
     /** @throws ConfigurationException for a canary or a source-reading test that does not exist */
@@ -64,7 +67,6 @@ public final class ImpactSelector {
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
 
-        boolean comparable = input.baseline() != null && input.base() != null;
         if (comparable) {
             checkTasks();
             followChanges(changes);
@@ -157,6 +159,9 @@ public final class ImpactSelector {
      * settled both: a class without a report has nothing to run in that task, until something changes that decides
      * what its tests are. Call it only for a task that still finds its tests in the same way: a filter of the recording
      * proves nothing about a run without it.
+     *
+     * <p>A baseline that may not narrow the run takes no class out of it. Such a class may still be without a result,
+     * as far as the baseline can tell: else every complete run of a project with such a class would fail.
      */
     private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
         SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
@@ -166,10 +171,11 @@ public final class ImpactSelector {
                 return false;
             }
             TestFamily family = new TestFamily(test, input.base(), head);
-            if (family.sameShapes() && !family.sameBodies()) {
+            boolean proven = comparable && family.sameBodies();
+            if (family.sameShapes() && !proven) {
                 undecided.add(test);
             }
-            return family.sameShapes() && family.sameBodies();
+            return family.sameShapes() && proven;
         });
         if (!undecided.isEmpty()) {
             mayNotRun.put(task, undecided);
@@ -200,7 +206,7 @@ public final class ImpactSelector {
     }
 
     private void checkFiles(List<ChangedFile> changes) {
-        List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
+        List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
         Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
         for (DependencyGraph graph : graphs) {

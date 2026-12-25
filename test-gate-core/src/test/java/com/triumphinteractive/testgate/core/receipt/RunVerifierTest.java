@@ -273,15 +273,76 @@ class RunVerifierTest {
     /** The plan names a baseline that it could not compare the sources with, so it knows no edit of a test. */
     @Test
     void editDoesNotExplainAMissingTestWithoutACommitToCompareWith() {
+        fullRun();
         weakened();
         report("p.ATest", counts(0, "one()"));
         problems();
         base = null;
         problems("FEWER_TESTS", "FEWER_TESTS");
         assertEquals("p.ATest ran 'two()' 0 times in :test, and 1 times in the baseline. The plan could not compare "
-                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: see the "
+                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: See the "
                 + "reasons for the complete run.", verify().problems().getFirst().message());
         report("p.ATest", counts(0, "one()", "two()", "three()"));
+        problems();
+    }
+
+    /**
+     * A class of the baseline that is no test any more has no result and is not selected. With a commit to compare
+     * with, the plan saw the edit. Without one, nothing explains it, and the message says why there was none.
+     */
+    @Test
+    void testOfTheBaselineThatIsGoneFailsWithoutACommitToCompareWith() {
+        decision = Decision.FULL;
+        graph.tests.get(":test").remove("p.BTest");
+        problems();
+        base = null;
+        String start = "p.BTest ran 1 tests in :test in the baseline, and this run has no result of it. The plan could "
+                + "not compare the sources with the commit of the baseline, so an edit of the test cannot explain it: ";
+        problems("FEWER_TESTS");
+        assertEquals(start + "See the reasons for the complete run.", verify().problems().getFirst().message());
+        escalations.add(new Reason("BASELINE_COMMIT_UNAVAILABLE", "", "The baseline commit b is not in this clone. "
+                + "Fetch more history.", List.of()));
+        assertEquals(start + "The baseline commit b is not in this clone. Fetch more history.",
+                verify().problems().getFirst().message());
+        escalations.clear();
+        escalations.add(new Reason("BASELINE_UNSEALED", "", "The baseline has no receipt.", List.of()));
+        assertEquals(start + "The baseline has no receipt. A run that can check the seal of the baseline decides, "
+                + "normally that of CI with the seal key.", verify().problems().getFirst().message());
+
+        // A task of the baseline that does not take part any more has lost its tests in the same way.
+        inventory.put(":gone", new TreeMap<>(Map.of("p.CTest", counts(0, "c()"))));
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        base = "b";
+        problems();
+    }
+
+    /**
+     * Two tasks ran parts of one class. The class is a test of one of them only now, and that task runs its part as
+     * before, which says nothing about the part of the other task.
+     */
+    @Test
+    void partOfASharedClassThatATaskLosesMustRunInTheOtherTasks() {
+        fullRun();
+        inventory.put(":it", new TreeMap<>(Map.of("p.BTest", counts(0, "y()"))));
+        graph.test(":it", "p/BTest");
+        selected.put(":it", set("p.BTest"));
+        markers.put(":it", "plan");
+        report(":it", "p.BTest", counts(0, "y()"));
+        problems();
+
+        graph.tests.get(":test").remove("p.BTest");
+        selected.put(":test", set("p.ATest"));
+        reports.get(":test").remove("p.BTest");
+        problems("FEWER_TESTS");
+        assertEquals("p.ATest ran 'x()' 0 times in the other tasks, and 1 times in the baseline of :test, which does "
+                + "not have the class any more.", verify().problems().getFirst().message());
+        report(":it", "p.BTest", counts(0, "x()", "y()"));
+        problems();
+
+        // An edit that may remove tests explains it, as in the task itself.
+        report(":it", "p.BTest", counts(0, "y()"));
+        graph.put("p/BTest", A_SOURCE, true);
+        weakened();
         problems();
     }
 
