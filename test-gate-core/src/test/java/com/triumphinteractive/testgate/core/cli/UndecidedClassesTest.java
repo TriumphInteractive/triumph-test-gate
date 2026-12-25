@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.File;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,6 +68,15 @@ public class UndecidedClassesTest {
         project.repo.write("src/test/java/p/NewTest.java",
                 "package p; class NewTest { @LocalTest void added() { throw new AssertionError(); } }");
         project.graph();
+        Map<String, Object> unread = project.plan();
+        assertEquals("FULL", unread.get("decision"), unread.toString());
+        assertTrue(unread.get("escalations").toString().contains("LibraryTest, which is not on the class path of the "
+                + "tests that the gate was given"), unread.toString());
+
+        // With the class path, the gate reads that the annotation is composed of a test annotation and no stereotype.
+        project.testClasspath = Stream.of(System.getProperty("java.class.path").split(File.pathSeparator))
+                .filter(entry -> !entry.isBlank())
+                .map(entry -> Path.of(entry).toAbsolutePath().normalize().toString()).toList();
         assertSelectedAndExpected("p.NewTest");
     }
 
