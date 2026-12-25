@@ -41,7 +41,7 @@ plugins {
 
 1. Parallel execution within a JVM must be off while recording. The recording turns it off for JUnit Jupiter itself. For Spock, `runner.parallel` must be off. `maxParallelForks` can stay.
 2. Every task of `testGate.testTasks` takes part in every gate run. Look for `enabled = false`, `onlyIf`, and `-x` on such tasks, and on compile and resource tasks: they fail the gate. Take a test task that should not take part out of `testTasks`.
-3. Look for `junit.*` options. The gate must know them when it plans. `systemProperty` on the task is fine. A `jvmArgumentProviders` entry or an `environment` value of the task that sets one fails the build.
+3. Look for `junit.*` options. The gate must know them when it plans. `systemProperty` on the task is fine. A `jvmArgumentProviders` entry or an `environment` value of the task that sets one fails the build. If another system property of the test tasks decides what the tests do, such as `spring.profiles.active`, suggest `testGate.comparedSystemProperties = ['spring.profiles.active']`. Its value is stored as clear text, so never name a property with a secret.
 4. Look for tests that read repository files with their own code (`Files.walk`, `new File('src/...')`). Declare every one of them:
 
    ```groovy
@@ -54,7 +54,7 @@ plugins {
 
    Tests that read compiled classes with ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, or a similar library need no entry.
 5. A file that the gate knows nothing about, for example test data, requires all tests when it changes. That is the safe result, so leave it. Suggest `policy.ignored` only for a single known file, only if no production code reads it and every test that reads it is declared, and let the user decide. Never ignore a whole directory such as `.github/**`.
-6. A file below a source or resource directory counts also if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `Git does not track the file`. Then, and only then, name exactly that file in `policy.ignored`, and tell the user. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
+6. A file below a source or resource directory counts even if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `Git does not track the file`. Then, and only then, name exactly that file in `policy.ignored`, and tell the user. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
 7. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
 
 ## Step 3: Record a Baseline
@@ -82,7 +82,7 @@ The output has `SCOPED: <n> of <m> test classes`, or `FULL: <CODE>: <message>` w
 - To see a scoped run, use `-PtestGateMode=preflight`. To see only the plan, without running tests, run `./gradlew testGatePlan` alone.
 - Don't use `--tests` with the gate, and don't exclude tasks with `-x`. The gate fails.
 - A plain `./gradlew test` is not gated.
-- For a release, don't read the receipt yourself. Run `./gradlew testGateCheckReceipt --commit <full commit id>`, which fails unless `build/test-gate/receipt.json` is a passed run of that commit, and compare the test tasks that it prints with what the release needs.
+- For a release, don't read the receipt yourself. Run `./gradlew testGateCheckReceipt --commit <full commit id> --accept-mode authoritative`, and add `--require-hmac` if the job has `TEST_GATE_SEAL_KEY`. It fails unless `build/test-gate/receipt.json` is a passed run of that commit in that mode, with every test task of the build.
 
 ## Step 5: Diagnose
 
@@ -110,7 +110,7 @@ If the gate fails, the lines below `The test gate failed (verify):` start with a
 
 ## Rules
 
-- Never disable rules, ignore files, set `requireSealed = false`, or turn off `enforceAppendOnlyTestEdits` only to get fewer full runs. Explain the trade-off and let the user decide.
+- Never disable rules, ignore files, add `perCallCallbacks`, set `requireSealed = false`, or turn off `enforceAppendOnlyTestEdits` only to get fewer full runs. Explain the trade-off and let the user decide.
 - Never disable, skip, or delete a test to make the gate green.
 - Never clear or delete the kill-switch without a confirmed cause.
 - Never write `TEST_GATE_SEAL_KEY` into a file, a build script, or a command line. Never expose it to jobs that build forks or unreviewed pull requests.

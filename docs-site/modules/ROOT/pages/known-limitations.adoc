@@ -17,7 +17,7 @@ Tests can depend on what earlier tests left behind: static fields, a system prop
 
 [#outside]
 Things outside the repository::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+`, and values from outside the repository that `processResources` or a generator writes into the build output. A process that a test starts is not recorded. +
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+` and those that you name in xref:configuration.adoc#compared-properties[`comparedSystemProperties`], and values from outside the repository that `processResources` or a generator writes into the build output. A file that Git ignores is seen only in a source or resource directory, so an ignored `.env` in the project directory is not. A process that a test starts is not recorded. +
 *What to do:* keep a value that matters in a file of the repository. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
 
 Flaky tests::
@@ -29,7 +29,7 @@ A test that reads the text of a file of the repository has no connection to that
 *What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The list is only as complete as you make it.
 
 Wrong entries in the configuration::
-`ignored`, `disabledRules`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test. +
+`ignored`, `disabledRules`, `perCallCallbacks`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
 *What to do:* read xref:configuration.adoc#ignored[the conditions] before each entry, and look at `ignoredChanges` in the plan. When you are not sure, keep the full run.
 
 Dynamic calls::
@@ -37,7 +37,7 @@ Untyped Groovy calls, reflection, and names that are computed at run time have n
 *What to do:* add the path of such code to xref:configuration.adoc#policy[`alwaysFullRun`], or replace the call with a typed one.
 
 Results that a library keeps::
-The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; the cache of an actuator operation; and the second-level and query caches of Hibernate. A bean of a custom scope that outlives its test class, such as the refresh scope of Spring Cloud, counts only for the test class that created it. +
+The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; the cache of an actuator operation; the second-level and query caches of Hibernate; and a `Scope` object that several application contexts share, because each context counts on its own. +
 *What to do:* add the path of such code to `alwaysFullRun`.
 
 Background work of an earlier test::
@@ -96,7 +96,7 @@ The tests of a run are compared only with a baseline that can be read. Without o
 
 A green build without a receipt::
 A build in which the tasks of the gate and the test tasks are all disabled or skipped is green, and the gate had no say in it. A receipt also covers only the test tasks of its plan. +
-*What to do:* let a release run xref:ci-setup.adoc#receipts[`testGateCheckReceipt`], and compare the test tasks that it prints with what the release needs.
+*What to do:* let a release run xref:ci-setup.adoc#receipts[`testGateCheckReceipt`]. It refuses a receipt whose plan lacks a test task of the build that checks. A suite that is missing in both builds stays invisible, so look at the tasks that it prints.
 
 Invocations of parameterized tests::
 Gradle reports an invocation of a parameterized test as `[1] value`, without its method. Methods with equal indexes and values share a count. In an edited test, an invocation of a new method can therefore stand in for a missing one of an old method. The receipt gets a notice in that case. +
@@ -135,7 +135,7 @@ A configuration, migration, build file, or startup change requires all tests unt
 *What to do:* xref:ci-setup.adoc#refresh[refresh the baseline often].
 
 Build files, including the configuration of the gate::
-Every edit of a Gradle file requires all tests, also an edit of the `testGate` block. +
+Every edit of a Gradle file requires all tests, including an edit of the `testGate` block. +
 *What to do:* choose the mode xref:configuration.adoc#mode-property[on the command line], which needs no edit.
 
 Resources and other unknown files::
@@ -143,7 +143,7 @@ Any file that is neither compiled, known to an adapter, nor ignored xref:escalat
 *What to do:* xref:configuration.adoc#ignored[`ignored`] ends that for single files that affect no test. Read the conditions there first.
 
 Files that every build writes::
-A file in a source or resource directory counts also if Git ignores it. If a build writes it with other bytes each time, every run is a full run. +
+A file in a source or resource directory counts even if Git ignores it. If a build writes it with other bytes each time, every run is a full run. +
 *What to do:* see xref:escalations.adoc#generated[files that Git does not track].
 
 Another system than the one of the recording::

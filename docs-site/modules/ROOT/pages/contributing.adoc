@@ -87,7 +87,7 @@ The result of each check is in `test-gate-fixtures/build/drill/<lane>/result.jso
 
 All builds use one Gradle daemon that no other build shares. Each variant runs once before the first measured round, and each round starts with another variant. Compiling the original source again after the small edit is not measured. Test tasks run one after the other.
 
-The results are in `test-gate-fixtures/build/measure`: `result.json` has every sample, and `summary.txt` the median and the range. Both contain the Git revision, the versions, the number of processors, and the order of the builds. A measurement is marked as not usable if it has fewer than three rounds, if the repository has uncommitted changes, if the builds used more than one daemon, or if a build didn't reuse the configuration cache. Nothing detects other load on the machine, so close other builds first.
+The results are in `test-gate-fixtures/build/measure/<app>-<lane>/`, with the variants at the end of the name if you chose some: `result.json` has every sample, and `summary.txt` the median and the range. Both contain the Git revision, the versions, the number of processors, and the order of the builds. A measurement is marked as not usable if it has fewer than three rounds, if the repository has uncommitted changes, if the builds used more than one daemon, or if a build didn't reuse the configuration cache. Nothing detects other load on the machine, so close other builds first.
 
 == Documentation
 
