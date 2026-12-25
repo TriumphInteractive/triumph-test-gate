@@ -46,6 +46,8 @@ public final class TestSetup {
         result.put("filter.excludePatterns", sorted(test.getFilter().getExcludePatterns()));
         result.put("scanForTestClasses", String.valueOf(test.isScanForTestClasses()));
         result.put("enableAssertions", String.valueOf(test.getEnableAssertions()));
+        result.put("modularity.inferModulePath", test.getModularity().getInferModulePath().get().toString());
+        result.put("defaultCharacterEncoding", String.valueOf(test.getDefaultCharacterEncoding()));
         if (test.getOptions() instanceof JUnitPlatformOptions options) {
             result.put("framework", "JUnit Platform");
             result.put("includeTags", sorted(options.getIncludeTags()));

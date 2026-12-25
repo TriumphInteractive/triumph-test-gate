@@ -88,6 +88,29 @@ class RealEngineSetupTest {
     }
 
     @Test
+    void workerLimitsKeepTheSelectionButTheDefaultCharsetCanChangeTestResults() throws Exception {
+        TestProject project = project("""
+                test {
+                    defaultCharacterEncoding = providers.gradleProperty('encoding').getOrElse('UTF-8')
+                    if (providers.gradleProperty('workers').present) {
+                        maxHeapSize = '384m'
+                        maxParallelForks = 2
+                        forkEvery = 1
+                    }
+                }
+                """);
+        project.test("test", "CharsetTest", """
+                org.junit.jupiter.api.Assertions.assertEquals(java.nio.charset.StandardCharsets.UTF_8,
+                        java.nio.charset.Charset.defaultCharset());
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.runTwice(VERIFY, "-Pworkers");
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"));
+        fullAndRed(project, VERIFY, "-Pencoding=US-ASCII");
+    }
+
+    @Test
     void explicitDependencyCannotSupplyStaleTestData() throws Exception {
         TestProject project = project("""
                 def data = layout.buildDirectory.dir('test-data')
