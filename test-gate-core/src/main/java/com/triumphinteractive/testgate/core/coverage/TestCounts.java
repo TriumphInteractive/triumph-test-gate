@@ -5,7 +5,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 
 /**
- * Counts from the JUnit XML reports of one top-level test class, including its nested classes.
+ * The results of one top-level test class, including its nested classes and what it ran of other classes.
  *
  * @param tests   number of reported invocations, including skipped ones
  * @param skipped number of skipped invocations
@@ -26,9 +26,9 @@ public record TestCounts(int tests, int skipped, int failed, SortedMap<String, S
         int skipped = 0;
         int failed = 0;
         for (TestCounts one : counts) {
-            tests += one.tests();
-            skipped += one.skipped();
-            failed += one.failed();
+            tests = Math.addExact(tests, one.tests());
+            skipped = Math.addExact(skipped, one.skipped());
+            failed = Math.addExact(failed, one.failed());
             add(methods, one.methods());
             add(skippedMethods, one.skippedMethods());
         }

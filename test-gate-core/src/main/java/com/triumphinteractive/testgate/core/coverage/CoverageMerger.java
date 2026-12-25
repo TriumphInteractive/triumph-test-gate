@@ -33,7 +33,9 @@ public final class CoverageMerger {
     private final SortedMap<String, TestTaskSetup> testTasks;
     private final Set<String> finished;
     private final RuntimePages pages;
-    private final DependencyGraph graph;
+    /** Test task to its test owners file, or {@code null} for a caller that has none. */
+    private final Map<String, Path> testOwners;
+    private final String recordingId;
     private final List<Path> classDirs = new ArrayList<>();
     private final Map<String, Set<String>> fileDigests = new HashMap<>();
     private final Map<String, String> recordedDigests = new HashMap<>();
@@ -46,29 +48,48 @@ public final class CoverageMerger {
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
 
     private CoverageMerger(ProjectLayout layout, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
-            DependencyGraph graph) {
+            RuntimePages pages, Map<String, Path> testOwners, String recordingId) {
         this.layout = layout;
         this.testTasks = testTasks;
         this.finished = finished;
-        this.pages = new RuntimePages(graph, layout.repoRoot().toString());
-        this.graph = graph;
+        this.pages = pages;
+        this.testOwners = testOwners;
+        this.recordingId = recordingId;
         classDirs.addAll(layout.mainClassDirs());
         layout.testClassDirs().values().forEach(classDirs::addAll);
     }
 
     /**
-     * @param graph     graph of the recorded commit, for the names of pages and the test classes of a nested class
-     * @param shards    directory with the {@code worker-*.json} files of one run
-     * @param junitXml  test task path to the directory with its reports
-     * @param testTasks test task path to its setup in this recording
-     * @param finished  test tasks that ran to their end in this recording
+     * @param graph       graph of the recorded commit, for the names of pages
+     * @param shards      directory with the {@code worker-*.json} files of one run
+     * @param junitXml    test task path to the directory with its reports
+     * @param testOwners  test task path to its test owners file, for every task of {@code junitXml}
+     * @param recordingId id of this recording, which the test owners must name
+     * @param testTasks   test task path to its setup in this recording
+     * @param finished    test tasks that ran to their end in this recording
      * @throws CoverageException if the recording is incomplete, uncertain, not green, or does not belong to the class
      *                           files of the project
      */
     public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
+            Map<String, Path> junitXml, Map<String, Path> testOwners, String recordingId,
+            SortedMap<String, TestTaskSetup> testTasks, Set<String> finished, String commitSha,
+            SortedMap<String, String> toolchain) throws IOException {
+        if (!testOwners.keySet().containsAll(junitXml.keySet())) {
+            throw new IllegalArgumentException("testOwners must name every test task of junitXml");
+        }
+        return new CoverageMerger(layout, testTasks, finished, new RuntimePages(graph, layout.repoRoot().toString()),
+                testOwners, recordingId).merge(shards, junitXml, commitSha, toolchain);
+    }
+
+    /**
+     * For the tests of the recorder, which the engine cannot change: without test owners, so every result counts for
+     * the top-level class of the class that its report names. The command line always has test owners.
+     */
+    public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
             Map<String, Path> junitXml, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
             String commitSha, SortedMap<String, String> toolchain) throws IOException {
-        return new CoverageMerger(layout, testTasks, finished, graph).merge(shards, junitXml, commitSha, toolchain);
+        return new CoverageMerger(layout, testTasks, finished, new RuntimePages(graph, layout.repoRoot().toString()),
+                null, null).merge(shards, junitXml, commitSha, toolchain);
     }
 
     private CoverageBaseline merge(Path shards, Map<String, Path> junitXml, String commitSha,
@@ -87,11 +108,9 @@ public final class CoverageMerger {
                 problems.add(file.getFileName() + " is not a valid shard: " + e.getMessage());
             }
         }
-        // The shards name the test classes that ran, so they say whose results those of an inherited nested class are.
-        ReportOwners owners = new ReportOwners(graph, recordedTests);
         SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
         for (Map.Entry<String, Path> entry : junitXml.entrySet()) {
-            inventory.put(entry.getKey(), inventory(entry.getKey(), entry.getValue(), owners));
+            inventory.put(entry.getKey(), inventory(entry.getKey(), entry.getValue()));
         }
         for (String test : contextTests) {
             if (!coverage.containsKey(test)) {
@@ -202,8 +221,7 @@ public final class CoverageMerger {
         return false;
     }
 
-    private SortedMap<String, TestCounts> inventory(String task, Path reports, ReportOwners owners)
-            throws IOException {
+    private SortedMap<String, TestCounts> inventory(String task, Path reports) throws IOException {
         if (!finished.contains(task)) {
             if (hasClasses(task)) {
                 problems.add(task + " did not run in this recording. Take a task that can be skipped out of "
@@ -215,23 +233,30 @@ public final class CoverageMerger {
             problems.add("The test reports of " + task + " are missing");
             return new TreeMap<>();
         }
-        SortedMap<String, TestCounts> result = JunitXmlReports.read(reports, task, owners);
+        SortedMap<String, TestCounts> result;
+        try {
+            result = testOwners == null ? TestOwners.withoutOwners(reports)
+                    : TestOwners.results(task, reports, testOwners.get(task), recordingId);
+        } catch (TestOwnersException e) {
+            // Without them nothing says which class ran what, so no other problem of these results is one.
+            problems.addAll(e.problems());
+            return new TreeMap<>();
+        }
         Set<String> recorded = recordedTests.getOrDefault(task, Set.of());
         result.forEach((test, counts) -> {
             if (counts.failed() > 0) {
                 problems.add("Test class " + test + " of " + task + " failed");
             }
             if (counts.tests() > counts.skipped() && !recorded.contains(test)) {
-                problems.add("Test class " + test + " of " + task + " ran but is in no shard");
+                problems.add("Test class " + test + " of " + task + " ran but is in no shard. It ran tests of "
+                        + String.join(", ", counts.methods().keySet()) + ".");
             }
         });
         // Without this, a lost report would look like a class without tests.
         for (String test : recorded) {
             if (!result.containsKey(test)) {
-                problems.add("Test class " + test + " of " + task + " is in a shard but has no report: it started, "
-                        + "and no result says what it ran. Either its report is missing, or it ran no test, as a "
-                        + "class whose only test is a @TestFactory without tests, for which Gradle 9.0.0 writes no "
-                        + "report. Give such a class a test, or leave it out of the task.");
+                problems.add("Test class " + test + " of " + task + " is in a shard but has no result: it started, "
+                        + "and nothing says what it ran. Give it a test, or leave it out of the task.");
             }
         }
         return result;

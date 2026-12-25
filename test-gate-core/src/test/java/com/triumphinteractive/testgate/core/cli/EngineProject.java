@@ -1,5 +1,8 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
+import com.triumphinteractive.testgate.core.coverage.Ledger;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
@@ -21,11 +24,13 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
@@ -34,10 +39,12 @@ import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.discovery.ClassSelector;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
@@ -78,6 +85,10 @@ final class EngineProject {
     List<String> secondTestClasspath;
     String output;
     String errors;
+    /** Report directory to the results of a real run that its reports are from. */
+    private final Map<String, List<Ran>> ran = new HashMap<>();
+    /** Report directory to results of reports that a test wrote, where the reported class did not run on its own. */
+    private final Map<String, List<Ran>> owned = new HashMap<>();
 
     EngineProject(Path root) throws Exception {
         this.root = root;
@@ -168,6 +179,8 @@ final class EngineProject {
 
     static final String UPPER_TEST = "src/test/java/p/UpperTest.java";
     static final String SECOND_SOURCES = "src/integrationTest/java";
+    static final String OWNERS = "build/owners.json";
+    static final String SECOND_OWNERS = "build/itowners.json";
 
     /** Makes UpperTest a test that passes for real, and records a baseline with it. */
     void recordUpperTest(String source) throws Exception {
@@ -305,18 +318,33 @@ final class EngineProject {
     }
 
     /**
-     * One result of a run of the JUnit Platform.
+     * One result of a run of the JUnit Platform, as Gradle passes it to a listener.
      *
-     * @param runner        the top-level class that JUnit ran, which is what the recorder writes into a shard
-     * @param reportedClass the class of the test method, which is what a report names
-     * @param name          the display name, as in a report
+     * @param classes    the class descriptors that it is in, from the outermost one to the one that a report names
+     * @param name       the display name, as in a report
+     * @param descriptor what Gradle calls the name of a container that ended without a child, or {@code null} for a
+     *                   test. It is the last of {@code classes} if the container is that class
      */
-    record Ran(String runner, String reportedClass, String name, boolean skipped) {
+    record Ran(List<String> classes, String name, String descriptor, boolean skipped, boolean failed) {
+
+        /** The top-level class that JUnit ran, which is what the recorder writes into a shard. */
+        String runner() {
+            return TestOwners.topLevel(classes.getFirst());
+        }
+
+        String reportedClass() {
+            return classes.getLast();
+        }
+
+        boolean isClass() {
+            return reportedClass().equals(descriptor);
+        }
     }
 
     /**
      * Runs the tests of compiled class directories with the JUnit Platform, as a test task does, and says for every
-     * result which top-level class ran it.
+     * result which classes it ran in. The events become results as Gradle does it: what a skipped or an aborted
+     * container did not start is skipped with it, and a container without a child is a result of its own.
      *
      * @param includeTag  the only tag to run, or {@code null}
      * @param excludeTag  a tag to leave out, or {@code null}
@@ -325,6 +353,9 @@ final class EngineProject {
     List<Ran> launchTask(String includeTag, String excludeTag, String... directories) throws Exception {
         Set<Path> roots = new LinkedHashSet<>();
         List<URL> urls = new ArrayList<>(List.of(root.resolve("build/classes/main").toUri().toURL()));
+        for (Path library : libraries) {
+            urls.add(library.toUri().toURL());
+        }
         for (String directory : directories) {
             Path classes = root.resolve("build/classes/" + directory);
             if (Files.exists(classes)) {
@@ -332,8 +363,7 @@ final class EngineProject {
                 urls.add(classes.toUri().toURL());
             }
         }
-        List<Ran> results = new ArrayList<>();
-        List<String> failed = new ArrayList<>();
+        GradleEvents events = new GradleEvents();
         Thread thread = Thread.currentThread();
         ClassLoader previous = thread.getContextClassLoader();
         try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), previous)) {
@@ -346,84 +376,215 @@ final class EngineProject {
             if (excludeTag != null) {
                 request.filters(TagFilter.excludeTags(excludeTag));
             }
-            LauncherFactory.create().execute(request.build(), new TestExecutionListener() {
-                @Override
-                public void executionFinished(TestIdentifier test, TestExecutionResult result) {
-                    if (result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) {
-                        failed.add(test.getUniqueId() + " " + result);
-                    }
-                    add(test, false);
-                }
-
-                @Override
-                public void executionSkipped(TestIdentifier test, String reason) {
-                    add(test, true);
-                }
-
-                private void add(TestIdentifier test, boolean skipped) {
-                    if (test.isTest() && test.getSource().orElse(null) instanceof MethodSource method) {
-                        String runner = test.getUniqueIdObject().getSegments().stream()
-                                .filter(segment -> segment.getType().equals("class")).map(UniqueId.Segment::getValue)
-                                .findFirst().orElseThrow();
-                        results.add(new Ran(runner, method.getClassName(), test.getDisplayName(), skipped));
-                    }
-                }
-            });
+            LauncherFactory.create().execute(request.build(), events);
         } finally {
             thread.setContextClassLoader(previous);
         }
-        if (!failed.isEmpty()) {
-            throw new AssertionError(failed);
+        if (!events.failed.isEmpty()) {
+            throw new AssertionError(events.failed);
         }
-        return results.stream().sorted(Comparator.comparing(Ran::toString)).toList();
+        return events.results.stream().sorted(Comparator.comparing(Ran::toString)).toList();
+    }
+
+    /** Results as Gradle 9.9.4 makes them from the events of the JUnit Platform. */
+    private static final class GradleEvents implements TestExecutionListener {
+
+        private final List<Ran> results = new ArrayList<>();
+        private final List<String> failed = new ArrayList<>();
+        private final Set<UniqueId> seen = new HashSet<>();
+        private final Set<UniqueId> withChildren = new HashSet<>();
+        private TestPlan plan;
+
+        @Override
+        public void testPlanExecutionStarted(TestPlan testPlan) {
+            plan = testPlan;
+        }
+
+        @Override
+        public void executionStarted(TestIdentifier test) {
+            seen.add(test.getUniqueIdObject());
+            test.getParentIdObject().ifPresent(withChildren::add);
+        }
+
+        @Override
+        public void executionFinished(TestIdentifier test, TestExecutionResult result) {
+            if (result.getStatus() == TestExecutionResult.Status.FAILED) {
+                failed.add(test.getUniqueId() + " " + result);
+            }
+            end(test, result.getStatus() == TestExecutionResult.Status.ABORTED);
+        }
+
+        @Override
+        public void executionSkipped(TestIdentifier test, String reason) {
+            executionStarted(test);
+            end(test, true);
+        }
+
+        private void end(TestIdentifier test, boolean skipped) {
+            if (skipped) {
+                for (TestIdentifier child : plan.getChildren(test)) {
+                    if (!seen.contains(child.getUniqueIdObject())) {
+                        executionSkipped(child, null);
+                    }
+                }
+            }
+            List<String> classes = new ArrayList<>();
+            for (TestIdentifier level = test; level != null; level = plan.getParent(level).orElse(null)) {
+                if (isClass(level)) {
+                    classes.addFirst(((ClassSource) level.getSource().orElseThrow()).getClassName());
+                }
+            }
+            if (test.isTest()) {
+                results.add(new Ran(classes, test.getDisplayName(), null, skipped, false));
+            } else if (!classes.isEmpty() && !withChildren.contains(test.getUniqueIdObject())) {
+                // Gradle calls a class a success, also if it is disabled.
+                results.add(new Ran(classes, test.getDisplayName(), isClass(test) ? classes.getLast()
+                        : test.getLegacyReportingName(), skipped && !isClass(test), false));
+            }
+        }
+
+        private static boolean isClass(TestIdentifier test) {
+            return test.getSource().orElse(null) instanceof ClassSource
+                    && !test.getUniqueIdObject().getLastSegment().getType().endsWith("-invocation");
+        }
     }
 
     /**
-     * Writes the reports of a test task for results of the package {@code p}, as Gradle does: one file for a class,
-     * and for a nested class that several classes ran either one file for each of them, as Gradle 9.9.4 does, or one
-     * for all of them, as Gradle 9.0.0 does.
+     * Writes the reports of a test task for the results of a run, as Gradle does: one file for a class, and for a class
+     * that several classes ran either one file for each of them, as Gradle 9.9.4 does, or one for all of them, as
+     * Gradle 9.0.0 does. The two also differ in what they write for a container without a child. The test owners of the
+     * task will have the same results.
      *
      * @param directory  {@code build/results} or {@code build/itresults}
      * @param filePerRun whether to write the files of Gradle 9.9.4
      */
     void report(String directory, List<Ran> results, boolean filePerRun) throws IOException {
         Map<String, Map<String, List<String>>> byClass = new TreeMap<>();
-        for (Ran ran : results) {
-            byClass.computeIfAbsent(ran.reportedClass(), key -> new TreeMap<>())
-                    .computeIfAbsent(filePerRun ? ran.runner() : "", key -> new ArrayList<>())
-                    .add((ran.skipped() ? "?" : "") + ran.name());
+        for (Ran one : results) {
+            String reportedClass = one.reportedClass();
+            String name = one.name();
+            if (one.isClass()) {
+                reportedClass = one.classes().size() > 1 ? one.classes().get(one.classes().size() - 2)
+                        : "Gradle Test Run " + (directory.equals("build/results") ? task : secondTask);
+            }
+            if (one.descriptor() != null && !filePerRun) {
+                if (one.isClass() || !one.skipped()) {
+                    continue;
+                }
+                name = one.descriptor();
+            }
+            byClass.computeIfAbsent(reportedClass, key -> new TreeMap<>())
+                    .computeIfAbsent(filePerRun ? one.runner() : "", key -> new ArrayList<>())
+                    .add((one.skipped() ? "?" : "") + name);
         }
         for (Map.Entry<String, Map<String, List<String>>> ofClass : byClass.entrySet()) {
-            String test = ofClass.getKey().substring("p.".length());
+            String test = ofClass.getKey();
             int run = 0;
             for (List<String> methods : ofClass.getValue().values()) {
                 run++;
-                reportIn(directory, "TEST-p." + test + (ofClass.getValue().size() == 1 ? "" : "-" + run) + ".xml", test,
-                        methods.toArray(String[]::new));
+                reportOf(directory, "TEST-" + test.replace(':', '-') + (ofClass.getValue().size() == 1 ? "" : "-" + run)
+                        + ".xml", test, methods.toArray(String[]::new));
             }
         }
+        ran.put(directory, List.copyOf(results));
+    }
+
+    /**
+     * Says which class ran results of reports that a test writes itself. Without this, a reported class ran on its
+     * own, or in the classes that it is nested in.
+     *
+     * @param testClass     simple name of the class of the package {@code p} that ran the results
+     * @param reportedClass simple name of the class that the reports name for them
+     * @param methods       as for {@link #reportSecond}
+     */
+    void owner(String testClass, String reportedClass, String... methods) {
+        ownerIn("build/results", testClass, reportedClass, methods);
+    }
+
+    void ownerSecond(String testClass, String reportedClass, String... methods) {
+        ownerIn("build/itresults", testClass, reportedClass, methods);
+    }
+
+    private void ownerIn(String directory, String testClass, String reportedClass, String... methods) {
+        for (String method : methods) {
+            boolean skipped = method.startsWith("?");
+            boolean failed = method.startsWith("!");
+            owned.computeIfAbsent(directory, key -> new ArrayList<>()).add(new Ran(List.of("p." + testClass,
+                    "p." + reportedClass), skipped || failed ? method.substring(1) : method, null, skipped, failed));
+        }
+    }
+
+    /** The test owners of both tasks for the reports that are there now, with the ids of their markers. */
+    private void writeOwners(String marker, String secondMarker) throws IOException {
+        writeOwners(OWNERS, task, "build/results", marker);
+        if (secondTask != null) {
+            writeOwners(SECOND_OWNERS, secondTask, "build/itresults", secondMarker);
+        }
+    }
+
+    private void writeOwners(String file, String ofTask, String directory, String marker) throws IOException {
+        Files.deleteIfExists(root.resolve(file));
+        if (!Files.exists(root.resolve(marker))) {
+            return;
+        }
+        Ledger ledger = new Ledger();
+        for (Ran one : ran.getOrDefault(directory, owned.getOrDefault(directory, List.of()))) {
+            int skipped = one.skipped() ? 1 : 0;
+            if (one.descriptor() == null) {
+                ledger.tests(one.classes(), one.name(), 1 - skipped, skipped, one.failed() ? 1 : 0);
+            } else {
+                ledger.childless(one.classes(), one.name(), one.descriptor(), 1 - skipped, skipped, 0);
+            }
+        }
+        if (!ran.containsKey(directory) && Files.isDirectory(root.resolve(directory))) {
+            ledger.addReports(JunitXmlReports.read(root.resolve(directory)));
+        }
+        ledger.write(root.resolve(file), ofTask, Files.readString(root.resolve(marker)).strip());
     }
 
     /**
      * Writes what the recorder would for results of the package {@code p}: every class that ran a test ran the class
-     * Upper, and AdderTest ran Adder.
+     * Upper, and AdderTest ran Adder, and each one the classes of its tests.
      *
      * @param second the results of the second task, or {@code null} if there is none
      */
     void shards(List<Ran> first, List<Ran> second) throws IOException {
-        Map<String, List<String>> tests = new TreeMap<>();
-        first.forEach(ran -> tests.put(ran.runner().substring("p.".length()),
-                List.of(ran.runner().equals("p.AdderTest") ? "Adder" : "Upper")));
-        shard(tests);
+        shard("Adder", "Upper");
+        writeShard("build/shards/worker-1-1.json", task, first);
         if (second != null) {
-            Map<String, Object> other = new TreeMap<>(json("build/shards/worker-1-1.json"));
-            Map<String, Object> recorded = new TreeMap<>();
-            second.forEach(ran -> recorded.put(ran.runner(), List.of("p/Upper")));
-            other.put("task", secondTask);
-            other.put("tests", recorded);
-            CanonicalJson.writeFile(root.resolve("build/shards/worker-2-1.json"), other);
+            writeShard("build/shards/worker-2-1.json", secondTask, second);
             repo.write("build/itrecorded", "recording\n");
         }
+    }
+
+    private void writeShard(String file, String ofTask, List<Ran> results) throws IOException {
+        Map<String, Object> shard = new TreeMap<>(json("build/shards/worker-1-1.json"));
+        Map<String, Object> digests = new TreeMap<>();
+        Map<String, Set<String>> tests = new TreeMap<>();
+        for (Ran one : results) {
+            Set<String> classes = tests.computeIfAbsent(one.runner(), key -> new TreeSet<>());
+            classes.add(one.runner().equals("p.AdderTest") ? "p/Adder" : "p/Upper");
+            one.classes().forEach(name -> classes.add(name.replace('.', '/')));
+        }
+        Map<String, Object> covered = new TreeMap<>();
+        for (Map.Entry<String, Set<String>> ofTest : tests.entrySet()) {
+            List<String> ofProject = new ArrayList<>();
+            for (String name : ofTest.getValue()) {
+                for (String set : List.of("main", "test", "it")) {
+                    Path classFile = root.resolve("build/classes/" + set + "/" + name + ".class");
+                    if (Files.exists(classFile)) {
+                        digests.put(name, Digests.sha256(classFile));
+                        ofProject.add(name);
+                        break;
+                    }
+                }
+            }
+            covered.put(ofTest.getKey(), ofProject);
+        }
+        shard.put("task", ofTask);
+        shard.put("classes", digests);
+        shard.put("tests", covered);
+        CanonicalJson.writeFile(root.resolve(file), shard);
     }
 
     /** Puts the files below {@code src} back to the commit, and compiles them. */
@@ -469,12 +630,14 @@ final class EngineProject {
         return request;
     }
 
-    Map<String, Object> mergeRequest() {
+    Map<String, Object> mergeRequest() throws IOException {
+        writeOwners("build/recorded", "build/itrecorded");
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
         recordingPolicy(request);
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
+        request.put("testOwners", ofTasks(OWNERS, SECOND_OWNERS));
         request.put("recordingId", "recording");
         // The second task ran no tests while the baseline was recorded.
         request.put("executions", ofTasks("build/recorded", "build/itrecorded"));
@@ -505,12 +668,14 @@ final class EngineProject {
         return paths;
     }
 
-    Map<String, Object> verifyRequest() {
+    Map<String, Object> verifyRequest() throws IOException {
+        writeOwners("build/marker", "build/itmarker");
         Map<String, Object> request = with("selection", path("build/selection.json"));
         recordingPolicy(request);
         request.put("headGraph", path("build/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
+        request.put("testOwners", ofTasks(OWNERS, SECOND_OWNERS));
         request.put("executions", ofTasks("build/marker", "build/itmarker"));
         request.put("toolchain", toolchain);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
@@ -560,6 +725,8 @@ final class EngineProject {
         if (secondTask != null) {
             repo.write("build/itmarker", json("build/selection.json").get("planId") + "\n");
         }
+        ran.clear();
+        owned.clear();
     }
 
     void report(String test, String... methods) throws IOException {
@@ -577,20 +744,21 @@ final class EngineProject {
      * writes one file with all of them, which {@link #report} does.
      */
     void reportRun(int run, String test, String... methods) throws IOException {
-        reportIn("build/results", "TEST-p." + test + "-" + run + ".xml", test, methods);
+        reportOf("build/results", "TEST-p." + test + "-" + run + ".xml", "p." + test, methods);
     }
 
     private void reportIn(String directory, String test, String... methods) throws IOException {
-        reportIn(directory, "TEST-p." + test + ".xml", test, methods);
+        reportOf(directory, "TEST-p." + test + ".xml", "p." + test, methods);
     }
 
-    private void reportIn(String directory, String file, String test, String... methods) throws IOException {
-        StringBuilder xml = new StringBuilder("<testsuite name=\"p." + test + "\">\n");
+    private void reportOf(String directory, String file, String test, String... methods) throws IOException {
+        StringBuilder xml = new StringBuilder("<testsuite name=\"" + test + "\">\n");
         for (String method : methods) {
             boolean failed = method.startsWith("!");
             boolean skipped = method.startsWith("?");
-            xml.append("<testcase name=\"").append(failed || skipped ? method.substring(1) : method)
-                    .append("\" classname=\"p.").append(test).append("\">")
+            xml.append("<testcase name=\"").append((failed || skipped ? method.substring(1) : method)
+                            .replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;"))
+                    .append("\" classname=\"").append(test).append("\">")
                     .append(failed ? "<failure/>" : skipped ? "<skipped/>" : "").append("</testcase>\n");
         }
         repo.write(directory + "/" + file, xml.append("</testsuite>\n").toString());
@@ -616,6 +784,22 @@ final class EngineProject {
         if (!errors.contains("RECEIPT_NOT_PASSED")) {
             throw new AssertionError(errors);
         }
+    }
+
+    /** A run that ends before anything is compared: there is no receipt, also none of an earlier run. */
+    void expectNoReceipt(String problem) throws Exception {
+        expect(2, "verify", verifyRequest());
+        if (!errors.contains(problem)) {
+            throw new AssertionError(errors);
+        }
+        String refused = errors;
+        Map<String, Object> check = checkReceiptRequest();
+        check.put("allowDirty", true);
+        expect(2, "check-receipt", check);
+        if (!errors.contains("RECEIPT_MISSING")) {
+            throw new AssertionError(errors);
+        }
+        errors = refused;
     }
 
     int run(String... arguments) {

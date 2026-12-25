@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -82,11 +83,12 @@ class ClassWithoutResultTest {
     }
 
     /**
-     * A class whose only test is a factory without tests starts and runs nothing. Gradle 9.4.1, 9.8.0 and 9.9.4 report
-     * the method as one test. Gradle 9.0.0 writes no report for the class.
+     * A class whose only test is a factory without tests starts and runs nothing. Gradle 9.4.1 and 9.9.4 report the
+     * method as one test. Gradle 9.0.0 writes no report for the class, but the test owners have the method.
      */
-    @Test
-    void classWithAnEmptyTestFactory() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classWithAnEmptyTestFactory(boolean reported) throws Exception {
         project.createWithBaseline();
         project.repo.write("src/test/java/p/EmptyFactoryTest.java", """
                 package p;
@@ -99,17 +101,16 @@ class ClassWithoutResultTest {
                 """);
         project.repo.commit();
         project.graph();
-        assertEquals(List.of(), project.launch("EmptyFactoryTest"));
         project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
                 "EmptyFactoryTest", List.of("Upper")));
-        // As Gradle 9.0.0 leaves it: nothing tells this class from one whose report is lost.
+        // Neither the reports nor the test owners know it, as after a worker that was killed.
         project.expect(2, "merge", project.mergeRequest());
-        assertTrue(project.errors.contains("Test class p.EmptyFactoryTest of :test is in a shard but has no report: it "
-                + "started, and no result says what it ran. Either its report is missing, or it ran no test, as a "
-                + "class whose only test is a @TestFactory without tests, for which Gradle 9.0.0 writes no report. "
-                + "Give such a class a test, or leave it out of the task."), project.errors);
+        assertTrue(project.errors.contains("Test class p.EmptyFactoryTest of :test is in a shard but has no result: it "
+                + "started, and nothing says what it ran. Give it a test, or leave it out of the task."),
+                project.errors);
 
-        project.report("EmptyFactoryTest", "none()");
+        project.report("build/results", project.launchTask(null, null, "test"), reported);
+        assertEquals(reported, Files.exists(project.root.resolve("build/results/TEST-p.EmptyFactoryTest.xml")));
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
         project.repo.write("src/main/java/p/Upper.java",
@@ -120,7 +121,9 @@ class ClassWithoutResultTest {
         project.clearResults();
         project.report("UpperTest", "one()");
         project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.EmptyFactoryTest");
-        project.report("EmptyFactoryTest", "none()");
+        project.clearResults();
+        project.report("build/results", project.launchTask(null, null, "test").stream()
+                .filter(ran -> !ran.runner().equals("p.AdderTest")).toList(), reported);
         project.expect(0, "verify", project.verifyRequest());
     }
 

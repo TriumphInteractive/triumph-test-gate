@@ -1,17 +1,23 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import static com.triumphinteractive.testgate.core.cli.RealRun.BASE;
+import static com.triumphinteractive.testgate.core.cli.RealRun.LOWER_TEST;
+import static com.triumphinteractive.testgate.core.cli.RealRun.SLOW_TEST;
+import static com.triumphinteractive.testgate.core.cli.RealRun.base;
+import static com.triumphinteractive.testgate.core.cli.RealRun.heir;
+import static com.triumphinteractive.testgate.core.cli.RealRun.ran;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.core.cli.EngineProject.Ran;
+import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
-import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,418 +25,307 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Test classes that inherit a {@code @Nested} class from a base class. JUnit runs the nested class once for each of
- * them, and a report names it as it is declared: {@code p.Base$Cases}. Nothing in it says which test class ran it.
+ * them, and a report names it as it is declared: {@code p.Base$Cases}. The test owners say which test class ran it.
  *
- * <p>The report files have the names and the content that a test task wrote for these sources with JUnit 6.0.3:
- * Gradle 9.9.4 writes one file for every run of the nested class ({@code TEST-p.Base$Cases-1.xml}, {@code -2}), and
- * one without a number if it ran once. Gradle 9.0.0 writes one file with a test case for every run. Neither writes a
- * file for a test class that has no test of its own.
+ * <p>Tests with a parameter run with the reports of Gradle 9.9.4, which has a file for each run of the nested class,
+ * and with those of Gradle 9.0.0, which has one file with a test case for every run.
  */
 class InheritedNestedTest {
 
-    private static final String BASE = "src/test/java/p/Base.java";
-    private static final String NESTED = "Base$Cases";
+    private static final String NESTED = "p.Base$Cases";
 
-    private EngineProject project;
+    @TempDir
+    private Path temp;
+    private RealRun run;
 
-    @BeforeEach
-    void create(@TempDir Path temp) throws Exception {
-        project = new EngineProject(temp.toRealPath());
-        project.createWithBaseline();
+    private void start(Tasks tasks) throws Exception {
+        run = new RealRun(temp, tasks);
     }
 
-    private static String base(String more) {
-        return """
-                package p;
-                import org.junit.jupiter.api.Nested;
-                import org.junit.jupiter.api.Test;
-                abstract class Base {
-                    @Nested class Cases {
-                        @Test void inherited() { new Upper().of("x"); }
-                        %s
-                    }
-                }
-                """.formatted(more);
-    }
-
-    private static String heir(String name, String body) {
-        return "package p;\nclass " + name + " extends Base {\n" + body + "}\n";
-    }
-
-    /** The results of a nested class that ran {@code runs} times, as the Gradle version writes them. */
-    private void nestedResults(String gradle, String nested, int runs, String... methods) throws IOException {
-        if (gradle.equals("9.9.4") && runs > 1) {
-            for (int run = 1; run <= runs; run++) {
-                project.reportRun(run, nested, methods);
-            }
-        } else {
-            String[] all = new String[runs * methods.length];
-            for (int i = 0; i < all.length; i++) {
-                all[i] = methods[i % methods.length];
-            }
-            project.report(nested, all);
-        }
-    }
-
-    private Map<String, Object> inventory() throws IOException {
-        Map<String, Object> coverage = project.json(".test-gate/baseline/coverage.json");
+    private Map<String, Object> inventory() throws Exception {
+        Map<String, Object> coverage = run.project.json(".test-gate/baseline/coverage.json");
         return CanonicalJson.object(CanonicalJson.object(coverage.get("inventory"), "inventory").get(":test"), ":test");
     }
 
-    private Object methods(String test, String reportedClass) throws IOException {
-        Map<String, Object> counts = CanonicalJson.object(inventory().get(test), test);
-        return CanonicalJson.object(counts.get("methods"), "methods").get(reportedClass);
+    private Map<String, Object> methods(String test, String member) throws Exception {
+        return CanonicalJson.object(CanonicalJson.object(inventory().get(test), test).get(member), member);
     }
 
     private static Object selected(Map<String, Object> plan) {
         return CanonicalJson.object(plan.get("selectedTests"), "selectedTests").get(":test");
     }
 
-    private static Object reason(Map<String, Object> plan, String test) {
-        return CanonicalJson.object(CanonicalJson.object(plan.get("testReasons"), "testReasons").get(test), test)
-                .get("code");
-    }
-
     @Test
     void classThatOnlyInheritsItsTestsHasTheResultsOfTheNestedClass() throws Exception {
-        project.repo.write(BASE, base("@Test void second() {}"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", ""));
-        project.repo.commit();
-        project.graph();
-        assertEquals(List.of("p.Base$Cases inherited()", "p.Base$Cases second()"), project.launch("UpperTest"));
-        project.repo.delete("build/results/TEST-p.UpperTest.xml");
-        project.report(NESTED, "inherited()", "second()");
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
-        project.expect(0, "merge", project.mergeRequest());
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited", "second"));
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
+        run.record();
         assertEquals(Set.of("p.AdderTest", "p.UpperTest"), inventory().keySet());
-        assertEquals(Map.of("inherited()", 1L, "second()", 1L), methods("p.UpperTest", "p.Base$Cases"));
-        assertEquals(List.of(), selected(project.plan()));
+        assertEquals(Map.of(NESTED, Map.of("inherited()", 1L, "second()", 1L)), methods("p.UpperTest", "methods"));
 
-        project.repo.write("src/main/java/p/Upper.java",
-                "package p;\npublic class Upper { public String of(String s) { return s.trim().toUpperCase(); } }\n");
-        project.graph();
-        Map<String, Object> plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
+        run.editUpper();
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertEquals("SCOPED", plan.get("decision"), run.project.output);
         assertEquals(List.of("p.UpperTest"), selected(plan));
-        project.clearResults();
-        project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.UpperTest");
-        project.report(NESTED, "inherited()");
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'second()' 0 times in :test");
-        project.report(NESTED, "!inherited()", "second()");
-        project.expectRefusedReceipt("TEST_FAILED: p.UpperTest");
-        project.report(NESTED, "inherited()", "second()");
-        project.expect(0, "verify", project.verifyRequest());
+        run.passes();
+        run.without(ran -> ran.name().equals("second()"));
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'second()' 0 times in :test, and 1 times in the "
+                + "baseline.", "FEWER_TESTS: p.UpperTest ran 1 tests in :test, and 2 in the baseline.");
+        run.without(ran -> ran.runner().equals("p.UpperTest"));
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
 
-    /**
-     * UpperTest and LowerTest have a test of their own, OnlyNestedTest has none. Only UpperTest ran Adder, and no
-     * source says so, as with a call by reflection: the static graph alone would take all subclasses of a class
-     * together.
-     */
-    private void recordThreeHeirs(String gradle) throws Exception {
-        project.repo.write(BASE, base(""));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest",
-                "    @org.junit.jupiter.api.Test void one() { new Upper().of(\"x\"); }\n"));
-        project.repo.write("src/test/java/p/LowerTest.java", heir("LowerTest",
-                "    @org.junit.jupiter.api.Test void one() { new Upper().of(\"y\"); }\n"));
-        project.repo.write("src/test/java/p/OnlyNestedTest.java", heir("OnlyNestedTest", ""));
-        project.repo.commit();
-        project.graph();
-        assertEquals(List.of("p.Base$Cases inherited()", "p.UpperTest one()"), project.launch("UpperTest"));
-        assertEquals(List.of("p.Base$Cases inherited()"), project.launch("OnlyNestedTest"));
-        ownResults();
-        nestedResults(gradle, NESTED, 3, "inherited()");
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper", "Adder"),
-                "LowerTest", List.of("Upper"), "OnlyNestedTest", List.of("Upper")));
-        project.expect(0, "merge", project.mergeRequest());
-    }
-
-    private void ownResults() throws IOException {
-        project.report("AdderTest", "one()");
-        project.report("UpperTest", "one()");
-        project.report("LowerTest", "one()");
-    }
-
+    /** Of the three classes only UpperTest ran Adder, so a change of Adder needs only UpperTest. */
     @ParameterizedTest
-    @ValueSource(strings = {"9.9.4", "9.0.0"})
-    void resultsOfANestedClassCountForEveryClassThatInheritsIt(String gradle) throws Exception {
-        recordThreeHeirs(gradle);
+    @ValueSource(booleans = {true, false})
+    void eachClassHasItsOwnRunOfTheNestedClass(boolean filePerRun) throws Exception {
+        start(Tasks.ONE);
+        run.filePerRun = filePerRun;
+        run.write(BASE, base("", "inherited"));
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(LOWER_TEST, heir("LowerTest", null, "own"));
+        run.write("src/test/java/p/OnlyNestedTest.java", heir("OnlyNestedTest", null, ""));
+        run.project.repo.commit();
+        run.run();
+        run.recordResults();
+        Map<String, Object> shard = new TreeMap<>(run.project.json("build/shards/worker-1-1.json"));
+        Map<String, Object> tests = new TreeMap<>(CanonicalJson.object(shard.get("tests"), "tests"));
+        List<Object> ofUpper = new ArrayList<>(CanonicalJson.array(tests.get("p.UpperTest"), "p.UpperTest"));
+        ofUpper.addFirst("p/Adder");
+        tests.put("p.UpperTest", ofUpper);
+        shard.put("tests", tests);
+        CanonicalJson.writeFile(run.project.root.resolve("build/shards/worker-1-1.json"), shard);
+        run.project.expect(0, "merge", run.project.mergeRequest());
+        run.project.repo.commit();
         assertEquals(Set.of("p.AdderTest", "p.LowerTest", "p.OnlyNestedTest", "p.UpperTest"), inventory().keySet());
         for (String heir : List.of("p.LowerTest", "p.OnlyNestedTest", "p.UpperTest")) {
-            assertEquals(Map.of("inherited()", 3L), methods(heir, "p.Base$Cases"), heir);
+            assertEquals(Map.of("inherited()", 1L), methods(heir, "methods").get(NESTED), heir);
         }
-        assertEquals(Map.of("one()", 1L), methods("p.UpperTest", "p.UpperTest"));
-        assertEquals(List.of(), selected(project.plan()));
 
-        // Of the three, only UpperTest ran Adder. The reports cannot tell their runs apart, so they run together.
-        project.repo.write("src/main/java/p/Adder.java", EngineProject.adder("b + a"));
-        project.graph();
-        Map<String, Object> plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
-        assertEquals(List.of("p.AdderTest", "p.LowerTest", "p.OnlyNestedTest", "p.UpperTest"), selected(plan));
-        assertEquals("DEPENDENCY_CHANGED", reason(plan, "p.UpperTest"));
-        assertEquals("SHARED_RESULTS", reason(plan, "p.LowerTest"));
-        assertEquals("SHARED_RESULTS", reason(plan, "p.OnlyNestedTest"));
-        project.clearResults();
-        ownResults();
-        nestedResults(gradle, NESTED, 3, "inherited()");
-        project.expect(0, "verify", project.verifyRequest());
+        run.write("src/main/java/p/Adder.java", EngineProject.adder("b + a"));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertEquals("SCOPED", plan.get("decision"), run.project.output);
+        assertEquals(List.of("p.AdderTest", "p.UpperTest"), selected(plan));
+        assertEquals(List.of("inherited() by p.UpperTest"), ran(run.first, NESTED));
+        run.passes();
+        run.withoutRunOf("p.UpperTest", NESTED);
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'inherited()' 0 times in :test, and 1 times in "
+                + "the baseline.", "FEWER_TESTS: p.UpperTest ran 1 tests in :test, and 2 in the baseline.");
 
-        // One of the three did not run the nested class.
-        project.clearResults();
-        ownResults();
-        nestedResults(gradle, NESTED, 2, "inherited()");
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 2 times in :test, and 3 times in the "
-                + "baseline");
-        project.clearResults();
-        ownResults();
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :test, and 3 times in the "
-                + "baseline");
-        nestedResults(gradle, NESTED, 3, "!inherited()");
-        project.expectRefusedReceipt("TEST_FAILED: p.OnlyNestedTest");
+        // The run of another class is no run of this one, however many there are, and it was not selected.
+        run.first = new ArrayList<>(run.first);
+        run.first.add(new Ran(List.of("p.LowerTest", NESTED), "inherited()", null, false, false));
+        run.writeResults();
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest)", "FEWER_TESTS: p.UpperTest ran 1 tests",
+                "UNSELECTED_TEST_EXECUTED: p.LowerTest ran in :test but was not selected.",
+                "FEWER_TESTS: p.LowerTest ran 'own()' 0 times", "FEWER_TESTS: p.LowerTest ran 1 tests");
     }
 
     @Test
-    void deletedClassTakesItsShareOfTheResultsWithIt() throws Exception {
-        recordThreeHeirs("9.9.4");
-        project.repo.delete("src/test/java/p/LowerTest.java");
-        project.repo.write("src/main/java/p/Adder.java", EngineProject.adder("b + a"));
-        project.repo.commit();
-        project.graph();
-        Map<String, Object> plan = project.plan();
-        assertEquals(List.of("p.AdderTest", "p.OnlyNestedTest", "p.UpperTest"), selected(plan), project.output);
-        project.clearResults();
-        project.report("AdderTest", "one()");
-        project.report("UpperTest", "one()");
-        nestedResults("9.9.4", NESTED, 2, "inherited()");
-        project.expect(0, "verify", project.verifyRequest());
-
-        // Two classes are left, and one of them did not run the nested class.
-        project.clearResults();
-        project.report("AdderTest", "one()");
-        project.report("UpperTest", "one()");
-        project.report(NESTED, "inherited()");
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 1 times in :test");
+    void failureOfANestedTestIsThatOfTheClassThatRanIt() throws Exception {
+        start(Tasks.ONE);
+        run.write(BASE, base("", "inherited"));
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        run.editUpper();
+        run.commitPlanAndRun();
+        run.project.clearResults();
+        run.project.report("Base$Cases", "!inherited()", "inherited()");
+        run.project.owner("UpperTest", "Base$Cases", "inherited()");
+        run.project.owner("LowerTest", "Base$Cases", "!inherited()");
+        run.fails("TEST_FAILED: p.LowerTest failed in :test.");
     }
 
     @Test
-    void newClassThatInheritsTheNestedClassMustRunIt() throws Exception {
-        recordThreeHeirs("9.9.4");
-        project.repo.write("src/test/java/p/NewTest.java", heir("NewTest", ""));
-        project.graph();
-        assertEquals(List.of("p.Base$Cases inherited()"), project.launch("NewTest"));
-        Map<String, Object> plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
-        assertEquals(List.of("p.LowerTest", "p.NewTest", "p.OnlyNestedTest", "p.UpperTest"), selected(plan));
-        assertEquals("TEST_CHANGED", reason(plan, "p.NewTest"));
-        project.clearResults();
-        project.report("UpperTest", "one()");
-        project.report("LowerTest", "one()");
-        nestedResults("9.9.4", NESTED, 4, "inherited()");
-        project.expect(0, "verify", project.verifyRequest());
-
-        // As many results as in the baseline, and one class more that should have run the nested class.
-        project.clearResults();
-        project.report("UpperTest", "one()");
-        project.report("LowerTest", "one()");
-        nestedResults("9.9.4", NESTED, 3, "inherited()");
-        project.expect(2, "verify", project.verifyRequest());
-        String due = "Due now: p.LowerTest, p.NewTest, p.OnlyNestedTest, p.UpperTest.";
-        assertTrue(project.errors.contains("FEWER_TESTS: p.Base$Cases ran 'inherited()' 3 times in :test, and 1 times "
-                + "for each test class that ran it in the baseline. " + due), project.errors);
-        for (String heir : List.of("p.NewTest", "p.OnlyNestedTest")) {
-            assertTrue(project.errors.contains("TEST_NOT_EXECUTED: " + heir + " was selected and has no result of its "
-                    + "own. It inherits p.Base$Cases, whose results in :test are those of 3 runs. " + due
-                    + " If it did run, the reports cannot show it: a test that is declared in " + heir
-                    + " itself would."), project.errors);
-        }
-        assertEquals(2, project.errors.lines().filter(line -> line.contains("TEST_NOT_EXECUTED")).count());
-    }
-
-    @Test
-    void newClassMaySkipWhatEveryClassSkips() throws Exception {
-        project.repo.write(BASE, base("@Test @org.junit.jupiter.api.Disabled void off() {}"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest", ""));
-        project.repo.write("src/test/java/p/LowerTest.java", heir("LowerTest", ""));
-        project.repo.commit();
-        project.graph();
-        project.repo.delete("build/results/TEST-p.UpperTest.xml");
-        nestedResults("9.9.4", NESTED, 2, "inherited()", "?off()");
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "LowerTest", List.of("Upper")));
-        project.expect(0, "merge", project.mergeRequest());
-
-        project.repo.write("src/test/java/p/NewTest.java", heir("NewTest", ""));
-        project.graph();
-        assertEquals(List.of("p.LowerTest", "p.NewTest", "p.UpperTest"), selected(project.plan()), project.output);
-        project.clearResults();
-        nestedResults("9.9.4", NESTED, 3, "inherited()", "?off()");
-        project.expect(0, "verify", project.verifyRequest());
-
-        // A test that ran before is skipped now. Nothing says that it is the one of the new class.
-        project.clearResults();
-        nestedResults("9.9.4", NESTED, 2, "inherited()", "?off()");
-        project.reportRun(3, NESTED, "?inherited()", "?off()");
-        project.expectRefusedReceipt("NEW_SKIP: p.Base$Cases skipped 'inherited()' 1 times in :test, and 0 times for "
-                + "each test class that ran it in the baseline. Due now: p.LowerTest, p.NewTest, p.UpperTest.");
+    void newClassMaySkipWhatTheOthersSkip() throws Exception {
+        start(Tasks.ONE);
+        String base = base("", "inherited", "off");
+        run.write(BASE, base.replace("@Test void off", "@org.junit.jupiter.api.Disabled @Test void off"));
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
+        run.record();
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.commitPlanAndRun();
+        assertTrue(ran(run.first, NESTED).contains("?off() by p.LowerTest"));
+        run.passes();
+        assertTrue(run.project.output.contains("Note: p.Base$Cases (run by p.LowerTest) skipped 'off()' 1 times in "
+                + ":test. The baseline does not know this test"), run.project.output);
     }
 
     /** The two tasks have the same classes. One leaves out the tag "slow", the other one runs nothing else. */
     @Test
     void classesOfTwoTasksInheritTheSameNestedClass() throws Exception {
-        project.secondTask = ":integrationTest";
-        project.splitByTag = true;
-        project.discovery.put("excludeTags", "[slow]");
-        project.repo.write(BASE, base("// more"));
-        project.repo.write(EngineProject.UPPER_TEST, heir("UpperTest",
-                "    @org.junit.jupiter.api.Test void one() { new Upper().of(\"x\"); }\n"));
-        project.repo.write("src/test/java/p/SlowTest.java", "package p;\n@org.junit.jupiter.api.Tag(\"slow\")\n"
-                + heir("SlowTest", "    @org.junit.jupiter.api.Test void one() { new Upper().of(\"x\"); }\n")
-                        .substring("package p;\n".length()));
-        project.repo.commit();
-        project.graph();
-        assertEquals(3, project.launchTagged(false, "test").getTestsSucceededCount());
-        assertEquals(2, project.launchTagged(true, "test").getTestsSucceededCount());
-        project.report(NESTED, "inherited()");
-        project.reportSecond("SlowTest", "one()");
-        project.reportSecond(NESTED, "inherited()");
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
-        Map<String, Object> second = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
-        second.put("task", project.secondTask);
-        second.put("tests", Map.of("p.SlowTest", List.of("p/Upper")));
-        CanonicalJson.writeFile(project.root.resolve("build/shards/worker-2-1.json"), second);
-        project.repo.write("build/itrecorded", "recording\n");
-        project.expect(0, "merge", project.mergeRequest());
+        start(Tasks.WITHOUT_SLOW);
+        run.write(BASE, base("", "inherited"));
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, "own"));
+        run.write(SLOW_TEST, heir("SlowTest", "slow", "own"));
+        run.record();
         assertEquals(Set.of("p.AdderTest", "p.UpperTest"), inventory().keySet());
-        assertEquals(Map.of("inherited()", 1L), methods("p.UpperTest", "p.Base$Cases"));
-        assertEquals(Map.of(":integrationTest", List.of(), ":test", List.of()), project.plan().get("selectedTests"));
-
-        project.repo.write("src/main/java/p/Upper.java",
-                "package p;\npublic class Upper { public String of(String s) { return s.trim().toUpperCase(); } }\n");
-        project.graph();
-        Map<String, Object> plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
-        assertEquals(Map.of(":integrationTest", List.of("p.SlowTest"), ":test", List.of("p.UpperTest")),
-                plan.get("selectedTests"));
-        project.clearResults();
-        project.report("UpperTest", "one()");
-        project.report(NESTED, "inherited()");
-        project.reportSecond("SlowTest", "one()");
-        project.reportSecond(NESTED, "inherited()");
-        project.expect(0, "verify", project.verifyRequest());
-        project.repo.delete("build/itresults/TEST-p.Base$Cases.xml");
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :integrationTest");
 
         // An edit of the base class: now nothing proves any more which task leaves which class out.
-        project.repo.write(BASE, base("@Test void added() { }"));
-        project.graph();
-        plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
+        run.write(BASE, base("", "inherited", "added"));
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertEquals("SCOPED", plan.get("decision"), run.project.output);
         assertEquals(Map.of(":integrationTest", List.of("p.SlowTest", "p.UpperTest"),
                 ":test", List.of("p.SlowTest", "p.UpperTest")), plan.get("selectedTests"));
-        project.clearResults();
-        project.report("UpperTest", "one()");
-        project.report(NESTED, "inherited()", "added()");
-        project.reportSecond("SlowTest", "one()");
-        project.reportSecond(NESTED, "inherited()", "added()");
-        project.expect(0, "verify", project.verifyRequest());
-        project.reportSecond(NESTED, "added()");
-        project.expectRefusedReceipt("FEWER_TESTS: p.Base$Cases ran 'inherited()' 0 times in :integrationTest");
+        run.passes();
+        run.without(ran -> ran.runner().equals("p.SlowTest") && ran.name().equals("inherited()"));
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.SlowTest) ran 'inherited()' 0 times in :integrationTest");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"9.9.4", "9.0.0"})
-    void baseClassThatRunsItselfSharesItsNestedClassWithASubclass(String gradle) throws Exception {
-        String nested = "ConcreteBaseTest$Cases";
-        project.repo.write("src/test/java/p/ConcreteBaseTest.java", """
-                package p;
-                import org.junit.jupiter.api.Nested;
-                import org.junit.jupiter.api.Test;
-                class ConcreteBaseTest {
-                    @Test void base() { new Upper().of("x"); }
-                    @Nested class Cases {
-                        @Test void inherited() { new Upper().of("x"); }
-                    }
-                }
-                """);
+    @ValueSource(booleans = {true, false})
+    void baseClassThatRunsItselfSharesItsNestedClassWithASubclass(boolean filePerRun) throws Exception {
+        start(Tasks.ONE);
+        run.filePerRun = filePerRun;
+        String nested = "p.ConcreteBaseTest$Cases";
+        run.write("src/test/java/p/ConcreteBaseTest.java", base("", "inherited").replace("abstract class Base {\n",
+                "class ConcreteBaseTest {\n" + RealRun.test("own")));
         String child = "src/test/java/p/ConcreteChildTest.java";
-        project.repo.write(child, "package p;\nclass ConcreteChildTest extends ConcreteBaseTest {\n}\n");
-        project.repo.commit();
-        project.graph();
-        assertEquals(List.of("p.ConcreteBaseTest$Cases inherited()", "p.ConcreteChildTest base()"),
-                project.launch("ConcreteChildTest"));
-        project.report("ConcreteBaseTest", "base()");
-        project.report("ConcreteChildTest", "base()");
-        nestedResults(gradle, nested, 2, "inherited()");
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
-                "ConcreteBaseTest", List.of("Upper"), "ConcreteChildTest", List.of("Upper")));
-        project.expect(0, "merge", project.mergeRequest());
-        assertEquals(List.of(), selected(project.plan()));
+        run.write(child, "package p;\nclass ConcreteChildTest extends ConcreteBaseTest {\n}\n");
+        run.record();
+        assertEquals(List.of("inherited() by p.ConcreteBaseTest", "inherited() by p.ConcreteChildTest"),
+                ran(run.first, nested));
+        assertEquals(Map.of("p.ConcreteChildTest", Map.of("own()", 1L), nested, Map.of("inherited()", 1L)),
+                methods("p.ConcreteChildTest", "methods"));
 
-        // An edit of the subclass alone: its run writes a result of the nested class of the base class.
-        project.repo.write(child, "package p;\nclass ConcreteChildTest extends ConcreteBaseTest {\n"
-                + "    @org.junit.jupiter.api.Test void more() { }\n}\n");
-        project.graph();
-        assertEquals(List.of("p.ConcreteBaseTest$Cases inherited()", "p.ConcreteChildTest base()",
-                "p.ConcreteChildTest more()"), project.launch("ConcreteChildTest"));
-        Map<String, Object> plan = project.plan();
-        assertEquals("SCOPED", plan.get("decision"), project.output);
-        assertEquals(List.of("p.ConcreteBaseTest", "p.ConcreteChildTest"), selected(plan));
-        project.clearResults();
-        project.report("ConcreteBaseTest", "base()");
-        project.report("ConcreteChildTest", "base()", "more()");
-        nestedResults(gradle, nested, 2, "inherited()");
-        project.expect(0, "verify", project.verifyRequest());
-        project.report(nested, "inherited()");
-        if (gradle.equals("9.9.4")) {
-            project.repo.delete("build/results/TEST-p.ConcreteBaseTest$Cases-1.xml");
-            project.repo.delete("build/results/TEST-p.ConcreteBaseTest$Cases-2.xml");
-        }
-        project.expectRefusedReceipt("FEWER_TESTS: p.ConcreteBaseTest$Cases ran 'inherited()' 1 times in :test");
+        run.write(child, "package p;\nclass ConcreteChildTest extends ConcreteBaseTest {\n" + RealRun.test("more")
+                + "}\n");
+        Map<String, Object> plan = run.commitPlanAndRun();
+        assertEquals("SCOPED", plan.get("decision"), run.project.output);
+        run.passes();
+        run.withoutRunOf("p.ConcreteChildTest", nested);
+        run.fails("FEWER_TESTS: p.ConcreteBaseTest$Cases (run by p.ConcreteChildTest) ran 'inherited()' 0 times");
     }
 
     @Test
-    void nestedClassesOfANestedClassAndOfAnInterface() throws Exception {
-        project.repo.write("src/test/java/p/DeepBase.java", """
+    void memberClassOfAnInterfaceRunsOnItsOwn() throws Exception {
+        start(Tasks.ONE);
+        run.write("src/test/java/p/Shared.java", base("", "fromInterface")
+                .replace("abstract class Base", "interface Shared"));
+        run.write("src/test/java/p/SharedTest.java", "package p;\nclass SharedTest implements Shared {\n"
+                + RealRun.test("own") + "}\n");
+        run.record();
+        assertEquals(List.of("fromInterface() by p.Shared"), ran(run.first, "p.Shared$Cases"));
+        assertEquals(Set.of("p.AdderTest", "p.Shared", "p.SharedTest", "p.UpperTest"), inventory().keySet());
+        run.editUpper();
+        run.commitPlanAndRun();
+        run.passes();
+    }
+
+    /** What Gradle calls composite and what ended without a child. Only the test owners have all of it. */
+    private static final String CHILDLESS_BASE = """
+            package p;
+            import java.util.List;
+            import org.junit.jupiter.api.Assumptions;
+            import org.junit.jupiter.api.Disabled;
+            import org.junit.jupiter.api.DynamicTest;
+            import org.junit.jupiter.api.Nested;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.TestFactory;
+            import org.junit.jupiter.params.Parameter;
+            import org.junit.jupiter.params.ParameterizedClass;
+            import org.junit.jupiter.params.ParameterizedTest;
+            import org.junit.jupiter.params.provider.ValueSource;
+            abstract class Base {
+                boolean aborts() { return false; }
+                @Nested class Cases {
+                    @Test void inherited() { new Upper().of("x"); }
+                    @TestFactory List<DynamicTest> empty() { return List.of(); }
+                    @TestFactory List<DynamicTest> factory() {
+                        Assumptions.assumeFalse(aborts());
+                        return List.of();
+                    }
+                    @Disabled @ParameterizedTest(name = "shown") @ValueSource(ints = {1, 2}) void check(int value) { }
+                }
+                @Nested @Disabled @ParameterizedClass @ValueSource(ints = {1, 2}) class Off {
+                    @Parameter int value;
+                    @Test void never() { }
+                }
+            }
+            """;
+    private static final String ABORTS = "    boolean aborts() { return true; }\n";
+
+    /**
+     * The factory aborts for one class and then for the other one. The reports are the same in both runs, and they
+     * have no test for either.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void skipOfAContainerWithoutAChildThatChangesTheClassIsANewOne(boolean filePerRun) throws Exception {
+        start(Tasks.ONE);
+        run.filePerRun = filePerRun;
+        run.write(BASE, CHILDLESS_BASE);
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ABORTS));
+        run.write(LOWER_TEST, heir("LowerTest", null, ""));
+        run.record();
+        assertEquals(List.of("?check(int) by p.LowerTest", "?check(int) by p.UpperTest", "?factory() by p.UpperTest",
+                "empty() by p.LowerTest", "empty() by p.UpperTest", "factory() by p.LowerTest",
+                "inherited() by p.LowerTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
+        assertEquals(Map.of(NESTED, Map.of("inherited()", 1L, "empty()", 1L)), methods("p.UpperTest", "methods"));
+        assertEquals(Map.of(NESTED, Map.of("factory()", 1L, "check(int)", 1L), "p.Base$Off", Map.of("Off", 1L)),
+                methods("p.UpperTest", "skippedMethods"));
+
+        run.editUpper();
+        run.commitPlanAndRun();
+        run.passes();
+        run.write(EngineProject.UPPER_TEST, heir("UpperTest", null, ""));
+        run.write(LOWER_TEST, heir("LowerTest", null, ABORTS));
+        run.commitPlanAndRun();
+        run.fails("NEW_SKIP: p.Base$Cases (run by p.LowerTest) skipped 'factory()' 1 times in :test, and 0 times in "
+                + "the baseline.");
+    }
+
+    /** Gradle calls a disabled {@code @ParameterizedClass} a success, and Gradle 9.0.0 does not report it at all. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void parameterizedClassThatIsDisabledLosesItsTests(boolean filePerRun) throws Exception {
+        start(Tasks.ONE);
+        run.filePerRun = filePerRun;
+        String nested = """
                 package p;
                 import org.junit.jupiter.api.Nested;
                 import org.junit.jupiter.api.Test;
-                abstract class DeepBase {
-                    @Nested class Outer {
-                        @Nested class Inner {
-                            @Test void deep() { new Upper().of("x"); }
-                        }
+                import org.junit.jupiter.params.Parameter;
+                import org.junit.jupiter.params.ParameterizedClass;
+                import org.junit.jupiter.params.provider.ValueSource;
+                class UpperTest {
+                    @Test void own() { new Upper().of("x"); }
+                    @Nested @ParameterizedClass @ValueSource(ints = {1, 2}) class Each {
+                        @Parameter int value;
+                        @Test void each() { new Upper().of("y"); }
                     }
                 }
-                """);
-        project.repo.write("src/test/java/p/DeepTest.java", "package p;\nclass DeepTest extends DeepBase {\n}\n");
-        // A member class of an interface is static: JUnit runs it on its own, and not for a class of the interface.
-        project.repo.write("src/test/java/p/Shared.java", """
+                """;
+        String outer = """
                 package p;
-                import org.junit.jupiter.api.Nested;
                 import org.junit.jupiter.api.Test;
-                interface Shared {
-                    @Nested class Checks {
-                        @Test void fromInterface() { new Upper().of("x"); }
-                    }
+                import org.junit.jupiter.params.Parameter;
+                import org.junit.jupiter.params.ParameterizedClass;
+                import org.junit.jupiter.params.provider.ValueSource;
+                @ParameterizedClass @ValueSource(ints = {1, 2}) class LowerTest {
+                    @Parameter int value;
+                    @Test void each() { new Upper().of("y"); }
                 }
-                """);
-        project.repo.write("src/test/java/p/SharedTest.java", "package p;\nclass SharedTest implements Shared {\n"
-                + "    @org.junit.jupiter.api.Test void one() { new Upper().of(\"x\"); }\n}\n");
-        project.repo.commit();
-        project.graph();
-        assertEquals(List.of("p.DeepBase$Outer$Inner deep()"), project.launch("DeepTest"));
-        assertEquals(List.of("p.SharedTest one()"), project.launch("SharedTest"));
-        assertEquals(List.of("p.Shared$Checks fromInterface()"), project.launch("Shared$Checks"));
-        project.report("DeepBase$Outer$Inner", "deep()");
-        project.report("Shared$Checks", "fromInterface()");
-        project.report("SharedTest", "one()");
-        // The recorder names the top-level class of what JUnit runs on its own.
-        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "DeepTest", List.of("Upper"),
-                "Shared", List.of("Upper"), "SharedTest", List.of("Upper")));
-        project.expect(0, "merge", project.mergeRequest());
-        assertEquals(Set.of("p.AdderTest", "p.DeepTest", "p.Shared", "p.SharedTest", "p.UpperTest"),
-                inventory().keySet());
-        assertEquals(Map.of("deep()", 1L), methods("p.DeepTest", "p.DeepBase$Outer$Inner"));
-        assertEquals(Collections.emptyList(), selected(project.plan()));
+                """;
+        run.write(EngineProject.UPPER_TEST, nested);
+        run.write(LOWER_TEST, outer);
+        run.record();
+        assertEquals(Map.of("p.UpperTest", Map.of("own()", 1L), "p.UpperTest$Each", Map.of("each()", 2L)),
+                methods("p.UpperTest", "methods"));
+
+        String off = "@org.junit.jupiter.api.Disabled @ParameterizedClass @V";
+        run.write(EngineProject.UPPER_TEST, nested.replace("@ParameterizedClass @V", off));
+        run.write(LOWER_TEST, outer.replace("@ParameterizedClass @V", off));
+        run.commitPlanAndRun();
+        run.fails("NEW_SKIP: p.UpperTest$Each skipped 'Each' 1 times in :test, and 0 times in the baseline.",
+                "NEW_SKIP: p.LowerTest skipped 'LowerTest' 1 times in :test, and 0 times in the baseline.");
+
+        // A project that has such classes from the start is an ordinary one.
+        run.record();
+        run.editUpper();
+        run.commitPlanAndRun();
+        run.passes();
     }
 }
