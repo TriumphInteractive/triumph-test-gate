@@ -37,6 +37,21 @@ public final class Seal {
         return new Seal(key == null || key.isEmpty() ? null : key.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Whether this seal is made and checked with a key. */
+    public boolean hasKey() {
+        return key != null;
+    }
+
+    /** The algorithm that the document names for its seal. It says nothing about whether the seal is valid. */
+    public static Optional<String> algorithm(Map<String, Object> document) {
+        return document.get(ALGORITHM) instanceof String algorithm ? Optional.of(algorithm) : Optional.empty();
+    }
+
+    /** Whether the document names a seal with a key. Only {@link #check} says whether it is valid. */
+    public static boolean isKeyed(Map<String, Object> document) {
+        return KEYED.equals(document.get(ALGORITHM));
+    }
+
     public Map<String, Object> seal(Map<String, Object> document) {
         Map<String, Object> sealed = new TreeMap<>(document);
         sealed.put(ALGORITHM, key == null ? PLAIN : KEYED);

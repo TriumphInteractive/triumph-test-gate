@@ -440,6 +440,7 @@ optional inputs are `null`. All members are required.
 | `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes] | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
 
@@ -465,6 +466,34 @@ class or task, replaced by another class, or whose parameterized name changes st
 missing in the same run. A change that removes a test and adds a skipped one therefore fails too. A new disabled
 test, a new class of disabled tests, and a new skipped invocation next to the unchanged old ones pass. Once a baseline
 has recorded the skip, the name is known and compared as before.
+
+**`check-receipt` (Changed: new).** For a job that must know that the tests of a commit passed, for example a release. It
+reads the receipt of a run and the plan, nothing else: not the working tree, not the reports, not the baseline. Members:
+`receipt` (the file that `verify` wrote), `selection` (the plan file of that run), `requireSealed`, `head` (the expected
+commit as the full id; `null` or absent means the commit that is checked out in `project.repoRoot`), `allowDirty` (`null`
+or absent means `false`), and `modes` (the accepted modes, at least one of `preflight`, `shadow`, `authoritative`; anything
+else is the configuration error `modes`). Exit code 0 prints `Receipt accepted: <outcome>, mode <mode>, commit <id>,
+decision <decision>, seal <algorithm>` and, for a plain seal, a `Note:` line. Exit code 2 prints one line
+`<CODE>: <sentence>` per problem on stderr and nothing on stdout:
+
+| Code | When |
+|---|---|
+| `RECEIPT_MISSING` | there is no file; nothing else is checked |
+| `RECEIPT_UNREADABLE` | it is not a JSON object, or `outcome`, `commitSha`, `mode`, `selectionSha256`, or `dirty` is absent or has the wrong JSON type |
+| `RECEIPT_TYPE` | `type` is not `RUN`, for example the receipt of a baseline; nothing else is checked |
+| `RECEIPT_NOT_KEYED` | `requireSealed` is true and the receipt does not name the seal `hmac-sha256` |
+| `RECEIPT_SEAL` | the rule of section 5 for seals: no seal, the content does not match it, sealed with a key but `TEST_GATE_SEAL_KEY` is not set, or sealed without a key although it is set |
+| `PLAN_MISMATCH` | the plan file is absent, cannot be read, or its SHA-256 is not `selectionSha256` of the receipt |
+| `RECEIPT_NOT_PASSED` | `outcome` is not `PASSED` |
+| `RECEIPT_COMMIT` | `commitSha` is not the expected commit |
+| `RECEIPT_DIRTY` | the run had uncommitted changes and `allowDirty` is not true |
+| `RECEIPT_MODE` | `mode` is not among `modes` |
+
+The key comes only from the environment variable `TEST_GATE_SEAL_KEY`, never from the request. With `requireSealed`
+false, a plain `sha256` seal is accepted if no key is set. **A plain seal is a digest and not a signature:** it shows
+that the file is intact, and whoever can write the receipt can also write the seal. Only a seal with a key that the
+writer of the receipt had and others do not have says more, and the command claims nothing beyond that. The receipt
+says what `verify` found for the working tree of that run; `check-receipt` does not repeat any of it.
 
 `failClosed` from the README DSL does not exist (**Changed**): there is no way to turn it off.
 

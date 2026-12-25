@@ -113,6 +113,68 @@ class MainTest {
                 .get("message"));
     }
 
+    private void refusesReceipt(Map<String, Object> request, String code) throws Exception {
+        project.expect(2, "check-receipt", request);
+        assertTrue(project.errors.startsWith(code + ": "), project.errors);
+        assertEquals(1, project.errors.strip().lines().count(), project.errors);
+        assertEquals("", project.output);
+    }
+
+    @Test
+    void receiptOfARunIsCheckedForARelease() throws Exception {
+        project.repo.write(ADDER, EngineProject.adder("b + a"));
+        project.repo.commit();
+        project.graph();
+        project.plan();
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        String head = project.repo.git("rev-parse", "HEAD").strip();
+
+        Map<String, Object> request = project.checkReceiptRequest();
+        project.expect(0, "check-receipt", request);
+        assertEquals(List.of("Receipt accepted: PASSED, mode authoritative, commit " + head
+                + ", decision SCOPED, seal sha256",
+                "Note: The seal is a plain digest. It shows that the file is intact, not who wrote it."),
+                project.output.strip().lines().toList());
+        request.remove("head");
+        request.remove("allowDirty");
+        project.expect(0, "check-receipt", request);
+        request.put("head", head);
+        project.expect(0, "check-receipt", request);
+
+        request.put("head", "0".repeat(40));
+        refusesReceipt(request, "RECEIPT_COMMIT");
+        request.put("head", head);
+        request.put("modes", List.of("shadow", "preflight"));
+        refusesReceipt(request, "RECEIPT_MODE");
+        request.put("modes", List.of("authoritative"));
+        request.put("requireSealed", true);
+        refusesReceipt(request, "RECEIPT_NOT_KEYED");
+
+        for (List<String> modes : List.of(List.<String>of(), List.of("authoritative", "release"))) {
+            request.put("modes", modes);
+            project.expect(4, "check-receipt", request);
+            assertTrue(project.errors.startsWith("Configuration error (modes): "), project.errors);
+        }
+        request.put("modes", List.of("authoritative"));
+
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+        refusesReceipt(request, "RECEIPT_NOT_KEYED");
+        project.expect(0, "verify", project.verifyRequest());
+        project.expect(0, "check-receipt", request);
+        assertEquals("Receipt accepted: PASSED, mode authoritative, commit " + head
+                + ", decision SCOPED, seal hmac-sha256", project.output.strip());
+        project.environment.clear();
+        refusesReceipt(request, "RECEIPT_SEAL");
+        project.environment.put(Seal.KEY_VARIABLE, "key of the release");
+
+        Files.writeString(project.root.resolve("build/selection.json"), "{}");
+        refusesReceipt(request, "PLAN_MISMATCH");
+        Files.delete(project.root.resolve("build/receipt.json"));
+        refusesReceipt(request, "RECEIPT_MISSING");
+    }
+
     @Test
     void committedBaselineIsNotAChange() throws Exception {
         project.repo.commit();

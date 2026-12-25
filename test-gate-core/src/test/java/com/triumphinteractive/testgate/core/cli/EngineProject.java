@@ -158,6 +158,16 @@ final class EngineProject {
         return request;
     }
 
+    Map<String, Object> checkReceiptRequest() {
+        Map<String, Object> request = with("receipt", path("build/receipt.json"));
+        request.put("selection", path("build/selection.json"));
+        request.put("requireSealed", false);
+        request.put("head", null);
+        request.put("allowDirty", false);
+        request.put("modes", List.of("authoritative"));
+        return request;
+    }
+
     /** Plans, and returns the selection. */
     Map<String, Object> plan() throws Exception {
         expect(0, "plan", planRequest());

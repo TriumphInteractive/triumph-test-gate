@@ -27,7 +27,7 @@ public final class Main {
     static final int CONFIGURATION = 4;
 
     private static final List<String> COMMANDS =
-            List.of("graph", "plan", "merge", "verify", "explain", "clear-killswitch");
+            List.of("graph", "plan", "merge", "verify", "check-receipt", "explain", "clear-killswitch");
 
     private Main() {
     }
@@ -52,6 +52,7 @@ public final class Main {
                 case "plan" -> commands.plan(request);
                 case "merge" -> commands.merge(request);
                 case "verify" -> commands.verify(request);
+                case "check-receipt" -> commands.checkReceipt(request);
                 case "explain" -> commands.explain(request);
                 default -> commands.clearKillSwitch(request);
             }

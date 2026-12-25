@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
 import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
@@ -15,6 +16,7 @@ import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.KillSwitch;
+import com.triumphinteractive.testgate.core.receipt.ReceiptCheck;
 import com.triumphinteractive.testgate.core.receipt.RunInput;
 import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
@@ -48,6 +50,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -319,6 +322,33 @@ final class Commands {
         int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
         out.println("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
                 + plan.selection().decision() + ")");
+    }
+
+    void checkReceipt(StrictObject request) throws IOException {
+        ProjectLayout layout = Request.project(request);
+        Path receipt = Request.path(request, "receipt");
+        Path selection = Request.path(request, "selection");
+        boolean requireSealed = request.bool("requireSealed");
+        Object head = request.takeOptional("head");
+        Object allowDirty = request.takeOptional("allowDirty");
+        SortedSet<String> modes = request.set("modes");
+        request.end();
+        if (modes.isEmpty() || !MODES.containsAll(modes)) {
+            throw new ConfigurationException("modes", "The accepted modes are " + modes + ". Give at least one of "
+                    + new TreeSet<>(MODES) + ".");
+        }
+        String expectedHead = head == null ? GitRepository.open(layout.repoRoot()).head()
+                : CanonicalJson.string(head, "head");
+        ReceiptCheck.Result result = ReceiptCheck.check(new ReceiptCheck.Expectation(receipt, selection, requireSealed,
+                expectedHead, allowDirty != null && CanonicalJson.bool(allowDirty, "allowDirty"), modes), seal);
+        if (!result.accepted()) {
+            throw new GateFailedException(result.problems().stream()
+                    .map(problem -> problem.code() + ": " + problem.message()).toList());
+        }
+        out.println("Receipt accepted: " + result.summary());
+        if (!result.keyed()) {
+            out.println("Note: The seal is a plain digest. It shows that the file is intact, not who wrote it.");
+        }
     }
 
     void explain(StrictObject request) throws IOException {
