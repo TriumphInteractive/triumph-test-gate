@@ -1,6 +1,6 @@
 = Configuration
 
-Every option has a default, so an empty `testGate` block is a complete configuration. There is no option to continue without a full run when something is uncertain.
+Every option has a default, so an empty `testGate` block is a complete configuration. The defaults run everything when something is uncertain. The few options that trade full runs for risk say so in their description.
 
 [IMPORTANT]
 ====
