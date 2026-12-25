@@ -1,6 +1,6 @@
 = Files and Receipts
 
-The gate keeps everything in files of the project. All of them are JSON with sorted keys and repository-relative paths, so two runs on the same input write the same bytes.
+The gate keeps everything in files of the project. All of them are JSON with sorted keys and repository-relative paths. The baseline and the graph are equal for equal inputs. A plan and a receipt also contain a random id, and the kill-switch file a time, so two runs never write the same bytes.
 
 NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A script should read only the members that this page names.
 
@@ -20,7 +20,11 @@ NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A sc
 |`build/test-gate/run.json`, `shards/`, `executions/`, `recording/` |Working files of one build |No
 |===
 
-The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed]. The baseline, the kill-switch file, and the audit log are never part of the diff, wherever they are.
+The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
+
+The xref:configuration.adoc#rules[rules] do not apply to the baseline, the kill-switch file, and the audit log, wherever they are, and they do not make the working tree count as changed. A committed baseline that differs from the one at the baseline commit still appears in `changedFiles`. The kill-switch file and the audit log never do.
+
+IMPORTANT: Every `testGatePlan`, and so every `testGateVerify`, first deletes the receipt and the plan of the run before it, the JUnit XML reports (`TEST-*.xml`) of the controlled test tasks, and the working files. The start of a recording deletes the reports and the working files too. Copy what you want to keep before the next run.
 
 [#selection]
 == The Plan: `selection.json`
@@ -33,43 +37,81 @@ The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#ba
 |`mode` |The xref:how-it-works.adoc#modes[mode] of the run
 |`escalations` |The reasons for a full run. Each has a xref:escalations.adoc[`code`], a `message`, a `subject` (the file, class, or test), and a `path`
 |`selectedTests` |The test classes that this run executes, by test task
-|`wouldSelect` |The test classes that a scoped run would execute. It differs from `selectedTests` in a full run
-|`testReasons` |Why each test class was selected: a xref:escalations.adoc#test-reasons[`code`], a `message`, and the `path` from the changed thing to the test
+|`wouldSelect` |The test classes that a scoped run would execute. In a scoped run it equals `selectedTests`. Without a usable baseline it has every test class
+|`testReasons` |Why a test class is in `wouldSelect`: a xref:escalations.adoc#test-reasons[`code`], a `message`, and the `path` from the changed thing to the test. Without a usable baseline it has only the canaries. Tests that run only because the run is a full one have no entry
 |`mayNotRun` |Selected classes in which a test task may find no test, by test task. The check accepts that such a class does not run there
 |`changedFiles` |The files that differ from the baseline commit, including uncommitted and untracked ones
-|`changedFileDigests` |The SHA-256 of each of those files, or a marker for a deleted one. The check compares it after the tests
+|`changedFileDigests` |The SHA-256 of each of those files, and `null` for a deleted one. The check compares them after the tests
 |`baseCommit`, `headCommit`, `dirty` |The commit of the baseline, the current commit, and whether the working tree differs from the current commit
 |`baseRef` |The value of `testGate.baseRef`. Information only
-|`baselineCoverageSha256`, `baselineGraphSha256`, `headGraphSha256` |Digests of the inputs. They are `null` without a usable baseline
+|`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline. `null` without a usable baseline
+|`headGraphSha256` |Digest of the graph of the current code. Always set
 |`appendOnlyEnforced` |The value of `enforceAppendOnlyTestEdits`
 |`toolchain` |See <<toolchain>>
-|`planId` |A random id that links the plan, the test reports, and the receipt of one build
-|`selectionSha256` |Digest of all other members, so that an edit of the file is noticed
+|`planId` |A random id that links the plan, the test tasks, and the receipt of one build
+|`selectionSha256` |Digest of all other members of this file. The engine refuses a plan that was edited
 |===
 
-To see why one test is in the plan:
+A scoped plan says why each test is in it:
 
 [source,json]
 ----
 "testReasons": {
-  "com.example.OrderServiceTest": {
+  "com.example.PriceCalculatorTest": {
     "code": "DEPENDENCY_CHANGED",
     "message": "It depends on class:com/example/PriceCalculator, which changed.",
     "path": [
       "class:com/example/PriceCalculator",
-      "test:com.example.OrderServiceTest"
+      "test:com.example.PriceCalculatorTest"
     ],
-    "subject": "test:com.example.OrderServiceTest"
+    "subject": "test:com.example.PriceCalculatorTest"
   }
 }
 ----
 
-`testGateExplain` xref:troubleshooting.adoc#explain[prints the same path] without a look into the file.
+`testReasons` is the first place to look for the reason of a selection. xref:troubleshooting.adoc#explain[`testGateExplain`] shows connections in the graph and the recording only: it does not know canaries and `sourceReadingTests`.
+
+A plan without a baseline, shortened:
+
+[source,json]
+----
+{
+  "baseCommit": null,
+  "baselineCoverageSha256": null,
+  "baselineGraphSha256": null,
+  "changedFiles": [],
+  "decision": "FULL",
+  "escalations": [
+    {
+      "code": "BASELINE_MISSING",
+      "message": "There is no complete baseline.",
+      "path": [],
+      "subject": ""
+    }
+  ],
+  "headGraphSha256": "a420eba100203e87d79408970dc8c002dd329cbe19b0c39b8749b1cb1816b744",
+  "mode": "authoritative",
+  "naturalDecision": "FULL",
+  "selectedTests": {
+    ":test": [
+      "com.example.GreetingTest",
+      "com.example.PriceCalculatorTest"
+    ]
+  },
+  "testReasons": {},
+  "wouldSelect": {
+    ":test": [
+      "com.example.GreetingTest",
+      "com.example.PriceCalculatorTest"
+    ]
+  }
+}
+----
 
 [#run-receipt]
 == The Receipt of a Run
 
-`testGateVerify` writes `build/test-gate/receipt.json`, also when it fails.
+`testGateVerify` writes `build/test-gate/receipt.json`, also when the check fails. A build that fails before `testGateVerify` runs writes none, and can leave the receipt of an earlier build in place: see xref:ci-setup.adoc#receipts[receipts in CI].
 
 [cols="1,3",options="header"]
 |===
@@ -82,14 +124,35 @@ To see why one test is in the plan:
 |`commitSha`, `dirty` |The tested commit, and whether the working tree differed from it. A receipt with `dirty: true` describes files that no commit contains
 |`changeSetSha256` |Digest over the changed files and their content
 |`decision`, `naturalDecision`, `mode`, `baseCommit`, `baseRef`, `planId` |As in the plan
-|`selectionSha256` |Digest of the plan file that the run followed
 |`baselineCoverageSha256`, `baselineGraphSha256`, `headGraphSha256` |As in the plan
-|`executedInventory` |The test classes that ran, by test task, with the numbers of `tests`, `skipped`, and `failed`
+|`selectionSha256` |SHA-256 of the plan file that the run followed. This is another value than the member of the same name inside that file
+|`executedInventory` |The test classes that have a report, by test task. `tests` counts all tests of the class, the skipped and failed ones included
 |`toolchain` |See <<toolchain>>
 |`sealAlgorithm`, `seal` |See <<seal>>
 |===
 
-A release step that trusts a receipt should check at least `type`, `outcome`, `commitSha`, `dirty`, and `mode`, and with a key also the seal. See xref:ci-setup.adoc#receipts[receipts in CI].
+The receipt of a run in which nothing was selected, shortened. No test ran, and the run passed:
+
+[source,json]
+----
+{
+  "commitSha": "7ee5335dc7223e078b4f1ab8429e5c89549d9813",
+  "decision": "SCOPED",
+  "dirty": true,
+  "executedInventory": {},
+  "missedFailures": {},
+  "mode": "preflight",
+  "naturalDecision": "SCOPED",
+  "notices": [],
+  "outcome": "PASSED",
+  "problems": [],
+  "seal": "f48f438584fb00e90577fe883951770242a8836d3cd5586e7cc79b5a928e847f",
+  "sealAlgorithm": "sha256",
+  "type": "RUN"
+}
+----
+
+xref:how-it-works.adoc#verification[Verification] says what `PASSED` covers. xref:ci-setup.adoc#receipts[Receipts in CI] says what a step that trusts a receipt has to check.
 
 [#baseline-receipt]
 == The Receipt of a Baseline
@@ -119,21 +182,21 @@ A release step that trusts a receipt should check at least `type`, `outcome`, `c
 }
 ----
 
-There is one `java:` entry for each test task, with the version and the vendor of the Java runtime that the task uses. A baseline is usable only where all entries are equal, otherwise the run escalates with xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`].
+There is one `java:` entry for each test task, with the version and the vendor of the Java runtime that the task uses. A baseline is usable only where all entries are equal. Otherwise the run requires all tests with xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`].
 
 [#seal]
 == Seal
 
-`seal` is computed over all other members of the receipt in their canonical form.
+`seal` is computed over the text of the receipt without the line of the `seal` member.
 
 [cols="1,3",options="header"]
 |===
 |`sealAlgorithm` |Meaning
-|`sha256` |A plain digest. It finds damaged and mixed-up files. Anybody who can write the file can write a matching seal
-|`hmac-sha256` |A digest with the key from `TEST_GATE_SEAL_KEY`. Only a holder of the key can write it. See xref:ci-setup.adoc#hmac[HMAC]
+|`sha256` |The SHA-256 of that text. It finds damaged and mixed-up files. Anybody who can write the file can write a matching seal
+|`hmac-sha256` |The HMAC-SHA256 of that text with the key from `TEST_GATE_SEAL_KEY`. Only a holder of the key can write it. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
-The gate checks the seal of the baseline receipt in every plan. Nothing in the plugin reads the receipt of a run again: checking it is the task of the step that uses it.
+The gate checks the seal of the baseline receipt in every plan. Nothing in the plugin reads the receipt of a run again: xref:ci-setup.adoc#receipts[checking it] is the task of the step that uses it.
 
 [#kill-switch]
 == Kill-Switch File and Audit Log
