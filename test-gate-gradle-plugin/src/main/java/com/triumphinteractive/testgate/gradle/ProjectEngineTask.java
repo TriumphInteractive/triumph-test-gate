@@ -122,6 +122,15 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
+    /** The directories with the compiled code of the project, which the engine reads for the graph. */
+    Set<File> classDirectories() {
+        Set<File> result = new LinkedHashSet<>(getProjectLayout().getMainClassesDirs().getFiles());
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            result.addAll(test.getClassesDirs().getFiles());
+        }
+        return result;
+    }
+
     /** Test task path to the class files in its class directories. */
     Map<String, SortedSet<String>> classFiles() {
         Map<String, SortedSet<String>> result = new TreeMap<>();
@@ -148,12 +157,12 @@ public abstract class ProjectEngineTask extends EngineTask {
                     + "that build the class paths of the test tasks, so it does not notice if a condition skips one "
                     + "of them and its old output is tested.");
         }
+        long start = System.nanoTime();
         Map<String, SortedSet<String>> classFiles = classFiles();
         build.requireGraph(getName(), classFiles);
         Map<String, Object> testTasks = new TreeMap<>();
         Map<String, Object> candidates = new TreeMap<>();
         TestClassPaths classPaths = getClassPaths().get();
-        long start = System.nanoTime();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
             String path = test.getPath().get();
             Set<File> directories = test.getClassesDirs().getFiles();
@@ -170,7 +179,8 @@ public abstract class ProjectEngineTask extends EngineTask {
                     "excluded", TestSetup.excluded(all, looked),
                     "classpath", classPaths.entries(test.getClasspath().getFiles(), path, build.digests()))));
         }
-        getLogger().info("Described {} test tasks in {} ms. Class paths of this build so far: {}.", testTasks.size(),
+        getLogger().info("Compared the class directories with the graph and described {} test tasks in {} ms. Class "
+                + "directories and class paths of this build so far: {}.", testTasks.size(),
                 (System.nanoTime() - start) / 1_000_000, build.digests().counts());
         return new RunState(UUID.randomUUID().toString(), testTasks, candidates, new TreeMap<>(classFiles));
     }

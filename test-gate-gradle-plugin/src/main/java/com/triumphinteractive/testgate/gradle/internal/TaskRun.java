@@ -71,6 +71,7 @@ public final class TaskRun {
     private void requireSameSetup(Test test, Predicate<String> planned) {
         long start = System.nanoTime();
         RunState.read(state).requireSameSetup(test, projectDir, classPaths, build.get().digests(), planned);
+        build.get().requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
                 + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, build.get().digests().counts());
     }

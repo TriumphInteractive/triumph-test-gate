@@ -66,6 +66,7 @@ public abstract class CurrentBuild
     private volatile boolean plannedWork;
     private final Set<String> reached = ConcurrentHashMap.newKeySet();
     private volatile Map<String, SortedSet<String>> graphClassFiles;
+    private volatile ClassBytes graphBytes;
     private volatile String runId;
     private boolean receiptRemoved;
     private final Digests digests = new Digests();
@@ -88,9 +89,13 @@ public abstract class CurrentBuild
         task.onlyIf("the test gate observes this task", new Observer(name, service));
     }
 
-    /** @param classFiles test task path to the class files in its class directories, as the graph finds them */
-    public void graphWritten(Map<String, SortedSet<String>> classFiles) {
+    /**
+     * @param classFiles test task path to the class files in its class directories, as the graph finds them
+     * @param bytes      the content of the class directories, read before the engine read it
+     */
+    public void graphWritten(Map<String, SortedSet<String>> classFiles, ClassBytes bytes) {
         graphClassFiles = classFiles;
+        graphBytes = bytes;
     }
 
     /**
@@ -108,6 +113,7 @@ public abstract class CurrentBuild
                     + "classes.");
         }
         if (graph.equals(classFiles)) {
+            graphBytes.requireSame(step, digests, true);
             return;
         }
         List<String> changes = new ArrayList<>();
@@ -123,6 +129,18 @@ public abstract class CurrentBuild
                 + String.join(", ", changes) + ". " + step + " cannot go on with a graph that describes other "
                 + "classes. A task that writes or deletes class files must run before the classes task of its "
                 + "source set ends.");
+    }
+
+    /**
+     * The files that were in the class directories when the graph was made must be there with the same content, at
+     * every moment at which a test task compares itself with the plan.
+     */
+    void requireGraphBytes(String taskPath) {
+        ClassBytes bytes = graphBytes;
+        if (bytes == null) {
+            throw new GradleException(taskPath + " needs the graph of this build, but testGateGraph did not run.");
+        }
+        bytes.requireSame(taskPath, digests, false);
     }
 
     /** One for the build, so that a file on several class paths, or at several moments, is read once. */

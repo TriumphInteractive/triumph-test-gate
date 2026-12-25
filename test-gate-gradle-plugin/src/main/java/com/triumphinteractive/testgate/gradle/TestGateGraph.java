@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.ClassBytes;
 import java.util.Map;
 import java.util.SortedSet;
 import org.gradle.api.file.RegularFileProperty;
@@ -25,9 +26,12 @@ public abstract class TestGateGraph extends ProjectEngineTask {
         getCurrentBuild().get().requireReached(getName(), getProducers().get());
         // Before the engine reads them: a later step compares what it finds with this.
         Map<String, SortedSet<String>> classFiles = classFiles();
+        long start = System.nanoTime();
+        ClassBytes bytes = new ClassBytes(classDirectories(), getCurrentBuild().get().digests());
+        getLogger().info("Read the class directories in {} ms.", (System.nanoTime() - start) / 1_000_000);
         runProjectEngine("graph", Map.of(
                 "gateFiles", allGateFiles(),
                 "output", path(getGraphFile())));
-        getCurrentBuild().get().graphWritten(classFiles);
+        getCurrentBuild().get().graphWritten(classFiles, bytes);
     }
 }
