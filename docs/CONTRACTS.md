@@ -334,15 +334,14 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     against the engine of commit `fef6916`, on Windows 11 with Git 2.45.1 and Java 21, cold engine processes,
     both engines in turn in one run. `coverage.json` grows from 509 KB to 519 KB (three or five bytes for the line
     ending of each file of a checkout), and `selection.json` shrinks from 338 KB to 2 KB, because it has one digest
-    for the inventory. Times of commit `cb695dc`, median of 7 (`merge`: of 3), processor load 23 to 31 percent:
-    `graph` 1.90 s before and 1.93 s after, `merge` 2.44 s and 2.47 s, `plan` 1.48 s and 1.64 s, `verify` 1.14 s
-    and 1.26 s, and `plan` in a checkout with other line endings than those of the baseline 2.68 s. `merge` and
-    such a `plan` ask Git once for the line endings of all files (`ls-files --eol`, which reads each file); no
-    command asks Git for the content of a file any more. The extra time of `plan` and `verify` was the second
-    digest of each file. Commit `cdb85cb` computes it only for a file with a carriage return or with more than
-    64 KiB. That commit was measured only while other builds kept the processor at 96 to 100 percent, so the
-    numbers say little: `plan` 2.51 s before and 2.68 s and 2.42 s after in two series, `verify` 2.01 s and
-    1.97 s. There is no measurement of it on a quiet machine.
+    for the inventory. Times of commit `0e3dc7c`, median of 7 (`merge`: of 3), processor load 1 percent before
+    and after the run: `graph` 1.37 s before and 1.44 s after, `merge` 1.71 s and 1.92 s, `plan` 1.23 s and
+    1.14 s, `verify` 1.01 s and 0.92 s, and `plan` in a checkout with other line endings than those of the
+    baseline 1.90 s. `merge` and such a `plan` ask Git once for the line endings of all files (`ls-files --eol`,
+    which reads each file); no command asks Git for the content of a file any more. The second digest of a file
+    is computed only for a file with a carriage return or with more than 64 KiB (commit `cdb85cb`). Without that,
+    at commit `cb695dc` and a load of 23 to 31 percent, `plan` took 1.64 s against 1.48 s and `verify` 1.26 s
+    against 1.14 s.
   - *Limits.* Files of a submodule or of another repository inside the tree, files behind a link, and files that Git
     ignores are compared by their bytes only, so a checkout of a submodule with other line endings is a change. A
     file that was recorded as a checkout and has the line ending of a checkout here counts as unchanged although
