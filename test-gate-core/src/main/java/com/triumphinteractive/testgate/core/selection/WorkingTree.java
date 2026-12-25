@@ -7,6 +7,7 @@ import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -29,7 +30,7 @@ import java.util.regex.Pattern;
  * @param digests     path of each change that Git reports to the SHA-256 of its content, {@code null} for a deleted
  *                    file
  * @param sourceFiles every file of the source and resource directories with its content
- * @param localFiles  those of {@code sourceFiles} that {@code headCommit} does not contain
+ * @param localFiles  paths from either inventory that {@code headCommit} does not contain
  */
 public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> changes,
         SortedMap<String, String> digests, SortedMap<String, FileContent> sourceFiles,
@@ -52,11 +53,19 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
     public static WorkingTree capture(GitRepository git, String baseCommit,
             SortedMap<String, FileContent> sourceFiles, Predicate<String> excluded, Predicate<String> gateFiles)
             throws IOException {
+        return capture(git, baseCommit, sourceFiles, List.of(), excluded, gateFiles);
+    }
+
+    /** Ask about the paths of deleted resources in the same Git snapshot as the ones still on disk. */
+    public static WorkingTree capture(GitRepository git, String baseCommit, SortedMap<String, FileContent> sourceFiles,
+            Collection<String> recordedPaths, Predicate<String> excluded, Predicate<String> gateFiles) throws IOException {
         SortedMap<String, FileContent> files = new TreeMap<>(sourceFiles);
         files.keySet().removeIf(excluded);
+        SortedSet<String> paths = new TreeSet<>(files.keySet());
+        paths.addAll(recordedPaths);
         GitRepository.State state;
         try {
-            state = git.capture(baseCommit, files.keySet());
+            state = git.capture(baseCommit, paths);
         } catch (GitRepository.UnreadableFile e) {
             throw new IOException(e.getMessage() + (e.untracked() ? advice(e.path()) : ""), e);
         }

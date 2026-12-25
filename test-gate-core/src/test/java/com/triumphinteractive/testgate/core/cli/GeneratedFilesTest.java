@@ -127,6 +127,24 @@ class GeneratedFilesTest {
     }
 
     @Test
+    void deletedLocalOutputCanBeIgnoredButAFileOfHeadCannot() throws Exception {
+        project.repo.write(STAMP, "old");
+        record();
+        project.repo.delete(STAMP);
+        project.policy.put("ignored", List.of(STAMP));
+        var ignored = plan();
+        assertEquals("SCOPED", ignored.get("decision"), project.output);
+        assertEquals(List.of(STAMP), ignored.get("ignoredChanges"));
+        assertEquals(Map.of(), ignored.get("localFiles"));
+        project.repo.write(STAMP, "old");
+        project.repo.git("add", "-f", STAMP);
+        project.repo.commit();
+        project.repo.delete(STAMP);
+        isFull(STAMP, "core:meta-inf");
+        assertTrue(project.output.contains("checked-out commit"), project.output);
+    }
+
+    @Test
     void buildInfoOfSpringBootWithOnlyANewTimeIsNoChange() throws Exception {
         writeBuildInfo("1.0", "2026-01-01T10:00:00Z");
         recordReadingTheVersion();
@@ -203,9 +221,9 @@ class GeneratedFilesTest {
         record();
 
         project.repo.write(STAMP, "build.time=2\n");
-        isFull(STAMP, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it. Git does not "
-                + "track the file, so it is compared with what the baseline recorded. If each build writes it with "
-                + "other bytes, policy.ignored can name it.");
+        isFull(STAMP, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it. The checked-out "
+                + "commit does not contain this path. The gate compares it with the baseline inventory. "
+                + "If the build generates it, policy.ignored can name it.");
 
         project.policy.put("ignored", List.of(STAMP));
         Map<String, Object> selection = plan();
@@ -246,8 +264,12 @@ class GeneratedFilesTest {
         Map<String, Object> selection = plan();
         assertEquals(List.of("POLICY_PATH"), EngineProject.codes(selection), project.output);
         assertEquals("FULL: POLICY_PATH: " + SERVICES + " matches the rule core:meta-inf (**/META-INF/**): Services "
-                + "and frameworks are discovered from it. policy.ignored names the file, which leaves out a rule only "
-                + "for a file that Git does not track.", project.output.strip());
+                + "and frameworks are discovered from it. policy.ignored leaves this rule in place for files in the "
+                + "checked-out commit and deletions reported by Git.", project.output.strip());
         assertEquals(List.of(), selection.get("ignoredChanges"));
+        project.repo.delete(SERVICES);
+        isFull(SERVICES, "core:meta-inf");
+        project.repo.commit();
+        isFull(SERVICES, "core:meta-inf");
     }
 }

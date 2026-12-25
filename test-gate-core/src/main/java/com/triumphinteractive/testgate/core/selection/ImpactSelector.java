@@ -36,8 +36,8 @@ public final class ImpactSelector {
     /** In any directory. It decides which bytes a checkout writes for other files. */
     private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
     /** Such a file is in no listing of changes that Git prints, so the message says where it comes from. */
-    private static final String LOCAL = " Git does not track the file, so it is compared with what the baseline "
-            + "recorded. If each build writes it with other bytes, policy.ignored can name it.";
+    private static final String LOCAL = " The checked-out commit does not contain this path. The gate compares it "
+            + "with the baseline inventory. If the build generates it, policy.ignored can name it.";
 
     private final SelectionInput input;
     private final DependencyGraph head;
@@ -221,8 +221,8 @@ public final class ImpactSelector {
                 String node = NodeIds.fileNode(path);
                 escalations.add(new Reason("POLICY_PATH", node, path + " matches the rule " + rule.id() + " ("
                         + rule.glob() + "): " + rule.reason() + (isLocal(path) ? LOCAL : ignored
-                                ? " policy.ignored names the file, which leaves out a rule only for a file that Git "
-                                        + "does not track."
+                                ? " policy.ignored leaves this rule in place for files in the checked-out commit "
+                                        + "and deletions reported by Git."
                                 : ""), List.of(node)));
                 break;
             }
@@ -231,7 +231,8 @@ public final class ImpactSelector {
 
     /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
     private boolean isLocal(String path) {
-        return input.tree().localFiles().contains(path);
+        return input.tree().localFiles().contains(path)
+                && !(input.tree().digests().containsKey(path) && input.tree().digests().get(path) == null);
     }
 
     private void checkFiles(List<ChangedFile> changes) {

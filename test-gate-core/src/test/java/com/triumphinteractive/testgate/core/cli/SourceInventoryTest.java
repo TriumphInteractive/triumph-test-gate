@@ -117,7 +117,7 @@ class SourceInventoryTest {
 
         project.repo.write(RESOURCE, "BAD\n");
         isFullFor("other bytes", RESOURCE);
-        assertTrue(project.output.contains(RESOURCE + ". Git does not track the file"), project.output);
+        assertTrue(project.output.contains(RESOURCE + ". The checked-out commit does not contain"), project.output);
 
         project.repo.delete(RESOURCE);
         isFullFor("the file is missing", RESOURCE);

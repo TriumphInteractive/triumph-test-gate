@@ -138,11 +138,13 @@ final class Commands {
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
-        WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, switchFiles, gateFiles);
+        SortedMap<String, String> recorded = baseline.coverage() == null ? new TreeMap<>()
+                : withoutFiles(baseline.coverage().sourceFiles(), switchFiles);
+        WorkingTree found = WorkingTree.capture(git, baseline.commit(), sourceFiles, recorded.keySet(), switchFiles,
+                gateFiles);
         // Once, before any rule looks at a change: what Git reports and what the source directories show.
         WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
-                withoutFiles(baseline.coverage().sourceFiles(), switchFiles), seal::fileDigest,
-                () -> git.checkoutEndings(baseline.commit()));
+                recorded, seal::fileDigest, () -> git.checkoutEndings(baseline.commit()));
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))

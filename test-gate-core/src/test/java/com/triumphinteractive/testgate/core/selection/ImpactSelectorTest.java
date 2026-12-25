@@ -288,8 +288,8 @@ class ImpactSelectorTest {
 
         changed(local);
         Selection changed = full("UNMAPPED_FILE");
-        assertEquals("Nothing is known about what depends on " + local + ". Git does not track the file, so it is "
-                + "compared with what the baseline recorded. If each build writes it with other bytes, "
+        assertEquals("Nothing is known about what depends on " + local + ". The checked-out commit does not contain "
+                + "this path. The gate compares it with the baseline inventory. If the build generates it, "
                 + "policy.ignored can name it.", changed.escalations().getFirst().message());
         assertEquals(List.of(local), changed.changedFiles());
         localFiles.clear();
