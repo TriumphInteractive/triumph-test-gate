@@ -36,6 +36,7 @@ class OperationTest {
             Map.entry(Operation.OBJECT_TYPE, BEANS + "FactoryBeanRegistrySupport"),
             Map.entry(Operation.QUESTION, BEANS + "AbstractBeanFactory"),
             Map.entry(Operation.SCOPED_BEAN, BEANS + "AbstractBeanFactory"),
+            Map.entry(Operation.CREATED, BEANS + "AbstractAutowireCapableBeanFactory"),
             Map.entry(Operation.REFRESH, CONTEXT),
             Map.entry(Operation.RUN, "org/springframework/boot/SpringApplication"),
             Map.entry(Operation.DESTROY, BEANS + "DefaultSingletonBeanRegistry"),

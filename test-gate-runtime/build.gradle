@@ -65,11 +65,13 @@ dependencies {
 }
 
 def librariesOfOperations = { String spring, String boot, String jackson, String oldJackson, String grails ->
-    ['core', 'beans', 'context', 'context-support', 'web', 'test', 'messaging'].collect {
+    ['core', 'beans', 'aop', 'context', 'context-support', 'web', 'test', 'messaging'].collect {
         "org.springframework:spring-$it:$spring"
     } + ["org.springframework.boot:spring-boot:$boot", "tools.jackson.core:jackson-databind:$jackson",
          "com.fasterxml.jackson.core:jackson-databind:$oldJackson",
-         "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0']
+         "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0',
+         // Both lanes of Spring Boot manage this version.
+         'org.hibernate.validator:hibernate-validator:9.1.6.Final']
 }
 
 dependencies {

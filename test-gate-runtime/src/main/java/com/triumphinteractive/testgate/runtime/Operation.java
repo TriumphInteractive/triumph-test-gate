@@ -45,6 +45,13 @@ enum Operation {
             new Inside("org/springframework/beans/factory/config/Scope", "get",
                     "(Ljava/lang/String;Lorg/springframework/beans/factory/ObjectFactory;)Ljava/lang/Object;", true,
                     "scopeAsked", "(Ljava/lang/Object;)V")),
+    /**
+     * A bean factory makes an object of a class for a caller, which keeps it for as long as it likes: a validator, a
+     * converter of the JPA, a job.
+     */
+    CREATED(null, "createBean|autowire", "(Ljava/lang/Class;*)Ljava/lang/Object;", false, Check.BEAN_FACTORY,
+            new Entry("keepStartedIf", 1, "org.springframework.beans.factory.BeanFactory"),
+            new Entry("keepFinished", 0)),
     /** A context sets up what it keeps. */
     REFRESH(null, "refresh", "()V", false, Check.NONE,
             new Entry("keepStartedIf", 1, "org.springframework.context.ConfigurableApplicationContext"),
@@ -80,6 +87,10 @@ enum Operation {
     LISTENERS("org/springframework/context/event/AbstractApplicationEventMulticaster", "retrieveApplicationListeners",
             "(Lorg/springframework/core/ResolvableType;*)Ljava/util/Collection;", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
+    /** A proxy of Spring AOP remembers which advice applies to a method. Runs only when it does not know. */
+    ADVICE("org/springframework/aop/framework/DefaultAdvisorChainFactory", "getInterceptorsAndDynamicInterceptionAdvice",
+            "(Lorg/springframework/aop/framework/Advised;Ljava/lang/reflect/Method;Ljava/lang/Class;)Ljava/util/List;",
+            true, Check.OWNER, new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
     /** The cache aspect of Spring learns the operations of a method. Only says whether it keeps a result. */
     CACHE("org/springframework/cache/interceptor/CacheAspectSupport", "execute",
             "(Lorg/springframework/cache/interceptor/CacheOperationInvoker;Ljava/lang/Object;Ljava/lang/reflect/Method;"
@@ -102,6 +113,11 @@ enum Operation {
             new Entry("keepFinished", 0)),
     FILTER(null, "init", "(Ljakarta/servlet/FilterConfig;)V", true, Check.NONE, new Entry("keptStarted", 0),
             new Entry("keepFinished", 0)),
+    /** Hibernate Validator creates the validator of a constraint, initializes it, and keeps it. */
+    CONSTRAINT_VALIDATOR(
+            "org/hibernate/validator/internal/engine/constraintvalidation/AbstractConstraintValidatorManagerImpl",
+            "createAndInitializeValidator", "*Ljakarta/validation/ConstraintValidator;", true, Check.OWNER,
+            new Entry("keptStarted", 0), new Entry("keepFinished", 0)),
     /** Jackson 3 and 2 build the serializer or the deserializer of a type and keep it. */
     SERIALIZER("tools/jackson/databind/SerializationContext", "_createAndCache*", "*", true, Check.OWNER,
             new Entry("keptStarted", 0), new Entry("keepFinished", 0)),

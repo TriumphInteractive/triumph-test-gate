@@ -51,6 +51,10 @@ final class Callbacks {
             "org/springframework/web/method/support/HandlerMethodArgumentResolver#resolveArgument",
             // Operation.DESERIALIZER observes the construction. The use runs each time.
             "tools/jackson/databind/ValueDeserializer#deserialize",
+            // Operation.CONSTRAINT_VALIDATOR observes the creation. The question runs each time.
+            "jakarta/validation/ConstraintValidator#isValid",
+            // Operation.ADVICE observes the choice. The advice runs for each call, around all that the method does.
+            "org/aopalliance/intercept/MethodInterceptor#invoke",
             // Asked for every request.
             "org/springframework/web/servlet/HandlerInterceptor#preHandle",
             "grails/artefact/Interceptor#before",
