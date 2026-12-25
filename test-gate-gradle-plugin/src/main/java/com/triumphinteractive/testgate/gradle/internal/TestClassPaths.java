@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
+import java.net.URL;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -63,41 +64,69 @@ public final class TestClassPaths {
         this.recorder = recorder;
     }
 
+    /** A file that the tests load from, and the jars whose manifests led to it, as the start of its name. */
+    private record Element(File file, String owner) {
+    }
+
+    /**
+     * The files that the tests of a task load from, in the order of the JVM: the class path of the task without the
+     * recorder, and after each jar the files that its manifest adds to the class path and that exist, each jar once.
+     * This one list is what the entries are made of, what the engine searches, and what a skipped task must not have
+     * left a file in.
+     */
+    public List<File> files(Iterable<File> classpath, Digests digests) {
+        return resolved(classpath, digests).stream().map(Element::file).toList();
+    }
+
     /**
      * @param classpath the class path of the task, in order
      * @param task      path of the task, for messages
      * @throws GradleException if a jar of the project is missing or has other classes than the project
      */
     public List<String> entries(Iterable<File> classpath, String task, Digests digests) {
+        List<String> result = new ArrayList<>();
+        for (Element element : resolved(classpath, digests)) {
+            File file = element.file();
+            if (directories.containsKey(file)) {
+                // Also if it does not exist yet: the first resource of a source set does not change the class path.
+                result.add(element.owner() + directories.get(file) + OWN);
+            } else if (jars.containsKey(file)) {
+                jar(file, jars.get(file), task, digests).forEach(entry -> result.add(element.owner() + entry));
+            } else if (file.exists()) {
+                result.add(element.owner() + file.getName() + " " + digests.of(file));
+            }
+        }
+        return result;
+    }
+
+    private List<Element> resolved(Iterable<File> classpath, Digests digests) {
         Set<File> recorderJars = new HashSet<>(recorder.getFiles());
         Set<File> followed = new HashSet<>();
-        List<String> result = new ArrayList<>();
+        List<Element> result = new ArrayList<>();
         for (File file : classpath) {
             if (!recorderJars.contains(file)) {
-                add(file, "", task, digests, followed, result);
+                resolve(file, null, "", digests, followed, result);
             }
         }
         return result;
     }
 
     /**
+     * @param url      what the JVM resolves the references of the file against, or null for a file of the class path
      * @param owner    the jars that led here with the {@code Class-Path} of their manifests, as the start of the name
      * @param followed jars whose manifest was read, so that each is read once and a circle ends
      */
-    private void add(File file, String owner, String task, Digests digests, Set<File> followed, List<String> result) {
-        if (directories.containsKey(file)) {
-            // Also if it does not exist yet: the first resource of a source set does not change the class path.
-            result.add(owner + directories.get(file) + OWN);
-        } else if (jars.containsKey(file)) {
-            jar(file, jars.get(file), task, digests).forEach(entry -> result.add(owner + entry));
-        } else if (file.exists()) {
-            result.add(owner + file.getName() + " " + digests.of(file));
-        }
+    private void resolve(File file, URL url, String owner, Digests digests, Set<File> followed, List<Element> result) {
+        result.add(new Element(file, owner));
         // The JVM also loads from the files that the manifest of a jar names. Most libraries name none, or files
         // that are not there, which the JVM ignores: such a file counts as soon as it exists.
         if (file.isFile() && followed.add(file)) {
-            for (File reference : digests.classPath(file)) {
-                add(reference, owner + file.getName() + REFERENCE, task, digests, followed, result);
+            List<String> references = digests.classPath(file);
+            if (!references.isEmpty()) {
+                URL base = url == null ? ManifestClassPath.url(file) : url;
+                for (ManifestClassPath.Target target : ManifestClassPath.targets(file, base, references)) {
+                    resolve(target.file(), target.url(), owner + file.getName() + REFERENCE, digests, followed, result);
+                }
             }
         }
     }

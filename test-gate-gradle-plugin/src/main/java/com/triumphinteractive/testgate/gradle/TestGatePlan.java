@@ -187,7 +187,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     private Map<String, List<String>> testClasspath() {
         Map<String, List<String>> result = new TreeMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            result.put(test.getPath().get(), test.getClasspath().getFiles().stream().map(Json::path).toList());
+            result.put(test.getPath().get(), testClasspath(test).stream().map(Json::path).toList());
         }
         return result;
     }

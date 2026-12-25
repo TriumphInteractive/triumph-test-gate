@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.gradle.internal.RunState;
 import com.triumphinteractive.testgate.gradle.internal.TestClassPaths;
 import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -102,6 +103,14 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
+    /**
+     * The files that the tests of a task load from, in order: its class path, and what the manifests of the jars
+     * there add to it. Asked when a task runs, after the tasks that build these files.
+     */
+    List<File> testClasspath(TestTaskSpec test) {
+        return getClassPaths().get().files(test.getClasspath().getFiles(), getCurrentBuild().get().digests());
+    }
+
     /** Test task path to the copies of its reports, which nothing else writes. */
     Map<String, String> junitXml() {
         Map<String, String> result = new TreeMap<>();
@@ -137,7 +146,7 @@ public abstract class ProjectEngineTask extends EngineTask {
         CurrentBuild build = getCurrentBuild().get();
         Map<String, Set<File>> classPathFiles = new TreeMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
-            classPathFiles.put(test.getPath().get(), test.getClasspath().getFiles());
+            classPathFiles.put(test.getPath().get(), new LinkedHashSet<>(testClasspath(test)));
         }
         build.requireNoLeftovers(getName(), getClassPathProducers().get(), classPathFiles);
         if (getOtherProjectsUnknown().get()) {

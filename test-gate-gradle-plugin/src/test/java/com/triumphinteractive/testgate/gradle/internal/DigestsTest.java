@@ -119,24 +119,21 @@ class DigestsTest {
         return jar;
     }
 
-    /** As the JVM resolves them: relative to the jar, and only files. The answer is kept like a digest. */
+    /** The references as they stand, split as the JVM splits them. The answer is kept like a digest. */
     @Test
     void readsTheClassPathOfAManifestAndKeepsIt() throws IOException {
         Digests digests = new Digests(() -> now);
-        Path other = directory.resolve("other/absolute.jar");
-        Path jar = withClassPath("a.jar  sub/b%20c.jar ../up.jar classes/ " + other.toUri()
-                + " https://example.com/d.jar %zz");
-        Path lib = directory.resolve("lib");
-        List<java.io.File> expected = List.of(lib.resolve("a.jar").toFile(), lib.resolve("sub/b c.jar").toFile(),
-                directory.resolve("up.jar").toFile(), lib.resolve("classes").toFile(), other.toFile());
+        Path jar = withClassPath("a.jar  sub/b%20c.jar\t..\\up.jar classes/ https://example.com/d.jar %zz");
+        List<String> expected =
+                List.of("a.jar", "sub/b%20c.jar", "..\\up.jar", "classes/", "https://example.com/d.jar", "%zz");
         assertEquals(expected, digests.classPath(jar.toFile()));
         assertEquals("0 files read, 0 digests reused", digests.counts());
 
         // Rewritten in a way that the cache does not notice, to show that the manifest was not read again.
-        withClassPath("x.jar  sub/b%20c.jar ../up.jar classes/ " + other.toUri() + " https://example.com/d.jar %zz");
+        withClassPath("x.jar  sub/b%20c.jar\t..\\up.jar classes/ https://example.com/d.jar %zz");
         assertEquals(expected, digests.classPath(jar.toFile()));
         Files.setLastModifiedTime(jar, FileTime.fromMillis(now - 59_000));
-        assertEquals(lib.resolve("x.jar").toFile(), digests.classPath(jar.toFile()).get(0));
+        assertEquals("x.jar", digests.classPath(jar.toFile()).get(0));
 
         // No manifest, no such attribute, or no archive at all.
         assertEquals(List.of(), digests.classPath(file("1\n", now - 60_000).toFile()));

@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
@@ -172,6 +173,46 @@ class ClassPathProducersTest {
             project.run(VERIFY);
             assertTrue(project.exists("build/reports/lint.txt"));
         }
+    }
+
+    /**
+     * A file that the manifest of a jar names is on the class path of the tests like the jar itself. So what a
+     * skipped task left of such a file is used, although Gradle does not list the file.
+     */
+    @Test
+    void skippedProducerOfAFileThatAManifestNamesStopsTheRun() throws IOException {
+        TestProject project = TestProject.java(directory, """
+                def skip = providers.gradleProperty('skip').isPresent()
+                def makeSupport = tasks.register('makeSupport', Jar) {
+                    destinationDirectory = layout.projectDirectory.dir('vendor')
+                    archiveFileName = 'support.jar'
+                    from 'contents'
+                    onlyIf { !skip }
+                }
+                dependencies { testRuntimeOnly files('vendor/library.jar').builtBy(makeSupport) }
+                """);
+        ClassPathTest.archive(project, "vendor/library.jar", "support.jar", Map.of());
+        project.write("contents/value.txt", "works");
+        project.test("test", "AlphaTest", """
+                try (java.io.InputStream in = getClass().getResourceAsStream("/value.txt")) {
+                    org.junit.jupiter.api.Assertions.assertEquals("works", new String(in.readAllBytes()));
+                }
+                """);
+        project.run(MERGE, COLLECT);
+        project.run(VERIFY);
+        assertTrue(project.passed());
+
+        project.write("contents/value.txt", "broken");
+        for (String[] arguments : new String[][] {{VERIFY, "-Pskip"}, {MERGE, COLLECT, "-Pskip"}}) {
+            BuildResult result = project.fail(arguments);
+            assertTrue(result.getOutput().matches("(?s).*A condition skipped :makeSupport, and what it left from an "
+                    + "earlier build is on the class path of :test: \\S*support\\.jar\\. "
+                    + "testGate(Plan|PrepareRecording) cannot go on.*"), result.getOutput());
+            assertNull(result.task(":test"), result.getOutput());
+            assertFalse(project.passed());
+        }
+        BuildResult red = project.fail(VERIFY);
+        assertTrue(red.getOutput().contains("failed: demo.AlphaTest"), red.getOutput());
     }
 
     @Test

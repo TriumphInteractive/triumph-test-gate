@@ -5,8 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.net.URI;
-import java.net.URISyntaxException;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,7 +14,7 @@ import java.nio.file.attribute.FileTime;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
+
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HexFormat;
@@ -24,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.StringTokenizer;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,7 +65,7 @@ public final class Digests {
 
     private final Map<Path, Known<String>> files = new ConcurrentHashMap<>();
     private final Map<Path, Known<Archive>> archives = new ConcurrentHashMap<>();
-    private final Map<Path, Known<List<File>>> classPaths = new ConcurrentHashMap<>();
+    private final Map<Path, Known<List<String>>> classPaths = new ConcurrentHashMap<>();
     private final LongSupplier clock;
     private final AtomicLong read = new AtomicLong();
     private final AtomicLong reused = new AtomicLong();
@@ -99,10 +99,10 @@ public final class Digests {
     }
 
     /**
-     * The files that the manifest of a jar adds to a class path with {@code Class-Path}, as the JVM resolves them:
-     * relative to the directory of the jar. Whether they exist is not asked here. Empty for a file that is no archive.
+     * The references with which the manifest of a jar adds files to a class path ({@code Class-Path}), as they stand.
+     * {@link ManifestClassPath} tells which files they name. Empty for a file that is no archive.
      */
-    public List<File> classPath(File archive) {
+    public List<String> classPath(File archive) {
         return known(classPaths, archive.toPath(), Digests::readClassPath, false);
     }
 
@@ -179,11 +179,8 @@ public final class Digests {
         return new Archive(Collections.unmodifiableSortedMap(entries), Collections.unmodifiableSortedSet(duplicates));
     }
 
-    /**
-     * As the class loader of the JVM does it: the references are separated by spaces, each is a URL relative to the
-     * jar, and only files count.
-     */
-    private static List<File> readClassPath(Path file) {
+    /** The references are separated by white space, as the class loader of the JVM splits them. */
+    private static List<String> readClassPath(Path file) {
         String value;
         try (JarFile jar = new JarFile(file.toFile(), false)) {
             Manifest manifest = jar.getManifest();
@@ -192,24 +189,9 @@ public final class Digests {
             // Not an archive. The JVM finds nothing in it either.
             return List.of();
         }
-        if (value == null || value.isBlank()) {
-            return List.of();
-        }
-        List<File> result = new ArrayList<>();
-        for (String reference : value.strip().split("\\s+")) {
-            try {
-                URI resolved = file.toUri().resolve(new URI(reference));
-                if ("file".equals(resolved.getScheme())) {
-                    result.add(new File(resolved).toPath().normalize().toFile());
-                }
-            } catch (URISyntaxException | IllegalArgumentException e) {
-                // The JVM cannot follow such a reference either.
-            }
-        }
-        return Collections.unmodifiableList(result);
+        return value == null ? List.of() : Collections.list(new StringTokenizer(value)).stream()
+                .map(String.class::cast).toList();
     }
-
-
 
     private static MessageDigest sha256() {
         try {

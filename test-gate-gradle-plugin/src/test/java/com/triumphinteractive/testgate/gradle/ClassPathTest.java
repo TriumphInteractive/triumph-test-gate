@@ -302,6 +302,43 @@ class ClassPathTest {
         assertEquals(4, entriesOf(project, "plan", "library.jar").size());
     }
 
+    /**
+     * A reference in a manifest is a URL, and the JVM resolves it with the URL handler of the platform: on Windows a
+     * backslash is a slash there. The test itself shows what the JVM of this platform loads, and the class path of
+     * the gate has the same files.
+     */
+    @Test
+    void aReferenceWithABackslashIsFollowedWhereTheJvmFollowsIt() throws IOException {
+        boolean windows = java.io.File.separatorChar == '\\';
+        TestProject project = TestProject.java(directory, "dependencies { testRuntimeOnly files('vendor/library.jar') }");
+        archive(project, "vendor/library.jar", "lib\\support.jar", Map.of());
+        archive(project, "vendor/lib/support.jar", null, Map.of("value.txt", "works"));
+        project.test("test", "AlphaTest", """
+                try (java.io.InputStream in = getClass().getResourceAsStream("/value.txt")) {
+                    org.junit.jupiter.api.Assertions.assertEquals("%s",
+                            in == null ? "nothing" : new String(in.readAllBytes()));
+                }
+                """.formatted(windows ? "works" : "nothing"));
+        project.run(MERGE, COLLECT);
+        List<String> recorded = entriesOf(project, "merge", "library.jar");
+        assertEquals(windows ? 2 : 1, recorded.size(), recorded.toString());
+        project.runTwice(VERIFY);
+        assertTrue(project.passed());
+        // The engine looks for annotations in the same files.
+        List<?> sent = (List<?>) ((Map<?, ?>) project.request("plan").get("testClasspath")).get(":test");
+        assertEquals(windows, TestProject.names(sent).contains("support.jar"), sent.toString());
+
+        archive(project, "vendor/lib/support.jar", null, Map.of("value.txt", "broken"));
+        if (windows) {
+            BuildResult red = project.fail(VERIFY);
+            assertTrue(red.getOutput().contains("failed: demo.AlphaTest"), red.getOutput());
+            assertNotEquals(recorded, entriesOf(project, "plan", "library.jar"));
+        } else {
+            project.run(VERIFY);
+            assertEquals(recorded, entriesOf(project, "plan", "library.jar"));
+        }
+    }
+
     /** The first of two files with one name wins, so the directories of the project keep their place in the list. */
     @Test
     void orderOfTheDirectoriesOfTheProjectIsCompared() {

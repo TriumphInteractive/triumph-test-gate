@@ -38,6 +38,8 @@ class TestClassPathsTest {
 
     @BeforeEach
     void project() throws IOException {
+        // The JVM resolves what a manifest names from the real place of the jar.
+        directory = directory.toRealPath();
         classes = write("build/classes/java/main/demo/A.class", "1\n").getParentFile().getParentFile();
         resources = write("build/resources/main/note.txt", "1\n").getParentFile();
         jar = directory.resolve("build/libs/sample.jar").toFile();
