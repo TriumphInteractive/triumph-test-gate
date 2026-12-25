@@ -70,8 +70,10 @@ public final class Main {
 
     private void plan() throws Exception {
         Path script = projectDir.resolve("stub/plan.json");
+        Map<String, Object> tasks = new TreeMap<>();
+        object(request, "testTasks").keySet().forEach(task -> tasks.put(task, List.of()));
         Map<String, Object> selection = Files.exists(script) ? CanonicalJson.readFile(script)
-                : new TreeMap<>(Map.of("decision", "FULL", "selectedTests", Map.of()));
+                : new TreeMap<>(Map.of("decision", "FULL", "selectedTests", tasks));
         selection.put("planId", UUID.randomUUID().toString());
         selection.put("headGraphSha256", sha256(file("headGraph")));
         CanonicalJson.writeFile(file("output"), selection);

@@ -2,8 +2,10 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import groovy.json.JsonOutput;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -119,10 +121,29 @@ public abstract class TestGateCheckReceipt extends EngineTask {
         try {
             Files.copy(plan, copy, StandardCopyOption.REPLACE_EXISTING);
             request.put("selection", Json.path(copy.toFile()));
-            runEngine("check-receipt", request);
+            // Only announce acceptance once the checking build's suites are covered too.
+            ByteArrayOutputStream acceptance = new ByteArrayOutputStream();
+            try {
+                runEngine("check-receipt", request, acceptance);
+            } catch (GradleException failure) {
+                throw new GradleException(failure.getMessage().replace(copy.toString(), plan.toString())
+                        .replace(Json.path(copy.toFile()), plan.toString()));
+            }
             if (!(Json.read(copy.toFile()).get("selectedTests") instanceof Map<?, ?> selected)) {
                 throw new GradleException("No selectedTests in " + plan);
             }
+            TreeSet<String> missing = new TreeSet<>();
+            for (TestTaskSpec task : projectLayout.getTestTasks().get()) {
+                if (!selected.containsKey(task.getPath().get())) {
+                    missing.add(task.getPath().get());
+                }
+            }
+            if (!missing.isEmpty()) {
+                throw new GradleException("Participating test tasks missing from the checked plan: "
+                        + JsonOutput.toJson(missing) + ". Run testGateVerify with these tasks included and supply "
+                        + "its receipt and plan. The plan that was checked: " + plan);
+            }
+            getLogger().lifecycle("{}", acceptance.toString(StandardCharsets.UTF_8).strip());
             getLogger().lifecycle("Test tasks covered by this receipt: {}",
                     JsonOutput.toJson(new TreeSet<>(selected.keySet())));
         } finally {

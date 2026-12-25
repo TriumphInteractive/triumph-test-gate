@@ -65,7 +65,7 @@ class CheckReceiptTest {
     void passesItsOptions() {
         TestProject project = TestProject.java(directory, "");
         project.write("release/receipt.json", "{\"outcome\": \"PASSED\"}");
-        project.write("release/selection.json", "{\"selectedTests\":{\":releaseTest\":[]}}");
+        project.write("release/selection.json", "{\"selectedTests\":{\":releaseTest\":[],\":test\":[]}}");
         String root = project.directory.toString().replace('\\', '/');
 
         project.runTwice("testGateCheckReceipt", "--receipt", "release/receipt.json", "--selection",
@@ -134,7 +134,7 @@ class CheckReceiptTest {
     void doesNotTurnTheGateOn() {
         TestProject project = TestProject.java(directory, "");
         project.write(RECEIPT, "{\"outcome\": \"PASSED\"}");
-        project.write(SELECTION, "{\"selectedTests\":{}}");
+        project.write(SELECTION, "{\"selectedTests\":{\":test\":[]}}");
         project.plan(Map.of(":test", List.of("demo.AlphaTest")));
 
         BuildResult result = project.runTwice("test", "testGateCheckReceipt");

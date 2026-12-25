@@ -4,6 +4,7 @@ import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.JunitOptions;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,10 @@ public abstract class EngineTask extends DefaultTask {
     protected abstract ExecOperations getExecOperations();
 
     void runEngine(String command, Map<String, ?> members) {
+        runEngine(command, members, null);
+    }
+
+    void runEngine(String command, Map<String, ?> members, OutputStream output) {
         Map<String, Object> request = new TreeMap<>(members);
         request.put("schemaVersion", 1);
         File file = new File(getTemporaryDir(), "request.json");
@@ -55,6 +60,9 @@ public abstract class EngineTask extends DefaultTask {
             spec.getMainClass().set(MAIN_CLASS);
             spec.args(command, "--request", file.getPath());
             spec.setErrorOutput(errors);
+            if (output != null) {
+                spec.setStandardOutput(output);
+            }
             spec.setIgnoreExitValue(true);
         });
         int exit = result.getExitValue();
