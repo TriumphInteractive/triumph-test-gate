@@ -102,6 +102,9 @@ jobs:
         run: chmod +x gradlew
       - name: Record a baseline and prove every mutant
         run: ./gradlew :test-gate-fixtures:proveMutations -Plane=${{ matrix.lane }} -Papp=${{ matrix.app }} --no-daemon --console=plain
+      - name: Drill the kill-switch
+        if: matrix.app == 'spring-boot-app'
+        run: ./gradlew :test-gate-fixtures:proveKillSwitch -Plane=${{ matrix.lane }} --no-daemon --console=plain
       - name: Upload the proof results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,4 +113,6 @@ jobs:
           path: |
             test-gate-fixtures/build/proof/*/result.json
             test-gate-fixtures/build/proof/*/logs/
+            test-gate-fixtures/build/drill/*/result.json
+            test-gate-fixtures/build/drill/*/logs/
           if-no-files-found: warn
