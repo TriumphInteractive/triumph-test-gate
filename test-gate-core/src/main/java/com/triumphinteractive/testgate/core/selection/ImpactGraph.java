@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -134,6 +135,22 @@ public final class ImpactGraph {
             }
         }
         return pages;
+    }
+
+    /** Source files of the classes of a graph. */
+    public static Set<String> sources(DependencyGraph graph) {
+        Set<String> result = new HashSet<>();
+        for (ClassInfo info : graph.classes().values()) {
+            if (info.sourceFile() != null) {
+                result.add(info.sourceFile());
+            }
+        }
+        for (Edge edge : graph.edges()) {
+            if (edge.kind().equals(EdgeKinds.SOURCE)) {
+                result.add(edge.target().substring(NodeIds.FILE.length()));
+            }
+        }
+        return result;
     }
 
     /** Fully qualified name of the top-level class. */

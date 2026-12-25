@@ -195,11 +195,11 @@ public final class ImpactSelector {
 
     private void checkFiles(List<ChangedFile> changes) {
         List<DependencyGraph> graphs = input.base() == null ? List.of(input.head()) : List.of(input.base(), input.head());
-        Set<String> headSources = sources(head);
+        Set<String> headSources = ImpactGraph.sources(head);
         Set<String> modeled = new HashSet<>();
         for (DependencyGraph graph : graphs) {
             modeled.addAll(graph.declaredFiles());
-            modeled.addAll(sources(graph));
+            modeled.addAll(ImpactGraph.sources(graph));
         }
         List<Glob> userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
         for (ChangedFile change : changes) {
@@ -277,7 +277,8 @@ public final class ImpactSelector {
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
-        if (!changedClasses.isEmpty()) {
+        String seenByReaders = seenByClassReaders(changes, changedClasses);
+        if (seenByReaders != null) {
             starts.add(NodeIds.PROJECT_CLASSES);
         }
 
@@ -297,7 +298,7 @@ public final class ImpactSelector {
         BootRules rules = new BootRules(baseline, base, head);
         List<Reason> boot = new ArrayList<>();
         changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
-        boot.addAll(rules.checkClassReaders(changedClasses));
+        boot.addAll(rules.checkClassReaders(seenByReaders));
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
         ReverseClosure.Reached walk = graph.withOwners(starts);
@@ -310,7 +311,15 @@ public final class ImpactSelector {
                     choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(walk, node));
                 } else if (walk.contains(node)) {
                     List<String> path = ImpactGraph.path(walk, node);
-                    choose(test, "DEPENDENCY_CHANGED", dependency(path.getFirst(), opaque), path);
+                    String start = path.getFirst();
+                    if (start.equals(NodeIds.PROJECT_CLASSES)) {
+                        path.addFirst(seenByReaders);
+                        choose(test, "DEPENDENCY_CHANGED", "It reads the classes of the project, and "
+                                + NodeIds.describe(seenByReaders) + " changed.", path);
+                    } else {
+                        choose(test, "DEPENDENCY_CHANGED", "It depends on " + start
+                                + (opaque.contains(start) ? ", which cannot be analyzed." : ", which changed."), path);
+                    }
                 }
             }
         }
@@ -335,11 +344,26 @@ public final class ImpactSelector {
         }
     }
 
-    private static String dependency(String start, Set<String> opaque) {
-        if (start.equals(NodeIds.PROJECT_CLASSES)) {
-            return "It reads the classes of the project, and one of them changed.";
+    /**
+     * What a class that reads class files can see of this change set: a class that differs, or a file that classes are
+     * compiled from. The digests of a class leave out the line numbers and other debug information, which such a
+     * reader still sees, so the source file counts even if all of its classes are the same. Precompiled pages do not
+     * count, as everywhere.
+     *
+     * @return the node of the first of them, or {@code null}
+     */
+    private String seenByClassReaders(List<ChangedFile> changes, List<ChangedClass> changedClasses) {
+        if (!changedClasses.isEmpty()) {
+            return NodeIds.classNode(changedClasses.getFirst().name());
         }
-        return "It depends on " + start + (opaque.contains(start) ? ", which cannot be analyzed." : ", which changed.");
+        Set<String> withClasses = ImpactGraph.sources(input.base());
+        withClasses.addAll(ImpactGraph.sources(head));
+        for (ChangedFile change : changes) {
+            if (withClasses.contains(change.path())) {
+                return NodeIds.fileNode(change.path());
+            }
+        }
+        return null;
     }
 
     /**
@@ -348,8 +372,8 @@ public final class ImpactSelector {
      */
     private Set<String> changedFileNodes(List<ChangedFile> changes, List<ChangedClass> changedClasses,
             DependencyGraph base) {
-        Set<String> withClasses = sources(base);
-        withClasses.addAll(sources(head));
+        Set<String> withClasses = ImpactGraph.sources(base);
+        withClasses.addAll(ImpactGraph.sources(head));
         Set<String> withChangedClasses = new HashSet<>();
         changedClasses.forEach(changed -> withChangedClasses.addAll(changed.sources()));
         Set<String> modeled = new HashSet<>();
@@ -403,20 +427,6 @@ public final class ImpactSelector {
         return result;
     }
 
-    private static Set<String> sources(DependencyGraph graph) {
-        Set<String> result = new HashSet<>();
-        for (ClassInfo info : graph.classes().values()) {
-            if (info.sourceFile() != null) {
-                result.add(info.sourceFile());
-            }
-        }
-        for (Edge edge : graph.edges()) {
-            if (edge.kind().equals(EdgeKinds.SOURCE)) {
-                result.add(edge.target().substring(NodeIds.FILE.length()));
-            }
-        }
-        return result;
-    }
 
     private static boolean matches(List<Glob> globs, String path) {
         return globs.stream().anyMatch(glob -> glob.matches(path));

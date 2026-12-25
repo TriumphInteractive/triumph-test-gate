@@ -114,12 +114,13 @@ final class BootRules {
     /**
      * A class that reads class files and ran at boot may have seen any class, so every change counts. The edge has no
      * method, so any method of the class at boot is enough, also a constructor.
+     *
+     * @param seen node of a changed class or file that such a class can see, or {@code null}
      */
-    List<Reason> checkClassReaders(List<ChangedClass> changed) {
-        if (changed.isEmpty()) {
+    List<Reason> checkClassReaders(String seen) {
+        if (seen == null) {
             return List.of();
         }
-        String first = changed.getFirst().name();
         SortedMap<String, Reason> reasons = new TreeMap<>();
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
@@ -128,8 +129,8 @@ final class BootRules {
                     if (isBoot(name)) {
                         reasons.put(name, new Reason("BOOT_READS_CLASSES", edge.source(), dotted(name)
                                 + " reads the classes of the project and ran while a shared context booted. "
-                                + dotted(first) + " changed.",
-                                List.of(NodeIds.classNode(first), NodeIds.PROJECT_CLASSES, edge.source())));
+                                + NodeIds.describe(seen) + " changed.",
+                                List.of(seen, NodeIds.PROJECT_CLASSES, edge.source())));
                     }
                 }
             }

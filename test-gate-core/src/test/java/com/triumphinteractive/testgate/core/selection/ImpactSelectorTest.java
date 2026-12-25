@@ -277,8 +277,34 @@ class ImpactSelectorTest {
         changed(A);
         Reason reason = scoped("p.ATest", "p.BTest").testReasons().get("p.BTest");
         assertEquals("DEPENDENCY_CHANGED", reason.code());
-        assertEquals("It reads the classes of the project, and one of them changed.", reason.message());
-        assertEquals(List.of(NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+        assertEquals("It reads the classes of the project, and p.A changed.", reason.message());
+        assertEquals(List.of("class:p/A", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+    }
+
+    /**
+     * The digests of a class leave out what a reader of the class file still sees, such as the line numbers. So the
+     * file counts, whatever became of its classes.
+     */
+    @Test
+    void testThatReadsClassFilesIsSelectedForAChangeThatLeavesTheClassesAlike() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        changed(A);
+        Reason reason = scoped("p.BTest").testReasons().get("p.BTest");
+        assertEquals("DEPENDENCY_CHANGED", reason.code());
+        assertEquals("It reads the classes of the project, and " + A + " changed.", reason.message());
+        assertEquals(List.of("file:" + A, NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"), reason.path());
+    }
+
+    /** A known limit: a reader that lists resources. Pages stand for their file and are no classes for the gate. */
+    @Test
+    void testThatReadsClassFilesIsNotSelectedForResourcesAndPages() {
+        base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)
+                .edge("class:gsp_order_show", "file:" + SHOW, "gsp-class").put("gsp_order_show", null, false, "run()V=1");
+        base.files.addAll(List.of("src/main/resources/messages.properties", SHOW));
+        changed("src/main/resources/messages.properties");
+        changed(SHOW);
+        head().body("gsp_order_show", "run()V", "2");
+        scoped();
     }
 
     @Test
@@ -286,7 +312,20 @@ class ImpactSelectorTest {
         base.edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
         head().production("p/New", "run()V=1").edge("class:p/A", "class:p/New", "type");
         changes.add(new ChangedFile("src/main/java/p/New.java", Status.ADDED));
-        scoped("p.ATest", "p.BTest");
+        assertEquals(List.of("class:p/New", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"),
+                scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").path());
+    }
+
+    @Test
+    void testThatReadsClassFilesIsSelectedForADeletedClass() {
+        base.production("p/Unused", "run()V=1").edge("class:p/A", "class:p/Unused", "type")
+                .edge("class:p/BTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        head().remove("p/Unused");
+        changes.add(new ChangedFile("src/main/java/p/Unused.java", Status.DELETED));
+        Reason reason = scoped("p.ATest", "p.BTest").testReasons().get("p.BTest");
+        assertEquals("It reads the classes of the project, and p.Unused changed.", reason.message());
+        assertEquals(List.of("class:p/Unused", NodeIds.PROJECT_CLASSES, "class:p/BTest", "test:p.BTest"),
+                reason.path());
     }
 
     @Test
@@ -317,6 +356,17 @@ class ImpactSelectorTest {
                 scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.WebTest").code());
         boot.clear();
         scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void classThatReadsClassFilesAtBootEscalatesAChangeThatLeavesTheClassesAlike() {
+        base.edge("class:p/A", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        boot.put("p/A", set("<init>()V"));
+        changed("src/main/java/p/B.java");
+        Reason reason = full("BOOT_READS_CLASSES").escalations().getFirst();
+        assertEquals("p.A reads the classes of the project and ran while a shared context booted. "
+                + "src/main/java/p/B.java changed.", reason.message());
+        assertEquals(List.of("file:src/main/java/p/B.java", NodeIds.PROJECT_CLASSES, "class:p/A"), reason.path());
     }
 
     @Test

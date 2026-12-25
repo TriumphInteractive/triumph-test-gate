@@ -99,22 +99,142 @@ class MainTest {
         assertEquals("origin/main", receipt.get("baseRef"));
     }
 
-    @Test
-    void testThatReadsClassFilesRunsForEveryChangedClass() throws Exception {
-        project.repo.write("src/test/java/p/UpperTest.java", EngineProject.test("Upper", "one",
-                "new Upper().of(\"x\"); new org.objectweb.asm.ClassReader(new byte[0]);"));
+    /** Reads every class file of the production code with ASM and checks what is in them. */
+    private static String classFileReader(String... expected) {
+        return """
+                package p;
+                import java.nio.file.Files;
+                import java.nio.file.Path;
+                import java.util.Set;
+                import java.util.TreeSet;
+                import org.junit.jupiter.api.Test;
+                import org.objectweb.asm.ClassReader;
+                import org.objectweb.asm.ClassVisitor;
+                import org.objectweb.asm.Label;
+                import org.objectweb.asm.MethodVisitor;
+                import org.objectweb.asm.Opcodes;
+                class UpperTest {
+                    @Test void one() throws Exception {
+                        new Upper().of("x");
+                        Path classes = Path.of(Upper.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+                        Set<String> found = new TreeSet<>();
+                        try (var files = Files.list(classes.resolve("p"))) {
+                            for (Path file : files.toList()) {
+                                new ClassReader(Files.readAllBytes(file)).accept(new ClassVisitor(Opcodes.ASM9) {
+                                    private String type;
+                                    @Override public void visit(int version, int access, String name, String signature,
+                                            String superName, String[] interfaces) {
+                                        type = name.substring(2);
+                                    }
+                                    @Override public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                            String signature, String[] exceptions) {
+                                        found.add(type + "." + name);
+                                        return new MethodVisitor(Opcodes.ASM9) {
+                                            @Override public void visitLineNumber(int line, Label start) {
+                                                if (line > 3) {
+                                                    throw new AssertionError(type + " has code in line " + line);
+                                                }
+                                            }
+                                        };
+                                    }
+                                }, 0);
+                            }
+                        }
+                        if (!found.equals(Set.of(EXPECTED))) {
+                            throw new AssertionError("The classes have " + found);
+                        }
+                    }
+                }
+                """.replace("EXPECTED", "\"" + String.join("\", \"", expected) + "\"");
+    }
+
+    private static final String ADDER_WITH_SPARE =
+            "package p;\npublic class Adder {\n    public int add(int a, int b) { return Spare.same(a) + b; }\n}\n";
+    private static final String UPPER_TEST = "src/test/java/p/UpperTest.java";
+
+    /** Makes UpperTest a test that passes for real, and records a baseline with it. */
+    private void recordUpperTest(String source) throws Exception {
+        project.repo.write(UPPER_TEST, source);
         project.repo.commit();
         project.graph();
+        assertEquals(null, project.runTest("UpperTest"));
         project.shard("Adder", "Upper");
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+    }
 
-        changeAdder();
-        Map<String, Object> selection = project.plan();
-        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
-        assertEquals("It reads the classes of the project, and one of them changed.", CanonicalJson.object(
-                CanonicalJson.object(selection.get("testReasons"), "testReasons").get("p.UpperTest"), "reason")
-                .get("message"));
+    /** Compiles the edit, proves that UpperTest fails with it for real, and plans. */
+    private Map<String, Object> planAfterUpperTestBroke(String failure) throws Exception {
+        project.graph();
+        Throwable thrown = project.runTest("UpperTest");
+        assertTrue(thrown instanceof AssertionError && thrown.getMessage().contains(failure), String.valueOf(thrown));
+        return project.plan();
+    }
+
+    private void readerIsSelected(String failure, String changed, String... selected) throws Exception {
+        Map<String, Object> selection = planAfterUpperTestBroke(failure);
+        assertEquals("SCOPED", selection.get("decision"), project.output);
+        assertEquals(Map.of(":test", List.of(selected)), selection.get("selectedTests"));
+        Map<String, Object> reason = CanonicalJson.object(
+                CanonicalJson.object(selection.get("testReasons"), "testReasons").get("p.UpperTest"), "reason");
+        assertEquals("DEPENDENCY_CHANGED", reason.get("code"));
+        assertEquals("It reads the classes of the project, and " + changed + " changed.", reason.get("message"));
+
+        project.restoreSources();
+        assertEquals(null, project.runTest("UpperTest"));
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+    }
+
+    /**
+     * The test refers to Upper only. It is run for real after each edit of other classes, and it fails each time, so
+     * the plan has to contain it.
+     */
+    @Test
+    void testThatReadsClassFilesRunsForEveryChangeThatItCanSee() throws Exception {
+        project.repo.write("src/main/java/p/Spare.java",
+                "package p;\npublic class Spare { static int same(int a) { return a; } }\n");
+        project.repo.write(ADDER, ADDER_WITH_SPARE);
+        recordUpperTest(classFileReader("Adder.<init>", "Adder.add", "Spare.<init>", "Spare.same", "Upper.<init>",
+                "Upper.of"));
+
+        // Formatting: every class is the same for the gate, but the line numbers in the class file are not.
+        project.repo.write(ADDER, "\n\n" + ADDER_WITH_SPARE);
+        readerIsSelected("Adder has code in line 4", ADDER, "p.UpperTest");
+
+        project.repo.write(ADDER, ADDER_WITH_SPARE.replace("\n}\n", " int more() { return 1; }\n}\n"));
+        readerIsSelected("The classes have [Adder.<init>, Adder.add, Adder.more,", "p.Adder", "p.AdderTest",
+                "p.UpperTest");
+
+        project.repo.write("src/main/java/p/Extra.java",
+                "package p;\npublic class Extra { static int same(int a) { return a; } }\n");
+        project.repo.write(ADDER, ADDER_WITH_SPARE.replace("Spare.same(a)", "Spare.same(Extra.same(a))"));
+        readerIsSelected("Extra.same", "p.Adder", "p.AdderTest", "p.UpperTest");
+
+        project.repo.delete("src/main/java/p/Spare.java");
+        project.repo.write(ADDER, EngineProject.adder("a + b"));
+        readerIsSelected("The classes have [Adder.<init>, Adder.add, Upper.<init>, Upper.of]", "p.Adder",
+                "p.AdderTest", "p.UpperTest");
+
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", ADDER);
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals("file:" + ADDER + " -> route:project-classes -> class:p/UpperTest -> test:p.UpperTest",
+                project.output.strip());
+        request.put("test", null);
+        project.expect(0, "explain", request);
+        assertEquals(List.of(ADDER + " can affect 2 test classes", "  class:p/Adder -> test:p.AdderTest",
+                "  file:" + ADDER + " -> route:project-classes -> class:p/UpperTest -> test:p.UpperTest"),
+                project.output.lines().toList());
+        request.put("file", "README.md");
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals("No path from README.md to p.UpperTest", project.output.strip());
+        request.put("file", null);
+        project.expect(0, "explain", request);
+        assertEquals("p.UpperTest also reads the classes of the project, so every changed class and every changed "
+                + "source file of a class selects it.", project.output.lines().toList().getLast());
     }
 
     private void refusesReceipt(Map<String, Object> request, String code) throws Exception {

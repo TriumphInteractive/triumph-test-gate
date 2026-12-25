@@ -7,6 +7,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.StringWriter;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -92,6 +97,40 @@ final class EngineProject {
     static String test(String subject, String method, String body) {
         return "package p;\nimport org.junit.jupiter.api.Test;\nclass " + subject + "Test {\n    @Test void " + method
                 + "() { " + body + " }\n}\n";
+    }
+
+    /**
+     * Runs the method {@code one} of a compiled test class of the package {@code p} for real, with the classes of the
+     * project on the class path.
+     *
+     * @return what the test threw, or {@code null} if it passed
+     */
+    Throwable runTest(String simpleName) throws Exception {
+        Thread thread = Thread.currentThread();
+        ClassLoader before = thread.getContextClassLoader();
+        URL[] classes = {root.resolve("build/classes/main").toUri().toURL(),
+                root.resolve("build/classes/test").toUri().toURL()};
+        try (URLClassLoader loader = new URLClassLoader(classes, before)) {
+            thread.setContextClassLoader(loader);
+            Class<?> type = loader.loadClass("p." + simpleName);
+            Constructor<?> constructor = type.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Method test = type.getDeclaredMethod("one");
+            test.setAccessible(true);
+            test.invoke(constructor.newInstance());
+            return null;
+        } catch (InvocationTargetException e) {
+            return e.getCause();
+        } finally {
+            thread.setContextClassLoader(before);
+        }
+    }
+
+    /** Puts the files below {@code src} back to the commit, and compiles them. */
+    void restoreSources() throws Exception {
+        repo.git("checkout", "-q", "--", "src");
+        repo.git("clean", "-q", "-f", "-d", "--", "src");
+        graph();
     }
 
     void graph() throws Exception {
