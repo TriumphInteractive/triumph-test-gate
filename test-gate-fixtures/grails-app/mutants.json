@@ -61,6 +61,10 @@
     {"id": "tracking-code-rule", "category": "url-mapping-match", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "src/main/groovy/com/example/store/TrackingCodes.groovy", "find": "[A-Z]{2}", "replace": "[A-Z]{3}"}]},
     {"id": "tracking-text", "category": "controller-behind-a-constraint", "expected": "SCOPED", "killedBy": ["com.example.store.ShippingAbroadSpec", "com.example.store.ShippingSpec"], "edits": [
-      {"path": "grails-app/controllers/com/example/store/ShippingController.groovy", "find": "is on its way", "replace": "has left"}]}
+      {"path": "grails-app/controllers/com/example/store/ShippingController.groovy", "find": "is on its way", "replace": "has left"}]},
+    {"id": "admin-token-check", "category": "helper-of-an-interceptor", "expected": "SCOPED", "killedBy": ["com.example.store.AdminAccessSpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/AdminTokens.groovy", "find": "given == expected", "replace": "given != expected"}]},
+    {"id": "admin-checker-name", "category": "helper-of-an-interceptor", "expected": "SCOPED", "killedBy": ["com.example.store.AdminAccessSpec"], "edits": [
+      {"path": "src/main/groovy/com/example/store/AdminTokens.groovy", "find": "'desk'", "replace": "'door'"}]}
   ]
 }
