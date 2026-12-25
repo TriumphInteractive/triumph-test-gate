@@ -258,6 +258,21 @@ class RunVerifierTest {
         escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
     }
 
+    /** The plan names a baseline that it could not compare the sources with, so it knows no edit of a test. */
+    @Test
+    void editDoesNotExplainAMissingTestWithoutACommitToCompareWith() {
+        weakened();
+        report("p.ATest", counts(0, "one()"));
+        problems();
+        base = null;
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        assertEquals("p.ATest ran 'two()' 0 times in :test, and 1 times in the baseline. The plan could not compare "
+                + "the sources with the commit of the baseline, so an edit of the test cannot explain it: see the "
+                + "reasons for the complete run.", verify().problems().getFirst().message());
+        report("p.ATest", counts(0, "one()", "two()", "three()"));
+        problems();
+    }
+
     @Test
     void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
         report("p.ATest", counts(0, "one()", "two()", "~three()"));

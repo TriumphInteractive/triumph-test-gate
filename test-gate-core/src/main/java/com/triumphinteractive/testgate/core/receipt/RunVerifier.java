@@ -211,12 +211,12 @@ public final class RunVerifier {
             int now = count(counts.methods(), reportedClass, method);
             if (now < then) {
                 problem("FEWER_TESTS", test, reportedClass + " ran '" + method + "' " + now + " times in " + task
-                        + ", and " + then + " times in the baseline.");
+                        + ", and " + then + " times in the baseline." + withoutComparison());
             }
         }));
         if (counts.tests() < before.tests()) {
             problem("FEWER_TESTS", test, test + " ran " + counts.tests() + " tests in " + task + ", and "
-                    + before.tests() + " in the baseline.");
+                    + before.tests() + " in the baseline." + withoutComparison());
         }
         if (sourceChanged(test) && before.methods().values().stream().flatMap(methods -> methods.keySet().stream())
                 .anyMatch(name -> UNNAMED.matcher(name).find())) {
@@ -309,6 +309,10 @@ public final class RunVerifier {
      * Neither can a class whose source is unknown.
      */
     private boolean mayLoseTests(String test) {
+        if (selection.baseCommit() == null) {
+            // The plan could not compare the sources with those of the baseline, so no edit is known.
+            return false;
+        }
         Set<String> editedSources = new HashSet<>();
         if (input.plan().appendOnlyEnforced()) {
             selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
@@ -318,6 +322,12 @@ public final class RunVerifier {
         }
         return TestFamily.members(test, input.head()).values().stream().map(ClassInfo::sourceFile)
                 .filter(Objects::nonNull).map(NodeIds::fileNode).anyMatch(editedSources::contains);
+    }
+
+    /** Why an edit of the test does not excuse a missing test, as the end of a message. */
+    private String withoutComparison() {
+        return selection.baseCommit() != null ? "" : " The plan could not compare the sources with the commit of "
+                + "the baseline, so an edit of the test cannot explain it: see the reasons for the complete run.";
     }
 
     private SortedMap<String, SortedSet<String>> missedFailures() {

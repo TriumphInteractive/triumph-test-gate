@@ -156,9 +156,8 @@ final class Commands {
                     killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow"), libraries));
         }
         new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
-                baseline.usable() ? baseline.coverageSha256() : null, baseline.usable() ? baseline.graphSha256() : null,
-                enforceAppendOnly, toolchain, tree.digests(), paths.project(), tree.sourceFiles(), tree.localFiles())
-                .write(output);
+                baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, toolchain, tree.digests(),
+                paths.project(), tree.sourceFiles(), tree.localFiles()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
     }
 
