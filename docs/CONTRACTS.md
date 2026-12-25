@@ -84,7 +84,10 @@ unless the owner did more at boot than being created (section 6).
   The node stands for class files only: a reader that lists resources is not selected for a changed resource, and a
   precompiled page or its GSP file does not count. A class whose bytes differ for another reason than its source file
   (another compiler, a generator with an input outside of the source directories) counts only if its digests differ.
-- Digests in `ClassInfo` ignore debug information. Normalize known build timestamps of precompiled GSPs,
+- Digests in `ClassInfo` ignore debug information, so that formatting and comments select nothing. Apart from the
+  class readers above, one thing can still see it, and this is a known limit: a test that asserts on the line numbers
+  of another class, for example in a stack trace or in a log pattern with the line, is not selected when only the
+  formatting of that class changed. Normalize known build timestamps of precompiled GSPs,
   but only in a class that is positively identified as a generated page (superclass and generated members, not the name), and
   only the timestamp field and the instruction that initializes it.
 - A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
@@ -152,7 +155,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   and the tree is dirty if that holds against `HEAD`. Its digest in `selection.json` stands for the checked-out commit
   and the content of every file that differs from it, so `verify` sees a later edit inside it. A repository that the
   compared commit does not record (not yet committed as a submodule, or not a submodule at all) counts as added in the
-  same way. A submodule that is not checked out does not have the files of its commit and counts as deleted: check
+  same way. A source directory inside such a repository counts there as in the repository itself: a file in it that
+  Git ignores is a change. A submodule that is not checked out does not have the files of its commit and counts as deleted: check
   the submodules out for the baseline and for every run, or the run is `FULL` and dirty. A repository inside the tree
   that Git cannot read (no commit yet, damaged) fails the command with what Git says about it.
 - **Edits while the engine compares (Changed).** The names of the files, the differences, and the checked-out commit are
