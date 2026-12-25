@@ -72,6 +72,15 @@ unless the owner did more at boot than being created (section 6).
 - An edge kind `<kind>@<method name and descriptor>` belongs to one method of the source class. The boot walk ignores the edge
   if the recorder did not see that method in a boot window. The Spring Boot adapter uses it for a class that computes the
   name of a template and thus depends on all of them.
+- **Template engines of the Spring Boot adapter.** Thymeleaf (`spring.thymeleaf.prefix`, files `.html`), FreeMarker
+  (`spring.freemarker.templateloaderpath` and `prefix`, files `.ftlh` and `.ftl`), and Mustache (`spring.mustache.prefix`,
+  files `.mustache`). The settings come from `application*` and `bootstrap*` files (`.properties`, `.yml`, `.yaml`) in the
+  resource directories and their `config` directories; a setting that cannot be read statically makes the templates of
+  that engine unanalyzable. Edges between templates: Thymeleaf fragment and layout expressions, FreeMarker `#include`,
+  `#import`, and `get_optional_template`, Mustache partials `{{> name}}` and parents `{{< name}}`. A name that is not a
+  plain path counts as a reference to every template, and so does a Mustache tag that changes the delimiters, because it
+  hides the tags after it. Thymeleaf has a fixture application and mutants in the proof. FreeMarker and Mustache are
+  covered by unit tests of the adapter only: no fixture application renders them, and no mutant edits them.
 - A class that the scanner cannot decide on counts as a test, and is also listed in `undecidedTests` of `graph.json`. A
   class that certainly has a test is never listed there. Undecided are: a supertype from an unknown library, an unknown
   library annotation on the class, a field, or a method, at any depth of project annotations, and what else the JUnit

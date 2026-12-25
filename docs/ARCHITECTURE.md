@@ -103,7 +103,7 @@ A static initializer runs once per JVM, and all later tests depend on it without
 
 ### 5.4 Views and Routes
 
-The adapter reads Thymeleaf and FreeMarker references, controller mappings, and view names. Default rules escalate for application configuration, migrations, security code, and layouts.
+The adapter reads Thymeleaf, FreeMarker, and Mustache references, controller mappings, and view names. Default rules escalate for application configuration, migrations, security code, and layouts. Section 4 of the contracts says what it reads of each template engine and which of that a test of this repository covers.
 
 ## 6. Grails
 
