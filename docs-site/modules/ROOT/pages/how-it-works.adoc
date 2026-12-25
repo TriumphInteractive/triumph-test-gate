@@ -10,7 +10,7 @@
 |`testGateGraph` |Builds the static graph from the compiled classes of the current code
 |`testGatePlan` |Compares the working tree with the commit of the baseline, decides `SCOPED` or `FULL`, and writes the xref:files.adoc#selection[plan]
 |The `Test` tasks |Run the planned test classes. A task with no planned class is skipped
-|`testGateVerify` |Checks that exactly the plan ran and passed, and writes the xref:files.adoc#run-receipt[receipt]
+|`testGateVerify` |<<verification,Checks the run against the plan and the baseline>>, and writes the xref:files.adoc#run-receipt[receipt]
 |===
 
 The baseline that the plan compares with comes from an earlier build, `testGateMergeCoverage`.
@@ -35,13 +35,13 @@ The first test of a JVM starts the application context, and later tests reuse it
 
 The agent observes the method through which Spring loads contexts for tests. The gate adds no test listener and no context customizer, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
 
-The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method escalates.
+The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method xref:escalations.adoc#BOOT_METHOD_CHANGED[requires all tests].
 
-Spring also looks at beans by reflection. A method, field, or annotation that is added to a bean or removed from it can change the startup without running, so it xref:escalations.adoc#BOOT_SHAPE_CHANGED[escalates].
+Spring also looks at beans by reflection. A method, field, or annotation that is added to a bean or removed from it can change the startup without running, so it xref:escalations.adoc#BOOT_SHAPE_CHANGED[requires all tests].
 
 == Views
 
-A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup escalates.
+A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup requires all tests. One case of that is xref:known-limitations.adoc#startup-views[not noticed]: a constructor or setter that renders a view itself.
 
 The Spring Boot adapter reads Thymeleaf, FreeMarker, and Mustache templates. The Grails adapter adds GSPs, layouts, tag libraries, and URL mappings.
 
@@ -53,17 +53,41 @@ The diff starts at the commit of the baseline and includes uncommitted and untra
 * changed and new tests, and tests that the baseline does not know
 * configured canaries, and xref:configuration.adoc#source-reading-tests[tests that are declared to read a changed file]
 
-If anything xref:escalations.adoc[escalates], everything runs instead. That is the reason to xref:ci-setup.adoc#refresh[refresh the baseline often]: a change that escalates keeps doing so until a baseline contains it.
+If the change xref:escalations.adoc[requires all tests], everything runs instead. Such a change keeps doing so until a baseline contains it, so xref:ci-setup.adoc#refresh[refresh the baseline often].
 
+[#verification]
 == Verification
 
-After the tests, `testGateVerify` checks that
+After the tests, `testGateVerify` compares the JUnit XML reports with the plan and with the baseline. The run passes if all of this holds:
 
-* every planned test class ran, was not skipped unexpectedly, and passed, with the expected number of invocations per test
-* the reports belong to this plan and not to an earlier run
-* the sources and the graph are still those that were planned
+* No test class with a report has a failed test.
+* Every planned test class has a report with at least one test, from a test task that ran for this plan.
+* In a scoped run, no other test class has a report.
+* No test name of a class ran less often than in the baseline, and no class ran fewer tests in total.
+* No test name was skipped more often than in the baseline. A skipped test in a new class counts as a new skip.
+* In a scoped run, the kill-switch was not tripped in the meantime.
+* The commit, the changed files, the graph, the baseline, and the toolchain are still those of the plan.
 
-The receipt records the commit, the digest of the change set, the toolchain, the decision, and the tests. If a check fails, the build fails with a xref:troubleshooting.adoc#verify[code], and the receipt has the outcome `FAILED`.
+The check is strict about what is missing, and it accepts the following:
+
+[cols="1,2",options="header"]
+|===
+|Accepted |Why
+|More tests, and more invocations of a test, than in the baseline |The numbers of the baseline are minimums. A new test has nothing to be compared with
+|A test that the baseline already skipped |Only a new skip fails the run
+|In a full run, test classes that the plan does not name |A full run executes whatever the test tasks find
+|A planned class without a report in one test task, if another task ran it and the baseline had no result for it in this task |Two tasks can share classes and split them by tag
+|A planned class without a report that had no test in the baseline and whose members are the same (`mayNotRun` in the plan) |It is selected in case an edit gave it a test, and it may still have none
+|A planned class without a report of which the graph can't tell whether it is a test, because it depends on a library |The test task ran and found no test in it. The receipt gets a notice
+|Fewer tests in a class whose source was edited in a way that can remove tests |Such an edit requires all tests (xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]), and the counts of the old test then say nothing. With `enforceAppendOnlyTestEdits = false` this holds for every changed test source
+|No comparison with the baseline at all |For a test task that the baseline does not have, and without a baseline
+|===
+
+So `PASSED` says that the planned classes ran, that no reported test failed, and that nothing went missing compared with the baseline. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.
+
+`PASSED: 0 test classes ran as planned (SCOPED)` is a normal result. The change reaches no test, for example an edited comment, so no test ran.
+
+The xref:files.adoc#run-receipt[receipt] records the commit, the digest of the change set, the toolchain, the decision, and the tests. If a check fails, the build fails with a xref:troubleshooting.adoc#verify[code], and the receipt has the outcome `FAILED`.
 
 [#modes]
 == Modes
@@ -72,7 +96,7 @@ The receipt records the commit, the digest of the change set, the toolchain, the
 |===
 |Mode |Runs |Use
 |`shadow` |Everything, and compares failures with the selection |Evaluation, and regular full runs later
-|`authoritative` (default) |The selected tests, or everything after an escalation |The gate that decides about a merge or release
+|`authoritative` (default) |The selected tests, or everything if the change requires it |The gate that decides about a merge or release
 |`preflight` |The same as `authoritative` |Quick feedback for a developer
 |===
 
