@@ -398,8 +398,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
     and the files are committed, so the commit shows it.
-  - The engine compares the toolchain as a map of strings and knows none of its keys: another key and another
-    value are both a `TOOLCHAIN_MISMATCH`. Which keys there are is decided by the build that sends them
+  - The engine compares the toolchain as a map of strings. Another key and another
+    value are both a `TOOLCHAIN_MISMATCH`. The build decides the keys except for the recording policy digest in section 9
     (**Changed**: this said that the Gradle plugin sends `java:<task path>`). Tested with such a key for each test
     task, a renamed key, and another value: after either, a test of
     the baseline that is disabled fails with `NEW_SKIP`, and one that is missing fails with `FEWER_TESTS`; the same
@@ -807,9 +807,9 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
-| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` ["name digest"]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `verify` | `selection`, `headGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
@@ -817,6 +817,23 @@ optional inputs are `null`. All members are required.
 `gateFiles` are the configured baseline coverage, graph, and receipt, the kill-switch, and its audit log, of all projects of the
 build that have a gate. Exactly these files do not make the working tree dirty; the engine knows no default paths.
 `otherGateFiles` are those of the other projects. They are no change of this one.
+
+**Recording policy (Changed).** `policy.perCallCallbacks` is an optional array of strings, empty by default.
+Each entry is the binary name of a type followed by a dot and a method name or a single `*`, for example
+`a.b.Type.method` or `a.b.Type.*`. Each name segment must be a Java identifier. A nested type uses `$`.
+No other wildcard, whitespace, descriptor, or comma is allowed. A method name covers all overloads.
+The build sends the same array in the policy of `plan` and in the optional `policy` object of `merge` and
+`verify`, where this is its only member. It also passes the entries to the recorder during collection.
+The declaration means that callers invoke the callback each time and keep no result for another test.
+Only the recorder acts on it. The engine checks the syntax and cannot tell whether the declaration is true.
+
+The engine adds the digest of the recording policy to the toolchain map that the baseline, plan and receipt
+already bind. The reserved key `policy.perCallCallbacks` has the SHA-256 of the canonical JSON array of the
+distinct entries in Java string order, including its final line feed. The engine omits the key for an empty
+set, so older requests and recordings mean the empty set. A different set from the baseline gives
+`TOOLCHAIN_MISMATCH` and a complete run. A different set at verification gives `TOOLCHAIN_CHANGED`.
+The plugin sends the entries, never the reserved key. A malformed entry is a configuration error (exit 4)
+that names `policy.perCallCallbacks` and the entry.
 
 `merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. The
 setups in `testTasks` are those from before the first test task ran.
@@ -907,7 +924,8 @@ says what `verify` found for the working tree of that run; `check-receipt` does 
 cannot work with, and that the user can correct it. Stderr then has exactly one line:
 `Configuration error (<option>): <message>`. `<option>` is the setting as the build script names it: `policy.canaries`
 and `policy.sourceReadingTests` (a class that is not a test of the project), `policy.ignored`, `policy.alwaysFullRun`, and
-`policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id), `adapters` (an
+`policy.sourceReadingTests` (a glob with unsupported syntax), `policy.disabledRules` (an unknown rule id),
+`policy.perCallCallbacks` (a malformed callback), `adapters` (an
 adapter that is not on the class path), or `repository` (no Git working tree, which includes a bare repository and a
 `.git` directory, no checked-out commit, or no `git` executable).
 

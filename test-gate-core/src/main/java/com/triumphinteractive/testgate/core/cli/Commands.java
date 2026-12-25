@@ -107,6 +107,7 @@ final class Commands {
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, List<Path>> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
+        RecordingPolicy.bind(policy, toolchain);
         List<String> alwaysFullRun = policy.strings("alwaysFullRun");
         List<String> disabledRules = policy.strings("disabledRules");
         List<String> ignored = policy.strings("ignored");
@@ -246,7 +247,7 @@ final class Commands {
         String recordingId = request.string("recordingId");
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
-        SortedMap<String, String> toolchain = request.stringMap("toolchain");
+        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         Path outputCoverage = Request.path(request, "outputCoverage");
         Path outputGraph = Request.path(request, "outputGraph");
         Path outputReceipt = Request.path(request, "outputReceipt");
@@ -336,7 +337,7 @@ final class Commands {
         Path baselineCoverage = Request.nullablePath(request, "baselineCoverage");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
-        SortedMap<String, String> toolchain = request.stringMap("toolchain");
+        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         Path killSwitchFile = Request.path(request, "killSwitch");
         Path auditLog = Request.path(request, "auditLog");
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");

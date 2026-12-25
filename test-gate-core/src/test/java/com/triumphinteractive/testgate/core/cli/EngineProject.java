@@ -260,6 +260,7 @@ final class EngineProject {
 
     Map<String, Object> mergeRequest() {
         Map<String, Object> request = with("headGraph", path("build/graph.json"));
+        recordingPolicy(request);
         request.put("gateFiles", gateFiles);
         request.put("shards", path("build/shards"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
@@ -295,6 +296,7 @@ final class EngineProject {
 
     Map<String, Object> verifyRequest() {
         Map<String, Object> request = with("selection", path("build/selection.json"));
+        recordingPolicy(request);
         request.put("headGraph", path("build/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
@@ -307,6 +309,12 @@ final class EngineProject {
         request.put("infrastructureFailures", List.of());
         request.put("output", path("build/receipt.json"));
         return request;
+    }
+
+    private void recordingPolicy(Map<String, Object> request) {
+        if (policy.containsKey("perCallCallbacks")) {
+            request.put("policy", Map.of("perCallCallbacks", policy.get("perCallCallbacks")));
+        }
     }
 
     Map<String, Object> checkReceiptRequest() {
