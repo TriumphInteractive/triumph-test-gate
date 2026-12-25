@@ -5,6 +5,7 @@ import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -52,7 +53,7 @@ public final class GitRepository {
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final List<String> SETTINGS = List.of(
             "core.quotepath=false", "core.fsmonitor=false", "core.untrackedCache=false", "core.sparseCheckout=false",
-            "core.splitIndex=false", "core.safecrlf=false", "core.hooksPath=/dev/null", "diff.autoRefreshIndex=true");
+            "core.splitIndex=false", "core.safecrlf=false", "diff.autoRefreshIndex=true");
 
     private static final String GITLINK_MODE = "160000";
     private static final int ATTEMPTS = 3;
@@ -490,6 +491,20 @@ public final class GitRepository {
         return value.exitCode() == 0 ? Optional.of(text(value.output()).strip()) : Optional.empty();
     }
 
+    /**
+     * Where Git finds its hooks while the engine runs it: an empty directory outside of every working tree. Git runs
+     * the filters of a repository when it compares files, and a filter such as that of Git LFS installs its hooks in
+     * the directory that Git names. A path that no system has would be created inside of the working tree.
+     */
+    private static final class NoHooks {
+
+        static final String DIRECTORY = scratch().toString().replace(File.separatorChar, '/');
+
+        static {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(Path.of(DIRECTORY)), "test-gate-git-hooks"));
+        }
+    }
+
     private static Path scratch() {
         try {
             return Files.createTempDirectory("test-gate-git");
@@ -581,6 +596,8 @@ public final class GitRepository {
             command.add("-c");
             command.add(setting);
         }
+        command.add("-c");
+        command.add("core.hooksPath=" + NoHooks.DIRECTORY);
         command.addAll(List.of(arguments));
         ProcessBuilder builder = new ProcessBuilder(command).directory(root.toFile());
         builder.environment().keySet().removeIf(name -> name.toUpperCase(Locale.ROOT).startsWith("GIT_"));
