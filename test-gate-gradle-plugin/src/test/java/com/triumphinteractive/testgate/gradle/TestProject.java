@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
@@ -178,7 +179,10 @@ final class TestProject {
     }
 
     BuildResult run(String... arguments) {
-        return runner(arguments).build();
+        BuildResult result = runner(arguments).build();
+        // What is deprecated now is gone in the next major version of Gradle.
+        assertFalse(result.getOutput().contains("Deprecated Gradle features were used"), result.getOutput());
+        return result;
     }
 
     BuildResult fail(String... arguments) {
