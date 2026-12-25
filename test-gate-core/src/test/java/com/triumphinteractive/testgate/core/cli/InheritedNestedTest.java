@@ -57,15 +57,6 @@ class InheritedNestedTest {
         return "package p;\nclass " + name + " extends Base {\n" + body + "}\n";
     }
 
-    private void shard(Map<String, List<String>> tests) throws IOException {
-        project.shard("Adder", "Upper");
-        Map<String, Object> shard = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
-        Map<String, Object> recorded = new TreeMap<>();
-        tests.forEach((test, classes) -> recorded.put("p." + test, classes.stream().map(name -> "p/" + name).toList()));
-        shard.put("tests", recorded);
-        CanonicalJson.writeFile(project.root.resolve("build/shards/worker-1-1.json"), shard);
-    }
-
     /** The results of a nested class that ran {@code runs} times, as the Gradle version writes them. */
     private void nestedResults(String gradle, String nested, int runs, String... methods) throws IOException {
         if (gradle.equals("9.9.4") && runs > 1) {
@@ -109,7 +100,7 @@ class InheritedNestedTest {
         assertEquals(List.of("p.Base$Cases inherited()", "p.Base$Cases second()"), project.launch("UpperTest"));
         project.repo.delete("build/results/TEST-p.UpperTest.xml");
         project.report(NESTED, "inherited()", "second()");
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Set.of("p.AdderTest", "p.UpperTest"), inventory().keySet());
         assertEquals(Map.of("inherited()", 1L, "second()", 1L), methods("p.UpperTest", "p.Base$Cases"));
@@ -149,7 +140,7 @@ class InheritedNestedTest {
         assertEquals(List.of("p.Base$Cases inherited()"), project.launch("OnlyNestedTest"));
         ownResults();
         nestedResults(gradle, NESTED, 3, "inherited()");
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper", "Adder"),
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper", "Adder"),
                 "LowerTest", List.of("Upper"), "OnlyNestedTest", List.of("Upper")));
         project.expect(0, "merge", project.mergeRequest());
     }
@@ -263,7 +254,7 @@ class InheritedNestedTest {
         project.graph();
         project.repo.delete("build/results/TEST-p.UpperTest.xml");
         nestedResults("9.9.4", NESTED, 2, "inherited()", "?off()");
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "LowerTest", List.of("Upper")));
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "LowerTest", List.of("Upper")));
         project.expect(0, "merge", project.mergeRequest());
 
         project.repo.write("src/test/java/p/NewTest.java", heir("NewTest", ""));
@@ -300,7 +291,7 @@ class InheritedNestedTest {
         project.report(NESTED, "inherited()");
         project.reportSecond("SlowTest", "one()");
         project.reportSecond(NESTED, "inherited()");
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper")));
         Map<String, Object> second = new TreeMap<>(project.json("build/shards/worker-1-1.json"));
         second.put("task", project.secondTask);
         second.put("tests", Map.of("p.SlowTest", List.of("p/Upper")));
@@ -368,7 +359,7 @@ class InheritedNestedTest {
         project.report("ConcreteBaseTest", "base()");
         project.report("ConcreteChildTest", "base()");
         nestedResults(gradle, nested, 2, "inherited()");
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
                 "ConcreteBaseTest", List.of("Upper"), "ConcreteChildTest", List.of("Upper")));
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(List.of(), selected(project.plan()));
@@ -432,7 +423,7 @@ class InheritedNestedTest {
         project.report("Shared$Checks", "fromInterface()");
         project.report("SharedTest", "one()");
         // The recorder names the top-level class of what JUnit runs on its own.
-        shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "DeepTest", List.of("Upper"),
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"), "DeepTest", List.of("Upper"),
                 "Shared", List.of("Upper"), "SharedTest", List.of("Upper")));
         project.expect(0, "merge", project.mergeRequest());
         assertEquals(Set.of("p.AdderTest", "p.DeepTest", "p.Shared", "p.SharedTest", "p.UpperTest"),

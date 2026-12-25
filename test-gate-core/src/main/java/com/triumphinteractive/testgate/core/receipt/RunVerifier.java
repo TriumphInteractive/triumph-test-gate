@@ -350,8 +350,8 @@ public final class RunVerifier {
                         .map(other -> input.reports().get(other).get(test)).toList());
                 checkCounts(test, elsewhere, "in the other tasks", expectation.of(task, others, test, elsewhere),
                         "in the baseline of " + task + ", which does not have the class any more");
-            } else if (selection.baseCommit() == null || selection.decision() == Decision.FULL && moved
-                    && selection.selectedTests().keySet().stream().noneMatch(other -> expectedIn(other, test))) {
+            } else if (selection.baseCommit() == null || (selection.decision() == Decision.FULL && moved
+                    && selection.selectedTests().keySet().stream().noneMatch(other -> expectedIn(other, test)))) {
                 problem("FEWER_TESTS", test, test + " ran " + before.tests() + " tests in " + task
                         + " in the baseline, and this run has no result of it." + withoutComparison());
             }

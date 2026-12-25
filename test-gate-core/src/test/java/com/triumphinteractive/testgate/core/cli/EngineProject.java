@@ -133,6 +133,20 @@ final class EngineProject {
         repo.write("build/recorded", "recording\n");
     }
 
+    /**
+     * Writes what the recorder would for test classes of the package {@code p} that ran classes of it.
+     *
+     * @param tests simple name of a test class to the simple names of production classes
+     */
+    void shard(Map<String, List<String>> tests) throws IOException {
+        shard("Adder", "Upper");
+        Map<String, Object> shard = new TreeMap<>(json("build/shards/worker-1-1.json"));
+        Map<String, Object> recorded = new TreeMap<>();
+        tests.forEach((test, classes) -> recorded.put("p." + test, classes.stream().map(name -> "p/" + name).toList()));
+        shard.put("tests", recorded);
+        CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
+    }
+
     /** The codes of the escalations of a selection, in their order. */
     static List<String> codes(Map<String, Object> selection) {
         List<String> codes = new ArrayList<>();

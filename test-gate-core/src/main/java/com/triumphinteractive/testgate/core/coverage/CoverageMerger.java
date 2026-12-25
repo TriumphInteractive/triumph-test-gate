@@ -228,7 +228,10 @@ public final class CoverageMerger {
         // Without this, a lost report would look like a class without tests.
         for (String test : recorded) {
             if (!result.containsKey(test)) {
-                problems.add("Test class " + test + " of " + task + " is in a shard but has no report");
+                problems.add("Test class " + test + " of " + task + " is in a shard but has no report: it started, "
+                        + "and no result says what it ran. Either its report is missing, or it ran no test, as a "
+                        + "class whose only test is a @TestFactory without tests, for which Gradle 9.0.0 writes no "
+                        + "report. Give such a class a test, or leave it out of the task.");
             }
         }
         return result;

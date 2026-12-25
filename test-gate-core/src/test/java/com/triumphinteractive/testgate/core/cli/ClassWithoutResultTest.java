@@ -81,6 +81,49 @@ class ClassWithoutResultTest {
         project.expect(0, "verify", project.verifyRequest());
     }
 
+    /**
+     * A class whose only test is a factory without tests starts and runs nothing. Gradle 9.4.1, 9.8.0 and 9.9.4 report
+     * the method as one test. Gradle 9.0.0 writes no report for the class.
+     */
+    @Test
+    void classWithAnEmptyTestFactory() throws Exception {
+        project.createWithBaseline();
+        project.repo.write("src/test/java/p/EmptyFactoryTest.java", """
+                package p;
+                import java.util.List;
+                import org.junit.jupiter.api.DynamicTest;
+                import org.junit.jupiter.api.TestFactory;
+                class EmptyFactoryTest {
+                    @TestFactory List<DynamicTest> none() { new Upper().of("x"); return List.of(); }
+                }
+                """);
+        project.repo.commit();
+        project.graph();
+        assertEquals(List.of(), project.launch("EmptyFactoryTest"));
+        project.shard(Map.of("AdderTest", List.of("Adder"), "UpperTest", List.of("Upper"),
+                "EmptyFactoryTest", List.of("Upper")));
+        // As Gradle 9.0.0 leaves it: nothing tells this class from one whose report is lost.
+        project.expect(2, "merge", project.mergeRequest());
+        assertTrue(project.errors.contains("Test class p.EmptyFactoryTest of :test is in a shard but has no report: it "
+                + "started, and no result says what it ran. Either its report is missing, or it ran no test, as a "
+                + "class whose only test is a @TestFactory without tests, for which Gradle 9.0.0 writes no report. "
+                + "Give such a class a test, or leave it out of the task."), project.errors);
+
+        project.report("EmptyFactoryTest", "none()");
+        project.expect(0, "merge", project.mergeRequest());
+        assertEquals(Map.of(":test", List.of()), project.plan().get("selectedTests"));
+        project.repo.write("src/main/java/p/Upper.java",
+                "package p;\npublic class Upper { public String of(String s) { return s.trim().toUpperCase(); } }\n");
+        project.graph();
+        assertEquals(Map.of(":test", List.of("p.EmptyFactoryTest", "p.UpperTest")),
+                project.plan().get("selectedTests"));
+        project.clearResults();
+        project.report("UpperTest", "one()");
+        project.expectRefusedReceipt("TEST_NOT_EXECUTED: p.EmptyFactoryTest");
+        project.report("EmptyFactoryTest", "none()");
+        project.expect(0, "verify", project.verifyRequest());
+    }
+
     /** Two tasks with the same classes: {@code :test} leaves out the tag "slow", the other one runs nothing else. */
     private void recordSplitByTag(String upperTest) throws Exception {
         project.discovery.put("excludeTags", "[slow]");
