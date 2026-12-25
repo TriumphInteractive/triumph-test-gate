@@ -31,7 +31,8 @@ final class ProjectClassTransformer implements ClassFileTransformer {
 
     ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain) {
         this.project = project;
-        this.callbacks = new Callbacks(project);
+        this.callbacks = new Callbacks(project, Callbacks.entries(System.getProperty(Callbacks.SETTING), uncertain),
+                uncertain);
         this.store = store;
         this.uncertain = uncertain;
     }

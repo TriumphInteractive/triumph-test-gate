@@ -2,32 +2,45 @@ package com.triumphinteractive.testgate.runtime;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
-import java.util.Collections;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 /**
- * Finds the callbacks of a project class: the methods that override a method of a library and return a value. A library
+ * Finds the callbacks of a project class: the methods through which a library gets a value from the project. A library
  * calls such a method where the static graph has no caller of the project, and may keep what it returns, so that later
  * tests never enter it. {@link Operation} lists the places where known frameworks do that; this is the net for the
  * others. Each call of a callback is a keep window of {@link BootRecorder#CALLBACKS}.
  *
+ * <p>A callback returns a value and overrides a method of a library, in its own class or in a subclass of the project:
+ * a class that knows nothing of a library still serves it if a subclass adds the type of the library.
+ *
  * <p>Not a callback: a method that only a type of the JDK declares, because the JDK keeps a result in an object that the
  * caller holds; a method without a result; a lambda, a method reference, and a closure, which have no type of their own
- * here; what the Groovy compiler writes into a class for a trait; and the contracts of {@link #EACH_TIME}.
+ * here; a method whose code the Groovy compiler took from a library or wrote for a field; and the contracts of
+ * {@link #EACH_TIME} and of the project's own list.
  */
 final class Callbacks {
 
@@ -60,8 +73,12 @@ final class Callbacks {
             "grails/artefact/Interceptor#before",
             "grails/artefact/Interceptor#after");
 
+    /** The setting with the contracts that the project adds to {@link #EACH_TIME}, as {@code Type.method} with commas. */
+    static final String SETTING = "testgate.perCallCallbacks";
+
     private static final String OBJECT = "java/lang/Object";
     private static final String TRAIT_BRIDGE = "Lorg/codehaus/groovy/transform/trait/Traits$TraitBridge;";
+    private static final String GENERATED = "Lgroovy/transform/Generated;";
     /** The accessors of the fields of a Groovy trait. The compiler writes them into each class that has the trait. */
     private static final String TRAIT_FIELDS = "$Trait$FieldHelper";
 
@@ -69,32 +86,83 @@ final class Callbacks {
     private record Shape(String superName, List<String> interfaces, Set<String> methods) {
     }
 
+    /** The shapes that the class files of one loader gave. Loaders are compared by identity: they can define equality. */
+    private record Loaded(WeakReference<ClassLoader> loader, Map<String, Optional<Shape>> shapes) {
+    }
+
     private final ProjectClasses project;
-    private final Map<ClassLoader, Map<String, Optional<Shape>>> shapes = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Set<String> eachTime;
+    private final Consumer<String> uncertain;
+    private final List<Loaded> loaded = new ArrayList<>();
     private final Map<String, Boolean> jdk = new ConcurrentHashMap<>();
+    /** The supertypes of each class of the project, and its direct subtypes in the project. Read when first needed. */
+    private Map<String, Set<String>> supertypes;
+    private Map<String, Set<String>> subtypes;
 
     Callbacks(ProjectClasses project) {
+        this(project, List.of(), reason -> { });
+    }
+
+    /** @param ofProject entries like those of {@link #EACH_TIME}, from {@link #entries} */
+    Callbacks(ProjectClasses project, Collection<String> ofProject, Consumer<String> uncertain) {
         this.project = project;
+        this.eachTime = new HashSet<>(EACH_TIME);
+        this.eachTime.addAll(ofProject);
+        this.uncertain = uncertain;
     }
 
     /**
-     * Name and descriptor of the callbacks of a class. The class files of its supertypes are read as resources of its
-     * loader; no class is loaded. A supertype that cannot be read may declare anything, so every method that could be
-     * a callback is one then.
+     * Reads the value of {@link #SETTING}: {@code a.b.Type.method} or {@code a.b.Type.*}, with the binary name of the
+     * type that declares the method.
+     */
+    static List<String> entries(String setting, Consumer<String> uncertain) {
+        List<String> result = new ArrayList<>();
+        for (String entry : setting == null ? new String[0] : setting.split(",")) {
+            String text = entry.strip();
+            int dot = text.lastIndexOf('.');
+            if (text.isEmpty()) {
+                continue;
+            }
+            String method = text.substring(dot + 1);
+            if (dot <= 0 || !(method.equals("*") || isName(method)) || text.contains("/") || text.contains("#")) {
+                uncertain.accept("The entry '" + text + "' of " + SETTING + " is not of the form Type.method");
+                continue;
+            }
+            result.add(text.substring(0, dot).replace('.', '/') + "#" + method);
+        }
+        return result;
+    }
+
+    private static boolean isName(String text) {
+        return !text.isEmpty() && Character.isJavaIdentifierStart(text.charAt(0))
+                && text.chars().allMatch(Character::isJavaIdentifierPart);
+    }
+
+    /**
+     * Name and descriptor of the callbacks of a class. The class files of its supertypes, and of the supertypes of its
+     * subtypes in the project, are read as resources of its loader; no class is loaded. A supertype that cannot be
+     * read may declare anything, so every method that could be a callback is one then.
      */
     Set<String> of(byte[] classFile, ClassLoader loader) {
-        Shape own = shape(classFile, null);
-        if (own.methods.isEmpty()) {
+        ClassReader reader = new ClassReader(classFile);
+        Set<String> own = candidates(reader);
+        if (own.isEmpty()) {
             return Set.of();
         }
         Set<String> inherited = new HashSet<>();
         Walk walk = new Walk(loader, inherited);
-        walk.visit(own.superName, false);
-        own.interfaces.forEach(name -> walk.visit(name, false));
-        if (walk.unreadable) {
-            return own.methods;
+        walk.visit(reader.getSuperName(), false);
+        for (String type : reader.getInterfaces()) {
+            walk.visit(type, false);
         }
-        Set<String> result = new TreeSet<>(own.methods);
+        // A subclass can give a method of this class to a library that this class does not know.
+        for (String subtype : subtypesOf(reader.getClassName())) {
+            walk.visit(subtype, false);
+        }
+        if (walk.unreadable) {
+            return own;
+        }
+        Set<String> result = new TreeSet<>(own);
         result.retainAll(inherited);
         return result;
     }
@@ -120,31 +188,89 @@ final class Callbacks {
             if (ofJdk && !throughLibrary) {
                 return;
             }
-            boolean ofProject = !ofJdk && !project.files(name).isEmpty();
-            Shape shape = read(name, ofJdk, ofProject).orElse(null);
+            if (!ofJdk && !project.files(name).isEmpty()) {
+                hierarchy();
+                supertypes.getOrDefault(name, Set.of()).forEach(type -> visit(type, false));
+                return;
+            }
+            Shape shape = read(name, ofJdk).orElse(null);
             if (shape == null) {
                 unreadable = true;
                 return;
             }
-            boolean library = !ofProject;
-            if (library && !name.endsWith(TRAIT_FIELDS)) {
+            if (!name.endsWith(TRAIT_FIELDS)) {
                 inherited.addAll(shape.methods);
             }
-            visit(shape.superName, library);
-            shape.interfaces.forEach(type -> visit(type, library));
+            visit(shape.superName, true);
+            shape.interfaces.forEach(type -> visit(type, true));
         }
 
-        private Optional<Shape> read(String name, boolean ofJdk, boolean ofProject) {
-            return shapes.computeIfAbsent(loader, key -> new ConcurrentHashMap<>()).computeIfAbsent(name, key -> {
+        private Optional<Shape> read(String name, boolean ofJdk) {
+            return shapesOf(loader).computeIfAbsent(name, key -> {
                 try {
-                    byte[] bytes = ofProject ? Files.readAllBytes(project.files(name).getFirst())
-                            : resource(ofJdk ? ClassLoader.getPlatformClassLoader() : loader, name);
-                    return Optional.ofNullable(bytes == null ? null : shape(bytes, name));
+                    byte[] bytes = resource(ofJdk ? ClassLoader.getPlatformClassLoader() : loader, name);
+                    return Optional.ofNullable(bytes == null ? null : overridable(bytes, name));
                 } catch (IOException | RuntimeException e) {
                     return Optional.empty();
                 }
             });
         }
+    }
+
+    private synchronized Map<String, Optional<Shape>> shapesOf(ClassLoader loader) {
+        loaded.removeIf(known -> known.loader.get() == null);
+        for (Loaded known : loaded) {
+            if (known.loader.get() == loader) {
+                return known.shapes;
+            }
+        }
+        Map<String, Optional<Shape>> shapes = new ConcurrentHashMap<>();
+        loaded.add(new Loaded(new WeakReference<>(loader), shapes));
+        return shapes;
+    }
+
+    /** All subtypes of a class in the project, however far. */
+    private Set<String> subtypesOf(String className) {
+        hierarchy();
+        Set<String> result = new TreeSet<>();
+        Deque<String> open = new ArrayDeque<>(subtypes.getOrDefault(className, Set.of()));
+        while (!open.isEmpty()) {
+            String subtype = open.pop();
+            if (result.add(subtype)) {
+                open.addAll(subtypes.getOrDefault(subtype, Set.of()));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Reads the supertypes of every class file of the project, once. A class file that cannot be read may give any
+     * method of its supertypes to a library, and nothing can tell which.
+     */
+    private synchronized void hierarchy() {
+        if (supertypes != null) {
+            return;
+        }
+        Map<String, Set<String>> up = new HashMap<>();
+        Map<String, Set<String>> down = new HashMap<>();
+        for (String name : project.names()) {
+            for (Path file : project.files(name)) {
+                try {
+                    ClassReader reader = new ClassReader(Files.readAllBytes(file));
+                    Set<String> types = up.computeIfAbsent(name, key -> new TreeSet<>());
+                    if (reader.getSuperName() != null) {
+                        types.add(reader.getSuperName());
+                    }
+                    types.addAll(List.of(reader.getInterfaces()));
+                } catch (IOException | RuntimeException e) {
+                    uncertain.accept("The supertypes of the class file " + file + " could not be read: " + e);
+                }
+            }
+        }
+        up.forEach((name, types) -> types.stream().filter(type -> !project.files(type).isEmpty())
+                .forEach(type -> down.computeIfAbsent(type, key -> new TreeSet<>()).add(name)));
+        subtypes = down;
+        supertypes = up;
     }
 
     private static boolean isOfJdk(String name) {
@@ -157,43 +283,174 @@ final class Callbacks {
         }
     }
 
-    /**
-     * @param supertype the name of the class if it is read as a supertype: then the methods that a subtype can override
-     *                  count, without the contracts of {@link #EACH_TIME}. Otherwise the methods of the class itself
-     *                  that can be callbacks.
-     */
-    private static Shape shape(byte[] classFile, String supertype) {
+    /** The methods of a type of a library that a subtype can override, without the contracts that are asked each time. */
+    private Shape overridable(byte[] classFile, String name) {
         ClassReader reader = new ClassReader(classFile);
         Set<String> methods = new TreeSet<>();
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+            public MethodVisitor visitMethod(int access, String method, String descriptor, String signature,
                     String[] exceptions) {
-                int never = Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE
-                        | (supertype == null ? Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE : Opcodes.ACC_FINAL);
-                if ((access & never) != 0 || name.startsWith("<") || descriptor.endsWith(")V")
-                        || (supertype != null && isEachTime(supertype, name))) {
-                    return null;
+                int never = Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL;
+                if ((access & never) == 0 && returnsValue(method, descriptor) && !isEachTime(name, method)) {
+                    methods.add(method + descriptor);
                 }
-                String method = name + descriptor;
-                methods.add(method);
-                return supertype != null ? null : new MethodVisitor(Opcodes.ASM9) {
-                    @Override
-                    public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
-                        if (annotation.equals(TRAIT_BRIDGE)) {
-                            // Groovy wrote it for a trait: the code is in the trait, and the project calls it as its own.
-                            methods.remove(method);
-                        }
-                        return null;
-                    }
-                };
+                return null;
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return new Shape(reader.getSuperName(), List.of(reader.getInterfaces()), methods);
     }
 
-    static boolean isEachTime(String type, String method) {
-        return EACH_TIME.contains(type + "#" + method) || EACH_TIME.contains(type + "#*")
-                || EACH_TIME.contains("*#" + method);
+    /**
+     * The methods of a class of the project that can be callbacks. Three kinds of methods that the Groovy compiler
+     * writes have no code of the project and are none: the bridge to a method of a trait of a library, whose code is in
+     * the library; the method that only passes a call on to such a bridge, with an erased result; and the getter that
+     * only reads a field of the object.
+     */
+    private Set<String> candidates(ClassReader reader) {
+        String className = reader.getClassName();
+        Set<String> methods = new TreeSet<>();
+        Set<String> ofLibraryTraits = new HashSet<>();
+        Map<String, String> bridges = new HashMap<>();
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                int never = Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE;
+                if ((access & never) != 0 || !returnsValue(name, descriptor)) {
+                    return null;
+                }
+                String method = name + descriptor;
+                String call = name + descriptor.substring(0, descriptor.indexOf(')') + 1);
+                methods.add(method);
+                if ((access & Opcodes.ACC_BRIDGE) != 0) {
+                    bridges.put(method, call);
+                }
+                return new FieldRead(className) {
+                    private boolean generated;
+
+                    @Override
+                    public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
+                        generated |= annotation.equals(GENERATED);
+                        return !annotation.equals(TRAIT_BRIDGE) ? null : new AnnotationVisitor(Opcodes.ASM9) {
+                            @Override
+                            public void visit(String member, Object value) {
+                                // The code of a trait of the project is code of the project: its bridge stays.
+                                if (member.equals("traitClass") && value instanceof Type trait
+                                        && project.files(trait.getInternalName()).isEmpty()) {
+                                    methods.remove(method);
+                                    ofLibraryTraits.add(call);
+                                }
+                            }
+                        };
+                    }
+
+                    @Override
+                    public void visitEnd() {
+                        if (generated && onlyReadsField()) {
+                            methods.remove(method);
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        bridges.forEach((method, call) -> {
+            if (ofLibraryTraits.contains(call)) {
+                methods.remove(method);
+            }
+        });
+        return methods;
+    }
+
+    private static boolean returnsValue(String name, String descriptor) {
+        return !name.startsWith("<") && !descriptor.endsWith(")V");
+    }
+
+    /** Whether the code of a method is nothing but: load this, read a field of this class, return it. */
+    private static class FieldRead extends MethodVisitor {
+
+        private final String className;
+        private int step;
+
+        FieldRead(String className) {
+            super(Opcodes.ASM9);
+            this.className = className;
+        }
+
+        boolean onlyReadsField() {
+            return step == 3;
+        }
+
+        @Override
+        public void visitVarInsn(int opcode, int variable) {
+            step = step == 0 && opcode == Opcodes.ALOAD && variable == 0 ? 1 : -1;
+        }
+
+        @Override
+        public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            step = step == 1 && opcode == Opcodes.GETFIELD && owner.equals(className) ? 2 : -1;
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode != Opcodes.NOP) {
+                step = step == 2 && opcode >= Opcodes.IRETURN && opcode <= Opcodes.ARETURN ? 3 : -1;
+            }
+        }
+
+        @Override
+        public void visitIntInsn(int opcode, int operand) {
+            step = -1;
+        }
+
+        @Override
+        public void visitTypeInsn(int opcode, String type) {
+            step = -1;
+        }
+
+        @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            step = -1;
+        }
+
+        @Override
+        public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
+            step = -1;
+        }
+
+        @Override
+        public void visitJumpInsn(int opcode, Label label) {
+            step = -1;
+        }
+
+        @Override
+        public void visitLdcInsn(Object value) {
+            step = -1;
+        }
+
+        @Override
+        public void visitIincInsn(int variable, int increment) {
+            step = -1;
+        }
+
+        @Override
+        public void visitTableSwitchInsn(int min, int max, Label otherwise, Label... labels) {
+            step = -1;
+        }
+
+        @Override
+        public void visitLookupSwitchInsn(Label otherwise, int[] keys, Label[] labels) {
+            step = -1;
+        }
+
+        @Override
+        public void visitMultiANewArrayInsn(String descriptor, int dimensions) {
+            step = -1;
+        }
+    }
+
+    boolean isEachTime(String type, String method) {
+        return eachTime.contains(type + "#" + method) || eachTime.contains(type + "#*")
+                || eachTime.contains("*#" + method);
     }
 }

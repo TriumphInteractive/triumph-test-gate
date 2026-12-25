@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** The class files of the project, by internal class name. */
 final class ProjectClasses {
@@ -39,6 +40,10 @@ final class ProjectClasses {
             }
         }
         return new ProjectClasses(directories);
+    }
+
+    Set<String> names() {
+        return files.keySet();
     }
 
     /** Normally one file; several if test source sets of different tasks contain the same class name. */
