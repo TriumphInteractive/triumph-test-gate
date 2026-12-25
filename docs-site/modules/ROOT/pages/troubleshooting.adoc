@@ -190,7 +190,7 @@ xref:ci-setup.adoc#receipts[`testGateCheckReceipt`] reads the receipt and the pl
 |`There is no receipt at ...`, `There is no plan at ...` |The file that the task was told to read does not exist |Run `testGateVerify` first, in this build or in an earlier step, and keep `build/test-gate/` between the steps. Check `--receipt` and `--selection`
 |`RECEIPT_NOT_PASSED` |The run failed |See <<verify>> for the run itself
 |`RECEIPT_COMMIT` |The receipt is for another commit than `--commit`, or than `HEAD` |The receipt is from an older run, or the release builds another commit. Run the gate at the commit that is released
-|`RECEIPT_DIRTY` |The run had uncommitted changes |A step before the tests changed a tracked file. Find it with `git status`. `--allow-dirty` accepts such a run, and then the commit alone does not say what was tested
+|`RECEIPT_DIRTY` |The run had uncommitted changes |A step before the tests changed or added a file that Git does not ignore. Find it with `git status`. `--allow-dirty` accepts such a run, and then the commit alone does not say what was tested
 |`RECEIPT_MODE` |The mode of the run is not accepted. Without `--accept-mode`, `authoritative` and `preflight` are |Run the gate in the mode that the release requires. A run in `shadow` mode is accepted only with `--accept-mode shadow`
 |`RECEIPT_NOT_KEYED` |`--require-hmac` is set, and the receipt has a plain digest or no seal |Set `TEST_GATE_SEAL_KEY` in the job that runs the gate
 |`RECEIPT_SEAL` |The seal does not match the content, or the key is not the one of the run: missing here, set only here, or another value |Give both jobs the same key. If the keys are right, the file was changed after the run: run the gate again
