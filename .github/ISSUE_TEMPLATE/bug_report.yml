@@ -28,7 +28,7 @@ body:
     id: toolchain
     attributes:
       label: Gradle and Java versions
-      description: Paste the output of "./gradlew --version". If the test JVM uses another Java version, name it too. The "toolchain" member of build/test-gate/selection.json has the exact values of the test JVM.
+      description: Paste the output of "./gradlew --version". If the test JVM uses another Java, name its exact version and its vendor too.
     validations:
       required: true
   - type: input
