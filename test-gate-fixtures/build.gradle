@@ -6,7 +6,7 @@ description = 'Proof harness: runs the mutants of a fixture application against 
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(rootProject.javaVersion)
     }
 }
 

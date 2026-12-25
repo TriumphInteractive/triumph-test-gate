@@ -14,7 +14,7 @@ One release line supports both lanes. Published modules compile for Java 21 and 
 | Dimension | Target |
 | --- | --- |
 | Gradle | 9.x, with the configuration cache |
-| Java | 21 and 25 |
+| Java | 21 and 25. This is also the Java that runs Gradle: the plugin does not load on an older one |
 | Operating systems | Linux and Windows |
 | Languages | Java and Groovy. Kotlin classes are mapped like all others, but edits of Kotlin tests always escalate, and no fixture application covers Kotlin |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |

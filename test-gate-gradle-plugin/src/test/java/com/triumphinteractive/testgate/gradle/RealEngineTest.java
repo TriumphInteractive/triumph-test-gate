@@ -139,6 +139,20 @@ class RealEngineTest {
         assertTrue(project.passed());
     }
 
+    /** Gradle reads this, and refuses to load the plugin on an older JVM, before any class of it fails to load. */
+    @Test
+    void publishedPluginDeclaresTheJavaVersionThatGradleNeeds() throws IOException {
+        Path module = Path.of(System.getProperty("testgate.mavenRepo"),
+                System.getProperty("testgate.group").replace('.', '/'), "test-gate-gradle-plugin", TestProject.VERSION);
+        try (Stream<Path> files = Files.list(module)) {
+            List<Path> metadata = files.filter(file -> file.toString().endsWith(".module")).toList();
+            assertEquals(1, metadata.size(), metadata.toString());
+            String text = Files.readString(metadata.get(0));
+            assertTrue(text.contains("\"org.gradle.jvm.version\": 21"), text);
+            assertFalse(text.replace("\"org.gradle.jvm.version\": 21", "").contains("org.gradle.jvm.version"), text);
+        }
+    }
+
     TestProject fixture() throws IOException, InterruptedException {
         return fixture("");
     }
