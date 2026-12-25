@@ -300,7 +300,7 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
   framework, `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, `defaultCharacterEncoding`,
-  `java` (the Java that runs the tests of the task, section 10),
+  `java` (the Java that runs the tests of the task, section 10), explicitly named task system properties,
   and `junitOptions`: every place that gives the test JVM a
   `junit.*` system property, with the complete logical argument and nothing of the text around it (section 10).
   `excluded` has the
@@ -317,7 +317,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   replaced, the old ones come back.
 
 **Not compared**, because it differs between machines without a reason, or can be a secret: environment variables,
-`jvmArgs`, and system properties, apart from what mentions a `junit.*` system property (section 10). Values from
+`jvmArgs`, and system properties, apart from `junit.*` options and entries of `Test.systemProperties` named in
+`testGate.comparedSystemProperties` (section 10). Values from
 outside the repository that `processResources` or a
 generator writes into the outputs of the project are not compared either. If such a value matters to tests, keep it in a file
 of the repository.
@@ -913,7 +914,10 @@ named as limits in this section.
 - Every task that writes into a class or resource directory of the project must do its work. `testGateGraph` fails if a
   condition (`onlyIf`, `enabled = false`) skipped one, because old class files hide every change. Executed, up to date, from the
   build cache, and without source are fine. A condition that we add last tells the difference, also with the configuration
-  cache. A compiler with `failOnError = false` and a writer that `classes` does not depend on fail the build.
+  cache. A compiler with `failOnError = false` and a local writer that is not a dependency of `testGateGraph`
+  fail the build. For a shared suite compiled in another project, the graph depends on the build dependencies
+  of the class directories. Only those writers of the other project are checked here. Use its `classesDirs`
+  or declare the producer with `builtBy` (**Changed**).
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
   Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
@@ -1020,15 +1024,33 @@ named as limits in this section.
   text, and two patterns must not read like one pattern with a comma.
 - The discovery settings also include `modularity.inferModulePath` and `defaultCharacterEncoding` (**Changed**).
   A test may run in a named module or on the class path, or decode the same bytes differently. Either change
-  gives `TEST_DISCOVERY_CHANGED`. A baseline without these settings needs a fresh recording. Heap limits,
+  gives `TEST_DISCOVERY_CHANGED`. Gradle can derive the charset from the launcher. If it differs between
+  builds, set `defaultCharacterEncoding = 'UTF-8'` on the test tasks and record again. The plan prints this
+  advice when the charset changes. A baseline without these settings needs a fresh recording. Heap limits,
   `maxParallelForks` and `forkEvery` do not select tests. Dependence on timing, memory or shared state across
   tests is outside the model. `TestPropertiesTest` lists the decisions for the public test and fork properties.
+- `testGate.comparedSystemProperties` names additional entries of each participating task's
+  `systemProperties` to compare (**Changed**, default empty). For example, a build that sets
+  `systemProperty 'spring.profiles.active', providers.gradleProperty('profile').get()` can set
+  `testGate.comparedSystemProperties = ['spring.profiles.active']`. Each present entry adds
+  `systemProperty.<name>` to discovery. Adding, removing or changing a value gives a full run against
+  the baseline and fails the task within a build. Values are in clear text in run files, requests,
+  baselines and messages. Never name a secret. At info level the plugin lists the other property names
+  once per plan or recording, omitting `junit.*` and `org.gradle.*`. This opt-in covers only the task map.
+  A value set or overridden elsewhere, for example by an argument file, environment variable, argument
+  provider or test code, is outside this comparison.
 - `junitOptions` lists each argument that sets a `junit.*` system property, including duplicates (**Changed**).
   The order of sources is `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, the task's system properties sorted by name,
   its `jvmArgs`, then `_JAVA_OPTIONS`. A file contributes its arguments at the point where it is named.
   The launcher reads `@file` in `JDK_JAVA_OPTIONS` and in the command line. A `-XX:VMOptionsFile=` can also
   occur in a launcher file or in the other variables. A difference in the list gives a full run against
   the baseline and a failed task within a build. The gate does not decide which occurrence wins.
+  When the test launcher's JVM version contains `openj9` or the current JVM is the launcher and its name
+  contains `OpenJ9`, the plugin also reads `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS` before the task
+  properties. It accepts the [documented blank-delimited form](https://eclipse.dev/openj9/docs/cmdline_specifying/).
+  Quotes and backslashes in those two variables and `-Xoptionsfile` on OpenJ9 fail with advice to use
+  `systemProperty`. Tests use synthetic variables. Unidentified OpenJ9 installations and VM defaults
+  outside these sources are not covered.
 - A JVM argument supplied by Gradle is already one argument. The gate joins quoted and unquoted parts in a
   variable or file, keeping the spaces within quotes. Only launcher files have comments and escapes, including a
   backslash inside quotes that continues the argument on the next line. Thus
@@ -1052,7 +1074,7 @@ named as limits in this section.
   Refused, because the plan cannot know them: an argument provider (`CommandLineArgumentProvider`) of a
   participating task that gives a `junit.*` system property or names an argument file (Gradle asks a provider only
   when the tests start; the build fails when the run is planned, or the task fails before its tests, with the class
-  of the provider), and a task with its own value of one of the three variables (`environment`) if that value or the
+  of the provider), and a task with its own value of one of the applicable variables (`environment`) if that value or the
   value of the build has such an option or names a file.
   Not read: what a launcher script (`executable`) or a Java agent of the project sets
   inside the JVM, and `junit-platform.properties`. That file is on the class path: in a resource directory of the project
@@ -1106,12 +1128,14 @@ named as limits in this section.
   one line `<CODE>: <sentence>` per problem).
   A receipt covers only the participating tasks of its plan (**Changed**). Removing a task with baseline
   results gives `TEST_TASK_MISSING` and a full run of the remaining tasks. A new task with tests and no baseline
-  inventory gives `NEW_TEST_TASK`. A full run can pass with a smaller task set. After acceptance,
+  inventory gives `NEW_TEST_TASK`. A full run can pass with a smaller task set. Before acceptance,
+  `testGateCheckReceipt` requires every participating test task configured in the checking project to be
+  in the checked plan. It names any missing paths. Extra paths in the plan are allowed. After acceptance,
   `testGateCheckReceipt` prints the sorted task paths from `selectedTests` of the checked plan, including
   tasks with no selected classes. It uses one temporary copy for the check and the list, since the original
   plan can change during the check. The receipt binds that plan by digest. The inventory alone omits tasks
-  without reports. A release must check that the list includes every required suite. The task does not compare
-  it with the tasks configured in the release build.
+  without reports. The release build must configure every required suite. It cannot detect a task omitted
+  from both builds or prove that tasks with the same path have the same settings.
 - `testGatePlan` sends `testClasspath` (section 6 rule 3): for each participating test task the absolute paths of
   the files and directories of its runtime class path, in order (**Changed**). The keys are the test tasks of the
   request. The class path is read when the plan runs, after the tasks that build it, and nothing of it is stored

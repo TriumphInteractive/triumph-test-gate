@@ -8,6 +8,7 @@ testGate {
     mode = 'authoritative'
     baseRef = 'origin/main'
     // testTasks = ['test', 'integrationTest']   default: all Test tasks of the project
+    // comparedSystemProperties = ['spring.profiles.active']   default: none, never name secrets
 
     baseline {
         coverageFile = layout.projectDirectory.file('.test-gate/baseline/coverage.json')
@@ -43,7 +44,8 @@ There is no option to continue without a full run when something is uncertain.
 
 `mode`:: `preflight`, `shadow`, or `authoritative`. See xref:how-it-works.adoc#modes[modes].
 `baseRef`:: For information in the receipt only. The diff always starts at the commit of the baseline.
-`testTasks`:: Names of the `Test` tasks that the gate controls. A task outside this set is neither recorded nor checked.
+`testTasks`:: Names of the `Test` tasks that the gate controls. A task outside this set is neither recorded nor checked. For a release, configure every required suite. `testGateCheckReceipt` rejects a plan missing any of these tasks.
+`comparedSystemProperties`:: Names in each participating task's `systemProperties` to compare with the recording. For example, include `spring.profiles.active` if a build parameter sets the test profile. Adding, removing or changing a value gives a full run. Values appear in clear text in files and messages. Never include secrets. The gate always compares `junit.*` properties. With `--info`, it lists the names of properties outside the comparison, except Gradle's own.
 
 == `baseline`
 

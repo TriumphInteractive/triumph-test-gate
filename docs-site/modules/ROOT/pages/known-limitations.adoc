@@ -14,7 +14,9 @@ Dynamic calls::
 Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known.
 
 Things outside the test JVM::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `junit.*`, and values from outside the repository that `processResources` or a generator writes into the build output. Keep a value that matters in a file of the repository. A process that a test starts is not recorded.
+External services, databases, containers, other processes and the clock are outside the diff. A process that a test starts is not recorded. Keep values that a generator or `processResources` reads in the repository.
+
+The gate compares `junit.*` options and task system properties named in xref:configuration.adoc[comparedSystemProperties]. This opt-in reads only the `Test` task's `systemProperties` map. It cannot see overrides from argument files, argument providers, environment variables or test code. Other JVM options and environment variables are outside the comparison.
 
 Files that tests read::
 A test that reads a repository file needs an entry in xref:configuration.adoc[`sourceReadingTests`]. Only a few file names, such as `README.md`, are recognized automatically.

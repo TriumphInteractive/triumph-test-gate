@@ -72,7 +72,7 @@ The baseline has results of a test task that does not take part any more. Its te
 [#TEST_DISCOVERY_CHANGED]
 === `TEST_DISCOVERY_CHANGED`
 
-A test task finds its tests in another way than in the recording: other patterns, filters, tags, engines, or `junit.*` system properties. The message names the setting. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+A test task has different patterns, filters, tags, engines, module settings, charset, `junit.*` options or properties named in `comparedSystemProperties`. The message names the setting. The typical cause is a property such as `-Pfast` that is set only in one of the two runs. Use the same settings for both. If the launcher changes the default charset, set `defaultCharacterEncoding = 'UTF-8'` on the test task and record again. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
 [#TEST_CLASSPATH_CHANGED]
 === `TEST_CLASSPATH_CHANGED`
