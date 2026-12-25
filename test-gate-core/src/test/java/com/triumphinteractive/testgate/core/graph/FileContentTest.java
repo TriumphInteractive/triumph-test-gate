@@ -47,6 +47,21 @@ class FileContentTest {
         assertEquals(new FileContent(Digests.sha256(text), null, null), of(text));
     }
 
+    /** A file without a carriage return that fits into one read needs one digest, and a longer one needs both. */
+    @Test
+    void lengthOfAFileDoesNotChangeWhatIsKnownOfIt() throws IOException {
+        for (int length : new int[] {65535, 65536, 65537, 200000}) {
+            String unix = "x\n".repeat(length / 2) + "y".repeat(length % 2);
+            assertEquals(new FileContent(Digests.sha256(unix), LineEnding.LF, Digests.sha256(unix)), of(unix),
+                    length + " bytes");
+            String late = unix + "end\r\n";
+            assertEquals(new FileContent(Digests.sha256(late), null, null), of(late), length + " bytes");
+            String windows = "x".repeat(length) + "\r\nend\r\n";
+            assertEquals(new FileContent(Digests.sha256(windows), LineEnding.CRLF,
+                    Digests.sha256(windows.replace("\r", ""))), of(windows), length + " bytes");
+        }
+    }
+
     /** The file is read in pieces, and a line ending can lie across two of them. */
     @Test
     void lineEndingAcrossTwoReadsIsOne() throws IOException {

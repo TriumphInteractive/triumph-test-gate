@@ -25,6 +25,8 @@ import java.util.function.UnaryOperator;
 public record FileContent(String sha256, LineEnding ending, String sha256WithLf) {
 
     private static final int BUFFER = 1 << 16;
+    /** Many small files are read by a few threads. */
+    private static final ThreadLocal<byte[]> BUFFERS = ThreadLocal.withInitial(() -> new byte[BUFFER]);
 
     /** Something in a source directory that has no bytes, such as a device. */
     static FileContent notAFile() {
@@ -50,16 +52,26 @@ public record FileContent(String sha256, LineEnding ending, String sha256WithLf)
 
     public static FileContent of(Path file) throws IOException {
         MessageDigest bytes = newDigest();
-        MessageDigest withLf = newDigest();
+        // Only for a file with a carriage return or with more bytes than one buffer. For every other file the bytes
+        // with line feeds are its bytes, and most files are of that kind.
+        MessageDigest withLf = null;
         boolean uniform = true;
         boolean afterCr = false;
         boolean crlf = false;
         boolean lf = false;
-        byte[] buffer = new byte[BUFFER];
-        byte[] kept = new byte[BUFFER];
+        byte[] buffer = BUFFERS.get();
+        byte[] kept = null;
         try (InputStream in = Files.newInputStream(file)) {
-            for (int length = in.read(buffer); length >= 0; length = in.read(buffer)) {
+            // A read that is shorter than the buffer is the last one.
+            for (int length = in.readNBytes(buffer, 0, BUFFER); length > 0; length = in.readNBytes(buffer, 0, BUFFER)) {
                 bytes.update(buffer, 0, length);
+                if (withLf == null) {
+                    if (length < BUFFER && !hasCarriageReturn(buffer, length)) {
+                        break;
+                    }
+                    withLf = newDigest();
+                    kept = new byte[BUFFER];
+                }
                 int size = 0;
                 for (int i = 0; i < length && uniform; i++) {
                     byte value = buffer[i];
@@ -86,6 +98,15 @@ public record FileContent(String sha256, LineEnding ending, String sha256WithLf)
         }
         return new FileContent(sha256, crlf ? LineEnding.CRLF : LineEnding.LF,
                 crlf ? HexFormat.of().formatHex(withLf.digest()) : sha256);
+    }
+
+    private static boolean hasCarriageReturn(byte[] buffer, int length) {
+        for (int i = 0; i < length; i++) {
+            if (buffer[i] == '\r') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static MessageDigest newDigest() {
