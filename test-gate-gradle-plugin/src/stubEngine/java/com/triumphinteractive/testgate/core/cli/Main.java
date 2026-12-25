@@ -97,6 +97,9 @@ public final class Main {
             if (!results.isEmpty() && !ran) {
                 problems.add("reports without an execution of " + report.getKey());
             }
+            if (ran) {
+                problems.addAll(ownersProblems(report.getKey(), string(selection, "planId")));
+            }
             results.forEach((test, green) -> {
                 executed.add(report.getKey() + " " + test);
                 if (!green) {
@@ -143,6 +146,11 @@ public final class Main {
                 System.err.println(marker.getKey() + " did not finish");
                 System.exit(2);
             }
+            List<String> owners = ownersProblems(marker.getKey(), string(request, "recordingId"));
+            if (!owners.isEmpty()) {
+                owners.forEach(System.err::println);
+                System.exit(2);
+            }
         }
         if (executed.isEmpty() || !recorded.equals(executed)) {
             System.err.println("recorded " + recorded + ", but executed " + executed);
@@ -151,6 +159,37 @@ public final class Main {
         CanonicalJson.writeFile(file("outputCoverage"), Map.of("shards", shards));
         CanonicalJson.writeFile(file("outputGraph"), CanonicalJson.readFile(file("headGraph")));
         CanonicalJson.writeFile(file("outputReceipt"), Map.of("type", "BASELINE"));
+    }
+
+    /**
+     * A task that ran its tests has written its test owners: one file, canonical, for this task and this run, also if
+     * it has nothing to say. The tests of the plugin compare the rows with the reports themselves.
+     */
+    private List<String> ownersProblems(String task, String run) throws IOException {
+        Path file = Path.of(string(object(request, "testOwners"), task));
+        if (!Files.isRegularFile(file)) {
+            return List.of("no test owners of " + task + ": " + file);
+        }
+        String text = Files.readString(file);
+        Map<String, Object> owners = CanonicalJson.parseObject(text);
+        List<String> problems = new ArrayList<>();
+        if (!CanonicalJson.write(owners).equals(text)) {
+            problems.add("test owners of " + task + " are not canonical");
+        }
+        if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "owners"))) {
+            problems.add("test owners of " + task + " have the members " + owners.keySet());
+        }
+        if (!task.equals(owners.get("task")) || !run.equals(owners.get("run"))) {
+            problems.add("test owners of " + task + " and " + run + " are those of " + owners.get("task") + " and "
+                    + owners.get("run"));
+        }
+        for (Object row : CanonicalJson.array(owners.get("owners"), "owners")) {
+            if (!object(row).keySet().equals(Set.of("testClass", "reportedClass", "name", "executed", "skipped",
+                    "failed"))) {
+                problems.add("test owners of " + task + " have a row with the members " + object(row).keySet());
+            }
+        }
+        return problems;
     }
 
     /** Accepts a receipt of a run that passed in one of the modes. */
@@ -197,10 +236,10 @@ public final class Main {
             case "graph" -> Set.of("gateFiles", "output");
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "testTasks",
                     "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
-            case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "recordingId", "executions",
-                    "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
-            case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "executions",
-                    "toolchain", "killSwitch", "auditLog", "otherGateFiles", "tripOnMissedFailure",
+            case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "testOwners", "recordingId",
+                    "executions", "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
+            case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "testOwners",
+                    "executions", "toolchain", "killSwitch", "auditLog", "otherGateFiles", "tripOnMissedFailure",
                     "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
             case "clear-killswitch" -> Set.of("killSwitch", "reason", "auditLog");
@@ -304,7 +343,7 @@ public final class Main {
                 // The engine adds this key itself, from the entries of the policy. A build never sends it.
                 require(!toolchain.containsKey(RESERVED), "toolchain has the key " + RESERVED + " of the engine");
             }
-            case "junitXml", "executions" -> object(value).forEach((task, path) -> absolute(path));
+            case "junitXml", "executions", "testOwners" -> object(value).forEach((task, path) -> absolute(path));
             case "testClasspath" -> object(value).forEach((task, files) ->
                     CanonicalJson.strings(files, task).forEach(Main::absolute));
             case "gateFiles", "otherGateFiles" -> CanonicalJson.strings(value, name).forEach(Main::absolute);

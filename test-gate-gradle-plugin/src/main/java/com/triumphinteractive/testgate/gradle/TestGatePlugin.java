@@ -381,6 +381,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             // The value, because the property itself would bring a dependency on the test task.
             spec.getJunitXml().set(test.getReports().getJunitXml().getOutputLocation().get());
             spec.getOwnReports().set(reports(test));
+            spec.getTestOwners().set(owners(test));
             spec.getExecutionMarker().set(file("executions/" + test.getName() + ".txt"));
             spec.getJavaLauncher().set(test.getJavaLauncher());
             return spec;
@@ -577,7 +578,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             File selection = gating ? selectionFile().getAsFile() : null;
             Set<File> otherArchives = gating ? Set.of() : otherArchives(taskGraph);
             for (Test test : planned) {
-                TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(),
+                File owners = owners(test).get().getAsFile();
+                // With the reports: whatever restores or removes the outputs of the task takes both.
+                test.getOutputs().file(owners).withPropertyName("testGateOwners");
+                TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(), owners,
                         project.getProjectDir(), classPaths, lateProducers.getOrDefault(test, Set.of()),
                         extension.getComparedSystemProperties().get(), current);
                 if (gating) {
@@ -832,6 +836,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private File marker(Test test) {
             return file("executions/" + test.getName() + ".txt").get().getAsFile();
+        }
+
+        /** Where a test task says which test class ran what its reports name another class for: next to its marker. */
+        private Provider<RegularFile> owners(Test test) {
+            return file("executions/" + test.getName() + ".owners.json");
         }
 
         /** Where a test task keeps copies of its reports, which no other task can replace. */

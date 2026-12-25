@@ -39,6 +39,7 @@ public abstract class TestGateMergeCoverage extends ProjectEngineTask {
         request.put("gateFiles", allGateFiles());
         request.put("shards", Json.path(getShardsDirectory().get().getAsFile()));
         request.put("junitXml", junitXml());
+        request.put("testOwners", testOwners());
         request.put("recordingId", recording.id());
         request.put("executions", executions());
         request.put("testTasks", recording.testTasks());

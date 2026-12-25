@@ -71,6 +71,7 @@ public abstract class CurrentBuild
     private boolean receiptRemoved;
     private final Digests digests = new Digests();
     private final Map<String, Map<String, String>> reportsBefore = new ConcurrentHashMap<>();
+    private final Map<String, TestOwners> owners = new ConcurrentHashMap<>();
     private final Set<String> comparedSetups = ConcurrentHashMap.newKeySet();
     private final Map<String, RuntimeException> stopped = new ConcurrentHashMap<>();
     private final Set<String> gatedTests = ConcurrentHashMap.newKeySet();
@@ -313,6 +314,20 @@ public abstract class CurrentBuild
                     + "tests. Did a plugin remove an action of the task?");
         }
         return reports;
+    }
+
+    /** @param listener what listens to the tests of the task in this execution */
+    void owners(String taskPath, TestOwners listener) {
+        owners.put(taskPath, listener);
+    }
+
+    TestOwners owners(String taskPath) {
+        TestOwners listener = owners.remove(taskPath);
+        if (listener == null) {
+            throw new GradleException("The test gate did not listen to the tests of " + taskPath + ". Did a plugin "
+                    + "remove an action of the task?");
+        }
+        return listener;
     }
 
     /** The task has compared its complete setup with the plan, after everything that it depends on. */

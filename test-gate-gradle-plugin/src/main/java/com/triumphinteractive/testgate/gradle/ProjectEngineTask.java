@@ -134,6 +134,15 @@ public abstract class ProjectEngineTask extends EngineTask {
         return result;
     }
 
+    /** Test task path to the file of its test owners. */
+    Map<String, String> testOwners() {
+        Map<String, String> result = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            result.put(test.getPath().get(), Json.path(test.getTestOwners().get().getAsFile()));
+        }
+        return result;
+    }
+
     Map<String, String> executions() {
         Map<String, String> result = new TreeMap<>();
         for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
@@ -218,6 +227,7 @@ public abstract class ProjectEngineTask extends EngineTask {
             // directory can be that of another task as well; only the reports go.
             RunFiles.deleteIn(test.getJunitXml().get().getAsFile(), "TEST-*.xml");
             RunFiles.deleteIn(test.getOwnReports().get().getAsFile(), "*");
+            RunFiles.delete(test.getTestOwners().get().getAsFile());
             RunFiles.delete(test.getExecutionMarker().get().getAsFile());
         }
         RunFiles.deleteIn(getShardsDirectory().get().getAsFile(), "*");

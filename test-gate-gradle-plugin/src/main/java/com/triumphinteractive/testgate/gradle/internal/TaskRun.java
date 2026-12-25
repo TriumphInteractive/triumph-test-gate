@@ -18,6 +18,7 @@ public final class TaskRun {
     private final File state;
     private final File marker;
     private final File reports;
+    private final File owners;
     private final File projectDir;
     private final TestClassPaths classPaths;
     private final Set<String> producers;
@@ -28,13 +29,15 @@ public final class TaskRun {
      * @param state      the setups of the test tasks when the run started
      * @param marker     says that the task finished, and with which plan or recording
      * @param reports    directory of the gate for the JUnit XML of this task
+     * @param owners     file of the gate that says which test class ran what a report names another class for
      * @param projectDir of the project of the task, which a task may not ask for while it runs
      */
-    public TaskRun(File state, File marker, File reports, File projectDir, TestClassPaths classPaths,
+    public TaskRun(File state, File marker, File reports, File owners, File projectDir, TestClassPaths classPaths,
             Set<String> producers, Set<String> compared, Provider<CurrentBuild> build) {
         this.state = state;
         this.marker = marker;
         this.reports = reports;
+        this.owners = owners;
         this.projectDir = projectDir;
         this.classPaths = classPaths;
         this.producers = producers;
@@ -59,9 +62,16 @@ public final class TaskRun {
     }
 
     void beforeTests(Test test) {
+        // First: if anything from here on fails, what an earlier run noted must not pass for this one.
+        RunFiles.delete(owners);
         // Nothing is left out yet: the selection is applied after this.
         requireSameSetup(test, classFile -> true);
         build.get().reportsBefore(test.getPath(), OwnReports.state(publicReports(test)));
+        // Now and not when the build is configured: the listener holds what one execution ran, and so it is no part
+        // of the task that the configuration cache stores.
+        TestOwners listener = new TestOwners();
+        build.get().owners(test.getPath(), listener);
+        test.addTestListener(listener);
     }
 
     /**
@@ -71,7 +81,12 @@ public final class TaskRun {
     void afterTests(Test test, Predicate<String> planned, String id) {
         // First, so that the reports are those of these tests whatever happens next.
         OwnReports.keep(publicReports(test), build.get().reportsBefore(test.getPath()), reports);
+        TestOwners listener = build.get().owners(test.getPath());
+        test.removeTestListener(listener);
         requireSameSetup(test, planned);
+        // With the marker and with its id: a task that has no marker has no owners either, and the engine can tell
+        // the file of another run.
+        listener.write(owners, test.getPath(), id);
         RunState.writeMarker(marker, id);
     }
 

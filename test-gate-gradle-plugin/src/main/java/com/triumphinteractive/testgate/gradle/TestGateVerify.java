@@ -64,6 +64,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("headGraph", path(getHeadGraph()));
         request.put("baselineCoverage", pathIfPresent(getBaselineCoverage()));
         request.put("junitXml", junitXml());
+        request.put("testOwners", testOwners());
         request.put("executions", executions());
         request.put("toolchain", toolchain());
         addRecordingPolicy(request);
