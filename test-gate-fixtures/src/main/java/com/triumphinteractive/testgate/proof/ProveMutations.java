@@ -215,7 +215,8 @@ public final class ProveMutations {
         for (Object reason : CanonicalJson.array(selection.get("escalations"), "escalations")) {
             codes.add(CanonicalJson.string(CanonicalJson.object(reason, "escalations").get("code"), "code"));
         }
-        SortedSet<String> red = reports(workspace).red();
+        Reports reports = reports(workspace);
+        SortedSet<String> red = reports.red();
         int total = baselineTests(workspace);
         String decision = CanonicalJson.string(selection.get("decision"), "decision");
         data.put("decision", decision);
@@ -225,7 +226,7 @@ public final class ProveMutations {
         data.put("total", total);
         data.put("failedTests", red);
 
-        String unreported = gated && exit != 0 ? unreported(workspace, selection, red) : null;
+        String unreported = gated && exit != 0 ? unreported(workspace, selection, reports) : null;
         String problem = null;
         if (!generated && !mutant.expected().equals(decision)) {
             problem = "decided " + decision + " " + codes + ", see " + log;
@@ -334,14 +335,24 @@ public final class ProveMutations {
 
     /**
      * A build can fail for other reasons than its tests, and the reports are red all the same. A mutant counts as
-     * killed only if the gate itself said so: its receipt belongs to this plan, has failed, and names the same tests.
+     * killed only if the gate itself said so, and for no other reason: its receipt belongs to this plan, has failed,
+     * and names the same tests, every selected class of every task has a report, and the receipt has no problem that
+     * is not a failed test. A test task that did not run, or a selected class without a result, fails the gate as
+     * well, and must not pass for a kill next to a test that happens to fail.
      *
      * @return what is wrong, or null
      */
-    static String unreported(Workspace workspace, Map<String, Object> selection, SortedSet<String> red)
+    static String unreported(Workspace workspace, Map<String, Object> selection, Reports reports)
             throws IOException {
+        SortedSet<String> red = reports.red();
         if (!Files.exists(workspace.file(RECEIPT))) {
             return "the build failed, but the gate wrote no receipt";
+        }
+        // Not from the receipt: the proof reads the plan and the reports itself.
+        SortedSet<String> notRun = without(tests(selection, "selectedTests"), reports.all());
+        notRun.removeAll(tests(selection, "mayNotRun"));
+        if (!notRun.isEmpty()) {
+            return "the plan selected " + notRun + ", but they have no report";
         }
         Map<String, Object> receipt = CanonicalJson.readFile(workspace.file(RECEIPT));
         if (!"FAILED".equals(receipt.get("outcome")) || !selection.get("planId").equals(receipt.get("planId"))) {
@@ -354,7 +365,17 @@ public final class ProveMutations {
                         reported.add(id(task, test));
                     }
                 }));
-        return reported.equals(red) ? null : "the gate reported " + reported + " as failed, but the reports say " + red;
+        if (!reported.equals(red)) {
+            return "the gate reported " + reported + " as failed, but the reports say " + red;
+        }
+        SortedSet<String> others = new TreeSet<>();
+        for (Object problem : CanonicalJson.array(receipt.get("problems"), "problems")) {
+            Map<String, Object> entry = CanonicalJson.object(problem, "problems");
+            if (!"TEST_FAILED".equals(entry.get("code"))) {
+                others.add(entry.get("code") + " (" + entry.get("subject") + ")");
+            }
+        }
+        return others.isEmpty() ? null : "the gate failed for more than failed tests: " + others;
     }
 
     private static Map<String, Object> inventory(Workspace workspace) throws IOException {

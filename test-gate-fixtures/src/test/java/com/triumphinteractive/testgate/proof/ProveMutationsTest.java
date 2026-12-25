@@ -12,14 +12,15 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.SortedSet;
-import java.util.TreeSet;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ProveMutationsTest {
 
-    private static final Map<String, Object> PLAN = Map.of("planId", "plan-1");
+    private static final Map<String, Object> PLAN = Map.of("planId", "plan-1",
+            "selectedTests", Map.of(":test", List.of("p.OneTest", "p.TwoTest")), "mayNotRun", Map.of());
+    private static final Map<String, Object> FAILED_TEST = problem("TEST_FAILED", "p.OneTest");
 
     @TempDir
     Path directory;
@@ -47,29 +48,62 @@ class ProveMutationsTest {
 
     @Test
     void killCountsOnlyIfTheGateReportedIt() throws IOException {
-        SortedSet<String> red = new TreeSet<>(Set.of(":test p.OneTest"));
+        report("test", "p.OneTest", 1);
+        report("test", "p.TwoTest", 0);
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
         // A build that failed for another reason than its tests, such as a broken task, has red reports as well.
-        assertNotNull(ProveMutations.unreported(workspace(), PLAN, red));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
 
-        receipt("plan-1", "FAILED", 1);
-        assertNull(ProveMutations.unreported(workspace(), PLAN, red));
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST));
+        assertNull(ProveMutations.unreported(workspace(), PLAN, reports));
 
-        receipt("plan-0", "FAILED", 1);
-        assertNotNull(ProveMutations.unreported(workspace(), PLAN, red), "receipt of another plan");
-        receipt("plan-1", "PASSED", 1);
-        assertNotNull(ProveMutations.unreported(workspace(), PLAN, red), "the gate passed");
-        receipt("plan-1", "FAILED", 0);
-        assertNotNull(ProveMutations.unreported(workspace(), PLAN, red), "failed for something else");
+        receipt("plan-0", "FAILED", 1, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "receipt of another plan");
+        receipt("plan-1", "PASSED", 1, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "the gate passed");
+        receipt("plan-1", "FAILED", 0, List.of(FAILED_TEST));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports), "failed for something else");
+    }
+
+    /** A gate that fails because a test task did not run has not shown that the selected tests catch the mutant. */
+    @Test
+    void killNeedsEverySelectedTestAndNoOtherProblem() throws IOException {
+        report("test", "p.OneTest", 1);
+        report("test", "p.TwoTest", 0);
+        ProveMutations.Reports reports = ProveMutations.reports(workspace());
+
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("TASK_NOT_EXECUTED", ":smoke")));
+        assertEquals("the gate failed for more than failed tests: [TASK_NOT_EXECUTED (:smoke)]",
+                ProveMutations.unreported(workspace(), PLAN, reports));
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("TEST_NOT_EXECUTED", "p.ThreeTest")));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST, problem("FEWER_TESTS", "p.TwoTest")));
+        assertNotNull(ProveMutations.unreported(workspace(), PLAN, reports));
+
+        // Whatever the receipt says: the plan and the reports are read here, too.
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST));
+        Map<String, Object> wider = new TreeMap<>(PLAN);
+        wider.put("selectedTests", Map.of(":test", List.of("p.OneTest", "p.TwoTest"), ":smoke", List.of("p.OneTest")));
+        assertEquals("the plan selected [:smoke p.OneTest], but they have no report",
+                ProveMutations.unreported(workspace(), wider, reports));
+        // A class that had no tests in the baseline may still have none.
+        wider.put("mayNotRun", Map.of(":smoke", List.of("p.OneTest")));
+        assertNull(ProveMutations.unreported(workspace(), wider, reports));
     }
 
     private Workspace workspace() {
         return new Workspace(directory, directory);
     }
 
-    private void receipt(String planId, String outcome, int failed) throws IOException {
+    private static Map<String, Object> problem(String code, String subject) {
+        return Map.of("code", code, "subject", subject, "message", code, "path", List.of());
+    }
+
+    private void receipt(String planId, String outcome, int failed, List<Map<String, Object>> problems)
+            throws IOException {
         CanonicalJson.writeFile(directory.resolve("build/test-gate/receipt.json"), Map.of("planId", planId, "outcome",
-                outcome, "executedInventory", Map.of(":test", Map.of("p.OneTest", Map.of("failed", failed),
-                        "p.TwoTest", Map.of("failed", 0)))));
+                outcome, "problems", problems, "executedInventory", Map.of(":test", Map.of(
+                        "p.OneTest", Map.of("failed", failed), "p.TwoTest", Map.of("failed", 0)))));
     }
 
     private void report(String task, String name, int failures) throws IOException {
