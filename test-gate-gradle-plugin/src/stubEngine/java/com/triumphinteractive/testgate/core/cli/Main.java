@@ -179,12 +179,15 @@ public final class Main {
         if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "results"))) {
             problems.add("test owners of " + task + " have the members " + owners.keySet());
         }
+        if (CanonicalJson.number(owners.get("schemaVersion"), "schemaVersion") != 2) {
+            problems.add("test owners need schemaVersion 2");
+        }
         if (!task.equals(owners.get("task")) || !run.equals(owners.get("run"))) {
             problems.add("test owners of " + task + " and " + run + " are those of " + owners.get("task") + " and "
                     + owners.get("run"));
         }
         for (Object entry : CanonicalJson.array(owners.get("results"), "results")) {
-            if (!object(entry).keySet().equals(Set.of("classes", "executed", "skipped", "failed", "childless"))) {
+            if (!object(entry).keySet().equals(Set.of("classes", "method", "executed", "skipped", "failed", "childless"))) {
                 problems.add("test owners of " + task + " have an entry with the members " + object(entry).keySet());
             }
         }
@@ -237,7 +240,8 @@ public final class Main {
                     "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
             case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "testOwners", "recordingId",
                     "executions", "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
-            case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "junitXml", "testOwners",
+            case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "baselineGraph",
+                    "junitXml", "testOwners",
                     "executions", "toolchain", "killSwitch", "auditLog", "otherGateFiles", "tripOnMissedFailure",
                     "infrastructureFailures", "output");
             case "explain" -> Set.of("headGraph", "baseline", "file", "test");
@@ -359,7 +363,7 @@ public final class Main {
             // The receipt has the full id, so nothing shorter can be equal to it.
             case "head" -> require(value == null
                     || value instanceof String id && id.matches("[0-9a-f]{40}|[0-9a-f]{64}"), "head " + value);
-            case "baselineCoverage" -> {
+            case "baselineCoverage", "baselineGraph" -> {
                 if (value != null) {
                     absolute(value);
                 }

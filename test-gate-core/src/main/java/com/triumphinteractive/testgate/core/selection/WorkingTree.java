@@ -98,11 +98,12 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
      * @param recorded   the files of the source directories at the baseline, each as {@link FileContent#recorded}
      *                   names it
      * @param stored     converts the SHA-256 of a file to the form of {@code recorded}
+     * @param deleted    true if a missing input was also removed from disk
      * @param checkedOut path to the line ending with which a checkout of the baseline commit writes the file here.
      *                   Asked only for a file that differs from the baseline in its line ending alone
      */
     public WorkingTree comparedWith(Map<String, String> recorded, UnaryOperator<String> stored,
-            Supplier<Map<String, LineEnding>> checkedOut) {
+            Predicate<String> deleted, Supplier<Map<String, LineEnding>> checkedOut) {
         SortedMap<String, ChangedFile.Status> statuses = new TreeMap<>();
         changes.forEach(change -> statuses.put(change.path(), change.status()));
         SortedSet<String> paths = new TreeSet<>(recorded.keySet());
@@ -125,7 +126,7 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
             } else if (before == null) {
                 statuses.put(path, ChangedFile.Status.ADDED);
             } else if (now == null) {
-                statuses.put(path, ChangedFile.Status.DELETED);
+                statuses.put(path, deleted.test(path) ? ChangedFile.Status.DELETED : ChangedFile.Status.EXCLUDED);
             } else if (before.equals(now.recordedWithOtherEnding(stored))) {
                 otherEnding.add(path);
             } else if (!sameBytes) {

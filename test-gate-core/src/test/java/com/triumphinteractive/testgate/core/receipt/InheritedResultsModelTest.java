@@ -79,10 +79,23 @@ class InheritedResultsModelTest {
          * @return the codes of the problems, sorted
          */
         List<String> verify(boolean nested) {
-            GraphFixture graph = new GraphFixture().put("p/Base", BASE_SOURCE, true);
+            GraphFixture graph = nested ? new GraphFixture().put("p/Base", BASE_SOURCE, true)
+                    .put("p/Base$Cases", BASE_SOURCE, true, "inherited()V=1")
+                    : new GraphFixture().put("p/Base", BASE_SOURCE, true, "inherited()V=1");
             expected.forEach((task, tests) -> tests.forEach(test -> graph.test(task, test.replace('.', '/'))
+                    .put(test.replace('.', '/'), "src/test/java/" + test.replace('.', '/') + ".java", true, "own()V=1")
                     .supertypes(test.replace('.', '/'), "p/Base")));
-            Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", false, List.of(), escalations,
+            GraphFixture base = graph.copy();
+            List<Reason> changes = new ArrayList<>(escalations);
+            for (Ran ran : before) {
+                String type = ran.test().replace('.', '/');
+                if (!graph.classes.containsKey(type)) {
+                    String source = "src/test/java/" + type + ".java";
+                    base.put(type, source, true, "own()V=1").supertypes(type, "p/Base");
+                    changes.add(new Reason("TEST_WEAKENED", "file:" + source, "deleted", List.of()));
+                }
+            }
+            Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", false, List.of(), changes,
                     expected, expected, new TreeMap<>(), new TreeMap<>(), List.of());
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
@@ -93,8 +106,8 @@ class InheritedResultsModelTest {
             SortedMap<String, String> markers = new TreeMap<>();
             expected.keySet().forEach(task -> markers.put(task, "plan"));
             RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app", new WorkingTree("h", false,
-                    List.of(), new TreeMap<>()), sources, new TreeMap<>(), "sha256", graph.data(null), "g", baseline,
-                    "c", new TreeMap<>(Map.of("java", "21")), markers, counts(after, nested), new TreeSet<>(), false));
+                    List.of(), new TreeMap<>()), sources, new TreeMap<>(), "sha256", graph.data(null), "g",
+                    base.data(null), baseline, "c", new TreeMap<>(Map.of("java", "21")), markers, counts(after, nested), new TreeSet<>(), false));
             return result.problems().stream().map(Reason::code).sorted().toList();
         }
 
@@ -209,8 +222,8 @@ class InheritedResultsModelTest {
 
     /**
      * Two classes that ran the inherited test once in each of their tasks, and then run in any of the two tasks. An
-     * edit of a class or of the base class, such as another tag, explains that a class runs elsewhere. It does not
-     * explain that it runs less often. Without an edit a class has to run where it ran.
+     * edit of a class, of the base class, or of the build script explains that a class runs elsewhere. None of them
+     * explains that it runs less often.
      */
     @Test
     void twoTasksAndClassesThatRunElsewhere() {
@@ -248,8 +261,8 @@ class InheritedResultsModelTest {
                                     }
                                 }
                             }
-                            boolean bad = lostATask(firstBefore, firstNow, firstEdited || baseEdited)
-                                    || lostATask(secondBefore, secondNow, baseEdited);
+                            boolean bad = Integer.bitCount(firstNow) < Integer.bitCount(firstBefore)
+                                    || Integer.bitCount(secondNow) < Integer.bitCount(secondBefore);
                             String what = "before " + firstBefore + " " + secondBefore + ", now " + firstNow + " "
                                     + secondNow + ", flags " + flags;
                             check(scenario, bad, !bad, what);
@@ -259,11 +272,6 @@ class InheritedResultsModelTest {
             }
         }
         assertEquals(3 * 3 * 4 * 4 * 32, checked);
-    }
-
-    /** @param before the tasks that ran the class, as bits; {@code now} likewise */
-    private static boolean lostATask(int before, int now, boolean edited) {
-        return edited ? Integer.bitCount(now) < Integer.bitCount(before) : (before & ~now) != 0;
     }
 
     /**

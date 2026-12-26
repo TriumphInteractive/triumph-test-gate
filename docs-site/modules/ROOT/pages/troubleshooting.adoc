@@ -127,7 +127,7 @@ A row removed from the data file of a parameterized test, without an edit of the
 FULL: UNMAPPED_FILE: Nothing is known about what depends on src/test/resources/prices.csv.
 
 > The test gate failed (verify):
-  FEWER_TESTS: com.example.PriceListTest ran '[3] "1", "9", "9"' 0 times in :test, and 1 times in the baseline.
+  FEWER_TESTS: com.example.PriceListTest ran 'price(String, String, String)' 2 times in :test, and 3 times in the baseline.
   FEWER_TESTS: com.example.PriceListTest ran 2 tests in :test, and 3 in the baseline.
 ----
 
@@ -163,17 +163,17 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 [cols="2,3,3",options="header"]
 |===
 |What happened |What the gate does |What to do
-|You deleted a test or a test class, changed a test, or removed the last test of a class that stays as a helper |The plan runs everything, with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. The check accepts the smaller number, also zero, because the plan saw the edit |Nothing. The review sees the reason in the plan
+|You removed a method or class or reduced the number of rows |The plan runs everything with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. An edit can explain a removed method or fewer invocations of a method that still runs |Review the notices. If the method still exists but never runs, check tags and filters
 |You made a test class abstract |If a subclass runs its tests, the run passes. If not, `TEST_NOT_EXECUTED` with `It still has tests, or a base class from a library that can have some, and no test class runs them` |Add a subclass that runs the tests, make the class concrete again, or delete the tests
 |You renamed a test class, with or without a move |The plan runs everything, and the run passes: for the gate, one class was deleted and one is new. It does not compare their tests |Check in the review that no test got lost
 |A test ran less often, and no edit of its file explains it |`FEWER_TESTS`, with both numbers |Find what took the test away: a tag, a data file with fewer rows, a test factory that makes fewer tests, or <<names,a name that changes>>
 |A selected test class has no result |`TEST_NOT_EXECUTED`. For a class of the baseline that you edited, the message says why the edit does not explain it |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
 |The baseline has results of a class, the graph finds no test in it, and you did not edit it |`TEST_NOT_EXECUTED` with `the graph finds no test in it` |Something else took its tests away, for example a change in a base class or a library. Restore them, or delete the class
 |A test of the baseline is skipped now |`NEW_SKIP`, with the name and both numbers |Something that the test assumes is missing here, for example a service or an environment variable: provide it. If you disabled it on purpose, see below
-|You added a test that is disabled, or a class of disabled tests |The run passes with a `Note:`, if the baseline does not know the name and no test of the baseline is missing in this run |Nothing
-|You renamed a test and disabled it, or replaced a test by a disabled one |`NEW_SKIP`: the old name is missing in the same run, so the skipped test may stand in for it |Enable the test. If you want the skip, see below. Two steps don't help: a baseline with only the new name knows the test, and refuses its skip too
+|You added a disabled test |The receipt names a skip without history |Check the skip in review
+|You renamed a method or class and disabled a test in the same change |The removal and unknown skip can pass with notices |Compare the old and new tests before accepting the result
 |You moved a test class to another test task, by its source set or by a tag |Everything runs (`TEST_WEAKENED`, for another source set also xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The check passes if the other tasks ran every test that the baseline has of the class. For a tag it prints a `Note:` |Nothing
-|You moved a test class, and a test got lost, or no task runs the class, for example because of a typing error in the tag |`TEST_NOT_EXECUTED` or `FEWER_TESTS`, with the first name that is missing, or `no other task has a result of it` |Correct the tag or the pattern, so that one task runs the class. If you also renamed a test method and the class kept its name, do it in two steps with a baseline in between. A test that is also disabled now is a `NEW_SKIP`
+|A test got lost after moving its class, or a class was excluded from compilation |`TEST_NOT_EXECUTED` or `FEWER_TESTS` |Check source sets, tags and filters. A change to the build alone cannot remove the obligation to run a test
 |You renamed a test task |Everything runs (xref:escalations.adoc#NEW_TEST_TASK[`NEW_TEST_TASK`], xref:escalations.adoc#TEST_TASK_MISSING[`TEST_TASK_MISSING`]), and its classes are compared with those of the old task |Nothing, if no test got lost on the way
 |===
 
@@ -192,11 +192,9 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 [#names]
 === Test Names That Change
 
-Names with a time, a random value, or the hash code of a class without a package differ in every run, so the check fails with `FEWER_TESTS`. Use stable display names.
+Jupiter reports the method above its invocations, even when two methods print the same row labels. Spock reports the feature above unrolled rows. The gate compares counts per method or feature. A different display name has no effect on that comparison.
 
-Object identity hash codes such as `com.example.Row@1fa3c` are ignored in names. About one object in 32768 has a hash code with fewer than five digits, which could also be a label and is therefore not ignored. If an unchanged test fails the check for that reason, repeat the run, or record a new baseline if the short hash code is in the baseline. Give parameterized values a `toString()` or a display name to avoid it.
-
-Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The gate prints a `Note:` and adds a notice to the receipt in that case.
+Some runners supply only row names, including Vintage parameterized tests. Keep those names stable. If a row name changes, the gate may have no evidence that the old test was removed and can report `FEWER_TESTS`.
 
 A `@TestFactory` that makes no tests counts as one test that ran, namely the factory itself. The gate can't know that it should have made some: it only misses tests that the baseline had. Gradle 9.0.0 writes no XML report for such a factory, but the owners file has it.
 

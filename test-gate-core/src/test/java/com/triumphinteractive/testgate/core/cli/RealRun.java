@@ -33,7 +33,7 @@ final class RealRun {
     }
 
     final EngineProject project;
-    private final Tasks tasks;
+    private Tasks tasks;
     /** Whether the reports are those of Gradle 9.9.4, else those of Gradle 9.0.0. */
     boolean filePerRun = true;
     /** The results of each task. The second list is {@code null} if there is no second task. */
@@ -57,6 +57,14 @@ final class RealRun {
             write("src/test/java/p/AdderTest.java", "package p;\n@org.junit.jupiter.api.Tag(\"fast\")\n"
                     + "class AdderTest {\n    @org.junit.jupiter.api.Test void one() { new Adder().add(1, 2); }\n}\n");
         }
+    }
+
+    /** An edit of the build script: a new task runs the tag "slow", and {@code :test} leaves it out from now on. */
+    void addSlowTask() {
+        tasks = Tasks.WITHOUT_SLOW;
+        project.discovery.put("excludeTags", "[slow]");
+        project.secondTask = ":slowTest";
+        project.splitByTag = true;
     }
 
     void write(String path, String source) throws Exception {
@@ -157,7 +165,7 @@ final class RealRun {
         Map<String, Object> selected = CanonicalJson.object(plan.get("selectedTests"), "selectedTests");
         first = selected(first, selected.get(":test"));
         if (second != null) {
-            second = selected(second, selected.get(":integrationTest"));
+            second = selected(second, selected.get(project.secondTask));
         }
         writeResults();
         return plan;

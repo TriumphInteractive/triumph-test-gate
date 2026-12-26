@@ -68,8 +68,8 @@ After the tests, `testGateVerify` compares the results of the test tasks with th
 * No test failed, not even in an attempt that a retry made good.
 * Every planned test class has a result, from a test task that ran for this plan.
 * In a scoped run, no other test class has a result.
-* No test name of a class ran less often than in the baseline, and no class ran fewer tests in total.
-* No test name was skipped more often than in the baseline.
+* Each recorded method ran often enough across all tasks, with the exceptions below. The check also compares the total number of results per class, including skips.
+* No known method was newly skipped in place of a previous execution.
 * In a scoped run, the kill-switch was not tripped in the meantime.
 * The commit, the changed files, the graph, the baseline, the toolchain, and the seal key are still those of the plan.
 
@@ -95,16 +95,16 @@ The check is strict about what is missing, and it accepts the following:
 |Accepted |Why
 |More tests, and more invocations of a test, than in the baseline |The numbers of the baseline are minimums. A new test has nothing to be compared with
 |A test that the baseline already skipped |Only a new skip fails the run
-|A skipped test that the baseline does not know, if no test of the baseline is missing in this run |A new disabled test takes nothing away. If an old test is missing in the same run, the skipped one may stand in for it, and the run fails. The receipt gets a notice
+|A skip of a method the baseline does not know |The receipt names the skip. Review it alongside any removals, especially after a rename
 |In a full run, test classes that the plan does not name |A full run executes whatever the test tasks find
 |A planned class without a result in one test task, if another task ran it and the baseline had no result for it in this task |Two tasks can share classes and split them by tag
-|A class of the baseline whose tests all ran in another test task, after an edit of its source |A tag moved it. The receipt gets a notice. The same names must have run at least as often as in all tasks of the baseline together
+|A class whose tests ran in another test task |A tag or a build change can move tests without editing the class. Each execution counts once, including in a new task
 |A class of the baseline that has no test any more, after an edit of its source |It stays as a helper, or it became abstract and a subclass runs its tests. The plan requires all tests because of the edit. Tests that are still in the source and that no class runs fail the run
 |A test class whose file was deleted or renamed |The plan requires all tests because of it. The gate does not compare a new class with an old one of another name, so a reviewer has to look for lost tests
 |A planned class without a result that had no test in the baseline and whose members are the same (`mayNotRun` in the plan) |It is selected in case an edit gave it a test, and it may still have none
 |A planned class without a result of which the graph can't tell whether it is a test, because it depends on a library |The test task ran and found no test in it. The receipt gets a notice
-|Fewer tests in a class whose source was edited in a way that can remove tests |Such an edit requires all tests (xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]), and the counts of the old test then say nothing. With `enforceAppendOnlyTestEdits = false` this holds for every changed test source. It does not hold if the plan could not compare the sources with the commit of the baseline
-|No comparison with the baseline at all |Without a baseline that can be read, and for a test task that was added while all tasks of the baseline are still there. A renamed task is compared with the old one
+|A named source edit removed a method, or reduced its number of invocations |The gate checks the method in both graphs. A method that still exists and ran before must run at least once. A change of display name has no effect
+|No comparison with a baseline |Only when no baseline can be read. A new task participates in the comparison when there is a baseline
 |===
 
 So `PASSED` says that the planned classes ran, that no reported test failed, and that no loss and no new skip is unexplained compared with the baseline, if there is one. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.

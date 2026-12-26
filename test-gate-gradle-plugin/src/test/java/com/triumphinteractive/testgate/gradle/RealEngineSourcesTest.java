@@ -4,9 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,14 +35,6 @@ class RealEngineSourcesTest {
         RealEngineTest fixture = new RealEngineTest();
         fixture.directory = directory;
         return fixture.fixture(script);
-    }
-
-    private static void git(Path repository, String... arguments) throws Exception {
-        List<String> command = new ArrayList<>(List.of("git", "-c", "user.name=test", "-c",
-                "user.email=test@example.com"));
-        command.addAll(List.of(arguments));
-        assertEquals(0, new ProcessBuilder(command).directory(repository.toFile()).inheritIO().start().waitFor(),
-                command.toString());
     }
 
     private static String decision(TestProject project) {
@@ -122,11 +114,10 @@ class RealEngineSourcesTest {
         assertFalse(recorded.read(CIRCLE).contains("\r"), "the fixture is recorded with line feeds");
         recorded.run(MERGE, COLLECT);
         // The baseline travels with the commits.
-        git(origin, "-c", "core.autocrlf=false", "add", "-A");
-        git(origin, "commit", "-q", "-m", "Baseline of the gate");
+        ThrowawayGit.commitAll(origin, "Baseline of the gate");
 
         Path clone = directory.resolve("clone");
-        git(directory, "clone", "-q", "-c", "core.autocrlf=true", origin.toString(), clone.toString());
+        ThrowawayGit.run(directory, "clone", "-q", "-c", "core.autocrlf=true", origin.toString(), clone.toString());
         TestProject project = TestProject.published(clone);
         assertTrue(project.read(CIRCLE).contains("\r\n"), "the checkout has other line endings");
         assertTrue(project.read(".test-gate/baseline/coverage.json").contains("\r\n"));

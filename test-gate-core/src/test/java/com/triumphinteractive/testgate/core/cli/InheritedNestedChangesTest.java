@@ -8,6 +8,7 @@ import static com.triumphinteractive.testgate.core.cli.RealRun.heir;
 import static com.triumphinteractive.testgate.core.cli.RealRun.ran;
 import static com.triumphinteractive.testgate.core.cli.RealRun.testClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import java.nio.file.Path;
@@ -119,8 +120,7 @@ class InheritedNestedChangesTest {
 
         run.withoutRunOf("p.UpperTest", NESTED);
         run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'inherited()' 0 times in the other tasks, and 1 "
-                + "times in the baseline of :test, which does not have the class any more.",
-                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
+                + "times in the baseline of :test, which does not have the class any more.");
     }
 
     /**
@@ -144,8 +144,7 @@ class InheritedNestedChangesTest {
         run.commitPlanAndRun();
         assertEquals(1, run.second.stream().filter(ran -> ran.runner().equals("p.UpperTest")).count());
         run.fails("FEWER_TESTS: p.UpperTest ran 'own()' 0 times in the other tasks, and 1 times in the "
-                + "baseline of :test",
-                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
+                + "baseline of :test");
     }
 
     @Test
@@ -475,13 +474,13 @@ class InheritedNestedChangesTest {
     }
 
     /**
-     * An edit of a base class that is no plain addition explains a missing test of each class below it. The plan
-     * names it as a weakened test and runs everything, and a person decides. It explains no class without any result.
-     * That holds for a test of the nested class and for one that the base class declares alike.
+     * An edit of a base class explains a missing test of each class below it if it removed that test, and not if the
+     * base class still has it. It explains no class without any result. That holds for a test of the nested class and
+     * for one that the base class declares alike.
      */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void namedEditOfTheBaseClassExplainsAMissingTestButNoClassWithoutResults(boolean nested) throws Exception {
+    void namedEditOfTheBaseClassExplainsOnlyTheTestThatItRemoved(boolean nested) throws Exception {
         start(Tasks.ONE);
         String source = nested ? base("", "first", "second") : "package p;\nabstract class Base {\n"
                 + RealRun.test("first") + RealRun.test("second") + "}\n";
@@ -495,11 +494,17 @@ class InheritedNestedChangesTest {
         assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(plan), run.project.output);
         run.passes();
         var all = run.first;
-        run.without(ran -> ran.runner().equals("p.UpperTest") && !ran.name().equals("own()"));
-        run.passes();
+        run.without(ran -> ran.runner().equals("p.UpperTest") && ran.name().equals("first()"));
+        run.fails("FEWER_TESTS: " + (nested ? NESTED + " (run by p.UpperTest)" : "p.UpperTest") + " ran 'first()' 0 "
+                + "times in :test, and 1 times in the baseline. The method is still there");
         run.first = all;
         run.without(ran -> ran.runner().equals("p.LowerTest"));
         run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
+
+        run.write(BASE, source.replaceFirst(" *@Test void first.*\n| *@org.junit.jupiter.api.Test void first.*\n", ""));
+        run.commitPlanAndRun();
+        assertEquals(List.of(), run.first.stream().filter(ran -> ran.name().equals("first()")).toList());
+        run.passes();
     }
 
     /** Probe B: the child inherits what the base class ran itself, and its own run of that is all that is left. */
@@ -518,7 +523,8 @@ class InheritedNestedChangesTest {
         assertEquals(Map.of(":test", List.of("p.AdderTest", "p.ChildTest", "p.UpperTest")), plan.get("selectedTests"));
         run.passes();
         run.without(ran -> ran.runner().equals("p.ChildTest"));
-        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.");
+        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.",
+                "TEST_NOT_EXECUTED: p.ConcreteBaseTest ran 'own()' 1 times in :test in the baseline.");
     }
 
     /** Probe A: a bridge or a type argument changes nothing about the class that runs the nested class. */
@@ -570,13 +576,10 @@ class InheritedNestedChangesTest {
         run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
 
-    /**
-     * A skipped test that the baseline does not know takes nothing away, unless a test of the baseline is missing:
-     * then it may be that one with another name.
-     */
+    /** Removing a method and adding a disabled one leaves a notice for each. */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void skippedTestThatReplacesARemovedOneIsANewSkip(boolean inherited) throws Exception {
+    void newSkipAndRemovedMethodAreBothNamed(boolean inherited) throws Exception {
         start(Tasks.ONE);
         String off = "    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test void later() { }\n";
         String before = base("", "inherited", "removed");
@@ -594,14 +597,8 @@ class InheritedNestedChangesTest {
             run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + off));
         }
         assertDecision("FULL", run.commitPlanAndRun());
-        String lost = " 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but ";
-        if (inherited) {
-            String why = "p.Base$Cases (run by p.LowerTest) ran 'removed()' 0 times in :test and 1 times in the baseline";
-            run.fails("NEW_SKIP: p.Base$Cases (run by p.LowerTest) skipped 'later()'" + lost + why,
-                    "NEW_SKIP: p.Base$Cases (run by p.UpperTest) skipped 'later()'" + lost + why);
-        } else {
-            run.fails("NEW_SKIP: p.UpperTest skipped 'later()'" + lost
-                    + "p.UpperTest ran 'removed()' 0 times in :test and 1 times in the baseline");
-        }
+        run.passes();
+        assertTrue(run.project.output.contains("removed 'removed()'"), run.project.output);
+        assertTrue(run.project.output.contains("skipped 'later()'"), run.project.output);
     }
 }

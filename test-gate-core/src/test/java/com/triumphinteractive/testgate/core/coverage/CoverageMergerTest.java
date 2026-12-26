@@ -76,7 +76,7 @@ class CoverageMergerTest {
         CoverageJson.writeFile(file, baseline);
         assertEquals(baseline, CoverageJson.readFile(file));
         String text = Files.readString(file);
-        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 1", "\"schemaVersion\": 2"),
+        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 2", "\"schemaVersion\": 1"),
                 text.replace("\"tests\": 1", "\"tests\": -1"), text.replace("\"commitSha\"", "\"commit\""),
                 text.replace("\"initialized\": [\n    \"p/A\"", "\"initialized\": [\n    \"p/Z\""))) {
             Files.writeString(file, other);

@@ -22,6 +22,8 @@ NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A sc
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
+The graph, coverage and test owners files use version 2. Record a new baseline if you have older files. The owners file groups results by class chain and method. The gate uses display names to check the XML and method counts to compare runs.
+
 WARNING: `coverage.json`, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 
 The xref:configuration.adoc#rules[rules] do not apply to the baseline, the kill-switch file, and the audit log, wherever they are, and they do not make the working tree count as changed. A committed baseline that differs from the one at the baseline commit still appears in `changedFiles`. The kill-switch file and the audit log never do.

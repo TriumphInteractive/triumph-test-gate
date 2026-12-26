@@ -10,7 +10,9 @@ public record ChangedFile(String path, Status status) implements Comparable<Chan
     public enum Status {
         ADDED,
         MODIFIED,
-        DELETED
+        DELETED,
+        /** Left the source directories without a deletion on disk. */
+        EXCLUDED
     }
 
     @Override

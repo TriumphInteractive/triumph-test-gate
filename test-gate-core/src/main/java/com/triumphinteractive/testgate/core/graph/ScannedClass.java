@@ -58,6 +58,7 @@ final class ScannedClass {
     final String shapeDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
+    final SortedSet<String> spockFeatures = new TreeSet<>();
     final SortedSet<String> uses;
     final SortedSet<String> nest;
     final SortedSet<String> strings;
@@ -106,6 +107,17 @@ final class ScannedClass {
             List<String> own = new ArrayList<>();
             addNames(own, method.visibleAnnotations, method.invisibleAnnotations);
             annotations.addAll(own);
+            if (method.visibleAnnotations != null) {
+                for (AnnotationNode annotation : method.visibleAnnotations) {
+                    if ("Lorg/spockframework/runtime/model/FeatureMetadata;".equals(annotation.desc)) {
+                        for (int i = 0; i < annotation.values.size(); i += 2) {
+                            if ("name".equals(annotation.values.get(i))) {
+                                spockFeatures.add((String) annotation.values.get(i + 1));
+                            }
+                        }
+                    }
+                }
+            }
             addNames(annotations, method.visibleTypeAnnotations, method.invisibleTypeAnnotations);
             addParameterNames(method.visibleParameterAnnotations);
             addParameterNames(method.invisibleParameterAnnotations);

@@ -173,7 +173,9 @@ public final class GraphBuilder {
                     Collections.unmodifiableSortedSet(supertypes),
                     Collections.unmodifiableSortedSet(type.annotations),
                     (type.access & Opcodes.ACC_INTERFACE) != 0,
-                    testClass));
+                    testClass,
+                    (type.access & Opcodes.ACC_ABSTRACT) != 0,
+                    Collections.unmodifiableSortedSet(type.spockFeatures)));
         }
         return names;
     }

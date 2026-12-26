@@ -402,8 +402,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   separate now.
   - *Can it be read?* `coverage.json` and `graph.json` exist, can be parsed, are from the same commit, and are from
     a green run. Then `selection.json` names both (`baselineCoverageSha256`, `baselineGraphSha256`), whatever else
-    is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the rules for
-    renamed tasks and moved tests (section 9), and `BASELINE_CHANGED` if the file is another one by then. The plan
+    is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the
+    account of section 9 ("What the baseline still owes"), and `BASELINE_CHANGED` if the file is another one by then. The plan
     takes from it which tests there are (**Changed**: it took them from the head graph alone): a class of the
     baseline that still exists is selected also if the graph finds no test in it any more, unless the graph found
     its tests at the baseline and the plan names the edit that removed them (section 9, classes without a result),
@@ -415,14 +415,14 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     With the other three reasons nothing vouches for `B` or `B` is not there: `baseCommit` is `null`, no source is
     compared, and no edit of a test is known. `verify` therefore excuses no missing test there: `FEWER_TESTS` fails
     also for a test whose source was edited. It also goes through every class of the baseline, not only those with
-    a result (**Changed**): a class with results in the baseline that has none in its task (or, for a renamed
-    task, in the task that is compared with it) and is not selected there fails with `FEWER_TESTS`, which covers a
-    deleted test class and a task that does not take part any more; a class that lost its only test is selected and
+    a result (**Changed**): a class with results in the baseline that has none in this run and is not selected
+    fails with `FEWER_TESTS`, which covers a
+    deleted test class and a task that does not take part any more while no other task runs its tests; a class that lost its only test is selected and
     fails with `TEST_NOT_EXECUTED`. Each of these messages ends with the reason of the plan and what to do: for
     `BASELINE_COMMIT_UNAVAILABLE` to fetch the history, for `BASELINE_UNSEALED` that a run which can check the seal
-    decides, normally that of CI with the seal key. With a base commit the plan saw the edit, and a deleted test
-    class is no problem of the verification; neither is a class that stays without a test (section 9, classes
-    without a result).
+    decides, normally that of CI with the seal key. With a base commit a named edit can explain a deletion. If a
+    recorded class loses its compiled output without a named edit of its source, the plan requires a full run
+    and the class still owes its results (section 9). An unresolved source cannot explain a deletion.
   - *Not readable* (`BASELINE_MISSING`; `BASELINE_INVALID` for a file that cannot be parsed, files of two commits, or
     a red recording): there is nothing to compare with, both members are `null`, and the run is `FULL`. Known limit:
     whoever deletes or damages the files of the baseline turns the comparison off. The plan says so with its reason,
@@ -1309,23 +1309,11 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
 XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
-class of a shard has a result. Changes to the model: `CoverageBaseline` gets `SortedSet<String> initialized`;
-`TestCounts` gets `SortedMap<String, SortedMap<String, Integer>> methods`, the number of executed invocations by
-reported class and by test name, and `skippedMethods` with the same form, for example `{"p.ATest": {"a()": 1},
-"p.ATest$Inner": {"a()": 1}}`. The class is a member of its own, also in JSON, because a display name can contain any
-text. Names are kept as they are, invocation indexes included, except that an identity hash code after a qualified
-class name or an array type becomes `#` (`p.Row@1fa3c`). It has 5 to 8 hexadecimal digits without a leading zero, and
-the end of the name, a blank, `,`, `]`, `)`, or `}` follows. Indexes are stable, because the test verifiers accept
-only appended rows as an addition. The run check compares both maps, so that neither a new test nor a skip can stand
-in for a missing old one. Test names with other volatile parts, such as a time or the hash code of a class without a
-package, fail the check.
-
-Hash codes with fewer than 5 digits are kept on purpose: `lib.core@12` and `lib.core@13` can be labels, and a skip could
-move between them unnoticed. On HotSpot (31 random bits) one printed object in 32768 has such a hash code. The check of an
-unchanged test then fails with `FEWER_TESTS` (or `NEW_SKIP`). If it came up in the checked run, a rerun fixes it; if it is in the baseline, a new
-recording does. A test avoids both with a display name or a `toString()`.
-
-Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
+class of a shard has a result. Graph, coverage and test owners use version 2. Record a new baseline for this version.
+The graph records `abstractType` from the class flags and `spockFeatures` from the names in Spock's
+`FeatureMetadata`. The inventory records `methods` and `skippedMethods` by reported class, then by method descriptor
+or feature name, for example `{"p.ATest": {"price(int)": 2}, "p.ATest$Inner": {"refund()": 1}}`. The numbers are
+counts of invocations. Section 9 defines how the plugin identifies the method and checks the XML.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
 later test, and mutable state that tests share within a JVM is visible only through the rules above. The recorder does
@@ -1351,7 +1339,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
-| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class of its family (section 4), is now left out or no longer left out, or a task lost a recorded test class to another task (section 9, "Moved tests") |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task changed, a class of its test family changed exclusion status, a task lost a recorded test to another task, or recorded class output disappeared without a named source edit |
 | `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
@@ -1451,7 +1439,7 @@ optional inputs are `null`. All members are required.
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
 | `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
-| `verify` | `selection`, `headGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
+| `verify` | `selection`, `headGraph`, `baselineGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
 | `clear-killswitch` | `killSwitch`, `reason`, `auditLog` | removes the switch, appends to the audit log |
@@ -1514,31 +1502,51 @@ the plan file once each, and parse and hash the same bytes. A file that somethin
 therefore cannot give a receipt for a plan that was not verified: the receipt has the `planId` and the SHA-256 of the
 plan that `verify` read, and `check-receipt` refuses it if another plan is in the file by then.
 
-**Renamed test task (Changed).** The baseline has no results under a new task name. `verify` compares a task that the
-baseline does not know with every task of the baseline that the plan does not have any more, class by class, so a
-known test that is disabled or lost on the way fails with `NEW_SKIP`, `FEWER_TESTS`, or `TEST_NOT_EXECUTED` as in a
-task that kept its name. A task that was added while all tasks of the baseline are still there has nothing to compare
-with; the tasks of the baseline are checked as always. The plan of such a change is `FULL` in both cases
-(`NEW_TEST_TASK`, `TEST_TASK_MISSING`).
+**What the baseline still owes.** `verify` checks the digests of both baseline files against the plan. A missing
+or changed graph or coverage file after planning fails with `BASELINE_CHANGED`. The unit of comparison is the
+top-level class that ran the test, the reported class, and the method or feature descriptor. A suite and a member
+running on its own have separate histories. A display name is evidence for reconciliation with XML only.
 
-**Moved tests (Changed).** A test class that moves to the source set of another test task is found by the graph in
-the new task and not in the old one any more. The plan then expects it in the new task only (it expected it in both,
-and a green complete run failed with `TEST_NOT_EXECUTED`). The move must not hide a skip or a missing test. For
-every task of the baseline that had the class and does not have it any more, while other tasks do, `verify` looks
-for what that task ran: each reported class and name must have run at least as often in the results of the class
-in all tasks together, and so must the number of its tests, else `FEWER_TESTS` names the task that lost the class.
-The skips of a class in the tasks that have no results of it in the baseline are compared, together, with what it
-skipped in the tasks of the baseline that have no result of it now (`NEW_SKIP`). A skip that came along with its
-class, by source set or by tag, is therefore not new (**Changed**: a class with a disabled test that got the tag of
-another task failed, because only a task that the graph had lost the class from was compared). The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
-the old path and so a complete run. Losing a recorded class to another task is also `TEST_DISCOVERY_CHANGED`
-even if only the class directories changed. A complete run needs a result of it somewhere, bound
-to that plan, even when the remaining tasks previously filtered it out. This does not require a result of a
-deleted class or for a class outside a scoped selection. Two tasks can share their classes and split them by tag: a class that both
-still have is not moved, and each is compared with its own results. If such a class moves to the source set of one
-of them, the other one has lost it, and its part must run in the task that still has the class (**Changed**: that
-task was compared with its own results only, so the part of the other task ran nowhere). A class of the baseline
-that the graph does not take for a test in any task stays where it was, because another test engine may run it.
+- A scoped plan leaves out the results of unselected classes. A selected class owes the executions of the baseline
+  over the participating tasks, including tasks that lost the class. Removing a task, changing its class directories
+  or using another engine does not cancel its history. Without a base commit every recorded class owes everything.
+- Each execution counts once, also when it moved to a new task. A method that ran in two tasks must still run twice.
+  Any shortfall is `FEWER_TESTS`, or `TEST_NOT_EXECUTED` for a selected class with no result. Without an edit the
+  total number of results of the class, skips included, must also hold.
+- An edit is named if the plan lists the source under `TEST_WEAKENED`, or under changed files when append-only
+  checking is off. Check both graphs, so moving a source and deleting a method together works. A class missing
+  from the head graph requires an edit of its own source. With no such edit, including an unresolved source, a
+  task that still participates retains it in the plan and escalates with `TEST_DISCOVERY_CHANGED`. A missing
+  task itself causes `TEST_TASK_MISSING`. A recorded input missing from the source directories but still on disk
+  is excluded, not deleted. That difference alone never names an edit, even without the append-only check.
+  Verification still enforces the results in a full run.
+- A missing method needs an edit of its reported class family and evidence in the two graphs that it existed and
+  is now gone. A filter in a suite cannot remove a method of a member. If only the suite ran that member at the
+  baseline, a change of the member's shape alone need not produce a separate standalone result. With an edit of
+  the family, fewer invocations of a method that still runs are accepted with a notice, for example fewer rows.
+  The number of executions across all tasks must still reach the number of tasks in which the method ran in
+  the baseline and which owe it in this plan. A method still present that ran zero times is never excused by
+  such an edit. A new skip of a known execution is still checked separately.
+- The one exception to counting an execution once is a concrete parent made abstract by a named edit of its own
+  source. Its independent run goes away. For each surviving method, one concrete subclass must execute that method
+  at least as often as the parent did, summed across tasks for that subclass. This includes static nested subclasses.
+  Results of separate subclasses cannot be added together. A subclass may already have run the method before and
+  still owes all its own counts. An override counts only when it runs. A disabled subclass, or no subclass at all,
+  cannot satisfy the parent. A method deleted in the same edit is no longer owed. A concrete parent gets no
+  credit for a subclass's results.
+- A rename is a deletion and an addition. The plan runs everything and notices name removed tests and new skips.
+  **Limit.** Renaming a method or class and disabling or filtering it in the same change can pass. Review those
+  notices, also for a package move or a class split. A change of display name alone leaves history intact.
+  A row replaced by another row of the same method with equal counts cannot be distinguished. An empty
+  factory has one result of its own, so a change from one dynamic test to an empty factory can have the
+  same count. A family edit can also mask a partial count drop caused by a filter. A missing method result
+  still fails if the method exists.
+
+`OwedTestsModelTest` enumerates execution, skip and absence for selected small shapes with one or two owners, one
+or two methods and up to three tasks. Its first model supplies a full plan. Its second model feeds equal and changed
+labels through owners and XML, calls the selector for scoped runs, task removal, missing classes, unresolved sources
+and two renames, and compares with expected counts chosen before building the reports. These shapes do not form a
+full Cartesian product. `OwedTestsTest` exercises the JUnit Platform and `RealEngineOwedTestsTest` uses Gradle.
 
 **Classes without a result (Changed).** A class of the baseline that still exists was selected and had to show a
 result in its task. Three everyday edits take the result away for a good reason, and a green complete run failed
@@ -1556,18 +1564,16 @@ the class stays as a helper, or its tests get a tag with which another test task
   TestNG, jqwik, or ArchUnit, or a feature method of Spock), or it inherits from a type outside of the project that
   could declare tests, and it is in the family of no test class of the head graph. An example is a class made abstract
   without a subclass. Its tests are in the sources and run nowhere, so the run fails with `TEST_NOT_EXECUTED`, and the
-  message says to add a subclass, or to delete the class or its tests. This is not the case of a weakened test: that
-  edit excuses a lower count of a class that ran, and never a class without any result. Known limit: if the only sign
+  message says to add a subclass, or to delete the class or its tests. If a test class inherits its tests, that one has
+  to run them (above). Known limit: if the only sign
   of a test is an annotation of a library that the engine does not know, the class counts as one without tests.
 - *Tests in another task.* The graph does not evaluate tags, so a class of two tasks that share their classes stays
-  a test of both. If a selected class of the baseline has no result in its task, the plan names an edit of its
-  sources as above, and the class has results in other tasks of this plan, `verify` adds up what all tasks of the
-  baseline ran of the class, by reported class and name, and compares it with what the other tasks ran now. If
-  nothing is missing, the task needs no result and a notice says so. This holds for a class that gets the tag of
-  another task and for a class whose last test of this task gets it. The sum is over all tasks, so a class that two
-  tasks ran with the same names must still run twice.
-- *Otherwise* `TEST_NOT_EXECUTED` says why the edit does not explain the missing result: the first name that the
-  other tasks ran less often than the baseline, that no other task has a result of the class, or, for a class in
+  a test of both. If a selected class of the baseline has no result in its task, and has results in other tasks of this
+  plan, the account above decides: if the other tasks ran everything that this one ran of the class, apart from tests
+  that a named edit removed, the task needs no result and a notice says so. This holds for a class that gets
+  the tag of another task and for a class whose last test of this task gets it.
+- *Otherwise* `TEST_NOT_EXECUTED` says what is missing: the first name that ran less often than in the
+  baseline, that no other task has a result of the class, or, for a class in
   which the graph finds no test while the plan names no edit, that its tests have to come back or the class has to
   go if the graph found them before, and that it has to run if another test engine runs it. A class that loses its
   tag and then belongs to no task still fails, because no task runs it.
@@ -1593,18 +1599,17 @@ then count every result for the test class that ran it.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "task": ":test",
   "run": "<the id in the execution marker of this task: the planId, or the recordingId>",
   "results": [
     {
       "classes": ["p.LowerTest", "p.Base$Cases"],
-      "executed": {"a()": 1, "[1] x": 2},
-      "skipped": {"b()": 1},
-      "failed": {"a()": 1},
-      "childless": [
-        {"name": "shown template", "descriptor": "check(int)", "executed": 0, "skipped": 1, "failed": 0}
-      ]
+      "method": "check(int)",
+      "executed": {"[1] x": 1, "[2] y": 1},
+      "skipped": {},
+      "failed": {},
+      "childless": []
     }
   ]
 }
@@ -1619,8 +1624,13 @@ then count every result for the test class that ran it.
   descriptor is one whose `getName()` is its `getClassName()`. If the class name of the result itself is not null, not
   blank, and not the last one of the chain, it is added at the end. Levels without a class, as an invocation of a
   `@ParameterizedClass`, are left out. The chain is empty if nothing in it has a class.
-- One entry of `results` for each chain that has a result, sorted by `classes` as lists of Java strings (a list that is
-  the beginning of another one comes first). An entry always has all five members.
+- One entry per chain and method, sorted first by the list of class names (a prefix comes first), then by method.
+  All six members are required. `method` is `getName()` of the outermost descriptor for that class below its class
+  descriptor, or the result's own name if there is no such parent. Gradle 9.0.0, 9.4.1 and 9.9.4 expose Jupiter
+  method signatures including injected parameters, the template of parameterized and repeated invocations, the
+  factory of dynamic tests, and the Spock feature above unrolled rows. Vintage supplies the plain method name.
+  Its parameterized runner can supply only a row descriptor. Keep that opaque name. A missing opaque result
+  cannot be explained by a method deletion that the graph cannot confirm.
 - `executed`, `skipped`, and `failed` have the tests of the chain: the display name (`getDisplayName()`) and how many
   results have it. `executed` counts the results that were not skipped, a failed one included, and `failed` those of
   them that failed. Every number is an integer of at least 1, a name without such a result is left out, and each name in
@@ -1645,8 +1655,8 @@ default path. A request without the member is a usage error (exit code 3), as fo
 1. **Marker, file, and reports belong together.** A task with an execution marker needs the file, and its `run` is the id
    in the marker. Whether that is the id of this run is the question of the marker, as before (`STALE_EXECUTION`). A task
    without a marker did not finish: if it has a `TEST-*.xml` file, nothing says who ran it, and it is refused.
-2. **The form is exact:** the members above and no others, the numbers in the limits above, no chain twice, no childless
-   row twice, `schemaVersion` 1, the `task` under which the request names the file. Sums that an `int` cannot hold are
+2. **The form is exact.** Check the members and numbers above, no repeated chain and method pair, no childless
+   row twice, `schemaVersion` 2 and the requested `task`. Sums that an `int` cannot hold are
    refused as well.
 3. **File and reports agree**, in both directions: for every reported class and name the numbers of results that were
    executed, skipped, and failed are equal, with the identity hash codes replaced. A test is in the reports under the
@@ -1657,18 +1667,24 @@ default path. A request without the member is a usage error (exit code 3), as fo
      is none.
    - Gradle 9.0.0 writes one only for a skipped one that is not a class, and names it by its `descriptor`.
 4. **A result counts for the outermost class of its chain**, more exactly for the top-level class of it, which is the
-   part of the name before the first `$`. A childless composite counts as its numbers say, with its display name and
-   under the last class of the chain, whether the reports have it or not. A **class** without any test counts as one
-   skipped test of itself with its display name for each time: Gradle reports it as a success also if it was
+   part of the name before the first `$`. A childless composite counts under its method descriptor and the last
+   class of the chain whether the reports have it or not. A **class** without any test counts as one skipped
+   test of itself under its binary name each time. Gradle reports it as a success also if it was
    disabled or its `@BeforeAll` gave up. A failure that a report has for a suite and not for a test case counts for every
    test class with a result under that name, or for the top-level class of the name if there is none.
 5. **Anything else fails closed.** `merge` refuses the recording. `verify` ends with exit code 2, one line
    `TEST_OWNERS: <sentence>` for each problem, and no receipt. The sentence names the task and the file, for rule 3
    the reported class, the name, and both numbers, and the remedy: run the build again, so that the task writes
-   reports and file together, and keep other tasks from writing `TEST-*.xml` files into the report directory. If the
+   reports and file together. If that does not help, another task writes `TEST-*.xml` files into the directory of the
+   JUnit XML reports of the test task, or this version of Gradle reports something in a form that the engine does not
+   know (**Changed**: it named the directory in which the gate keeps its copies). If the
    reports have a merged retry (`flakyFailure`, `rerunFailure`, and the same with `Error`), the sentence says to turn
    `reports.junitXml.mergeReruns` off, which writes several results as one test case. A result with an empty chain is
-   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it.
+   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it. So is one with
+   the class `UnknownClass`, which is what Gradle writes for a descriptor without a class. One such case has a sentence
+   that says what to do (**Changed**: it was told to run the build again): a suite of JUnit 4 that lists nothing that
+   JUnit 4 can run, for example only specifications of Spock 2, is a test of `UnknownClass` with the name of the suite
+   in the file, and one of `Gradle Test Run <task>` in the reports.
 
 *Retries.* A plugin that repeats failed tests, such as `org.gradle.test-retry`, makes each attempt a result of its own.
 
@@ -1681,8 +1697,8 @@ default path. A request without the member is a usage error (exit code 3), as fo
   if the retry reported its success under another name or chain.
 - In a **gate run** every failed result is `TEST_FAILED`, also with a success of the same row. The gate itself sets
   `ignoreFailures`, so that `verify` can report all failures, and the task goes on after a test that failed for good.
-  The file cannot tell the retry of a flaky test from a second test with the same name, for example the invocation
-  `[1] x` of another method, of which one is broken. So no number of attempts stands for a missing test either.
+  Two invocations of the same method can have the same display name, so the gate cannot distinguish a retry
+  from a broken second invocation by this name alone.
   With a retry plugin a flaky test therefore still fails the gate, and the run has to be repeated.
 
 *The recorder names the same class.* A shard names the test class that ran: the outermost class of the chain. `merge`
@@ -1697,29 +1713,25 @@ with `TEST_NOT_EXECUTED`; and a suite that runs its members with other options o
 that ran without them. With the suite as the test class, nothing about it is special: it is selected for everything
 that it ran in the recording, the classes of its members included, and it has its own results to show.
 
-After rule 4 every test class has exactly the results that it ran, in `coverage.json` and in a receipt. The format of
-both is unchanged: the inventory entry of `p.LowerTest` has the counts of `p.Base$Cases` that `p.LowerTest` ran, and that
-of `p.OldSuite` those of `p.OldTest` that the suite ran. All rules of this section then hold for an inherited nested class
+After rule 4 every test class has the results that it ran. In the version 2 inventory the entry of `p.LowerTest`
+has the method counts of `p.Base$Cases` that `p.LowerTest` ran, and that of `p.OldSuite` those of `p.OldTest`
+that the suite ran. All rules of this section then hold for an inherited nested class
 and for a member of a suite as for a test that the class declares itself, without an exception:
 
 - A class is executed if it has a result, and that can be a result of an inherited nested class alone.
 - A new class, a deleted class, a renamed class, a class that moves to another task by its source set or by a tag,
   and a class that no task runs after a typing error in its tag are found by the rules above (`TEST_NOT_EXECUTED`,
-  `FEWER_TESTS`, `NEW_SKIP`, moved tests, classes without a result), each for the class that it happened to. The
+  `FEWER_TESTS`, `NEW_SKIP`, the account, classes without a result), each for the class that it happened to. The
   message adds the class that ran if the reported class does not say it: `p.Base$Cases (run by p.LowerTest)`.
 - The plan selects a test class for the reasons that every class has. It does not select the other classes that inherit
   the same nested class with it any more (`SHARED_RESULTS` is gone, **Changed**).
 - An edit of the base class that can take tests away (`TEST_WEAKENED` for its source, or a changed file without the
-  append-only check) excuses a lower count of every class that inherits from it, as it does for a test that the base
+  append-only check) excuses a test that it removed for every class that inherits from it, as it does for a test that the base
   class declares for its subclasses. It does not excuse a class without any result, and no additional skip.
 - A base class in a library needs nothing special: the chain names the test class of the project that ran its nested
   class.
-- A `@ParameterizedClass` that is disabled or has no invocation does not disturb a recording. If it ran tests in the
-  baseline, its additional skip is `NEW_SKIP`, as for every other disabled test.
-
-A baseline that an engine between the commits `ac43475` and `8551354` of this repository recorded for a project with an
-inherited nested class has the results of all classes in the entry of each of them. No release contains such an
-engine. A run against such a baseline fails with `FEWER_TESTS`; record the baseline again.
+- A disabled `@ParameterizedClass` can be recorded. If it previously ran methods, their missing executions fail
+  verification. A class-level result cannot stand in for them.
 
 *Seen*, not promised by Gradle: the chains and both forms of the reports, in probe builds with Gradle 9.0.0, 9.4.1, and
 9.9.4 and JUnit 6.0.3 (two levels of inherited nested classes, both kinds of suites, a suite in a suite, `Enclosed`,
@@ -1730,24 +1742,21 @@ version writes a test case for it although it has children; tests of an engine w
 Gradle 9.4.1, which reports them under the suite and not under the name that their descriptor has; and with Gradle 9.4
 and later, descriptors with the same names on the whole path, which are one node there.
 
-Tested with the engine: the form and each way to break it; both forms of the reports; every change above with real runs
-of the JUnit Platform, for inherited nested classes and for classes with tests of their own; every combination of one
-to three classes, one or two tests, one or two tasks, and eight changes, where the complete run passes and the missing
-run of any one known class is named; every small case of a model against an independent rule; both kinds of suites with
-their engines, beside their member classes; childless composites; and attempts of a retry in a recording and in a
-gate run. The harness makes the file from the events of the JUnit Platform. That Gradle and the plugin write the
-same is for the tests of the plugin to show.
+The engine tests construct the file from JUnit Platform events. `InheritedResultsModelTest` compares declared
+and inherited results under supplied full plans. Its separate oracle checks required failures and clean cases.
+For some additional skips it checks only equivalence. Plugin tests exercise actual Gradle descriptors and reports.
 
-**Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
-in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
-class and name for this test class in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
-is missing if its class is no test class of the head graph any more, if its class has no result in its task although it
-was selected there or ran in another task, or if one of its names ran less often than in the baseline. This check does
-not ask whether an edit explains the loss, unlike `FEWER_TESTS`: a test that is renamed and disabled, moved to another
-class or task, replaced by another class, or whose parameterized name changes still fails, because the old name is
-missing in the same run. A change that removes a test and adds a skipped one therefore fails too. A new disabled
-test, a new class of disabled tests, and a new skipped invocation next to the unchanged old ones pass. Once a baseline
-has recorded the skip, the name is known and compared as before.
+**Skipped tests (Changed).** `verify` fails with `NEW_SKIP`, in every mode, if a skip can stand in the place of an execution
+of the baseline. For each unit of the account above that a task skips more often than in the baseline:
+
+- *An execution of it is missing* in all tasks together: `NEW_SKIP`, wherever the skip turns up, also in a task that the
+  baseline does not know (**Changed**: a test that moved to a new task and was disabled there passed). No edit excuses it.
+- *All its executions are still there.* A skip that came along from another task is not new. A test that never ran takes
+  nothing away if another task runs it too now, and neither does a skip in a task that the baseline does not know, for
+  example one that runs the same tests with another Java. Every other additional skip is `NEW_SKIP`.
+- *The baseline does not know the unit.* Print a notice naming the skipped method. The check of each missing
+  execution still applies independently. A new name does not inherit a skip or an execution from another name.
+  Once the baseline records the new unit its results are compared as usual.
 
 **`check-receipt` (Changed: new).** For a job that must know that the tests of a commit passed, for example a release. It
 reads the receipt of a run and the plan, nothing else: not the working tree, not the reports, not the baseline. Members:
@@ -2173,7 +2182,7 @@ named as limits in this section.
   - Two test tasks share their classes and split them by tag, and the baseline was recorded on a commit. A class
     that gets the tag of the other task is `FULL` with `TEST_WEAKENED` alone and has no result in its old task. The
     run passes with a notice of the engine about the class, and its receipt is accepted once the edit is committed.
-    If the test also gets another name, the run fails with `TEST_NOT_EXECUTED` for the class.
+    If the task of the new tag does not run it, the run fails with `TEST_NOT_EXECUTED` for the class.
   - Two test tasks split their classes by tag, and a class of each inherits the same `@Nested` class; the one of
     the second task has no test of its own. After a typing error in its tag no task runs it, while the other class
     still runs the nested class. Gradle finds nothing wrong, and the gate fails with `TEST_NOT_EXECUTED` for the

@@ -78,6 +78,7 @@ class RequestTest {
         assertEquals(false, verify.get("tripOnMissedFailure"));
         assertEquals(List.of("demo.NetworkTest"), verify.get("infrastructureFailures"));
         assertEquals(root + "/base/c.json", verify.get("baselineCoverage"));
+        assertEquals(null, verify.get("baselineGraph"));
         assertEquals(root + "/build/test-gate/graph.json", verify.get("headGraph"));
         assertEquals(Map.of(":test", root + "/build/test-gate/executions/test.txt"), verify.get("executions"));
         assertEquals(plan.get("toolchain"), verify.get("toolchain"));

@@ -17,6 +17,7 @@ import java.util.SortedMap;
  * @param localFiles             those of them that the checked-out commit does not contain, as in the plan
  * @param seal                   how the engine seals what it writes now, as in the plan
  * @param headGraphSha256        digest of the head graph file now
+ * @param base                   baseline graph if it still matches the digest in the plan
  * @param baseline               {@code null} if the plan names no baseline, or if it is another one by now
  * @param baselineSha256         digest of the coverage file now, {@code null} if the plan names no baseline
  * @param executions             test task to the plan id in its execution marker; no entry without a marker
@@ -32,6 +33,7 @@ public record RunInput(
         String seal,
         DependencyGraph head,
         String headGraphSha256,
+        DependencyGraph base,
         CoverageBaseline baseline,
         String baselineSha256,
         SortedMap<String, String> toolchain,

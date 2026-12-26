@@ -27,8 +27,8 @@ import org.junit.jupiter.params.provider.ValueSource;
  * <p>Each combination has a base class of its own, and all of them are in one project, so that one recording, one
  * plan, and one real run of the JUnit Platform for each test task serve them all. The checked run must pass with the
  * results of that run. If the results of the nested class of one of its classes are taken away, it must fail for each
- * combination and name that class. The exception is a class that the baseline does not know and that still ran a test
- * of its own, because nothing says how many tests a new class has.
+ * combination and name that class. An added or renamed class that ran its own test has no history to establish a
+ * nested test count. A class that became abstract still owes its tests, which its subclass has to run.
  */
 class InheritedNestedCombinationsTest {
 
@@ -237,14 +237,17 @@ class InheritedNestedCombinationsTest {
                     if (known.contains(missing) || !group.own()) {
                         incomplete.add(missing);
                     }
+                    if (missing.equals("p." + group.name("XTest"))) {
+                        incomplete.add("p." + group.name("ATest"));
+                    }
                 }
             }
             project.clearResults();
             writeResults(firstLeft, secondLeft);
             project.expect(2, "verify", project.verifyRequest());
             Set<String> named = new TreeSet<>();
-            Matcher problem = Pattern.compile("(?m)^(?:FEWER_TESTS: \\S+ \\(run by (\\S+)\\) ran 'first|"
-                    + "TEST_NOT_EXECUTED: (\\S+) )").matcher(project.errors);
+            Matcher problem = Pattern.compile("(?m)^(?:[A-Z_]+: \\S+ \\(run by (\\S+)\\) ran 'first|"
+                    + "TEST_NOT_EXECUTED: (\\S+) was selected )").matcher(project.errors);
             while (problem.find()) {
                 named.add(problem.group(1) == null ? problem.group(2) : problem.group(1));
             }

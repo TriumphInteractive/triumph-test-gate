@@ -137,7 +137,9 @@ class JunitXmlReportsTest {
     }
 
     private static SortedMap<String, TestCounts> read(Path directory) throws IOException {
-        return TestOwners.withoutOwners(directory);
+        Path owners = directory.resolve("owners.json");
+        new Ledger().addReports(JunitXmlReports.read(directory)).write(owners, ":test", "run");
+        return TestOwners.results(":test", directory, owners, "run");
     }
 
     private void report(String name, String content) throws IOException {

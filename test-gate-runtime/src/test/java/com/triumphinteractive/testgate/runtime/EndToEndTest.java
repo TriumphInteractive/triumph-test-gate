@@ -35,6 +35,7 @@ import com.triumphinteractive.testgate.core.ProjectLayout;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
+import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
@@ -449,12 +450,28 @@ class EndToEndTest {
         TreeMap<String, List<Path>> testClasses = new TreeMap<>(Map.of(":test", paths("sample.classes")));
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(), testClasses, List.of(), List.of(),
                 List.of(), List.of(), new TreeSet<>());
+        Path owners = directory.resolve("owners.json");
+        writeOwners(owners);
         return CoverageMerger.merge(layout,
                 new DependencyGraph("0".repeat(40), "sources", new TreeMap<>(), new TreeSet<>(), new TreeMap<>()),
                 directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
+                Map.of(":test", owners), "recording",
                 new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), new TreeSet<>(), List.of()))),
                 Set.of(":test"),
                 "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
+    }
+
+    /** The test owners that the plugin would write: here each class runs its own tests, as the reports say. */
+    private void writeOwners(Path file) throws Exception {
+        List<Object> results = new ArrayList<>();
+        JunitXmlReports.read(directory.resolve("reports")).classes().forEach((reportedClass, reported) -> {
+            reported.names().forEach((name, tally) -> results.add(Map.of("classes", List.of(reportedClass),
+                    "method", name, "executed", tally.executed() > 0 ? Map.of(name, tally.executed()) : Map.of(),
+                    "skipped", tally.skipped() > 0 ? Map.of(name, tally.skipped()) : Map.of(),
+                    "failed", Map.of(), "childless", List.of())));
+        });
+        CanonicalJson.writeFile(file, Map.of("schemaVersion", 2, "task", ":test", "run", "recording", "results",
+                results));
     }
 
     private static Path jacoco(String version) {

@@ -78,8 +78,9 @@ class TestOwnersTest {
         List<String> problems = refused("plan");
         assertEquals(1, problems.size(), problems::toString);
         String start = ":test has test owners that do not agree with its reports (" + file + "): ";
-        String end = ". Run the build again. The task then writes both together. If it happens again, another task "
-                + "writes TEST-*.xml files into " + reports + ".";
+        String end = ". Run the build again. The task then writes both together. If it happens again, look at the "
+                + "directory of the JUnit XML reports of :test: either another task writes TEST-*.xml files there too, or "
+                + "this version of Gradle reports these results in a form that the gate does not know.";
         assertTrue(problems.getFirst().startsWith(start) && problems.getFirst().endsWith(end), problems::toString);
         return problems.getFirst().substring(start.length(), problems.getFirst().length() - end.length());
     }
@@ -139,7 +140,7 @@ class TestOwnersTest {
         ledger.tests(chain, "one()", 1, 0, 0).childless(chain, "shown", "check(int)", 0, 1, 0)
                 .childless(chain, "empty()", "empty()", 1, 0, 0).childless(chain, "aborted()", "aborted()", 0, 1, 0);
         assertEquals(Map.of("p.ATest", counts(4, 2, 0, Map.of("p.ATest", Map.of("one()", 1, "empty()", 1)),
-                Map.of("p.ATest", Map.of("shown", 1, "aborted()", 1)))), results());
+                Map.of("p.ATest", Map.of("check(int)", 1, "aborted()", 1)))), results());
     }
 
     /** No Gradle version writes the empty factory and leaves the skipped template out, or the other way round. */
@@ -177,8 +178,8 @@ class TestOwnersTest {
                 .childless(List.of("p.OffTest"), "OffTest", "p.OffTest", 1, 0, 0);
         assertEquals(Map.of(
                 "p.HostTest", counts(2, 1, 0, Map.of("p.HostTest", Map.of("own()", 1)),
-                        Map.of("p.HostTest$Off", Map.of("Off", 1))),
-                "p.OffTest", counts(1, 1, 0, Map.of(), Map.of("p.OffTest", Map.of("OffTest", 1)))), results());
+                        Map.of("p.HostTest$Off", Map.of("p.HostTest$Off", 1))),
+                "p.OffTest", counts(1, 1, 0, Map.of(), Map.of("p.OffTest", Map.of("p.OffTest", 1)))), results());
     }
 
     @Test
@@ -303,19 +304,44 @@ class TestOwnersTest {
                 + "select nor miss it. Run such tests in a task that is not in testGate.testTasks."), refused("plan"));
     }
 
+    /** What Gradle 9.9.4 wrote for {@code @RunWith(Suite.class)} with nothing but a specification of Spock 2.4. */
+    @Test
+    void suiteOfJUnit4WithoutATestThatItCanRunIsRefused() throws IOException {
+        report("Gradle-Test-Run--test", "Gradle Test Run :test", "Empty4");
+        ledger.tests(List.of("UnknownClass"), "Empty4", 1, 0, 0).write(file, ":test", "plan");
+        List<String> expected = List.of(":test has a suite without results: suite 'Empty4' ran no recognizable tests. "
+                + "Check its members and test engines. Use the JUnit Platform @Suite for Spock 2 specifications.");
+        assertEquals(expected, refused("plan"));
+        assertEquals(expected, assertThrows(TestOwnersException.class,
+                () -> TestOwners.recorded(":test", reports, file, "plan")).problems());
+
+        // Next to the results of other classes too.
+        report("p.ATest", "p.ATest", "one()");
+        ledger.tests(List.of("p.ATest"), "one()", 1, 0, 0).write(file, ":test", "plan");
+        assertEquals(expected, refused("plan"));
+
+        // Any other result without a known class is refused as before, whether the reports agree or not.
+        String withoutClass = ":test ran 'Empty4' without a test class. The gate selects test classes, so it could "
+                + "neither select nor miss it. Run such tests in a task that is not in testGate.testTasks.";
+        Files.delete(reports.resolve("TEST-Gradle-Test-Run--test.xml"));
+        assertEquals(List.of(withoutClass), refused("plan"));
+        report("UnknownClass", "UnknownClass", "Empty4");
+        assertEquals(List.of(withoutClass), refused("plan"));
+    }
+
     private static final String EMPTY = "\"executed\": {}, \"skipped\": {}, \"failed\": {}, \"childless\": []";
 
     @ParameterizedTest
     @ValueSource(strings = {
         "",
         "[]",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\"}",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
-        "{\"schemaVersion\": 1, \"task\": \":other\", \"run\": \"plan\", \"results\": []}",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": 1, \"results\": []}",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": {}}",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [], \"more\": 1}",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"owners\": []}"})
+        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\"}",
+        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 2, \"task\": \":other\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": 1, \"results\": []}",
+        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": {}}",
+        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [], \"more\": 1}",
+        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"owners\": []}"})
     void malformedFileIsRefused(String content) throws IOException {
         requireUnusable(content);
     }
@@ -323,18 +349,18 @@ class TestOwnersTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "\"p.ATest\"",
-        "{\"classes\": [\"p.ATest\"]}",
-        "{\"classes\": \"p.ATest\", " + EMPTY + "}",
-        "{\"classes\": [\" \"], " + EMPTY + "}",
-        "{\"classes\": [\"p.ATest\"], " + EMPTY + "}, {\"classes\": [\"p.ATest\"], " + EMPTY + "}",
-        "{\"classes\": [\"p.ATest\"], \"executed\": {\"a\": 0}, \"skipped\": {}, \"failed\": {}, \"childless\": []}",
-        "{\"classes\": [\"p.ATest\"], \"executed\": {\"a\": -1}, \"skipped\": {}, \"failed\": {}, \"childless\": []}",
-        "{\"classes\": [\"p.ATest\"], \"executed\": {\"a\": 1}, \"skipped\": {}, \"failed\": {\"a\": 2},"
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"]}",
+        "{\"method\": \"a\", \"classes\": \"p.ATest\", " + EMPTY + "}",
+        "{\"method\": \"a\", \"classes\": [\" \"], " + EMPTY + "}",
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"], " + EMPTY + "}, {\"method\": \"a\", \"classes\": [\"p.ATest\"], " + EMPTY + "}",
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"], \"executed\": {\"a\": 0}, \"skipped\": {}, \"failed\": {}, \"childless\": []}",
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"], \"executed\": {\"a\": -1}, \"skipped\": {}, \"failed\": {}, \"childless\": []}",
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"], \"executed\": {\"a\": 1}, \"skipped\": {}, \"failed\": {\"a\": 2},"
                 + " \"childless\": []}",
-        "{\"classes\": [\"p.ATest\"], \"executed\": {}, \"skipped\": {\"a\": 1}, \"failed\": {\"a\": 1},"
+        "{\"method\": \"a\", \"classes\": [\"p.ATest\"], \"executed\": {}, \"skipped\": {\"a\": 1}, \"failed\": {\"a\": 1},"
                 + " \"childless\": []}"})
     void malformedEntryIsRefused(String entries) throws IOException {
-        requireUnusable("{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [" + entries
+        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [" + entries
                 + "]}");
     }
 
@@ -346,14 +372,14 @@ class TestOwnersTest {
         "{\"name\": \"a\", \"descriptor\": \"a()\", \"executed\": 1, \"skipped\": 0, \"failed\": 0}, "
                 + "{\"name\": \"a\", \"descriptor\": \"a()\", \"executed\": 0, \"skipped\": 1, \"failed\": 0}"})
     void malformedChildlessRowIsRefused(String rows) throws IOException {
-        requireUnusable("{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"classes\": "
+        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
                 + "[\"p.ATest\"], \"executed\": {}, \"skipped\": {}, \"failed\": {}, \"childless\": [" + rows + "]}]}");
     }
 
     /** Two names that become one, whose sum is more than an int. */
     @Test
     void sumsThatAreTooLargeAreRefused() throws IOException {
-        requireUnusable("{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"classes\": "
+        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
                 + "[\"p.ATest\"], \"executed\": {\"p.Row@1fa3c9\": 2147483647, \"p.Row@1fa3ca\": 2147483647}, "
                 + "\"skipped\": {}, \"failed\": {}, \"childless\": []}]}");
     }
@@ -390,7 +416,7 @@ class TestOwnersTest {
                 .tests(List.of("p.FlakyTest"), "off()", 0, 1, 0).tests(List.of("p.OtherTest"), "[1] x", 2, 0, 0);
         TestCounts other = counts(2, 0, 0, Map.of("p.OtherTest", Map.of("[1] x", 2)), Map.of());
         assertEquals(Map.of("p.FlakyTest", counts(4, 1, 0, Map.of("p.FlakyTest", Map.of("steady()", 1, "flaky()", 1,
-                "shown", 1)), Map.of("p.FlakyTest", Map.of("off()", 1))), "p.OtherTest", other), recorded());
+                "factory()", 1)), Map.of("p.FlakyTest", Map.of("off()", 1))), "p.OtherTest", other), recorded());
         // The gate lets a task go on after a failure, so there the last result says nothing about the others.
         assertEquals(3, results().get("p.FlakyTest").failed());
         assertEquals(3, results().get("p.FlakyTest").methods().get("p.FlakyTest").get("flaky()"));

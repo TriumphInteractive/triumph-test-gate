@@ -39,6 +39,9 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     public abstract RegularFileProperty getBaselineCoverage();
 
     @Internal
+    public abstract RegularFileProperty getBaselineGraph();
+
+    @Internal
     public abstract RegularFileProperty getKillSwitch();
 
     @Internal
@@ -67,6 +70,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));
+        request.put("baselineGraph", pathIfPresent(getBaselineGraph()));
         request.put("baselineCoverage", pathIfPresent(getBaselineCoverage()));
         request.put("junitXml", junitXml());
         request.put("testOwners", testOwners());

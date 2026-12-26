@@ -232,14 +232,14 @@ class RealEngineResultsTest {
         assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
         assertEquals(Map.of(":slowTest", List.of(), ":test", List.of()), project.json(SELECTION).get("selectedTests"));
 
-        // The class moves with another test name: the other task did not run what the baseline has of the class.
+        // The class moves with another test name: the edit removed the test of the baseline, as it does in one task.
         project.write(WORD_TEST, wordTest.formatted("@org.junit.jupiter.api.Tag(\"slow\")", "speaks"));
-        BuildResult lost = project.fail(VERIFY);
+        BuildResult renamed = project.run(VERIFY);
         assertEquals(List.of("TEST_WEAKENED"), RealEngineSelectionTest.codes(project, SELECTION));
         assertEquals(Set.of("demo.CountTest"), project.reports("test"));
         assertEquals(Set.of("demo.SlowTest", "demo.WordTest"), project.reports("slowTest"));
-        assertTrue(lost.getOutput().contains("TEST_NOT_EXECUTED: demo.WordTest"), lost.getOutput());
-        assertFalse(project.passed());
+        assertTrue(renamed.getOutput().contains("Note: demo.WordTest did not run in :test"), renamed.getOutput());
+        assertTrue(renamed.getOutput().contains("that its sources still have."), renamed.getOutput());
 
         // The class moves as it is.
         project.write(WORD_TEST, wordTest.formatted("@org.junit.jupiter.api.Tag(\"slow\")", "says"));
@@ -329,8 +329,8 @@ class RealEngineResultsTest {
     }
 
     /**
-     * A class whose only test is a factory without tests. Gradle 9.0.0 writes no report for it and 9.9.4 writes one, and
-     * with both the class is recorded, selected, and verified.
+     * A class whose only test is a factory without tests. Gradle 9.0.0 writes no report for it and 9.9.4 writes one,
+     * and with both the class is recorded, selected, and verified.
      */
     @ParameterizedTest
     @ValueSource(strings = {"9.0.0", ""})

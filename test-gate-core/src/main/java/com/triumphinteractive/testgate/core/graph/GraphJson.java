@@ -26,7 +26,7 @@ public final class GraphJson {
             Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "undecidedTests",
                     "declaredFiles", "unanalyzableFiles", "unknownUsers");
     private static final Set<String> CLASS_MEMBERS = Set.of("sourceFile", "shapeDigest", "methodDigests",
-            "supertypes", "annotations", "interfaceType", "testClass");
+            "supertypes", "annotations", "interfaceType", "testClass", "abstractType", "spockFeatures");
 
     private GraphJson() {
     }
@@ -60,6 +60,8 @@ public final class GraphJson {
             item.put("supertypes", new TreeSet<>(info.supertypes()));
             item.put("annotations", new TreeSet<>(info.annotations()));
             item.put("interfaceType", info.interfaceType());
+            item.put("abstractType", info.abstractType());
+            item.put("spockFeatures", info.spockFeatures());
             item.put("testClass", info.testClass());
             classes.put(name, item);
         });
@@ -90,7 +92,7 @@ public final class GraphJson {
         // The version comes first, so that a document of another version is reported as such.
         long version = CanonicalJson.number(json.get("schemaVersion"), "schemaVersion");
         if (version != DependencyGraph.SCHEMA_VERSION) {
-            throw new JsonException("Unsupported graph schema version " + version);
+            throw new JsonException("Unsupported graph schema version " + version + ". Record a new version 2 baseline.");
         }
         members(json, MEMBERS, "document");
 
@@ -106,7 +108,9 @@ public final class GraphJson {
                     sorted(item.get("supertypes"), name + ".supertypes"),
                     sorted(item.get("annotations"), name + ".annotations"),
                     CanonicalJson.bool(item.get("interfaceType"), name + ".interfaceType"),
-                    CanonicalJson.bool(item.get("testClass"), name + ".testClass")));
+                    CanonicalJson.bool(item.get("testClass"), name + ".testClass"),
+                    CanonicalJson.bool(item.get("abstractType"), name + ".abstractType"),
+                    sorted(item.get("spockFeatures"), name + ".spockFeatures")));
         });
 
         List<Edge> edges = new ArrayList<>();

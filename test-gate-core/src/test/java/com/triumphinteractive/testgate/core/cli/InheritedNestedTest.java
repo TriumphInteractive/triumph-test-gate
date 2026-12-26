@@ -264,7 +264,7 @@ class InheritedNestedTest {
                 "empty() by p.LowerTest", "empty() by p.UpperTest", "factory() by p.LowerTest",
                 "inherited() by p.LowerTest", "inherited() by p.UpperTest"), ran(run.first, NESTED));
         assertEquals(Map.of(NESTED, Map.of("inherited()", 1L, "empty()", 1L)), methods("p.UpperTest", "methods"));
-        assertEquals(Map.of(NESTED, Map.of("factory()", 1L, "check(int)", 1L), "p.Base$Off", Map.of("Off", 1L)),
+        assertEquals(Map.of(NESTED, Map.of("factory()", 1L, "check(int)", 1L), "p.Base$Off", Map.of("p.Base$Off", 1L)),
                 methods("p.UpperTest", "skippedMethods"));
 
         run.editUpper();
@@ -319,8 +319,8 @@ class InheritedNestedTest {
         run.write(EngineProject.UPPER_TEST, nested.replace("@ParameterizedClass @V", off));
         run.write(LOWER_TEST, outer.replace("@ParameterizedClass @V", off));
         run.commitPlanAndRun();
-        run.fails("NEW_SKIP: p.UpperTest$Each skipped 'Each' 1 times in :test, and 0 times in the baseline.",
-                "NEW_SKIP: p.LowerTest skipped 'LowerTest' 1 times in :test, and 0 times in the baseline.");
+        run.fails("FEWER_TESTS: p.UpperTest$Each ran 'each()' 0 times in :test, and 2 times in the baseline.",
+                "FEWER_TESTS: p.LowerTest ran 'each()' 0 times in :test, and 2 times in the baseline.");
 
         // A project that has such classes from the start is an ordinary one.
         run.record();

@@ -97,7 +97,7 @@ class RealEngineRetriesTest {
         assertFalse(project.exists(BASELINE));
 
         project.run(MERGE, COLLECT);
-        assertEquals(Map.of("demo.WordTest", Map.of("[1] 1", 1L, "[2] 2", 1L)), recorded(project, "demo.WordTest"));
+        assertEquals(Map.of("demo.WordTest", Map.of("says(int)", 2L)), recorded(project, "demo.WordTest"));
         project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("ward"));
         project.run(VERIFY);
         assertTrue(project.passed());
