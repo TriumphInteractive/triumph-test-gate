@@ -394,8 +394,8 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   separate now.
   - *Can it be read?* `coverage.json` and `graph.json` exist, can be parsed, are from the same commit, and are from
     a green run. Then `selection.json` names both (`baselineCoverageSha256`, `baselineGraphSha256`), whatever else
-    is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the rules for
-    renamed tasks and moved tests (section 9), and `BASELINE_CHANGED` if the file is another one by then. The plan
+    is wrong, and `verify` compares the run with the tests of the baseline: `NEW_SKIP`, `FEWER_TESTS`, the
+    account of section 9 ("What the baseline still owes"), and `BASELINE_CHANGED` if the file is another one by then. The plan
     takes from it which tests there are (**Changed**: it took them from the head graph alone): a class of the
     baseline that still exists is selected also if the graph finds no test in it any more, unless the graph found
     its tests at the baseline and the plan names the edit that removed them (section 9, classes without a result),
@@ -407,9 +407,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     With the other three reasons nothing vouches for `B` or `B` is not there: `baseCommit` is `null`, no source is
     compared, and no edit of a test is known. `verify` therefore excuses no missing test there: `FEWER_TESTS` fails
     also for a test whose source was edited. It also goes through every class of the baseline, not only those with
-    a result (**Changed**): a class with results in the baseline that has none in its task (or, for a renamed
-    task, in the task that is compared with it) and is not selected there fails with `FEWER_TESTS`, which covers a
-    deleted test class and a task that does not take part any more; a class that lost its only test is selected and
+    a result (**Changed**): a class with results in the baseline that has none in this run and is not selected
+    fails with `FEWER_TESTS`, which covers a
+    deleted test class and a task that does not take part any more while no other task runs its tests; a class that lost its only test is selected and
     fails with `TEST_NOT_EXECUTED`. Each of these messages ends with the reason of the plan and what to do: for
     `BASELINE_COMMIT_UNAVAILABLE` to fetch the history, for `BASELINE_UNSEALED` that a run which can check the seal
     decides, normally that of CI with the seal key. With a base commit the plan saw the edit, and a deleted test
@@ -1343,7 +1343,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
-| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class of its family (section 4), is now left out or no longer left out, or a task lost a recorded test class to another task (section 9, "Moved tests") |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task differs from the baseline, or a test class of both, or a class of its family (section 4), is now left out or no longer left out, or a task lost a recorded test class to another task (section 9, "What the baseline still owes") |
 | `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |
@@ -1496,31 +1496,68 @@ the plan file once each, and parse and hash the same bytes. A file that somethin
 therefore cannot give a receipt for a plan that was not verified: the receipt has the `planId` and the SHA-256 of the
 plan that `verify` read, and `check-receipt` refuses it if another plan is in the file by then.
 
-**Renamed test task (Changed).** The baseline has no results under a new task name. `verify` compares a task that the
-baseline does not know with every task of the baseline that the plan does not have any more, class by class, so a
-known test that is disabled or lost on the way fails with `NEW_SKIP`, `FEWER_TESTS`, or `TEST_NOT_EXECUTED` as in a
-task that kept its name. A task that was added while all tasks of the baseline are still there has nothing to compare
-with; the tasks of the baseline are checked as always. The plan of such a change is `FULL` in both cases
-(`NEW_TEST_TASK`, `TEST_TASK_MISSING`).
+**What the baseline still owes (Changed: one account, in place of a rule for each case).** `verify` compares the results
+of the run with those of the baseline in one account over all test tasks (`BaselineAccount`). The unit is one test of
+one test class: the class that ran it (test owners, below), the class that the report names, and the name. For each unit
+the baseline says how often each task executed it and how often each task skipped it.
 
-**Moved tests (Changed).** A test class that moves to the source set of another test task is found by the graph in
-the new task and not in the old one any more. The plan then expects it in the new task only (it expected it in both,
-and a green complete run failed with `TEST_NOT_EXECUTED`). The move must not hide a skip or a missing test. For
-every task of the baseline that had the class and does not have it any more, while other tasks do, `verify` looks
-for what that task ran: each reported class and name must have run at least as often in the results of the class
-in all tasks together, and so must the number of its tests, else `FEWER_TESTS` names the task that lost the class.
-The skips of a class in the tasks that have no results of it in the baseline are compared, together, with what it
-skipped in the tasks of the baseline that have no result of it now (`NEW_SKIP`). A skip that came along with its
-class, by source set or by tag, is therefore not new (**Changed**: a class with a disabled test that got the tag of
-another task failed, because only a task that the graph had lost the class from was compared). The source file was deleted in one place and added in another, which is `TEST_WEAKENED` for
-the old path and so a complete run. Losing a recorded class to another task is also `TEST_DISCOVERY_CHANGED`
-even if only the class directories changed. A complete run needs a result of it somewhere, bound
-to that plan, even when the remaining tasks previously filtered it out. This does not require a result of a
-deleted class or for a class outside a scoped selection. Two tasks can share their classes and split them by tag: a class that both
-still have is not moved, and each is compared with its own results. If such a class moves to the source set of one
-of them, the other one has lost it, and its part must run in the task that still has the class (**Changed**: that
-task was compared with its own results only, so the part of the other task ran nowhere). A class of the baseline
-that the graph does not take for a test in any task stays where it was, because another test engine may run it.
+- *Which tasks owe.* A class owes what a task ran of it if the plan expects the class there, if it has a result there, or
+  if the task does not have the class any more while others do: the class moved, or the task was renamed or removed. A
+  class that a scoped plan leaves out owes nothing. Without a commit to compare with, every class owes
+  everything (section 5).
+- *An execution that is missing in its task* must be found in the results of the same class in another task of this run,
+  also in a task that the baseline does not know. Each execution counts once, so a test that two tasks ran must
+  still run twice. An edit is not needed for that: a new task can take the tests that had its tag all along
+  (**Changed**: that failed with `FEWER_TESTS`, and a class of which another task ran everything failed with
+  `TEST_NOT_EXECUTED` if no edit of it was named).
+- *What an edit excuses.* An execution that is found nowhere is `FEWER_TESTS`, or `TEST_NOT_EXECUTED` if the class was
+  selected in the task and has no result there. Only an edit that the plan names excuses it: `TEST_WEAKENED` for the
+  source of the class, of a nested class, of a supertype, or of an annotation of the project, or, without the append-only
+  check, a change of one of these files. The edit must be able to have removed that test (**Changed**: it excused each
+  loss in the class). If the reported name is a method without parameters and the head graph still has that method in the
+  reported class or in a type that it inherits, the test was not removed: a tag, a condition, or a filter keeps it
+  from running, and the message says so. A test that became a repeated or a parameterized one has names of
+  invocations instead, and a class whose results have such a new name is excused. If the name does not say which method
+  it was, as for an invocation `[1] x` or a feature of Spock, the edit excuses the loss in a class that has a result in
+  the task or that the task does not have any more.
+- *Number of tests.* Without a named edit the number of tests of the class, skipped ones included, must not be lower
+  either.
+- *Skips* are part of the same account ("Skipped tests" below). No edit excuses a skip in the place of an
+  execution.
+- *A class that hands its tests down.* A class that became abstract is no test class any more, and the plan does not
+  select it (below). It owes its tests until the test classes that inherit from it execute them, in any task
+  (**Changed**: it owed nothing, so the tests were gone if its only subclass was disabled). A test of the class itself
+  is reported by the name of the subclass then, and one of a nested class by the same name as before. A subclass that
+  ran the test before as well is enough: with one class less, the test runs once less. A subclass that is disabled,
+  that leaves the test out, or that runs only tests of its own executes nothing, and the run fails with
+  `TEST_NOT_EXECUTED` for the former test class. A test that the edit removed from the class is not owed.
+- *A renamed class* owes what it owed under its old name (**Changed**: it had no history). That is decided if a class
+  of the baseline is gone, exactly one new class in a changed file (not counting its subclasses) has every test method
+  that the baseline names of it, and no other class that is gone matches the same one. A notice says which class is
+  compared with which. It holds for test classes and for base classes whose nested classes the reports name. So a
+  disabled test of a renamed class is no new skip, and a test that the renamed class still has must run.
+
+The plan of a renamed, added, or removed test task is `FULL` (`NEW_TEST_TASK`, `TEST_TASK_MISSING`), and so is that of a
+class that moves to the source set of another task: the source file was deleted in one place and added in
+another (`TEST_WEAKENED`), and losing a recorded class to another task is also `TEST_DISCOVERY_CHANGED` if only the
+class directories changed. The plan expects a moved class in the new task only. A class of the baseline that the graph
+does not take for a test in any task stays where it was, because another test engine may run it.
+
+Known limits: (1) A class that is renamed while one of its tests is removed, or that is split into two, is a deleted class
+and a new one. What it does not run any more is not noticed, unless it is skipped. (2) The names of parameterized
+invocations and of Spock features say nothing about the method, so a named edit excuses their loss. (3) A tag that
+no task runs is not noticed if the same edit adds a parameterized or repeated test to the class. (4) A subclass that
+overrides an inherited test with another body counts as one that runs it.
+
+Tested against a definition that is written down in the test and does not use the code of the product
+(`OwedTestsModelTest`): one or two classes, the second one independent or a subclass, with one or two tests, declared or
+in an inherited nested class; one to three tasks, one of them new; each test executed, skipped, or absent in each task
+before and after; and nine changes: of the build script only, an edit that removes no test, a removed test, a deleted
+class, a renamed class, a class that becomes abstract, a class that moves to another source set, and the second and
+fourth together with a removed test in the renamed and the abstract case. For every such project the run fails if and
+only if a test that ran before runs less often now and the change did not remove exactly it, or one of the
+rules for skips and classes without a result is broken. `OwedTestsTest` has the cases with real runs of the JUnit
+Platform.
 
 **Classes without a result (Changed).** A class of the baseline that still exists was selected and had to show a
 result in its task. Three everyday edits take the result away for a good reason, and a green complete run failed
@@ -1538,18 +1575,16 @@ the class stays as a helper, or its tests get a tag with which another test task
   TestNG, jqwik, or ArchUnit, or a feature method of Spock), or it inherits from a type outside of the project that
   could declare tests, and it is in the family of no test class of the head graph. An example is a class made abstract
   without a subclass. Its tests are in the sources and run nowhere, so the run fails with `TEST_NOT_EXECUTED`, and the
-  message says to add a subclass, or to delete the class or its tests. This is not the case of a weakened test: that
-  edit excuses a lower count of a class that ran, and never a class without any result. Known limit: if the only sign
+  message says to add a subclass, or to delete the class or its tests. If a test class inherits its tests, that one has
+  to run them (above). Known limit: if the only sign
   of a test is an annotation of a library that the engine does not know, the class counts as one without tests.
 - *Tests in another task.* The graph does not evaluate tags, so a class of two tasks that share their classes stays
-  a test of both. If a selected class of the baseline has no result in its task, the plan names an edit of its
-  sources as above, and the class has results in other tasks of this plan, `verify` adds up what all tasks of the
-  baseline ran of the class, by reported class and name, and compares it with what the other tasks ran now. If
-  nothing is missing, the task needs no result and a notice says so. This holds for a class that gets the tag of
-  another task and for a class whose last test of this task gets it. The sum is over all tasks, so a class that two
-  tasks ran with the same names must still run twice.
-- *Otherwise* `TEST_NOT_EXECUTED` says why the edit does not explain the missing result: the first name that the
-  other tasks ran less often than the baseline, that no other task has a result of the class, or, for a class in
+  a test of both. If a selected class of the baseline has no result in its task, and has results in other tasks of this
+  plan, the account above decides: if the other tasks ran everything that this one ran of the class, apart from tests
+  that a named edit removed, the task needs no result and a notice says so. This holds for a class that gets
+  the tag of another task and for a class whose last test of this task gets it.
+- *Otherwise* `TEST_NOT_EXECUTED` says what is missing: the first name that ran less often than in the
+  baseline, that no other task has a result of the class, or, for a class in
   which the graph finds no test while the plan names no edit, that its tests have to come back or the class has to
   go if the graph found them before, and that it has to run if another test engine runs it. A class that loses its
   tag and then belongs to no task still fails, because no task runs it.
@@ -1647,10 +1682,16 @@ default path. A request without the member is a usage error (exit code 3), as fo
 5. **Anything else fails closed.** `merge` refuses the recording. `verify` ends with exit code 2, one line
    `TEST_OWNERS: <sentence>` for each problem, and no receipt. The sentence names the task and the file, for rule 3
    the reported class, the name, and both numbers, and the remedy: run the build again, so that the task writes
-   reports and file together, and keep other tasks from writing `TEST-*.xml` files into the report directory. If the
+   reports and file together. If that does not help, another task writes `TEST-*.xml` files into the directory of the
+   JUnit XML reports of the test task, or this version of Gradle reports something in a form that the engine does not
+   know (**Changed**: it named the directory in which the gate keeps its copies). If the
    reports have a merged retry (`flakyFailure`, `rerunFailure`, and the same with `Error`), the sentence says to turn
    `reports.junitXml.mergeReruns` off, which writes several results as one test case. A result with an empty chain is
-   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it.
+   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it. So is one with
+   the class `UnknownClass`, which is what Gradle writes for a descriptor without a class. One such case has a sentence
+   that says what to do (**Changed**: it was told to run the build again): a suite of JUnit 4 that lists nothing that
+   JUnit 4 can run, for example only specifications of Spock 2, is a test of `UnknownClass` with the name of the suite
+   in the file, and one of `Gradle Test Run <task>` in the reports.
 
 *Retries.* A plugin that repeats failed tests, such as `org.gradle.test-retry`, makes each attempt a result of its own.
 
@@ -1687,12 +1728,12 @@ and for a member of a suite as for a test that the class declares itself, withou
 - A class is executed if it has a result, and that can be a result of an inherited nested class alone.
 - A new class, a deleted class, a renamed class, a class that moves to another task by its source set or by a tag,
   and a class that no task runs after a typing error in its tag are found by the rules above (`TEST_NOT_EXECUTED`,
-  `FEWER_TESTS`, `NEW_SKIP`, moved tests, classes without a result), each for the class that it happened to. The
+  `FEWER_TESTS`, `NEW_SKIP`, the account, classes without a result), each for the class that it happened to. The
   message adds the class that ran if the reported class does not say it: `p.Base$Cases (run by p.LowerTest)`.
 - The plan selects a test class for the reasons that every class has. It does not select the other classes that inherit
   the same nested class with it any more (`SHARED_RESULTS` is gone, **Changed**).
 - An edit of the base class that can take tests away (`TEST_WEAKENED` for its source, or a changed file without the
-  append-only check) excuses a lower count of every class that inherits from it, as it does for a test that the base
+  append-only check) excuses a test that it removed for every class that inherits from it, as it does for a test that the base
   class declares for its subclasses. It does not excuse a class without any result, and no additional skip.
 - A base class in a library needs nothing special: the chain names the test class of the project that ran its nested
   class.
@@ -1720,16 +1761,24 @@ their engines, beside their member classes; childless composites; and attempts o
 gate run. The harness makes the file from the events of the JUnit Platform. That Gradle and the plugin write the
 same is for the tests of the plugin to show.
 
-**Skipped tests (Changed).** `verify` fails with `NEW_SKIP` if a reported class and test name was skipped more often than
-in the baseline, in every mode. One case is accepted with a notice (`Note:` on stdout) instead: the baseline has this
-class and name for this test class in no test task, neither run nor skipped, **and** no test of the baseline is missing in this run. A test
-is missing if its class is no test class of the head graph any more, if its class has no result in its task although it
-was selected there or ran in another task, or if one of its names ran less often than in the baseline. This check does
-not ask whether an edit explains the loss, unlike `FEWER_TESTS`: a test that is renamed and disabled, moved to another
-class or task, replaced by another class, or whose parameterized name changes still fails, because the old name is
-missing in the same run. A change that removes a test and adds a skipped one therefore fails too. A new disabled
-test, a new class of disabled tests, and a new skipped invocation next to the unchanged old ones pass. Once a baseline
-has recorded the skip, the name is known and compared as before.
+**Skipped tests (Changed).** `verify` fails with `NEW_SKIP`, in every mode, if a skip can stand in the place of an execution
+of the baseline. For each unit of the account above that a task skips more often than in the baseline:
+
+- *An execution of it is missing* in all tasks together: `NEW_SKIP`, wherever the skip turns up, also in a task that the
+  baseline does not know (**Changed**: a test that moved to a new task and was disabled there passed). No edit excuses it.
+- *All its executions are still there.* A skip that came along from another task is not new. A test that never ran takes
+  nothing away if another task runs it too now, and neither does a skip in a task that the baseline does not know, for
+  example one that runs the same tests with another Java. Every other additional skip is `NEW_SKIP`.
+- *The baseline does not know the unit.* It is accepted with a notice (`Note:` on stdout) if no test of the baseline is
+  missing in this run. A test is missing if it ran less often than in the baseline over all tasks, if its class
+  was deleted, or if its class handed it down and no subclass executes it. This check does
+  not ask whether an edit explains the loss, unlike `FEWER_TESTS`: a test that is renamed and disabled, moved to another
+  class, replaced by another class, or whose parameterized name changes still fails, because the old name is
+  missing in the same run. A change that removes a test and adds a skipped one therefore fails too. A new disabled
+  test, a new class of disabled tests, and a new skipped invocation next to the unchanged old ones pass, also if other
+  tests move to another task or their class is renamed in the same change (**Changed**). A class that inherits a test from
+  a former test class, which had it disabled and never ran it, skips nothing new (**Changed**). Once a
+  baseline has recorded a skip, the name is known and compared as before.
 
 **`check-receipt` (Changed: new).** For a job that must know that the tests of a commit passed, for example a release. It
 reads the receipt of a run and the plan, nothing else: not the working tree, not the reports, not the baseline. Members:
@@ -2155,7 +2204,7 @@ named as limits in this section.
   - Two test tasks share their classes and split them by tag, and the baseline was recorded on a commit. A class
     that gets the tag of the other task is `FULL` with `TEST_WEAKENED` alone and has no result in its old task. The
     run passes with a notice of the engine about the class, and its receipt is accepted once the edit is committed.
-    If the test also gets another name, the run fails with `TEST_NOT_EXECUTED` for the class.
+    If the task of the new tag does not run it, the run fails with `TEST_NOT_EXECUTED` for the class.
   - Two test tasks split their classes by tag, and a class of each inherits the same `@Nested` class; the one of
     the second task has no test of its own. After a typing error in its tag no task runs it, while the other class
     still runs the nested class. Gradle finds nothing wrong, and the gate fails with `TEST_NOT_EXECUTED` for the

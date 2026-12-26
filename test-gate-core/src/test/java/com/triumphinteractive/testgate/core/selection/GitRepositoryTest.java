@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.io.IOException;

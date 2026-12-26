@@ -36,4 +36,10 @@ public record Selection(
         List<String> ignoredChanges) {
 
     public static final int SCHEMA_VERSION = 1;
+
+    /** Whether the plan wants a result of the class in this task. */
+    public boolean expects(String task, String test) {
+        return selectedTests.containsKey(task) && selectedTests.get(task).contains(test)
+                && !(mayNotRun.containsKey(task) && mayNotRun.get(task).contains(test));
+    }
 }

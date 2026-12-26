@@ -34,9 +34,12 @@ class RepositoryUntouchedTest {
     void create() throws Exception {
         project = new EngineProject(temp.toRealPath().resolve("repo"));
         Files.createDirectories(project.root);
-        Process version = new ProcessBuilder("git", "lfs", "version").redirectErrorStream(true).start();
-        version.getInputStream().readAllBytes();
-        lfs = version.waitFor() == 0;
+        try {
+            project.repo.git("lfs", "version");
+            lfs = true;
+        } catch (IllegalStateException e) {
+            lfs = false;
+        }
         if (lfs) {
             // What "git lfs install" sets for a user, here for the repository alone.
             project.repo.git("config", "filter.lfs.clean", "git-lfs clean -- %f");

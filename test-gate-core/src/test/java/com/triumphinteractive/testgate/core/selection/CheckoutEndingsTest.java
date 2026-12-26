@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.graph.FileContent;
 import com.triumphinteractive.testgate.core.graph.LineEnding;
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -64,7 +65,7 @@ class CheckoutEndingsTest {
         repo.write(".gitattributes", attributes.toString());
         repo.git("add", ".gitattributes");
         repo.git("commit", "-q", "-m", "attributes");
-        String commit = repo.git("rev-parse", "HEAD").strip();
+        String commit = ThrowawayGit.head(repo.root);
         GitRepository git = GitRepository.open(repo.root);
 
         int converted = 0;

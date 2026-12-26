@@ -475,13 +475,13 @@ class InheritedNestedChangesTest {
     }
 
     /**
-     * An edit of a base class that is no plain addition explains a missing test of each class below it. The plan
-     * names it as a weakened test and runs everything, and a person decides. It explains no class without any result.
-     * That holds for a test of the nested class and for one that the base class declares alike.
+     * An edit of a base class explains a missing test of each class below it if it removed that test, and not if the
+     * base class still has it. It explains no class without any result. That holds for a test of the nested class and
+     * for one that the base class declares alike.
      */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void namedEditOfTheBaseClassExplainsAMissingTestButNoClassWithoutResults(boolean nested) throws Exception {
+    void namedEditOfTheBaseClassExplainsOnlyTheTestThatItRemoved(boolean nested) throws Exception {
         start(Tasks.ONE);
         String source = nested ? base("", "first", "second") : "package p;\nabstract class Base {\n"
                 + RealRun.test("first") + RealRun.test("second") + "}\n";
@@ -495,11 +495,17 @@ class InheritedNestedChangesTest {
         assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(plan), run.project.output);
         run.passes();
         var all = run.first;
-        run.without(ran -> ran.runner().equals("p.UpperTest") && !ran.name().equals("own()"));
-        run.passes();
+        run.without(ran -> ran.runner().equals("p.UpperTest") && ran.name().equals("first()"));
+        run.fails("FEWER_TESTS: " + (nested ? NESTED + " (run by p.UpperTest)" : "p.UpperTest") + " ran 'first()' 0 "
+                + "times in :test, and 1 times in the baseline. The method is still there");
         run.first = all;
         run.without(ran -> ran.runner().equals("p.LowerTest"));
         run.fails("TEST_NOT_EXECUTED: p.LowerTest was selected for :test but did not run.");
+
+        run.write(BASE, source.replaceFirst(" *@Test void first.*\n| *@org.junit.jupiter.api.Test void first.*\n", ""));
+        run.commitPlanAndRun();
+        assertEquals(List.of(), run.first.stream().filter(ran -> ran.name().equals("first()")).toList());
+        run.passes();
     }
 
     /** Probe B: the child inherits what the base class ran itself, and its own run of that is all that is left. */
@@ -518,7 +524,8 @@ class InheritedNestedChangesTest {
         assertEquals(Map.of(":test", List.of("p.AdderTest", "p.ChildTest", "p.UpperTest")), plan.get("selectedTests"));
         run.passes();
         run.without(ran -> ran.runner().equals("p.ChildTest"));
-        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.");
+        run.fails("TEST_NOT_EXECUTED: p.ChildTest was selected for :test but did not run.",
+                "TEST_NOT_EXECUTED: p.ConcreteBaseTest ran 'own()' 1 times in :test in the baseline.");
     }
 
     /** Probe A: a bridge or a type argument changes nothing about the class that runs the nested class. */

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -93,7 +94,7 @@ class NestedRepositoryTest {
         lib.git("add", "-A");
         String staged = digestOfLib();
         assertFalse(seen.add(staged), "staging changes no file");
-        String recorded = lib.git("rev-parse", "HEAD").strip();
+        String recorded = ThrowawayGit.head(lib.root);
         lib.commit();
         assertTrue(seen.add(digestOfLib()), "another commit with the same files");
         assertTrue(capture().dirty());
