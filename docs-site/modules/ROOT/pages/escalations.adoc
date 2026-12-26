@@ -234,7 +234,7 @@ A test task finds its tests in another way than in the recording, or runs them o
 * `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, and `defaultCharacterEncoding`
 * which test classes, and classes nested in them, a pattern leaves out
 * which test task has a test class: a class of the recording that moved to another task
-* whether the compiled classes still have each test class of the recording. If one is gone and its source was not deleted, the message says that the file `left the test source directories without a deletion on disk`, or that `no edit explains its removal`
+* whether the compiled classes still have each test class of the recording. If one is gone and its source was not deleted, the message says that the file `still exists but produced no class`, or that `no edit explains its removal`. That holds even if you also edited the file
 
 *What to do:* use the same settings in the recording and in the gate. If a test class is gone, look at the source directories of the test source set and at their excludes: the tests of that class still have to run. The other typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 

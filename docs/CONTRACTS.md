@@ -1344,7 +1344,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
-| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task changed, a class of its test family changed exclusion status, a task lost a recorded test to another task, or recorded class output disappeared without a named source edit |
+| `TEST_DISCOVERY_CHANGED` | `discovery` of a test task changed, a class of its test family changed exclusion status, a task lost a recorded test to another task, recorded class output disappeared without a named source edit, or a recorded test source still exists but produced no class, edited or not |
 | `TEST_CLASSPATH_CHANGED` | a file on the class path of a test task that the project does not build has another content, name, or position |
 | `UNMAPPED_TEST` | the baseline has results of a test that is not a class of base or head, so nothing can select it |
 | `FORCED`, `SHADOW_MODE` | requested; does not affect `naturalDecision`, and neither does `KILLSWITCH_ACTIVE` |

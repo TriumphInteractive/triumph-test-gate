@@ -127,7 +127,7 @@ A row removed from the data file of a parameterized test, without an edit of the
 FULL: UNMAPPED_FILE: Nothing is known about what depends on src/test/resources/prices.csv.
 
 > The test gate failed (verify):
-  FEWER_TESTS: com.example.PriceListTest ran 'price(String, String, String)' 2 times in :test, and 3 times in the baseline.
+  FEWER_TESTS: com.example.PriceListTest ran 'price(String, String, String)' 2 times in :test, and 3 times in the baseline. No test source edit explains the drop. Check the input data and filters. If you deliberately removed cases, review the change and record a new baseline.
   FEWER_TESTS: com.example.PriceListTest ran 2 tests in :test, and 3 in the baseline.
 ----
 
@@ -165,6 +165,7 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 |What happened |What the gate does |What to do
 |You removed a method or class or reduced the number of rows |The plan runs everything with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. An edit can explain a removed method or fewer invocations of a method that still runs |Review the notices. If the method still exists but never runs, check tags and filters
 |You made a test class abstract |If a subclass runs its tests, the run passes. If not, `TEST_NOT_EXECUTED` with `It still has tests, or a base class from a library that can have some, and no test class runs them` |Add a subclass that runs the tests, make the class concrete again, or delete the tests
+|You removed a class from the list of a suite |The plan runs everything, and a `Note:` names the class. If a test of it still exists and no task runs it any more, `FEWER_TESTS` says that it `lost its runner` |Look at the suite, the tags, and the filters. Run the class in another way, or delete the test
 |You renamed a test class, with or without a move |The plan runs everything, and the run passes: for the gate, one class was deleted and one is new. It does not compare their tests |Check in the review that no test got lost
 |A test ran less often, and no edit of its file explains it |`FEWER_TESTS`, with both numbers |Find what took the test away: a tag, a data file with fewer rows, a test factory that makes fewer tests, or <<names,the name of a row that changes>>
 |A selected test class has no result |`TEST_NOT_EXECUTED`. For a class of the baseline that you edited, the message says why the edit does not explain it |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
