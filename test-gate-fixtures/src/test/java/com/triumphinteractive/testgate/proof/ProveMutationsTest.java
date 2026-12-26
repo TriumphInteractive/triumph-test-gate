@@ -1,11 +1,14 @@
 package com.triumphinteractive.testgate.proof;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
+import com.triumphinteractive.testgate.proof.ProveMutations.Outcome;
+import com.triumphinteractive.testgate.proof.ProveMutations.Verdict;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +19,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProveMutationsTest {
 
@@ -141,6 +146,60 @@ class ProveMutationsTest {
         receipt("plan-1", Map.of("p.OneTest", 0, "p.TwoTest", 0, "p.OtherTest", 1), List.of(FAILED_TEST));
         assertEquals("the receipt has TEST_FAILED for [p.OneTest], but the reports are red for [p.OtherTest]",
                 ProveMutations.unreported(workspace(), wider, reports));
+    }
+
+    /**
+     * The daemon of a build was killed in the test task: the plan was there, no test was red, and the mutant was called
+     * escaped. It is a failure of the proof, which stays red, and the problem says what happened.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"\n", "\r\n"})
+    void gateBuildThatEndsWithoutAReceiptIsAFailureAndNoEscape(String end) throws IOException {
+        Path log = directory.resolve("mutant.log");
+        Files.writeString(log, String.join(end, "> Task :test", "", "FAILURE: Build failed with an exception.", "",
+                "* What went wrong:", "Gradle build daemon disappeared unexpectedly (it may have been killed or may "
+                + "have crashed)", "", "* Try:", "> Run with --info or --debug option to get more log output.", ""));
+        String lost = "the gate build ended without a receipt (Gradle build daemon disappeared unexpectedly (it may "
+                + "have been killed or may have crashed)), so it says nothing about the mutant";
+        assertEquals(new Verdict(Outcome.FAILED, lost), noKill(log, 1));
+        // Also with reports, red or green, that the tests wrote before.
+        report("test", "p.TwoTest", 0);
+        assertEquals(new Verdict(Outcome.FAILED, lost), noKill(log, 1));
+        report("test", "p.OneTest", 1);
+        assertEquals(new Verdict(Outcome.FAILED, lost), noKill(log, 1));
+
+        Files.writeString(log, String.join(end, "* What went wrong:", "Execution failed for task ':test'.",
+                "> Process finished with exit value 1", "", "* Try:", ""));
+        assertEquals("the gate build ended without a receipt (Execution failed for task ':test'. > Process finished "
+                + "with exit value 1), so it says nothing about the mutant", noKill(log, 1).problem(), "two lines");
+
+        // Nothing says that the gate ran, although the build passed.
+        Files.writeString(log, "BUILD SUCCESSFUL in 5s\n");
+        assertEquals(new Verdict(Outcome.FAILED, "the gate build ended without a receipt (its log names no cause), so "
+                + "it says nothing about the mutant"), noKill(log, 0));
+        assertFalse(Outcome.FAILED.passes());
+    }
+
+    /** With a receipt the gate had its say: a mutant that got through has escaped, and that is red as well. */
+    @Test
+    void mutantThatTheGateLetsThroughHasEscaped() throws IOException {
+        Path log = Files.writeString(directory.resolve("mutant.log"), "BUILD SUCCESSFUL in 5s\n");
+        report("test", "p.OneTest", 0);
+        report("test", "p.TwoTest", 0);
+        receipt("plan-1", "PASSED", 0, List.of());
+        assertEquals(new Verdict(Outcome.ESCAPED, "no selected test failed"), noKill(log, 0));
+        report("test", "p.OneTest", 1);
+        assertEquals(new Verdict(Outcome.ESCAPED, "the gate passed with failed tests"), noKill(log, 0));
+        assertFalse(Outcome.ESCAPED.passes());
+
+        receipt("plan-0", "FAILED", 1, List.of(FAILED_TEST));
+        assertEquals(Outcome.FAILED, noKill(log, 1).outcome(), "the receipt of another plan");
+        receipt("plan-1", "FAILED", 1, List.of(FAILED_TEST));
+        assertNull(noKill(log, 1), "a kill");
+    }
+
+    private Verdict noKill(Path log, int exit) throws IOException {
+        return ProveMutations.noKill(workspace(), log, exit, PLAN, ProveMutations.reports(workspace()));
     }
 
     private Workspace workspace() {

@@ -37,12 +37,27 @@ public final class ProveMutations {
     private static final Pattern NOT_COMPILING = Pattern.compile("Compilation failed; see the compiler|startup failed:");
     private static final String RECEIPT = "build/test-gate/receipt.json";
 
-    private enum Outcome { PASSED, FAILED, ESCAPED, NOT_COMPILING }
+    /** The reason that Gradle gives for a failed build, up to the first empty line. A line can end with CR LF. */
+    private static final Pattern CAUSE =
+            Pattern.compile("\\* What went wrong:\\R(.+?)(?:(?>\\R)\\h*(?>\\R)|\\z)", Pattern.DOTALL);
+
+    enum Outcome {
+        PASSED, FAILED, ESCAPED, NOT_COMPILING;
+
+        /** Any other one makes the proof red. */
+        boolean passes() {
+            return this == PASSED || this == NOT_COMPILING;
+        }
+    }
+
+    /** Why a gated build does not count as a kill. */
+    record Verdict(Outcome outcome, String problem) {
+    }
 
     private record Result(Mutant mutant, Outcome outcome, String problem, SortedMap<String, Object> data) {
 
         boolean passed() {
-            return outcome == Outcome.PASSED || outcome == Outcome.NOT_COMPILING;
+            return outcome.passes();
         }
     }
 
@@ -72,6 +87,8 @@ public final class ProveMutations {
     private boolean run() throws Exception {
         String app = options.app();
         String lane = options.lane();
+        Revision revision = Revision.of(root);
+        System.out.printf("Mutants of %s on %s at %s%n", app, lane, revision);
         Path fixture = root.resolve("test-gate-fixtures").resolve(app);
         Workspace.delete(work);
         Files.createDirectories(logs);
@@ -87,8 +104,6 @@ public final class ProveMutations {
         System.out.printf("%d of %d mutants chosen%n", mutants.size(), all.size());
 
         long start = System.nanoTime();
-        Revision revision = Revision.of(root);
-        System.out.printf("Mutants of %s on %s at %s%n", app, lane, revision);
         require(template.gradle(logs.resolve("baseline.log"), "-PtestGateCollect=true", "testGateMergeCoverage"),
                 "baseline.log");
         System.out.printf("Baseline of %s on %s recorded in %d s%n", app, lane, seconds(start));
@@ -107,6 +122,7 @@ public final class ProveMutations {
         document.put("app", app);
         document.put("lane", lane);
         document.put("versions", Lanes.versions(root, lane, app));
+        revision.addTo(document);
         document.put("generated", options.generated());
         document.put("crossCheck", options.crossCheck());
         document.put("available", all.size());
@@ -122,7 +138,6 @@ public final class ProveMutations {
 
     private static SortedMap<String, Object> summary(List<Result> results) {
         SortedMap<String, Integer> decisions = new TreeMap<>();
-        revision.addTo(document);
         SortedMap<String, Integer> codes = new TreeMap<>();
         long percent = 0;
         int scoped = 0;
@@ -229,20 +244,16 @@ public final class ProveMutations {
         data.put("total", total);
         data.put("failedTests", red);
 
-        String unreported = gated && exit != 0 ? unreported(workspace, selection, reports) : null;
         String problem = null;
+        Verdict verdict = null;
         if (!generated && !mutant.expected().equals(decision)) {
             problem = "decided " + decision + " " + codes + ", see " + log;
         } else if (decision.equals("SCOPED") && !selected.equals(would)) {
             problem = "a SCOPED plan must run exactly what it would select";
         } else if (!gated && exit != 0) {
             problem = "the plan failed, see " + log;
-        } else if (gated && red.isEmpty()) {
-            return new Result(mutant, Outcome.ESCAPED, "no selected test failed, see " + log, data);
-        } else if (gated && exit == 0) {
-            return new Result(mutant, Outcome.ESCAPED, "the gate passed with failed tests, see " + log, data);
-        } else if (unreported != null) {
-            problem = unreported + ", see " + log;
+        } else if (gated && (verdict = noKill(workspace, logs.resolve(log), exit, selection, reports)) != null) {
+            return new Result(mutant, verdict.outcome(), verdict.problem() + ", see " + log, data);
         } else if (gated && selected.size() >= total) {
             problem = "selected everything";
         } else {
@@ -252,6 +263,31 @@ public final class ProveMutations {
             return crossCheck(workspace, mutant, would, name + ".full.log", data);
         }
         return new Result(mutant, problem == null ? Outcome.PASSED : Outcome.FAILED, problem, data);
+    }
+
+    /**
+     * A mutant has escaped if the gate had its say and the mutant got through. A gate build that ended without a
+     * receipt, for example because its daemon was killed, has shown nothing about the mutant, whatever the reports say
+     * by then: it has failed, with the cause that the log names.
+     *
+     * @return why the gated build is no kill, or null
+     */
+    static Verdict noKill(Workspace workspace, Path log, int exit, Map<String, Object> selection, Reports reports)
+            throws IOException {
+        if (!Files.exists(workspace.file(RECEIPT))) {
+            Matcher cause = CAUSE.matcher(Files.readString(log));
+            return new Verdict(Outcome.FAILED, "the gate build ended without a receipt ("
+                    + (cause.find() ? cause.group(1).strip().replaceAll("\\s+", " ") : "its log names no cause")
+                    + "), so it says nothing about the mutant");
+        }
+        if (reports.red().isEmpty()) {
+            return new Verdict(Outcome.ESCAPED, "no selected test failed");
+        }
+        if (exit == 0) {
+            return new Verdict(Outcome.ESCAPED, "the gate passed with failed tests");
+        }
+        String unreported = unreported(workspace, selection, reports);
+        return unreported == null ? null : new Verdict(Outcome.FAILED, unreported);
     }
 
     /**
