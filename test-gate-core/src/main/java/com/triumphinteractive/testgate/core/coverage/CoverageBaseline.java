@@ -34,7 +34,7 @@ public record CoverageBaseline(
         SortedMap<String, TestTaskSetup> testTasks,
         SortedMap<String, String> sourceFiles) {
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final String ALL_METHODS = "*";
 
     /** A recording that does not say what was in the source directories. */

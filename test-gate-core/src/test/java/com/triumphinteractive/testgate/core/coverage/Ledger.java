@@ -35,13 +35,19 @@ public final class Ledger {
         return Integer.compare(one.size(), other.size());
     });
 
-    private Entry entry(List<String> classes) {
-        return entries.computeIfAbsent(List.copyOf(classes), key -> new Entry());
+    private Entry entry(List<String> classes, String method) {
+        List<String> keyParts = new ArrayList<>(classes);
+        keyParts.add(method);
+        return entries.computeIfAbsent(keyParts, key -> new Entry());
     }
 
     /** Results of tests with one name. {@code failed} ones are among the {@code executed} ones. */
     public Ledger tests(List<String> classes, String name, int executed, int skipped, int failed) {
-        Entry entry = entry(classes);
+        return tests(classes, name, JunitXmlReports.normalize(name), executed, skipped, failed);
+    }
+
+    public Ledger tests(List<String> classes, String name, String method, int executed, int skipped, int failed) {
+        Entry entry = entry(classes, method);
         Map.of("executed", executed, "skipped", skipped, "failed", failed).forEach((kind, number) -> {
             if (number != 0) {
                 entry.tests.get(kind).merge(name, number, Integer::sum);
@@ -53,7 +59,7 @@ public final class Ledger {
     /** Results of a container that ended without a child: the class itself, if the descriptor is the last class. */
     public Ledger childless(List<String> classes, String name, String descriptor, int executed, int skipped,
             int failed) {
-        int[] numbers = entry(classes).childless.computeIfAbsent(new Row(name, descriptor), key -> new int[3]);
+        int[] numbers = entry(classes, descriptor).childless.computeIfAbsent(new Row(name, descriptor), key -> new int[3]);
         numbers[0] += executed;
         numbers[1] += skipped;
         numbers[2] += failed;
@@ -66,7 +72,7 @@ public final class Ledger {
      */
     public Ledger addReports(JunitXmlReports.Reports reports) {
         Set<String> owned = new HashSet<>();
-        entries.keySet().forEach(classes -> owned.add(classes.getLast()));
+        entries.keySet().forEach(classes -> owned.add(classes.get(classes.size() - 2)));
         reports.classes().forEach((reportedClass, reported) -> {
             if (!owned.contains(reportedClass)) {
                 List<String> classes = new ArrayList<>();
@@ -89,11 +95,12 @@ public final class Ledger {
                     "descriptor", row.descriptor(), "executed", numbers[0], "skipped", numbers[1], "failed",
                     numbers[2]))));
             Map<String, Object> json = new TreeMap<>(entry.tests);
-            json.put("classes", classes);
+            json.put("classes", classes.subList(0, classes.size() - 1));
+            json.put("method", classes.getLast());
             json.put("childless", childless);
             results.add(json);
         });
-        return new TreeMap<>(Map.of("schemaVersion", 1, "task", task, "run", run, "results", results));
+        return new TreeMap<>(Map.of("schemaVersion", 2, "task", task, "run", run, "results", results));
     }
 
     public void write(Path file, String task, String run) throws IOException {

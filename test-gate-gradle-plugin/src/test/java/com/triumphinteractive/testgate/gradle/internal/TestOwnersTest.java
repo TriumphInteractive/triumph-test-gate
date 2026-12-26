@@ -120,8 +120,8 @@ class TestOwnersTest {
                 "p.LowerTest>p.LowerTest$Inner inner() executed=1",
                 "p.UpperTest>p.Base$Cases a() executed=1 failed=1",
                 "p.UpperTest>p.Base$Cases>p.Base$Cases$Deep b() skipped=1",
-                "p.ValuesTest [1] 1 executed=1",
                 "p.ValuesTest blank executed=1",
+                "p.ValuesTest [1] 1 executed=1",
                 "p.ValuesTest>p.Other elsewhere executed=1"), lines(owners));
     }
 
@@ -183,19 +183,25 @@ class TestOwnersTest {
         assertEquals(":test", document.get("task"));
         assertEquals("run-1", document.get("run"));
         List<?> results = (List<?>) document.get("results");
-        assertEquals(List.of(List.of("p.A$Test", "p.A$Cases"), List.of("p.B"), List.of("p.B", "p.A$Cases")),
-                results.stream().map(entry -> ((Map<?, ?>) entry).get("classes")).toList());
-        for (Object entry : results) {
-            assertEquals(Set.copyOf(names), ((Map<?, ?>) ((Map<?, ?>) entry).get("executed")).keySet());
-            assertEquals(names.stream().sorted().toList(), ((List<?>) ((Map<?, ?>) entry).get("childless")).stream()
-                    .map(row -> ((Map<?, ?>) row).get("name")).toList());
+        assertEquals(3 * names.size(), results.size());
+        int index = 0;
+        for (List<String> chain : List.of(List.of("p.A$Test", "p.A$Cases"), List.of("p.B"),
+                List.of("p.B", "p.A$Cases"))) {
+            for (String name : names.stream().sorted().toList()) {
+                Map<?, ?> entry = (Map<?, ?>) results.get(index++);
+                assertEquals(chain, entry.get("classes"));
+                assertEquals(name, entry.get("method"));
+                assertEquals(Set.of(name), ((Map<?, ?>) entry.get("executed")).keySet());
+                assertEquals(List.of(name), ((List<?>) entry.get("childless")).stream()
+                        .map(row -> ((Map<?, ?>) row).get("name")).toList());
+            }
         }
 
         // A second write replaces the first one, nothing else is left, and a run without a result has a file.
         Path file = directory.resolve("owners/test.json");
         new TestOwners().write(file.toFile(), ":test", "run-2");
         assertEquals("{\n  \"results\": [],\n"
-                + "  \"run\": \"run-2\",\n  \"schemaVersion\": 1,\n  \"task\": \":test\"\n}\n",
+                + "  \"run\": \"run-2\",\n  \"schemaVersion\": 2,\n  \"task\": \":test\"\n}\n",
                 Files.readString(file));
         try (var files = Files.list(file.getParent())) {
             assertEquals(List.of(file), files.toList());
@@ -220,6 +226,7 @@ class TestOwnersTest {
         List<?> results = (List<?>) document(owners).get("results");
         assertEquals(classes, results.size());
         for (Object entry : results) {
+            assertEquals("each(int)", ((Map<?, ?>) entry).get("method"));
             assertEquals(calls, ((Map<?, ?>) ((Map<?, ?>) entry).get("executed")).size());
             assertEquals(List.of(), ((Map<?, ?>) entry).get("childless"));
         }

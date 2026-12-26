@@ -465,22 +465,12 @@ class EndToEndTest {
     private void writeOwners(Path file) throws Exception {
         List<Object> results = new ArrayList<>();
         JunitXmlReports.read(directory.resolve("reports")).classes().forEach((reportedClass, reported) -> {
-            Map<String, Integer> executed = new TreeMap<>();
-            Map<String, Integer> skipped = new TreeMap<>();
-            reported.names().forEach((name, tally) -> {
-                if (tally.executed() > 0) {
-                    executed.put(name, tally.executed());
-                }
-                if (tally.skipped() > 0) {
-                    skipped.put(name, tally.skipped());
-                }
-            });
-            if (executed.size() + skipped.size() > 0) {
-                results.add(Map.of("classes", List.of(reportedClass), "executed", executed, "skipped", skipped,
-                        "failed", Map.of(), "childless", List.of()));
-            }
+            reported.names().forEach((name, tally) -> results.add(Map.of("classes", List.of(reportedClass),
+                    "method", name, "executed", tally.executed() > 0 ? Map.of(name, tally.executed()) : Map.of(),
+                    "skipped", tally.skipped() > 0 ? Map.of(name, tally.skipped()) : Map.of(),
+                    "failed", Map.of(), "childless", List.of())));
         });
-        CanonicalJson.writeFile(file, Map.of("schemaVersion", 1, "task", ":test", "run", "recording", "results",
+        CanonicalJson.writeFile(file, Map.of("schemaVersion", 2, "task", ":test", "run", "recording", "results",
                 results));
     }
 

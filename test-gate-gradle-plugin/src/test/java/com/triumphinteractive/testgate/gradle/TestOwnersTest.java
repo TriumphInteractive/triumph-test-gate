@@ -136,6 +136,7 @@ class TestOwnersTest {
                         "own()": 1
                       },
                       "failed": {},
+                      "method": "own()",
                       "skipped": {}
                     },
                     {
@@ -148,6 +149,7 @@ class TestOwnersTest {
                         "inherited()": 1
                       },
                       "failed": {},
+                      "method": "inherited()",
                       "skipped": {}
                     },
                     {
@@ -161,11 +163,12 @@ class TestOwnersTest {
                         "deeper()": 1
                       },
                       "failed": {},
+                      "method": "deeper()",
                       "skipped": {}
                     }
                   ],
                   "run": "%s",
-                  "schemaVersion": 1,
+                  "schemaVersion": 2,
                   "task": ":test"
                 }
                 """.formatted(project.json("build/test-gate/selection.json").get("planId")), project.read(OWNERS));

@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.core.graph;
 import com.triumphinteractive.testgate.core.json.Digests;
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.TreeSet;
 
 /**
  * What the engine knows about one compiled project class. Digests ignore debug information, so that a comment or a
@@ -18,6 +19,8 @@ import java.util.SortedSet;
  * @param annotations    internal names of the annotations on the class and its members
  * @param interfaceType  interface or annotation type
  * @param testClass      compiled from a test source set
+ * @param abstractType   has the abstract flag in the class file
+ * @param spockFeatures  names in Spock feature metadata, since the JVM method names are generated
  */
 public record ClassInfo(
         String name,
@@ -27,7 +30,15 @@ public record ClassInfo(
         SortedSet<String> supertypes,
         SortedSet<String> annotations,
         boolean interfaceType,
-        boolean testClass) {
+        boolean testClass,
+        boolean abstractType,
+        SortedSet<String> spockFeatures) {
+
+    public ClassInfo(String name, String sourceFile, String shapeDigest, SortedMap<String, String> methodDigests,
+            SortedSet<String> supertypes, SortedSet<String> annotations, boolean interfaceType, boolean testClass) {
+        this(name, sourceFile, shapeDigest, methodDigests, supertypes, annotations, interfaceType, testClass,
+                false, new TreeSet<>());
+    }
 
     /**
      * Digest of a method that provably only holds constants which the Groovy compiler moved out of the other methods.

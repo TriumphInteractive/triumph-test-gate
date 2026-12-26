@@ -28,7 +28,7 @@ import java.util.TreeSet;
 public final class TestOwners {
 
     private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "run", "results");
-    private static final Set<String> ENTRY = Set.of("classes", "executed", "skipped", "failed", "childless");
+    private static final Set<String> ENTRY = Set.of("classes", "method", "executed", "skipped", "failed", "childless");
     private static final Set<String> CHILDLESS = Set.of("name", "descriptor", "executed", "skipped", "failed");
     private static final Tally NONE = new Tally(0, 0, 0);
     /** More differences than this say nothing new. */
@@ -51,10 +51,11 @@ public final class TestOwners {
      * What ran in one chain of classes.
      *
      * @param classes   from the outermost class to the one that the reports name
+     * @param method    name of the method or feature descriptor above its invocations
      * @param tests     by display name, with identity hash codes replaced
      * @param childless what Gradle calls composite, and what ended without a child
      */
-    private record Entry(List<String> classes, SortedMap<String, Tally> tests, List<Childless> childless) {
+    private record Entry(List<String> classes, String method, SortedMap<String, Tally> tests, List<Childless> childless) {
 
         String reportedClass() {
             return classes.getLast();
@@ -142,8 +143,8 @@ public final class TestOwners {
     private List<Entry> entries(String marker) throws IOException {
         Map<String, Object> json = CanonicalJson.readFile(file);
         CoverageJson.requireMembers(json, MEMBERS, "test owners");
-        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != 1) {
-            throw new JsonException("unsupported schemaVersion");
+        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != 2) {
+            throw new JsonException("unsupported schemaVersion, expected test owners version 2 with method identities");
         }
         String ofTask = CanonicalJson.string(json.get("task"), "task");
         if (!ofTask.equals(task)) {
@@ -153,7 +154,7 @@ public final class TestOwners {
             throw new JsonException("they belong to another run than the execution marker of the task");
         }
         List<Entry> entries = new ArrayList<>();
-        Set<List<String>> chains = new HashSet<>();
+        Set<Map.Entry<List<String>, String>> chains = new HashSet<>();
         for (Object item : CanonicalJson.array(json.get("results"), "results")) {
             Map<String, Object> entry = CanonicalJson.object(item, "results");
             CoverageJson.requireMembers(entry, ENTRY, "results");
@@ -161,10 +162,14 @@ public final class TestOwners {
             if (classes.stream().anyMatch(String::isBlank)) {
                 throw new JsonException("a chain has a class without a name");
             }
-            if (!chains.add(classes)) {
-                throw new JsonException("the chain " + String.join(" > ", classes) + " is there twice");
+            String method = CanonicalJson.string(entry.get("method"), "method");
+            if (method.isEmpty()) {
+                throw new JsonException("a test has no method descriptor");
             }
-            entries.add(new Entry(classes, tests(entry), childless(entry)));
+            if (!chains.add(Map.entry(classes, method))) {
+                throw new JsonException("the chain " + String.join(" > ", classes) + " has " + method + " twice");
+            }
+            entries.add(new Entry(classes, method, tests(entry), childless(entry)));
         }
         return entries;
     }
@@ -351,7 +356,7 @@ public final class TestOwners {
             }
             SortedMap<String, Tally> tests = new TreeMap<>();
             entry.tests().forEach((name, tally) -> tests.put(name, once(entry, name, tally, problems)));
-            result.add(new Entry(entry.classes(), tests, entry.childless().stream().map(row -> new Childless(
+            result.add(new Entry(entry.classes(), entry.method(), tests, entry.childless().stream().map(row -> new Childless(
                     row.name(), row.descriptor(), once(entry, row.name(), row.tally(), problems))).toList()));
         }
         if (!problems.isEmpty()) {
@@ -378,11 +383,11 @@ public final class TestOwners {
         SortedMap<String, Counts> byTest = new TreeMap<>();
         for (Entry entry : entries) {
             Counts counts = byTest.computeIfAbsent(entry.owner(), key -> new Counts());
-            entry.tests().forEach((name, tally) -> counts.add(entry.reportedClass(), name, tally));
+            entry.tests().values().forEach(tally -> counts.add(entry.reportedClass(), entry.method(), tally));
             for (Childless row : entry.childless()) {
                 Tally tally = row.tally();
                 // Gradle calls a disabled @ParameterizedClass a success. No test of it ran, whatever the reason.
-                counts.add(entry.reportedClass(), row.name(), entry.isClass(row) ? new Tally(tally.failed(),
+                counts.add(entry.reportedClass(), entry.method(), entry.isClass(row) ? new Tally(tally.failed(),
                         Math.addExact(tally.executed() - tally.failed(), tally.skipped()), tally.failed()) : tally);
             }
         }

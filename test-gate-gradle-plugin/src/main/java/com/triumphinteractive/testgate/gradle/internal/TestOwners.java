@@ -135,7 +135,7 @@ final class TestOwners implements TestListener {
             json.object(() -> {
                 json.member("results").array(results.entrySet(), each -> entry(json, each.getKey(), each.getValue()));
                 json.member("run").string(run);
-                json.member("schemaVersion").number(1);
+                json.member("schemaVersion").number(2);
                 json.member("task").string(task);
             });
             json.end();
@@ -154,6 +154,7 @@ final class TestOwners implements TestListener {
             json.member("classes").array(chain.classes, json::string);
             tests(json.member("executed"), results.tests, 0);
             tests(json.member("failed"), results.tests, 2);
+            json.member("method").string(chain.method);
             tests(json.member("skipped"), results.tests, 1);
         });
     }
@@ -180,8 +181,11 @@ final class TestOwners implements TestListener {
 
         private final List<String> classes;
 
-        private Chain(List<String> classes) {
+        private final String method;
+
+        private Chain(List<String> classes, String method) {
             this.classes = classes;
+            this.method = method;
         }
 
         static Chain of(TestDescriptor result) {
@@ -199,7 +203,18 @@ final class TestOwners implements TestListener {
                     classes.add(own);
                 }
             }
-            return new Chain(classes);
+            // The first descriptor below the class names the method, even when the leaf names an
+            // invocation, a dynamic test below several containers, or an unrolled Spock iteration.
+            TestDescriptor method = result;
+            for (TestDescriptor parent = result.getParent(); parent != null; parent = parent.getParent()) {
+                if (parent.getClassName() != null && parent.getClassName().equals(parent.getName())) {
+                    break;
+                }
+                if (parent.getClassName() != null && parent.getClassName().equals(result.getClassName())) {
+                    method = parent;
+                }
+            }
+            return new Chain(classes, reported(method.getName()));
         }
 
         @Override
@@ -210,17 +225,18 @@ final class TestOwners implements TestListener {
                     return order;
                 }
             }
-            return Integer.compare(classes.size(), other.classes.size());
+            int length = Integer.compare(classes.size(), other.classes.size());
+            return length == 0 ? method.compareTo(other.method) : length;
         }
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Chain chain && classes.equals(chain.classes);
+            return other instanceof Chain chain && classes.equals(chain.classes) && method.equals(chain.method);
         }
 
         @Override
         public int hashCode() {
-            return classes.hashCode();
+            return 31 * classes.hashCode() + method.hashCode();
         }
     }
 

@@ -35,12 +35,12 @@ final class TestLedger {
         String path = (base.isEmpty() ? "" : ":" + base.replace("/", "")) + ":" + task;
         Map<String, Object> document = project.json(executions + ".owners.json");
         assertEquals(Set.of("schemaVersion", "task", "run", "results"), document.keySet());
-        assertEquals(1, ((Number) document.get("schemaVersion")).intValue());
+        assertEquals(2, ((Number) document.get("schemaVersion")).intValue());
         assertEquals(path, document.get("task"));
         assertEquals(project.read(executions + ".txt"), document.get("run"));
         for (Object element : (List<?>) document.get("results")) {
             Map<?, ?> entry = (Map<?, ?>) element;
-            assertEquals(Set.of("classes", "executed", "skipped", "failed", "childless"), entry.keySet());
+            assertEquals(Set.of("classes", "method", "executed", "skipped", "failed", "childless"), entry.keySet());
             entry(entry, "Gradle Test Run " + path, oldForm);
         }
     }

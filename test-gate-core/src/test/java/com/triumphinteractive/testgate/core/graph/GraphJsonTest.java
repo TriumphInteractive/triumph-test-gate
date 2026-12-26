@@ -48,8 +48,8 @@ class GraphJsonTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "\"schemaVersion\": 1 | \"schemaVersion\": 2",
-        "\"schemaVersion\": 1 | \"schemaVersion\": \"1\"",
+        "\"schemaVersion\": 2 | \"schemaVersion\": 1",
+        "\"schemaVersion\": 2 | \"schemaVersion\": \"1\"",
         "\"commitSha\": null, | ",
         "\"commitSha\": null | \"commitSha\": null, \"extra\": 1",
         "\"sourcesDigest\": \"d\" | \"sourcesDigest\": null",
