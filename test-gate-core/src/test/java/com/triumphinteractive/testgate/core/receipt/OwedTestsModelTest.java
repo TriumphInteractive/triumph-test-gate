@@ -180,16 +180,16 @@ class OwedTestsModelTest {
                 return true;
             }
             boolean named = change != Change.BUILD_SCRIPT && (first || heir);
-            // Without an edit even a disabled test does not vanish.
-            if (!named && total(before[ofClass], project.tests()) > total(after[ofClass], project.tests())) {
-                return true;
-            }
             for (int test = 0; test < project.tests(); test++) {
                 int ranBefore = count(before[ofClass], test, State.RUN);
                 State[][] now = first && change.makesAbstract() ? after[1] : after[ofClass];
                 boolean replaced = historyLost && (first || heir && project.nested());
                 int runsNow = replaced ? 0 : count(now, test, State.RUN);
                 boolean removed = replaced || change.removes(test) && (first || heir);
+                if (!named && ranBefore + count(before[ofClass], test, State.SKIPPED)
+                        > runsNow + count(now, test, State.SKIPPED)) {
+                    return true;
+                }
                 if (runsNow < ranBefore && !removed) {
                     return true;
                 }

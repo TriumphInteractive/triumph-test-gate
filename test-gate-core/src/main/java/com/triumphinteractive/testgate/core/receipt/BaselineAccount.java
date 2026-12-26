@@ -45,6 +45,10 @@ final class BaselineAccount {
             return counts == null ? 0 : count(counts.skippedMethods());
         }
 
+        int results(TestCounts counts) {
+            return executed(counts) + skipped(counts);
+        }
+
         private int count(SortedMap<String, SortedMap<String, Integer>> methods) {
             return methods.getOrDefault(reportedClass, new TreeMap<>()).getOrDefault(name, 0);
         }
@@ -240,6 +244,16 @@ final class BaselineAccount {
                     newSkips.add(unit);
                 } else {
                     notices.add(skip + ". The baseline does not know this test. Check that it is meant to be skipped.");
+                }
+            }
+        }
+        // A disabled test can start running. Extra rows of a different method cannot replace it.
+        // A short class total is already reported by the execution comparison.
+        if (!edited(test) && missing(of, TestCounts::tests) == 0) {
+            for (Unit unit : units(of.owed().values(), TestCounts::skippedMethods)) {
+                if (missing(of, unit::results) > 0 && missing(of, unit::executed) == 0) {
+                    problem("FEWER_TESTS", test, named(test, unit) + " has fewer results of '" + unit.name()
+                            + "' than in the baseline, including skips." + withoutComparison());
                 }
             }
         }

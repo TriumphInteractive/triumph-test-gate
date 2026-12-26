@@ -616,6 +616,21 @@ class RunVerifierTest {
     }
 
     @Test
+    void extraRunOfAnotherMethodCannotReplaceADisabledTest() {
+        fullRun();
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        report("p.ATest", counts(0, "one()"));
+        graph.test(":extra", "p/ATest");
+        selected.put(":extra", set("p.ATest"));
+        markers.put(":extra", "plan");
+        report(":extra", "p.ATest", counts(0, "one()"));
+        problems("FEWER_TESTS");
+        assertTrue(verify().problems().getFirst().message().contains("'two()'"));
+        report(":extra", "p.ATest", counts(0, "two()"));
+        problems();
+    }
+
+    @Test
     void skipThatRunsNowIsFine() {
         inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
         problems();
