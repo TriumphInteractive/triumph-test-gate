@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;

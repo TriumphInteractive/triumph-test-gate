@@ -2122,7 +2122,8 @@ named as limits in this section.
     with both in the inventory. An edit of a class that only the recording links to one of them is `SCOPED` with
     that one alone. The run passes, and its receipt is accepted once the edit is committed. A failing test of the first
     class is `TEST_FAILED` for that class, and a failing inherited test for both. The test class reaches the edited
-    class by a name that it puts together while it runs: with a reference in the source of one subclass the graph selects all subclasses (`DEPENDENCY_CHANGED`).
+    class by a name that it puts together while it runs: with a reference in the source of one subclass the graph
+    selects all subclasses (`DEPENDENCY_CHANGED`).
   - A class whose only test is a `@TestFactory` without tests is recorded, selected, and verified, with Gradle 9.0.0,
     which writes no report for it, and with 9.9.4.
   - If the test owners of a task are gone when `testGateVerify` starts, it fails with `TEST_OWNERS`, there is no
