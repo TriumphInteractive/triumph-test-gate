@@ -194,7 +194,7 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 
 Jupiter reports the method above its invocations, even when two methods print the same row labels. Spock reports the feature above unrolled rows. The gate compares counts per method or feature. A different display name has no effect on that comparison.
 
-Some runners supply only row names, including Vintage parameterized tests. Keep those names stable. If a row name changes, the gate may have no evidence that the old test was removed and can report `FEWER_TESTS`.
+The gate resolves a Vintage row such as `legacy[x]` against the declaration of `legacy`. A bare method name and the same name with empty parentheses match when both graphs show one unambiguous no-argument method. Keep other opaque row names stable. If they change, the gate may have no evidence that the old test was removed and can report `FEWER_TESTS`.
 
 A `@TestFactory` that makes no tests counts as one test that ran, namely the factory itself. The gate can't know that it should have made some: it only misses tests that the baseline had. Gradle 9.0.0 writes no XML report for such a factory, but the owners file has it.
 

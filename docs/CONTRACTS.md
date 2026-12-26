@@ -1302,7 +1302,7 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
 XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
 class of a shard has a result. Graph, coverage and test owners use version 2. Record a new baseline for this version.
-The graph records `abstractType` from the class flags and `spockFeatures` from the names in Spock's
+The graph records field names in `fields`, `abstractType` from the class flags, and the shape of an abstract class with only that flag cleared in `concreteShapeDigest` (otherwise null). It records `spockFeatures` from the names in Spock's
 `FeatureMetadata`. A `suiteMember` edge records a direct class selection in JUnit Platform `@SelectClasses`
 or JUnit 4 `@SuiteClasses`. The inventory records `methods` and `skippedMethods` by reported class, then by method descriptor
 or feature name, for example `{"p.ATest": {"price(int)": 2}, "p.ATest$Inner": {"refund()": 1}}`. The numbers are
@@ -1507,28 +1507,34 @@ running on its own have separate histories. A display name is evidence for recon
   metadata, even if a helper has the same name. A method that still exists and ran before must still run,
   including when an edit removes its last test annotation and the plan is scoped. When a method was outside
   the project graph, removing the last library supertype that could supply tests can explain its disappearance.
-  If other possible library suppliers remain, the gate cannot tell which one supplied it.
+  If other possible library suppliers remain, the gate cannot tell which one supplied it. For deletion of a
+  method the plan can also name the changed source of the declaration directly, including a test fixture.
+  Both graphs must support the deletion. A fixture outside the graph may require a reviewed new recording.
 - Removing a class from the explicit member list of an edited suite excuses the suite's results of that member,
   with a notice. A tag filter leaves the membership intact. If only the suite ran that member in the baseline,
-  a change of the member's shape alone need not produce a separate standalone result.
+  a change of the member's shape alone need not produce a separate standalone result. A deleted runner, a
+  removed explicit selection or a severed inheritance relationship ends that runner's obligation. A surviving
+  method of a concrete test class must still execute somewhere. **Limit.** Deleting the last concrete subclass
+  of an abstract test class can pass. Review the removal notices.
 - A named edit to the method's class family can explain fewer rows, with a notice. An inheriting class may also
   supply data to its nested tests. When the total drops, the method must still execute in at least as many
   distinct tasks as owed it in this plan. Two rows in one task never justify losing a second task under this
   exception. New skips are checked separately.
 - The one exception to counting an execution once is a concrete parent made abstract by a named edit of its own
   source. For each surviving method one concrete subclass must meet the parent's count across tasks, subject to
-  the same rule for fewer rows. This includes nested subclasses. For a nested result that names the same
+  the same rule for fewer rows only if more than the abstract flag changed in the parent. This includes nested subclasses. For a nested result that names the same
   declaring class as before, a single nested subclass of the new owner can supply the missing link. Ambiguous
   nested subclasses do not get pooled. A subclass still owes its own counts. An override counts only when it
   runs. A disabled subclass, or no subclass at all, cannot satisfy the parent. A deleted method is no longer
   owed. A concrete parent gets no credit for a subclass's results.
 - A rename is a deletion and an addition. The plan runs everything and notices name removed tests and new skips.
-  **Limit.** Renaming a method or class and disabling or filtering it in the same change can pass. Review those
+  **Limit.** Renaming a method or class or changing a signature while disabling or filtering it can pass. Review those
   notices, also for a package move or a class split. A change of display name alone leaves history intact.
   A row replaced by another row of the same method with equal counts cannot be distinguished. An empty
   factory has one result of its own, so a change from one dynamic test to an empty factory can have the
   same count. A family edit can also mask a partial count drop caused by a filter. A missing method result
-  still fails if the method exists.
+  still fails if the method exists. A reduction caused by an enum, CSV file or other external data alone fails.
+  Review a deliberate reduction before recording a new baseline.
 
 `OwedTestsModelTest` enumerates execution, skip and absence for selected small shapes with one or two owners, one
 or two methods and up to three tasks. Its first model supplies a full plan. Its second model feeds equal and changed
@@ -1619,7 +1625,10 @@ then count every result for the test class that ran it.
   descriptor, or the result's own name if there is no such parent. Gradle 9.0.0, 9.4.1 and 9.9.4 expose Jupiter
   method signatures including injected parameters, the template of parameterized and repeated invocations, the
   factory of dynamic tests, and the Spock feature above unrolled rows. Vintage supplies the plain method name.
-  Its parameterized runner can supply only a row descriptor. Keep that opaque name. A missing opaque result
+  During verification a bracketed row such as `legacy[x]` belongs to `legacy` when the graph has that declaration.
+  Bare names can match fields or methods with arguments. A bare name and a name with empty parentheses are one
+  identity if both graphs show a unique no-argument void method and no field of that name. Leave overloaded or
+  unknown names distinct. Spock feature names are matched only against feature metadata. A missing opaque result
   cannot be explained by a method deletion that the graph cannot confirm.
 - `executed`, `skipped`, and `failed` have the tests of the chain: the display name (`getDisplayName()`) and how many
   results have it. `executed` counts the results that were not skipped, a failed one included, and `failed` those of

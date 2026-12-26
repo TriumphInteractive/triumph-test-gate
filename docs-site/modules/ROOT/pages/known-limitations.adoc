@@ -107,8 +107,12 @@ An edit that removes a test or an assertion requires a full run, but it can pass
 *What to do:* a reviewer has to judge the edit.
 
 Deleted and renamed tests::
-Changing a class or method name removes one identity and adds another. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
+Changing a class name, method name or method signature removes one identity and adds another. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
+
+The last subclass::
+Deleting the last concrete subclass of an abstract test class can pass. No concrete runner remains to execute the inherited tests. +
+*What to do:* review the removed tests in the receipt and provide a new subclass if they should still run.
 
 New disabled tests::
 A new test that is disabled, or a new class of disabled tests, passes with a `Note:`, because it takes nothing away. Nothing requires that someone enables it later. +
@@ -140,8 +144,16 @@ A new skip in place of a known execution fails the run, including in another tas
 *What to do:* restore the test, or review the change and record a baseline with it. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
 
 Engines without a method descriptor::
-Some engines, including the Vintage parameterized runner, give Gradle only a row name. Changing that name can cause `FEWER_TESTS` even after an edit because the graph cannot confirm the removal. +
+Some engines give Gradle only a row name. The gate can match `legacy[x]` with a declared method `legacy`, but other row names can cause `FEWER_TESTS` when they change. The graph cannot confirm which method was removed. +
 *What to do:* use xref:troubleshooting.adoc#names[stable row names] for these runners.
+
+Fewer cases from data outside the test::
+Removing an enum constant, a CSV line or a scenario can reduce the number of cases without editing the test source. The gate reports `FEWER_TESTS`. A change in production code can also silently reduce that number. +
+*What to do:* check the data and filters. For a deliberate reduction, review the cases that went away and record a new baseline.
+
+Fixtures outside the graph::
+When a fixture from another module is missing from the graph or the plan has no source change for it, the gate cannot prove the deletion of a method that a test inherited. +
+*What to do:* include the module and its source in the same gate where possible, or review the deletion and record a new baseline.
 
 A clone without the commit of the baseline::
 If the plan can't compare the sources with the baseline, it knows no edit. A test that you deleted or changed then fails the run with `FEWER_TESTS`. +
