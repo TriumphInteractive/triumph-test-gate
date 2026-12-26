@@ -105,7 +105,9 @@ final class ScannedClass {
             }
         }
         for (FieldNode field : node.fields) {
-            fields.add(field.name);
+            if ((field.access & Opcodes.ACC_SYNTHETIC) == 0) {
+                fields.add(field.name);
+            }
             addNames(fieldAnnotations, field.visibleAnnotations, field.invisibleAnnotations);
             addNames(annotations, field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
         }
