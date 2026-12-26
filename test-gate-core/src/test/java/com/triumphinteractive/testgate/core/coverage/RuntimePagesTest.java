@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.coverage;
 
+import static com.triumphinteractive.testgate.core.selection.GraphFixture.classInfo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -86,7 +87,7 @@ class RuntimePagesTest {
         for (int i = 0; i < links.length; i += 2) {
             files.add(VIEWS + links[i]);
             for (String name : List.of(links[i + 1], links[i + 1] + "$_run_closure1")) {
-                classes.put(name, new ClassInfo(name, null, "", new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), false,
+                classes.put(name, classInfo(name, null, "", new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), false,
                         false));
                 edges.add(new Edge("class:" + name, "file:" + VIEWS + links[i], "gsp-class"));
                 edges.add(new Edge("file:" + VIEWS + links[i], "class:" + name, "gsp-class"));

@@ -21,6 +21,19 @@ public final class GraphFixture {
     public final SortedMap<String, String> unanalyzable = new TreeMap<>();
     public final SortedMap<String, String> unknownUsers = new TreeMap<>();
 
+    public static ClassInfo classInfo(String name, String source, String shape, SortedMap<String, String> methods,
+            SortedSet<String> supertypes, SortedSet<String> annotations, boolean interfaceType, boolean test) {
+        return new ClassInfo(name, source, shape, methods, supertypes, annotations, interfaceType, test, false, set(),
+                null, set());
+    }
+
+    public GraphFixture fields(String name, String... fields) {
+        ClassInfo old = classes.get(name);
+        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
+                old.annotations(), old.interfaceType(), old.testClass(), old.abstractType(), old.spockFeatures(),
+                old.concreteShapeDigest(), set(fields)));
+    }
+
     public GraphFixture production(String name, String... methods) {
         return put(name, "src/main/java/" + name.replaceAll("\\$.*", "") + ".java", false, methods);
     }
@@ -51,45 +64,46 @@ public final class GraphFixture {
         for (String method : methods) {
             digests.put(method.substring(0, method.lastIndexOf('=')), method.substring(method.lastIndexOf('=') + 1));
         }
-        classes.put(name, new ClassInfo(name, source, "shape", digests, set("java/lang/Object"), set(), false, test));
+        classes.put(name, classInfo(name, source, "shape", digests, set("java/lang/Object"), set(), false, test));
         return this;
     }
 
     public GraphFixture makeAbstract(String name) {
         ClassInfo old = classes.get(name);
         return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
-                old.annotations(), old.interfaceType(), old.testClass(), true, old.spockFeatures(), old.shapeDigest()));
+                old.annotations(), old.interfaceType(), old.testClass(), true, old.spockFeatures(), old.shapeDigest(),
+                old.fields()));
     }
 
     public GraphFixture body(String name, String method, String digest) {
         ClassInfo old = classes.get(name);
         SortedMap<String, String> digests = new TreeMap<>(old.methodDigests());
         digests.put(method, digest);
-        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), digests, old.supertypes(),
+        return replace(classInfo(name, old.sourceFile(), old.shapeDigest(), digests, old.supertypes(),
                 old.annotations(), old.interfaceType(), old.testClass()));
     }
 
     public GraphFixture shape(String name, String digest) {
         ClassInfo old = classes.get(name);
-        return replace(new ClassInfo(name, old.sourceFile(), digest, old.methodDigests(), old.supertypes(),
+        return replace(classInfo(name, old.sourceFile(), digest, old.methodDigests(), old.supertypes(),
                 old.annotations(), old.interfaceType(), old.testClass()));
     }
 
     public GraphFixture annotate(String name, String... annotations) {
         ClassInfo old = classes.get(name);
-        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
+        return replace(classInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
                 set(annotations), old.interfaceType(), old.testClass()));
     }
 
     public GraphFixture supertypes(String name, String... supertypes) {
         ClassInfo old = classes.get(name);
-        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), set(supertypes),
+        return replace(classInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), set(supertypes),
                 old.annotations(), old.interfaceType(), old.testClass()));
     }
 
     public GraphFixture interfaceType(String name) {
         ClassInfo old = classes.get(name);
-        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
+        return replace(classInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
                 old.annotations(), true, old.testClass()));
     }
 

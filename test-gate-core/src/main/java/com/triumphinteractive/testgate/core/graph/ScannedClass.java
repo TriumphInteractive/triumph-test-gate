@@ -59,6 +59,7 @@ final class ScannedClass {
     final String concreteShapeDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
+    final SortedSet<String> fields = new TreeSet<>();
     final SortedSet<String> suiteMembers = new TreeSet<>();
     final SortedSet<String> spockFeatures = new TreeSet<>();
     final SortedSet<String> uses;
@@ -104,6 +105,7 @@ final class ScannedClass {
             }
         }
         for (FieldNode field : node.fields) {
+            fields.add(field.name);
             addNames(fieldAnnotations, field.visibleAnnotations, field.invisibleAnnotations);
             addNames(annotations, field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
         }

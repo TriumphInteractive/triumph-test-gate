@@ -175,7 +175,8 @@ public final class GraphBuilder {
                     (type.access & Opcodes.ACC_INTERFACE) != 0,
                     testClass,
                     (type.access & Opcodes.ACC_ABSTRACT) != 0,
-                    Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest));
+                    Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest,
+                    Collections.unmodifiableSortedSet(type.fields)));
         }
         return names;
     }
@@ -220,7 +221,7 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedSet(supertypes),
                 Collections.unmodifiableSortedSet(annotations),
                 (type.access & Opcodes.ACC_INTERFACE) != 0,
-                testClass && (known == null || known.testClass())));
+                testClass && (known == null || known.testClass()), false, new TreeSet<>(), null, new TreeSet<>()));
     }
 
     private static SortedSet<String> supertypes(ScannedClass type) {
