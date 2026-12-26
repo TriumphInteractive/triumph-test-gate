@@ -4,9 +4,6 @@ import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
-import com.triumphinteractive.testgate.core.graph.Edge;
-import com.triumphinteractive.testgate.core.graph.EdgeKinds;
-import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.TestDiscovery;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayDeque;
@@ -162,39 +159,6 @@ final class TestDeclarations {
         return lineage(type).values().stream().noneMatch(info -> info.fields().contains(name))
                 && lineage(type).values().stream().flatMap(info -> info.methodDigests().keySet().stream())
                         .filter(method -> method.startsWith(name + "(")).distinct().toList().equals(List.of(name + "()V"));
-    }
-
-    /** A selection is gone only if a named edit broke every old path and no current path remains. */
-    boolean removedSelection(String suite, String reported, TestDeclarations head, Predicate<String> edited) {
-        String member = TestOwners.topLevel(reported);
-        return !suite.equals(member) && selects(suite, member, edge -> true)
-                && !head.selects(suite, member, edge -> true)
-                && !selects(suite, member, edge -> head.graph.edges().contains(edge)
-                        || !edited.test(edge.source().substring(NodeIds.CLASS.length()).replace('/', '.')));
-    }
-
-    private boolean selects(String suite, String member, Predicate<Edge> follow) {
-        String target = NodeIds.classNode(internal(member));
-        ArrayDeque<String> open = new ArrayDeque<>(List.of(NodeIds.classNode(internal(suite))));
-        Set<String> seen = new HashSet<>();
-        while (!open.isEmpty()) {
-            String node = open.remove();
-            if (!seen.add(node)) {
-                continue;
-            }
-            for (Edge edge : graph.edges().tailSet(new Edge(node, "", ""))) {
-                if (!edge.source().equals(node)) {
-                    break;
-                }
-                if (edge.kind().equals(EdgeKinds.SUITE_MEMBER) && follow.test(edge)) {
-                    if (edge.target().equals(target)) {
-                        return true;
-                    }
-                    open.add(edge.target());
-                }
-            }
-        }
-        return false;
     }
 
     boolean inheritsLibraryTests(String type) {

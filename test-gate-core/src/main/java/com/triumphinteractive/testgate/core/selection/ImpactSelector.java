@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
@@ -145,6 +146,11 @@ public final class ImpactSelector {
                 reported.addAll(counts.skippedMethods().keySet());
             });
             for (String test : tests.keySet()) {
+                if (comparable && !input.appendOnlyEnforced() && lostMember(test, tests.get(test))) {
+                    escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, test
+                            + " no longer runs a class it ran in " + task + ". Run all tests to check its members.",
+                            List.of()));
+                }
                 String name = test.replace('.', '/');
                 if (head.classes().containsKey(name)) {
                     // A test that the graph finds in another task and not in this one has moved there. A class that
@@ -196,6 +202,18 @@ public final class ImpactSelector {
                 .anyMatch(info -> edited(info.sourceFile()) || !info.testClass() && input.tree().changes().stream()
                         .anyMatch(change -> change.status() != Status.EXCLUDED && change.path().equals(info.sourceFile())))
                 && !TestFamily.leftTestsBehind(test, head);
+    }
+
+    /** Without the append-only check a scoped plan could leave out a surviving member's only other runner. */
+    private boolean lostMember(String runner, TestCounts counts) {
+        for (String type : counts.methods().keySet()) {
+            if (!runner.equals(TestOwners.topLevel(type)) && head.classes().containsKey(type.replace('.', '/'))
+                    && (!head.classes().containsKey(runner.replace('.', '/'))
+                    || new TestFamily(runner, input.base(), head).lostMember(type, this::edited))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean edited(String source) {

@@ -1517,8 +1517,9 @@ running on its own have separate histories. A display name is evidence for recon
   or using another engine does not cancel its history. Without a base commit every recorded class owes everything.
 - Each execution counts once, also when it moved to a new task. A method that ran in two tasks must still run twice.
   A shortfall without an explanation is `FEWER_TESTS`, or `TEST_NOT_EXECUTED` for a selected class with no result.
-  Without an edit, the number of results of each method, skips included, must also hold. A formerly disabled test
-  can run now. A second execution of another method does not replace it.
+  Without an edit the class total, skips included, must also hold. A disabled container can start reporting
+  its methods. **Limit.** If a disabled test disappears without an edit, more results of other methods of
+  that class can hide the missing skip. They cannot replace a missing execution.
 - An edit is named if the plan lists the source under `TEST_WEAKENED`, or under changed files when append-only
   checking is off. Compare both graphs, so moving a source and deleting a method together works. A missing class
   needs a named deletion of its source or a named edit with compiled output from that source that no longer
@@ -1535,11 +1536,14 @@ running on its own have separate histories. A display name is evidence for recon
 - Removing a class from the explicit member list of an edited suite excuses the suite's results of that member,
   with a notice. The top-level class represents its nested tests. For suites of suites, a named edit must
   break every prior path to the member and no current path may remain. A tag filter leaves the membership
-  intact. If only the suite ran that member in the baseline,
-  a change of the member's shape alone need not produce a separate standalone result. A deleted runner, a
-  removed explicit selection or a severed inheritance relationship ends that runner's obligation. A surviving
+  intact. With append-only checking off, the loss of a runner or its link to a surviving member that it ran
+  requires a full run (`TEST_DISCOVERY_CHANGED`) so that other runners can supply the evidence.
+  If only the suite ran that member in the baseline, a change of the member's shape alone need not produce
+  a separate standalone result. A deleted runner, a removed explicit selection or a severed inheritance
+  relationship ends that runner's obligation. A surviving
   method of a concrete test class must still execute somewhere. **Limit.** Deleting the last concrete subclass
-  of an abstract test class can pass. Review the removal notices.
+  of an abstract test class can pass. So can severing the last inheritance link to its nested tests.
+  Review the removal notices.
 - A named edit to the method's class family can explain fewer rows, with a notice. An inheriting class may also
   supply data to its nested tests. When the total drops, the method must still execute in at least as many
   distinct tasks as owed it in this plan. Two rows in one task never justify losing a second task under this

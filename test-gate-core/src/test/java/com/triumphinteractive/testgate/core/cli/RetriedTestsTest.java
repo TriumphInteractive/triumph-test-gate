@@ -56,8 +56,7 @@ class RetriedTestsTest {
         assertEquals("SCOPED", run.commitPlanAndRun().get("decision"));
         run.passes();
         run.without(ran -> ran.equals(result("a()", false)));
-        run.fails("FEWER_TESTS: p.UpperTest ran 'a()' 0 times in :test, and 1 times in the baseline.",
-                "FEWER_TESTS: p.UpperTest ran 1 tests in :test, and 2 in the baseline.");
+        run.fails("FEWER_TESTS: p.UpperTest ran 'a()' 0 times in :test, and 1 times in the baseline.");
     }
 
     /** No test of the recording failed for good, but nothing says whether b() is one test or two. */
@@ -97,8 +96,7 @@ class RetriedTestsTest {
         run.project.repo.commit();
         run.editUpper();
         run.commitPlanAndRun();
-        run.fails("FEWER_TESTS: p.UpperTest ran 'a()' 1 times in :test, and 2 times in the baseline.",
-                "FEWER_TESTS: p.UpperTest ran 2 tests in :test, and 3 in the baseline.");
+        run.fails("FEWER_TESTS: p.UpperTest ran 'a()' 1 times in :test, and 2 times in the baseline.");
         add(result("a()", true));
         run.writeResults();
         run.fails(FAILED);

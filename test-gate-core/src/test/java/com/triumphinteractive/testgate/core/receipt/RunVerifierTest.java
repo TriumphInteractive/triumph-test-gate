@@ -354,7 +354,7 @@ class RunVerifierTest {
         report("p.ATest", counts(0, "one()"));
         problems();
         base = null;
-        problems("FEWER_TESTS", "FEWER_TESTS");
+        problems("FEWER_TESTS");
         assertEquals("p.ATest ran 'two()' 0 times in :test, and 1 times in the baseline. The plan could not compare "
                 + "the sources with the commit of the baseline, so an edit of the test cannot explain it: See the "
                 + "reasons for the complete run.", verify().problems().getFirst().message());
@@ -413,11 +413,9 @@ class RunVerifierTest {
         graph.tests.get(":test").remove("p.BTest");
         selected.put(":test", set("p.ATest"));
         reports.get(":test").remove("p.BTest");
-        problems("FEWER_TESTS", "FEWER_TESTS");
+        problems("FEWER_TESTS");
         assertEquals("p.ATest (run by p.BTest) ran 'x()' 0 times in the other tasks, and 1 times in the baseline.",
                 verify().problems().getFirst().message());
-        assertEquals("p.BTest ran 1 tests in the other tasks, and 2 in the baseline.",
-                verify().problems().getLast().message());
         report(":it", "p.BTest", counts(0, "x()", "y()"));
         problems();
 
@@ -528,7 +526,7 @@ class RunVerifierTest {
         report(":unit", "p.ATest", counts(0, "one()", "~two()"));
         problems("NEW_SKIP", "FEWER_TESTS");
         report(":unit", "p.ATest", counts(0, "one()"));
-        problems("FEWER_TESTS", "FEWER_TESTS");
+        problems("FEWER_TESTS");
         reports.get(":unit").remove("p.ATest");
         problems("TEST_NOT_EXECUTED");
     }
@@ -616,7 +614,7 @@ class RunVerifierTest {
     }
 
     @Test
-    void extraRunOfAnotherMethodCannotReplaceADisabledTest() {
+    void extraRunElsewhereCanMaskALostSkipButNotALostExecution() {
         fullRun();
         inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
         report("p.ATest", counts(0, "one()"));
@@ -624,6 +622,8 @@ class RunVerifierTest {
         selected.put(":extra", set("p.ATest"));
         markers.put(":extra", "plan");
         report(":extra", "p.ATest", counts(0, "one()"));
+        problems();
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "two()"));
         problems("FEWER_TESTS");
         assertTrue(verify().problems().getFirst().message().contains("'two()'"));
         report(":extra", "p.ATest", counts(0, "two()"));
@@ -637,11 +637,23 @@ class RunVerifierTest {
     }
 
     @Test
+    void aSkippedContainerCanStartRunningItsMethodsButTheClassTotalStillMatters() {
+        inventory.get(":test").put("p.ATest", counts(0, "~p.ATest"));
+        report("p.ATest", counts(0, "one()", "one()"));
+        problems();
+        inventory.get(":test").put("p.ATest", counts(0, "one()", "~two()"));
+        problems();
+        report("p.ATest", counts(0, "one()"));
+        problems("FEWER_TESTS");
+        assertEquals("p.ATest ran 1 tests in :test, and 2 in the baseline.", verify().problems().getFirst().message());
+    }
+
+    @Test
     void testWithUnknownSourceCannotLoseTests() {
         graph.put("p/ATest", null, true).supertypes("p/ATest", "p/Base");
         problems();
         report("p.ATest", counts(0, "one()"));
-        problems("FEWER_TESTS", "FEWER_TESTS");
+        problems("FEWER_TESTS");
         inventory.get(":test").put("p.ATest", counts(0, "[1] x"));
         report("p.ATest", counts(0, "[1] x"));
         problems();
@@ -663,7 +675,7 @@ class RunVerifierTest {
     @Test
     void editThatIsKnownToRemoveTestsExplainsFewer() {
         report("p.ATest", counts(0, "one()"));
-        problems("FEWER_TESTS", "FEWER_TESTS");
+        problems("FEWER_TESTS");
         escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/Base.java", "", List.of()));
         problems();
         escalations.clear();
@@ -807,8 +819,7 @@ class RunVerifierTest {
         report("p.BTest", counts(0, "x()"));
         assertEquals(List.of(new Reason("FEWER_TESTS", "p.BTest", "p.Base$Cases (run by p.BTest) ran "
                 + "'inherited()' 0 times in :test, "
-                + "and 1 times in the baseline.", List.of()), new Reason("FEWER_TESTS", "p.BTest", "p.BTest ran 1 "
-                + "tests in :test, and 2 in the baseline.", List.of())), verify().problems());
+                + "and 1 times in the baseline.", List.of())), verify().problems());
         report("p.BTest", withNested(counts(0, "x()"), "~inherited()"));
         assertEquals(List.of("NEW_SKIP", "FEWER_TESTS"), verify().problems().stream().map(Reason::code).toList());
         assertEquals("p.Base$Cases (run by p.BTest) skipped 'inherited()' 1 times in :test, and 0 times in the "

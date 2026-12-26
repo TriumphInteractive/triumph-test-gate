@@ -71,7 +71,7 @@ class InheritedNestedTest {
         run.passes();
         run.without(ran -> ran.name().equals("second()"));
         run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'second()' 0 times in :test, and 1 times in the "
-                + "baseline.", "FEWER_TESTS: p.UpperTest ran 1 tests in :test, and 2 in the baseline.");
+                + "baseline.");
         run.without(ran -> ran.runner().equals("p.UpperTest"));
         run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
@@ -111,15 +111,15 @@ class InheritedNestedTest {
         run.passes();
         run.withoutRunOf("p.UpperTest", NESTED);
         run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'inherited()' 0 times in :test, and 1 times in "
-                + "the baseline.", "FEWER_TESTS: p.UpperTest ran 1 tests in :test, and 2 in the baseline.");
+                + "the baseline.");
 
         // The run of another class is no run of this one, however many there are, and it was not selected.
         run.first = new ArrayList<>(run.first);
         run.first.add(new Ran(List.of("p.LowerTest", NESTED), "inherited()", null, false, false));
         run.writeResults();
-        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest)", "FEWER_TESTS: p.UpperTest ran 1 tests",
+        run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest)",
                 "UNSELECTED_TEST_EXECUTED: p.LowerTest ran in :test but was not selected.",
-                "FEWER_TESTS: p.LowerTest ran 'own()' 0 times", "FEWER_TESTS: p.LowerTest ran 1 tests");
+                "FEWER_TESTS: p.LowerTest ran 'own()' 0 times");
     }
 
     @Test

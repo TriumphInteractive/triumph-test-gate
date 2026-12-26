@@ -341,6 +341,33 @@ class RealEngineOwedTestsTest {
     }
 
     @Test
+    void aSkippedParameterizedClassCanStartRunningWithoutAnEdit() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "", """
+                test {
+                    useJUnitPlatform()
+                    systemProperty 'available', providers.gradleProperty('available').getOrElse('false')
+                }
+                """);
+        project.write(WORD_TEST, """
+                package demo;
+                import org.junit.jupiter.api.*;
+                import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+                import org.junit.jupiter.params.*;
+                import org.junit.jupiter.params.provider.ValueSource;
+                @EnabledIfSystemProperty(named = "available", matches = "true")
+                @ParameterizedClass @ValueSource(ints = {1, 2})
+                class WordTest {
+                    @Parameter int n;
+                    @Test void one() { new Word().say(); }
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.run(VERIFY, "-Pavailable=true", "-PtestGateForceFull=true");
+        assertTrue(project.passed());
+    }
+
+    @Test
     void inheritedFixtureMethodCanBeDeletedFromItsDeclaringSource() throws Exception {
         TestProject project = RealEngineResultsTest.project(directory, "id 'java-test-fixtures'", """
                 dependencies {
