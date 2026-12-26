@@ -56,6 +56,16 @@ The diff of every plan starts at the commit of the baseline, not at the main bra
 
 An old baseline costs time, not safety. Record every night, and additionally after a merge that required all tests if the suite is short enough.
 
+[#update]
+=== After an Update of the Gate
+
+Record a new baseline right after an update of the gate, before the next pull request is merged. Until then every run is a full run, for one of two reasons:
+
+* xref:escalations.adoc#TOOLCHAIN_MISMATCH[`TOOLCHAIN_MISMATCH`]: the new version reads the old baseline but does not select with it. The results are still compared with it.
+* xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`]: the format of the baseline changed, and the new version cannot read the old one. *Nothing is compared then.* A test that is missing or newly disabled does not fail the gate, and the new baseline takes this state over without a word.
+
+So change no tests in the commit that updates the gate, and record from that commit.
+
 [#reuse]
 == Where a Baseline Is Usable
 

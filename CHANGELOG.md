@@ -4,6 +4,8 @@ This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`,
 
 ## Unreleased
 
+**After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The coverage, graph, and test owners files now have `schemaVersion` 2, so this holds for baselines of earlier snapshots.
+
 Nothing has been released yet. The first planned version is `0.1.0`:
 
 - Test selection from a static bytecode graph and method-entry recordings per test class.
