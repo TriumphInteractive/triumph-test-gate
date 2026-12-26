@@ -131,6 +131,29 @@ class BoundBaselineTest {
         assertEquals(null, selection.get("baselineCoverageSha256"));
     }
 
+    /** An update of the gate finds the files of the version before it. The message has to say what to do. */
+    @Test
+    void baselineOfTheOldFormatIsRefusedWithTheWayOut() throws Exception {
+        for (String part : List.of("coverage", "graph")) {
+            EngineProject project = project("old-" + part);
+            Path file = project.root.resolve(".test-gate/baseline/" + part + ".json");
+            String text = Files.readString(file);
+            String old = text.replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")
+                    .replaceAll("\"(abstractType|spockFeatures)\": [^,]*,\\s*", "");
+            assertEquals(part.equals("graph"), text.contains("\"abstractType\"") && !old.contains("\"abstractType\""));
+            assertTrue(old.contains("\"schemaVersion\": 1"));
+            Files.writeString(file, old);
+            project.graph();
+            Map<String, Object> selection = project.plan();
+            assertEquals("FULL", selection.get("decision"));
+            assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(selection), project.output);
+            assertTrue(project.output.contains("FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported "
+                    + "schemaVersion 1 of the " + part + ", this version of the gate reads 2. Record a new one with "
+                    + "testGateMergeCoverage -PtestGateCollect=true."), project.output);
+            assertEquals(null, selection.get("baselineCoverageSha256"));
+        }
+    }
+
     /** A test that moves to the source set of another task runs there, and its earlier results still count. */
     @Test
     void testThatMovesToAnotherTaskIsComparedWithItsEarlierResults() throws Exception {

@@ -75,12 +75,14 @@ public final class CoverageJson {
     }
 
     private static CoverageBaseline fromJson(Map<String, Object> json) {
+        // The version comes first, so that a document of another version is reported as such.
+        long version = CanonicalJson.number(json.get("schemaVersion"), "schemaVersion");
+        if (version != CoverageBaseline.SCHEMA_VERSION) {
+            throw new JsonException("Unsupported schemaVersion " + version + " of the coverage, this version of the gate "
+                    + "reads " + CoverageBaseline.SCHEMA_VERSION + ".");
+        }
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
                 "testCoverage", "contextTests", "inventory", "testTasks", "sourceFiles"), "document");
-        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != CoverageBaseline.SCHEMA_VERSION) {
-            throw new JsonException("Unsupported coverage schemaVersion. Record a new baseline with method identities "
-                    + "(version 2) using testGateMergeCoverage -PtestGateCollect=true.");
-        }
         return new CoverageBaseline(
                 CanonicalJson.string(json.get("commitSha"), "commitSha"),
                 map(json.get("toolchain"), "toolchain", CanonicalJson::string),

@@ -92,7 +92,8 @@ public final class GraphJson {
         // The version comes first, so that a document of another version is reported as such.
         long version = CanonicalJson.number(json.get("schemaVersion"), "schemaVersion");
         if (version != DependencyGraph.SCHEMA_VERSION) {
-            throw new JsonException("Unsupported graph schema version " + version + ". Record a new version 2 baseline.");
+            throw new JsonException("Unsupported schemaVersion " + version + " of the graph, this version of the gate reads "
+                    + DependencyGraph.SCHEMA_VERSION + ".");
         }
         members(json, MEMBERS, "document");
 

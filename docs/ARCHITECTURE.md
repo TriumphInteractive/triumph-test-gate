@@ -138,7 +138,7 @@ A scoped run must not hide a deleted assertion. An existing test file may only g
 
 ### 7.3 Verification and Receipts
 
-`testGateVerify` parses the JUnit XML reports and requires that every planned test ran and passed, with the expected number of invocations per test name. It also compares the content digests of all changed files and of the graph with the plan. A marker with the id of the plan proves that each task ran for this plan, so reports of an earlier run don't count.
+`testGateVerify` parses the JUnit XML reports and requires that every planned test ran and passed, with the expected number of invocations per test method. It also compares the content digests of all changed files and of the graph with the plan. A marker with the id of the plan proves that each task ran for this plan, so reports of an earlier run don't count.
 
 The receipt names the commit, the change set digest, the decision, the toolchain, the digests of the inputs, and the executed inventory. Its SHA-256 seal detects corruption and mix-ups. Only the optional HMAC protects against edits by somebody without the key. See [SECURITY.md](../SECURITY.md).
 

@@ -1309,7 +1309,9 @@ file (except pages compiled at run time), a missing shard, `complete: false`, or
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
 XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
-class of a shard has a result. Graph, coverage and test owners use version 2. Record a new baseline for this version.
+class of a shard has a result. Graph, coverage and test owners use version 2. A
+baseline of another version cannot be read: `BASELINE_INVALID`, with a message that names both versions and the command
+that records a new one (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
 The graph records `abstractType` from the class flags and `spockFeatures` from the names in Spock's
 `FeatureMetadata`. The inventory records `methods` and `skippedMethods` by reported class, then by method descriptor
 or feature name, for example `{"p.ATest": {"price(int)": 2}, "p.ATest$Inner": {"refund()": 1}}`. The numbers are

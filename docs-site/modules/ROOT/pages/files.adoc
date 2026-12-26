@@ -2,7 +2,7 @@
 
 The gate keeps everything in files of the project. All of them are JSON with sorted keys and repository-relative paths. The baseline and the graph are equal for equal inputs. A plan and a receipt also contain a random id, and the kill-switch file a time, so two runs never write the same bytes.
 
-NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A script should read only the members that this page names.
+NOTE: Each format has its own `schemaVersion`, and the formats can change before version 1.0. A script should read only the members that this page names.
 
 == Where Things Are
 
@@ -22,7 +22,7 @@ NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A sc
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-The graph, coverage and test owners files use version 2. Record a new baseline if you have older files. The owners file groups results by class chain and method. The gate uses display names to check the XML and method counts to compare runs.
+`coverage.json`, `graph.json`, and the results in `executions/` have `schemaVersion` 2, the other files have 1. The gate does not read a baseline of version 1: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2, the baseline counts the tests by method or Spock feature, and no longer by display name.
 
 WARNING: `coverage.json`, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 

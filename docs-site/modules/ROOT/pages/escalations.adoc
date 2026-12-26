@@ -31,7 +31,7 @@ Look at the age of the baseline first. A change that was merged after the baseli
 |Code |In short
 2+|*<<baseline,The baseline>>*
 |<<BASELINE_MISSING>> |There is no baseline
-|<<BASELINE_INVALID>> |A file of the baseline is damaged, or the files don't belong together
+|<<BASELINE_INVALID>> |A file of the baseline is damaged or has an older format, or the files don't belong together
 |<<BASELINE_UNSEALED>> |The baseline has no seal that this run can accept
 |<<BASELINE_COMMIT_UNAVAILABLE>> |The commit of the baseline is not in the clone
 |<<TOOLCHAIN_MISMATCH>> |Another operating system, architecture, Gradle version, or version of the gate
@@ -41,7 +41,7 @@ Look at the age of the baseline first. A change that was merged after the baseli
 |<<UNANALYZABLE_FILE>> |A template can't be analyzed, or nothing names it
 2+|*<<tests,Tests and test tasks>>*
 |<<TEST_WEAKENED>> |An existing test was edited, deleted, renamed, or moved
-|<<TEST_DISCOVERY_CHANGED>> |A test task finds its tests in another way, or runs on another Java
+|<<TEST_DISCOVERY_CHANGED>> |A test task finds its tests in another way, lost a test class without an edit, or runs on another Java
 |<<TEST_CLASSPATH_CHANGED>> |The libraries of a test task differ, or the jar of the project does
 |<<NEW_TEST_TASK>>, <<TEST_TASK_MISSING>> |The test tasks are not those of the baseline
 |<<UNMAPPED_TEST>> |The baseline has a test that is not a class of the project
@@ -75,9 +75,14 @@ There is no `coverage.json` or no `graph.json`.
 [#BASELINE_INVALID]
 === `BASELINE_INVALID`
 
-A file can't be read, its content doesn't match the seal, the files come from different recordings, the recording was not green, or the HMAC key is a different one. A baseline of an older format has this code too.
+A file can't be read, its content doesn't match the seal, the files come from different recordings, the recording was not green, or the HMAC key is a different one. A baseline of an older format has this code too:
 
-*What to do:* restore the files or record again. If nobody can explain it, find out who can write to the storage.
+[source,text]
+----
+FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported schemaVersion 1 of the coverage, this version of the gate reads 2. Record a new one with testGateMergeCoverage -PtestGateCollect=true.
+----
+
+*What to do:* restore the files or record again. After an update of the gate, record again. If nobody can explain it, find out who can write to the storage.
 
 [#BASELINE_UNSEALED]
 === `BASELINE_UNSEALED`
@@ -229,8 +234,9 @@ A test task finds its tests in another way than in the recording, or runs them o
 * `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, and `defaultCharacterEncoding`
 * which test classes, and classes nested in them, a pattern leaves out
 * which test task has a test class: a class of the recording that moved to another task
+* whether the compiled classes still have each test class of the recording. If one is gone and its source was not deleted, the message says that the file `left the test source directories without a deletion on disk`, or that `no edit explains its removal`
 
-*What to do:* use the same settings in the recording and in the gate. The typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
+*What to do:* use the same settings in the recording and in the gate. If a test class is gone, look at the source directories of the test source set and at their excludes: the tests of that class still have to run. The other typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
 If the message says `defaultCharacterEncoding was ...`, the test JVM gets another character set than in the recording. Either the build sets another one, or it sets none, and Gradle takes the one of the Java that launched it. The plan then prints the remedy: set `defaultCharacterEncoding = 'UTF-8'` on the test tasks, and record a new baseline.
 

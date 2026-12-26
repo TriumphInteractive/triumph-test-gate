@@ -88,7 +88,9 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
             recorded = CoverageJson.parse(coverageFile.text(), coverage.toString());
             base = GraphJson.parse(graphFile.text());
         } catch (IOException | RuntimeException e) {
-            return failed("BASELINE_INVALID", "The baseline cannot be read: " + e.getMessage());
+            String why = String.valueOf(e.getMessage());
+            return failed("BASELINE_INVALID", "The baseline cannot be read: " + why + (why.endsWith(".") ? "" : ".")
+                    + " Record a new one with testGateMergeCoverage -PtestGateCollect=true.");
         }
         if (!recorded.commitSha().equals(base.commitSha())) {
             return failed("BASELINE_INVALID", "Coverage and graph of the baseline are not from the same clean commit.");
