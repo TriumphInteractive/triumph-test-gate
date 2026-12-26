@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.receipt;
 
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
@@ -16,18 +17,19 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.objectweb.asm.Type;
 
-/** What the graph of this run says about a test that the baseline has: whether it is still there, and who inherits it. */
-final class HeadTests {
+/** Test declarations, selectors and inheritance in one graph, either recorded or current. */
+final class TestDeclarations {
 
     private final DependencyGraph graph;
     private final SortedSet<String> tests = new TreeSet<>();
     private final Map<String, SortedMap<String, ClassInfo>> families = new HashMap<>();
     private final Map<String, SortedMap<String, ClassInfo>> lineages = new HashMap<>();
 
-    HeadTests(DependencyGraph graph) {
+    TestDeclarations(DependencyGraph graph) {
         this.graph = graph;
         graph.tests().values().forEach(tests::addAll);
     }
@@ -65,15 +67,64 @@ final class HeadTests {
         return !type.equals(ancestor) && lineage(type).containsKey(internal(ancestor));
     }
 
-    /** Jupiter names methods by simple parameter types. Vintage reports a plain method without parentheses. */
-    boolean declares(String reportedClass, String name) {
-        var classes = lineage(reportedClass).values();
-        if (classes.stream().anyMatch(type -> !type.spockFeatures().isEmpty()
-                || type.annotations().contains("org/spockframework/runtime/model/SpecMetadata"))) {
-            return classes.stream().anyMatch(type -> type.spockFeatures().contains(name));
+    /** Bare engine names can denote fields or methods with injected arguments. Spock has its own namespace. */
+    boolean declares(String type, String name) {
+        return declaredIn(type, name, ignored -> true);
+    }
+
+    boolean declaredIn(String type, String name, Predicate<String> source) {
+        boolean feature = spock(type);
+        return lineage(type).values().stream().anyMatch(info -> source.test(info.sourceFile()) && (feature
+                ? info.spockFeatures().contains(name) : info.fields().contains(name)
+                || info.methodDigests().keySet().stream().anyMatch(method -> matches(method, name))));
+    }
+
+    private boolean spock(String type) {
+        return lineage(type).values().stream().anyMatch(info -> !info.spockFeatures().isEmpty()
+                || info.annotations().contains("org/spockframework/runtime/model/SpecMetadata"));
+    }
+
+    /** Resolve row descriptors against bytecode before comparing counts. No display name is used. */
+    SortedMap<String, SortedMap<String, TestCounts>> resolve(SortedMap<String, SortedMap<String, TestCounts>> tasks,
+            TestDeclarations other) {
+        SortedMap<String, SortedMap<String, TestCounts>> resolved = new TreeMap<>();
+        tasks.forEach((task, tests) -> {
+            SortedMap<String, TestCounts> counts = new TreeMap<>();
+            tests.forEach((test, row) -> counts.put(test, new TestCounts(row.tests(), row.skipped(), row.failed(),
+                    resolveMethods(row.methods(), other), resolveMethods(row.skippedMethods(), other))));
+            resolved.put(task, counts);
+        });
+        return resolved;
+    }
+
+    private SortedMap<String, SortedMap<String, Integer>> resolveMethods(
+            SortedMap<String, SortedMap<String, Integer>> methods, TestDeclarations other) {
+        SortedMap<String, SortedMap<String, Integer>> result = new TreeMap<>();
+        methods.forEach((type, counts) -> {
+            SortedMap<String, Integer> resolved = new TreeMap<>();
+            counts.forEach((name, count) -> resolved.merge(identity(type, name, other), count, Math::addExact));
+            result.put(type, resolved);
+        });
+        return result;
+    }
+
+    private String identity(String type, String name, TestDeclarations other) {
+        if (name.contains("(") || spock(type)) {
+            return name;
         }
-        return classes.stream().anyMatch(type -> type.methodDigests().keySet().stream()
-                .anyMatch(method -> matches(method, name)));
+        int bracket = name.indexOf('[');
+        String bare = bracket > 0 && name.endsWith("]") ? name.substring(0, bracket) : name;
+        if (!declares(type, bare)) {
+            return name;
+        }
+        // A Vintage method and its Jupiter successor have the same identity only without overloads.
+        return uniqueNoArgs(type, bare) && other.uniqueNoArgs(type, bare) ? bare + "()" : bare;
+    }
+
+    private boolean uniqueNoArgs(String type, String name) {
+        return lineage(type).values().stream().noneMatch(info -> info.fields().contains(name))
+                && lineage(type).values().stream().flatMap(info -> info.methodDigests().keySet().stream())
+                        .filter(method -> method.startsWith(name + "(")).distinct().toList().equals(List.of(name + "()V"));
     }
 
     boolean selects(String suite, String member) {
@@ -102,7 +153,7 @@ final class HeadTests {
             return false;
         }
         if (name.length() == start) {
-            return method.endsWith("()V");
+            return true;
         }
         String parameters = Arrays.stream(Type.getArgumentTypes(method.substring(start))).map(Type::getClassName)
                 .map(type -> type.substring(Math.max(type.lastIndexOf('.'), type.lastIndexOf('$')) + 1))
@@ -110,7 +161,7 @@ final class HeadTests {
         return name.substring(start).equals(parameters);
     }
 
-    /** The class with its supertypes and annotations, as far as they are classes of the project. */
+    /** The class and its supertypes, as far as they are classes of the project. */
     private SortedMap<String, ClassInfo> lineage(String type) {
         SortedMap<String, ClassInfo> known = lineages.get(type);
         if (known != null) {
@@ -122,7 +173,6 @@ final class HeadTests {
             ClassInfo info = graph.classes().get(open.remove());
             if (info != null && lineage.putIfAbsent(info.name(), info) == null) {
                 open.addAll(info.supertypes());
-                open.addAll(info.annotations());
             }
         }
         lineages.put(type, lineage);
