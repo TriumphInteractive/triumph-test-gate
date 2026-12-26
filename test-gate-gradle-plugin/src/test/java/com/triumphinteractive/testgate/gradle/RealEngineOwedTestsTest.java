@@ -354,6 +354,7 @@ class RealEngineOwedTestsTest {
                 package demo;
                 public abstract class WordContract {
                     @org.junit.jupiter.api.Test public void again() { new Word().say(); }
+                    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test public void later() {}
                 }
                 """;
         project.write(path, contract);
@@ -365,6 +366,11 @@ class RealEngineOwedTestsTest {
                 """);
         RealEngineClassPathTest.commit(directory);
         project.run(MERGE, COLLECT);
+        project.write(path, contract.replace("@org.junit.jupiter.api.Test public void later()", "public void later()"));
+        assertTrue(project.fail(VERIFY).getOutput().contains("FEWER_TESTS: demo.WordTest"));
+        project.write(path, contract.replace(
+                "@org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test public void later() {}", ""));
+        project.run(VERIFY);
         project.write(path, contract.replace("@org.junit.jupiter.api.Test ", ""));
         assertTrue(project.fail(VERIFY).getOutput().contains("FEWER_TESTS: demo.WordTest"));
         project.write(path, "package demo; public abstract class WordContract {}\n");

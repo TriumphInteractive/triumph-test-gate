@@ -496,6 +496,56 @@ class OwedTestsModelTest {
         assertAccount(false, custom, custom, result("p.ATest", "opaque"), Map.of());
     }
 
+    @Test
+    void nestedCasesNeedOneRunnerAfterAnExplicitSuiteEdit() {
+        String nested = "p.BTest$Cases";
+        TestCounts member = result(nested, "check[0: (a)]");
+        for (boolean indirect : List.of(false, true)) {
+            String suite = indirect ? "p/Inner" : "p/ATest";
+            GraphFixture base = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")
+                    .put("p/BTest$Cases", SECOND_SOURCE, true, "check()V=1", "check(I)V=2")
+                    .edge("class:" + suite, "class:p/BTest", "suiteMember");
+            if (indirect) {
+                base.put(suite, FIRST_SOURCE, true).edge("class:p/ATest", "class:" + suite, "suiteMember");
+            }
+            for (boolean removed : List.of(false, true)) {
+                GraphFixture after = base.copy();
+                if (removed) {
+                    after.edges.removeIf(edge -> edge.target().equals("class:p/BTest") && edge.kind().equals("suiteMember"));
+                }
+                for (boolean standalone : List.of(false, true)) {
+                    Map<String, TestCounts> ran = new TreeMap<>();
+                    ran.put("p.ATest", result("p.ATest", "test()"));
+                    if (standalone) {
+                        ran.put("p.BTest", result(nested, "check[1: (b)]"));
+                    }
+                    assertAccount(removed && standalone, base, after, member, ran);
+                }
+            }
+        }
+    }
+
+    @Test
+    void nestedRowsNeedAnEditBeyondTheAbstractFlagOrDeletionOfTheirExactMethod() {
+        String nested = "p.ATest$Cases";
+        GraphFixture base = new GraphFixture().test(":test", "p/ATest")
+                .put("p/ATest$Cases", FIRST_SOURCE, true, "check()V=1", "check(I)V=2")
+                .fields("p/ATest$Cases", "check");
+        TestCounts recorded = result(nested, "check[0]", "check[1]");
+        GraphFixture inherited = base.copy().makeAbstract("p/ATest").test(":test", "p/BTest")
+                .supertypes("p/BTest", "p/ATest");
+        inherited.tests.get(":test").remove("p.ATest");
+        Map<String, TestCounts> fewer = Map.of("p.BTest", result(nested, "check[0]"));
+        Map<String, TestCounts> none = Map.of("p.BTest", result(nested, "check(int)"));
+        assertAccount(false, base, inherited, recorded, fewer);
+        assertAccount(true, base, inherited, recorded, Map.of("p.BTest", recorded));
+        inherited.shape("p/ATest$Cases", "edited");
+        assertAccount(true, base, inherited, recorded, fewer);
+        assertAccount(false, base, inherited, recorded, none);
+        inherited.put("p/ATest$Cases", FIRST_SOURCE, true, "check(I)V=2").fields("p/ATest$Cases", "check");
+        assertAccount(true, base, inherited, recorded, none);
+    }
+
     private static void assertAccount(boolean expected, GraphFixture before, GraphFixture after, TestCounts recorded,
             Map<String, TestCounts> ran) {
         String task = after.tests.containsKey(":unit") ? ":unit" : ":test";

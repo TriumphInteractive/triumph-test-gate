@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
@@ -357,7 +358,8 @@ final class BaselineAccount {
         int most = 0;
         for (Map<String, Integer> tasks : runs.values()) {
             int ran = tasks.values().stream().mapToInt(Integer::intValue).sum();
-            if (ran >= then || head.changedBeyondAbstract(test, base) && fewerRows(test, unit, before, tasks.size())) {
+            if (ran >= then || head.changedBeyondAbstract(test, unit.reportedClass(), base)
+                    && fewerRows(test, unit, before, tasks.size())) {
                 return new Inherited(ran, true);
             }
             most = Math.max(most, ran);
@@ -392,7 +394,7 @@ final class BaselineAccount {
     /** A suite can change what it selects without removing a single method of the member. */
     private boolean removed(String test, Unit unit) {
         String type = unit.reportedClass();
-        if (head.hasClass(type) && editedClass(test) && base.selects(test, type) && !head.selects(test, type)) {
+        if (head.hasClass(type) && base.removedSelection(test, type, head, this::editedClass)) {
             lostRunner(test, unit);
             notices.add("An edit removed " + type + " from the member list of " + test + ".");
             return true;
@@ -405,7 +407,7 @@ final class BaselineAccount {
             return true;
         }
         boolean removed = !head.hasClass(type) ? editedClass(type)
-                : !head.declares(type, unit.name()) && (base.declaredIn(type, unit.name(), this::changedSource)
+                : !head.retains(type, unit.name(), base) && (base.declaredIn(type, unit.name(), this::changedSource)
                         || editedFamily(type) && (base.declares(type, unit.name())
                         || base.inheritsLibraryTests(type) && !head.inheritsLibraryTests(type)));
         if (removed) {
@@ -417,7 +419,8 @@ final class BaselineAccount {
     /** Removing a suite does not remove a still runnable member's last execution. */
     private void lostRunner(String test, Unit unit) {
         String type = unit.reportedClass();
-        if ((!head.isTest(type) && !base.isTest(type)) || head.isAbstract(type) || !head.declares(type, unit.name())) {
+        if ((!head.isTest(type) && !base.isTest(type)) || head.isAbstract(TestOwners.topLevel(type))
+                || !head.retains(type, unit.name(), base)) {
             return;
         }
         boolean ran = reports.entrySet().stream().filter(entry -> isCurrent(entry.getKey()))
@@ -443,7 +446,8 @@ final class BaselineAccount {
             return " No test source edit explains the drop. Check the input data and filters. If you deliberately "
                     + "removed cases, review the change and record a new baseline.";
         }
-        return edited(test) && head.declares(unit.reportedClass(), unit.name()) ? " The method is still there, so the edit "
+        return edited(test) && head.retains(unit.reportedClass(), unit.name(), base)
+                ? " The method is still there, so the edit "
                 + "did not remove the test: a tag, a condition, or a filter keeps it from running." : "";
     }
 
@@ -569,9 +573,16 @@ final class BaselineAccount {
     }
 
     private boolean edited(String test) {
-        return editedFamily(test) || recorded(test).stream()
+        List<TestCounts> before = recorded(test);
+        if (editedFamily(test) || before.stream()
                 .anyMatch(counts -> counts.methods().keySet().stream().anyMatch(this::editedFamily)
-                        || counts.skippedMethods().keySet().stream().anyMatch(this::editedFamily));
+                        || counts.skippedMethods().keySet().stream().anyMatch(this::editedFamily))) {
+            return true;
+        }
+        // A fixture can be a changed source without being a test source. A deleted skip affects the total too.
+        return units(before, TestCounts::skippedMethods).stream().anyMatch(unit ->
+                base.declaredIn(unit.reportedClass(), unit.name(), this::changedSource)
+                        && !head.retains(unit.reportedClass(), unit.name(), base));
     }
 
     /**

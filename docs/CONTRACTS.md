@@ -1511,7 +1511,9 @@ running on its own have separate histories. A display name is evidence for recon
   method the plan can also name the changed source of the declaration directly, including a test fixture.
   Both graphs must support the deletion. A fixture outside the graph may require a reviewed new recording.
 - Removing a class from the explicit member list of an edited suite excuses the suite's results of that member,
-  with a notice. A tag filter leaves the membership intact. If only the suite ran that member in the baseline,
+  with a notice. The top-level class represents its nested tests. For suites of suites, a named edit must
+  break every prior path to the member and no current path may remain. A tag filter leaves the membership
+  intact. If only the suite ran that member in the baseline,
   a change of the member's shape alone need not produce a separate standalone result. A deleted runner, a
   removed explicit selection or a severed inheritance relationship ends that runner's obligation. A surviving
   method of a concrete test class must still execute somewhere. **Limit.** Deleting the last concrete subclass
@@ -1522,7 +1524,8 @@ running on its own have separate histories. A display name is evidence for recon
   exception. New skips are checked separately.
 - The one exception to counting an execution once is a concrete parent made abstract by a named edit of its own
   source. For each surviving method one concrete subclass must meet the parent's count across tasks, subject to
-  the same rule for fewer rows only if more than the abstract flag changed in the parent. This includes nested subclasses. For a nested result that names the same
+  the same rule for fewer rows only if more than the abstract flag changed in the parent or the reported
+  nested class changed as well. This includes nested subclasses. For a nested result that names the same
   declaring class as before, a single nested subclass of the new owner can supply the missing link. Ambiguous
   nested subclasses do not get pooled. A subclass still owes its own counts. An override counts only when it
   runs. A disabled subclass, or no subclass at all, cannot satisfy the parent. A deleted method is no longer
@@ -1626,7 +1629,10 @@ then count every result for the test class that ran it.
   method signatures including injected parameters, the template of parameterized and repeated invocations, the
   factory of dynamic tests, and the Spock feature above unrolled rows. Vintage supplies the plain method name.
   During verification a bracketed row such as `legacy[x]` belongs to `legacy` when the graph has that declaration.
-  Bare names can match fields or methods with arguments. A bare name and a name with empty parentheses are one
+  To check for removal, resolve the name in the baseline and look for those exact method descriptors in
+  the current class and its supertypes. A bare name prefers a method without parameters, then methods with
+  parameters, then a field. A field or a different overload cannot keep a deleted method alive.
+  For counting results, a bare name and a name with empty parentheses are one
   identity if both graphs show a unique no-argument void method and no field of that name. Leave overloaded or
   unknown names distinct. Spock feature names are matched only against feature metadata. A missing opaque result
   cannot be explained by a method deletion that the graph cannot confirm.
