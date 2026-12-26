@@ -1,6 +1,7 @@
 # Proof Report
 
-Every number here comes from the harness in [`test-gate-fixtures`](../test-gate-fixtures), at commit `22a5dba` (0.1.0-SNAPSHOT), on 2026-12-24.
+The numbers of the mutation and the timing tables come from the harness in [`test-gate-fixtures`](../test-gate-fixtures), at commit `22a5dba` (0.1.0-SNAPSHOT), on 2026-12-24.
+The kill-switch drill in section 3 ran at other commits, which it names.
 All runs were local. None of them is a hosted CI run, so no version counts as verified yet, see [`COMPATIBILITY.md`](../COMPATIBILITY.md).
 
 Environment: Windows 11, 16 logical processors, 64 GB, Gradle 9.9.4, Java 21.0.11.
@@ -58,7 +59,8 @@ when the skipped tests take much longer than that. We have not measured such a s
 ## 3. Kill-Switch Drill
 
 `proveKillSwitch` lets the gate miss a failure on purpose, and checks that the switch trips, forces full runs, survives `clean`, and is cleared
-only with a reason. It passed in both lanes, at commit `41cd6f1` in `grails9`, and shortly before that commit in `grails8`. It was not repeated at `22a5dba`.
+only with a reason. It passed in lane `grails9` at commit `41cd6f1`. It also passed in `grails8`, but the commit of that run was not recorded, so that result can't be verified.
+The drill was not repeated at `22a5dba`.
 
 ## 4. What This Does Not Show
 

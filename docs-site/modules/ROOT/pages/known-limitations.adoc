@@ -18,18 +18,18 @@ Tests can depend on what earlier tests left behind: static fields, a system prop
 [#outside]
 Things outside the repository::
 External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+` and those that you name in xref:configuration.adoc#compared-properties[`comparedSystemProperties`], and values from outside the repository that `processResources` or a generator writes into the build output. A file that Git ignores is seen only in a source or resource directory, so an ignored `.env` in the project directory is not. A process that a test starts is not recorded. +
-*What to do:* keep a value that matters in a file of the repository. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
+*What to do:* keep a value that matters in a file of the repository, or make the test that depends on it a xref:configuration.adoc#policy[canary]. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
 
 Flaky tests::
 A failure that depends on chance says nothing about the selection. A test that fails only sometimes can pass in the scoped run and fail in the next full run, where it xref:troubleshooting.adoc#kill-switch[trips the kill-switch]. +
-*What to do:* fix the test, or name it in xref:configuration.adoc#shadow[`infrastructureFailures`] if it depends on a system that you don't control.
+*What to do:* fix the test, or name it in xref:configuration.adoc#shadow[`infrastructureFailures`] if it depends on a system that you don't control. If the selection misses a real failure of that test, the kill-switch then stays off.
 
 Files that a test reads with its own code::
 A test that reads the text of a file of the repository has no connection to that file. The gate finds xref:configuration.adoc#class-readers[tests that read compiled classes with a known library] itself. It does not find a test that lists files with its own code, that uses `ApplicationContext.getResources`, or that uses a library which scans on behalf of its caller. Only the names of documentation files, such as `README.md`, are recognized in the strings of a test class. +
 *What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The list is only as complete as you make it.
 
 Wrong entries in the configuration::
-`ignored`, `disabledRules`, `perCallCallbacks`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
+`ignored`, `disabledRules`, `perCallCallbacks`, `requireSealed = false`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk, and a test task that you leave out of `testTasks` is not checked at all. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
 *What to do:* read xref:configuration.adoc#ignored[the conditions] before each entry, and look at `ignoredChanges` in the plan. When you are not sure, keep the full run.
 
 Dynamic calls::
@@ -69,9 +69,13 @@ GSP text read during startup::
 A changed GSP file requires all tests if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
 *What to do:* add the path of such a page to `alwaysFullRun`.
 
-Line numbers and the build time::
-Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. The build time and the line endings of Spring Boot's `build-info.properties` are left out of the comparison, so a test that depends on them is not selected by them. +
-*What to do:* don't assert on them. If you must, declare the test in `sourceReadingTests`.
+Line numbers::
+Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. +
+*What to do:* don't assert on line numbers. If you must, declare the source file in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`].
+
+The build time::
+The gate leaves the build time and the line endings of Spring Boot's `build-info.properties` out of the comparison, before anything else looks at the file. A test that depends on them is not selected, and an entry in `sourceReadingTests` does not change that. +
+*What to do:* don't assert on them. If you must, make the test a xref:configuration.adoc#policy[canary], which is part of every selection.
 
 Tests that run only in parallel mode::
 A recording turns the parallel execution of JUnit Jupiter off. A test that is enabled only while it is on is skipped in the recording, so the baseline has no coverage of it, and a change that only this test would catch does not select it. +
@@ -90,17 +94,21 @@ An addition to a test file stays scoped. The check of such edits reads only the 
 *What to do:* nothing in most projects. If your tests rely on such a base class, add their directories to `alwaysFullRun`.
 
 Line endings and Git settings::
-Line endings are no difference for the gate, so that one baseline works with `\n` and with `\r\n`. A test that depends on the line endings of a file is therefore not selected by them. A change of `core.autocrlf`, `core.eol`, or of attributes in `.git/info/attributes` is not seen as a change. +
+Line endings are no difference for the gate, so that one baseline works with `\n` and with `\r\n`. A test that depends on the line endings of a file is therefore not selected by them. A canary is. A change of `core.autocrlf`, `core.eol`, or of attributes in `.git/info/attributes` is not seen as a change. +
 *What to do:* after a change of these settings, check out again and record a new baseline.
 
 [#passed]
 == What a Passed Run Does Not Say
 
-xref:how-it-works.adoc#verification[Verification] checks that the planned classes ran, that no reported test failed, and that nothing went missing compared with the baseline. It does not check more than that.
+xref:how-it-works.adoc#verification[Verification] compares the results with the plan, and with the baseline if there is one that can be read: it looks for losses and new skips that no edit explains. It does not check more than that.
 
 Weakened tests::
 An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. +
 *What to do:* a reviewer has to judge the edit.
+
+Deleted and renamed test classes::
+The gate accepts that a test class is gone if its file was deleted, renamed, or moved with another class name: for the gate, that is one deleted class and one new class. It does not compare the two, so a test that got lost on the way is not noticed. The plan runs everything and names the old file under `TEST_WEAKENED`. +
+*What to do:* compare the tests of both classes in the review.
 
 New disabled tests::
 A new test that is disabled, or a new class of disabled tests, passes with a `Note:`, because it takes nothing away. Nothing requires that someone enables it later. +
@@ -128,8 +136,8 @@ The default seal detects accidents and is not a signature. Neither the seal nor 
 == A Run Can Fail Although No Test Is Broken
 
 A known test that you skip::
-No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. A test that moves to another test task and gets another name at the same time counts as missing. +
-*What to do:* record a baseline with the change. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
+No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. If a test class moves to another test task and keeps its name, a test method that is renamed in the same step counts as missing. +
+*What to do:* restore the test, or review the change and record a baseline with it. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
 
 Test names that change::
 Names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. +
@@ -175,7 +183,7 @@ An edit of a cached method, of a lazy bean, or of a callback such as a `UserDeta
 *What to do:* xref:escalations.adoc#kept[what a framework keeps] lists what stays scoped. Close every context that a test opens itself.
 
 Reactive callbacks and caches::
-If test classes share a context, a cached method that returns a `Mono`, or a reactive callback that the gate does not know, makes every recording fail. Without a baseline, every run is a full run. The common contracts of WebFlux and of reactive Spring Security are known. +
+If test classes share a context, a cached method that returns a `Mono`, or a reactive callback that the gate does not know, can make every recording fail. Without a baseline, every run is a full run. The gate knows some methods of WebFlux and of reactive Spring Security that are fine. +
 *What to do:* see xref:escalations.adoc#late-results[results that arrive later] and xref:troubleshooting.adoc#uncertain-async[the ways out].
 
 Startup code that reads classes::
@@ -206,10 +214,10 @@ Most of these stop the build or the recording with a message. xref:troubleshooti
 * Tests that run in parallel within one JVM, while recording. The recording turns that off for JUnit Jupiter. For Spock, turn `runner.parallel` off yourself. Parallel forks are fine.
 * Recording with load-time weaving, or with another Java agent that changes or loads project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes fails the recording.
 * Recording of Spring tests in AOT mode.
-* In a project whose test classes share a context: a cached method that returns a reactive type or a future other than `CompletableFuture`, and a singleton bean that is itself a publisher, such as a `FluxMessageChannel`. xref:escalations.adoc#late-results[The recording fails], so there is no baseline, and no setting changes that.
+* In a project whose test classes share a context: a cached method that returns a reactive type or a future that is not done yet and not a `CompletableFuture`, and a singleton bean that is itself a publisher, such as a `FluxMessageChannel`. xref:escalations.adoc#late-results[The recording fails], so there is no baseline, and no setting changes that.
 * A test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures. That jar must contain xref:configuration.adoc#project-jar[exactly the compiled classes], so a multi-release jar is not supported either.
 * `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), and tasks with `dryRun` or `testDefinitionDirs`.
-* A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`.
+* A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`. `-x` on a task that the gate doesn't need is fine.
 * Compilers with `failOnError = false`.
 * Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested, but a flaky test that passes in its retry xref:troubleshooting.adoc#flaky[still fails a gate run]. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
 * Gradle's isolated projects, for the checks of skipped tasks in other projects.

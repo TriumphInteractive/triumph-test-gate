@@ -9,7 +9,7 @@ Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot
 1. **Records** which project methods each test class enters, in one complete run on a clean commit. The result is a sealed baseline.
 2. **Plans**: compares the working tree with the baseline commit, and combines the recording with a static dependency graph of the compiled classes, templates, tag libraries, and routes.
 3. **Runs** the selected tests, or everything if the change requires it. Every such decision has a [reason code](docs-site/modules/ROOT/pages/escalations.adoc).
-4. **Verifies** the run: every planned test class ran, no test failed, a scoped run ran nothing else, no test went missing or was newly skipped compared with the baseline, and the sources are still those of the plan. Then it writes a receipt. [How it works](docs-site/modules/ROOT/pages/how-it-works.adoc#verification) lists the checks and what they accept.
+4. **Verifies** the run: every planned test class ran, no test failed, a scoped run ran nothing else, no test of the baseline is missing or newly skipped without an explanation, and the sources are still those of the plan. Then it writes a receipt. An edit of a test can explain a missing one, so review such edits. [How it works](docs-site/modules/ROOT/pages/how-it-works.adoc#verification) lists the checks and what they accept.
 
 Three properties set the design apart from a filter for pull requests:
 
@@ -61,8 +61,8 @@ No `testGate` block is needed. The project needs Gradle 9 that runs on Java 21 o
 # On a change: select, run, verify, and write build/test-gate/receipt.json
 ./gradlew testGateVerify
 
-# Before a release: fail unless the receipt is a passed run of this commit
-./gradlew testGateCheckReceipt
+# Before a release, right after the gate has passed in the same CI job
+./gradlew testGateCheckReceipt --commit "$(git rev-parse HEAD)" --accept-mode authoritative
 
 # Why does this file affect this test?
 ./gradlew testGateExplain --file src/main/java/com/example/OrderService.java --test com.example.OrderSpec
@@ -75,7 +75,7 @@ No `testGate` block is needed. The project needs Gradle 9 that runs on Java 21 o
 - If everything runs, the output begins with `FULL:` and a reason code. [Escalations](docs-site/modules/ROOT/pages/escalations.adoc) has one entry for each code, with what to do.
 - Refresh the baseline often. The diff always starts at the baseline commit, so a changed build file, migration, or configuration file requires all tests until there is a newer baseline. A baseline narrows runs only on the operating system, Gradle version, and exact Java that recorded it. See [CI setup](docs-site/modules/ROOT/pages/ci-setup.adoc).
 - A test that reads files of the repository with its own code must be declared in `sourceReadingTests`. Architecture tests with ArchUnit and similar libraries need no entry.
-- A green build is not enough for a release: let the release run `testGateCheckReceipt`.
+- A green build is not enough for a release: let the release job run the gate, and then `testGateCheckReceipt`. See [receipts in CI](docs-site/modules/ROOT/pages/ci-setup.adoc#receipts) for what the job must not do.
 - If the gate is red, see [troubleshooting](docs-site/modules/ROOT/pages/troubleshooting.adoc).
 
 ## Documentation

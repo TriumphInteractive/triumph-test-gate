@@ -11,7 +11,7 @@ FULL: TEST_WEAKENED: An existing test source changed: it was deleted or renamed.
 
 With more than five reasons, a last line says `and N more reasons in selection.json`.
 
-A full run is always correct. This page is for the case that you expected a scoped one: find the code in the table, and read what it means and what to do.
+A full run runs every test that the test tasks find, so the selection can't miss one. This page is for the case that you expected a scoped run: find the code in the table, and read what it means and what to do.
 
 [TIP]
 ====
@@ -103,7 +103,7 @@ The operating system, the architecture, the Gradle version, or the version of th
 
 A changed file, under its old or new name, matches a rule: a xref:configuration.adoc#rules[built-in one] or one of your `alwaysFullRun` paths. The message names the rule, and only the first rule that matches a file. This is intended for build files, configuration, migrations, security code, and layouts.
 
-*What to do:* nothing, apart from a new baseline after the merge. If a built-in rule doesn't fit your project, `disabledRules` turns it off by id. Only do that if a selected test would catch a mistake in such a file. The file can then still require all tests as <<UNMAPPED_FILE>>.
+*What to do:* nothing, apart from a new baseline after the merge. If a built-in rule doesn't fit your project, `disabledRules` turns it off by id, for every file that it matches. A mistake in such a file is then missed if no selected test shows it, so only do that if you know the test that would. The file can still require all tests as <<UNMAPPED_FILE>>.
 
 For a file that your build writes with other content each time and that Git does not track, see <<generated>>.
 
@@ -123,7 +123,7 @@ Some messages with this code say more:
 [cols="2,3",options="header"]
 |===
 |The message says |Meaning and remedy
-|`The checked-out commit does not contain this path. The gate compares it with the baseline inventory` |See <<generated>>
+|`The checked-out commit does not contain this path. The gate compares it with the baseline inventory. If the build generates it, policy.ignored can name it.` |See <<generated>>. An entry in `policy.ignored` is the last way out there, not the first
 |`... changed. It decides which bytes a checkout writes for other files` |A `.gitattributes` file changed, in any directory. No option turns this off. Record a new baseline after the merge
 |`... was deleted, but compiled classes still come from it` |Old class files are left in the build directory. Build again
 |The path of a Git submodule |The submodule is not checked out, is at another commit than the one that is recorded, or has changed files. Check the submodules out for the recording and for every run
@@ -138,13 +138,24 @@ Every file below a source or resource directory of the project takes part in the
 |===
 |The file is |What to do
 |A local settings file that tests can read, such as an ignored `application-local.yml` |The full run is right: your tests run against something that the baseline did not have. For scoped runs, record a xref:ci-setup.adoc#developers[baseline of your own], or move the file out of the source directories
-|A file that your build writes with other bytes each time, such as a generated resource with a time stamp |Name exactly that file in xref:configuration.adoc#ignored[`policy.ignored`]. For a file that Git does not track, the entry also leaves out the built-in rules. The plan then lists the file under `ignoredChanges`, and the output says `policy.ignored leaves out 1 changed file: ...`
-|`META-INF/build-info.properties` of Spring Boot (`buildInfo()`) |Nothing. The time of the build and the line endings of the file are left out of the comparison, so a baseline from Linux also works on Windows. Any other change of the file counts, also a property that you add
-|`git.properties` of a Git properties plugin, in a resource directory |It changes with each commit, so name it in `policy.ignored`, unless a test reads it. This project has not tried that plugin
+|A file that your build writes with other bytes each time, such as a generated resource with a time stamp |Make its content the same in every build, or write the part that changes only into the release. If you can't do either, see <<ignore-generated>>
+|`META-INF/build-info.properties` of Spring Boot (`buildInfo()`) |Nothing, if Spring Boot wrote the file. The gate leaves the time of the build out of the comparison, and it makes no difference between a file with `\n` and one with `\r\n` throughout. Every other property counts
+|`git.properties` of a Git properties plugin, in a resource directory |It changes with each commit, and Spring Boot reads it at startup for the info endpoint. Generate it only in the release build. This project has not tried that plugin
 |A generated source whose classes stay the same, for example with a new time in a comment |Nothing. Equal classes are no change
 |===
 
 A committed file is different: `policy.ignored` does not reach a built-in rule for it, and the message says so.
+
+[#ignore-generated]
+==== Ignoring a Generated File
+
+An entry in xref:configuration.adoc#ignored[`policy.ignored`] makes the gate blind for the file: for a file that Git does not track, it also leaves out the built-in rules. If the build one day writes something else into it than a new time, no test is selected for that. So name it only if all of this is true:
+
+* No production code depends on what changes in the file.
+* Every test that reads it is declared in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`].
+* The entry is exactly this one path.
+
+If you are not sure, keep the full run. The plan lists the file under `ignoredChanges`, and the output says `policy.ignored leaves out 1 changed file: ...`.
 
 [#UNANALYZABLE_FILE]
 === `UNANALYZABLE_FILE`
@@ -205,7 +216,7 @@ A test task finds its tests in another way than in the recording, or runs them o
 
 *What to do:* use the same settings in the recording and in the gate. The typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
-If the message says `defaultCharacterEncoding was ...`, Gradle derived the character set of the test JVM from the Java that launched it, and that differs between two machines. The plan then prints the remedy: set `defaultCharacterEncoding = 'UTF-8'` on the test tasks, and record a new baseline.
+If the message says `defaultCharacterEncoding was ...`, the test JVM gets another character set than in the recording. Either the build sets another one, or it sets none, and Gradle takes the one of the Java that launched it. The plan then prints the remedy: set `defaultCharacterEncoding = 'UTF-8'` on the test tasks, and record a new baseline.
 
 [#TEST_CLASSPATH_CHANGED]
 === `TEST_CLASSPATH_CHANGED`
@@ -281,16 +292,18 @@ Tests share a context, and a framework keeps some results of your code as long a
 |Which Grails URL mapping matches an address |The constraints that the match asks
 |===
 
-For libraries that this table does not know, the gate looks at _callbacks_: methods of your classes that override a method of a library and return a value. If test classes share a context, an edit of such a method, or of what it calls, requires all tests, because the library may keep the result.
+For libraries that this table does not know, the gate looks at _callbacks_: methods of your classes that override a method of a library and return a value. If test classes share a context, an edit of such a method, or of what it calls, requires all tests, because the library may keep the result. The gate knows some methods that a library asks each time. The table has examples, by method: another method of the same type can still require all tests.
 
 [cols="1,3",options="header"]
 |===
 |Stays scoped |Callbacks that a library asks each time and whose result it does not keep. The common ones: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
-|Stays scoped, WebFlux |`WebFilter`, `WebHandler`, `WebExceptionHandler`, `HandlerFunction`, `HandlerFilterFunction`, `ExchangeFilterFunction`, and `WebSocketHandler`, the use of an argument resolver, `decode` and `encode` of a codec, reading and writing of an HTTP message, and `ReactiveAuditorAware` of Spring Data
-|Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `ServerSecurityContextRepository`, `ServerAuthenticationConverter`, `ServerAuthenticationEntryPoint`, `ServerAccessDeniedHandler`, `ServerWebExchangeMatcher.matches`, and the handlers for the success and the failure of a sign-in and for a sign-out
-|Requires all tests |Every other callback. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
-|Not a callback |Lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
+|Stays scoped, WebFlux |`WebFilter.filter`, `WebHandler.handle`, `WebExceptionHandler.handle`, `HandlerFunction.handle`, `HandlerFilterFunction.filter`, `ExchangeFilterFunction.filter`, `WebSocketHandler.handle` (not `getSubProtocols`), `resolveArgument` of an argument resolver, `Decoder.decode` and `decodeToMono` (not `canDecode`), `Encoder.encode` (not `encodeValue`), `read`, `readMono`, and `write` of an HTTP message, and `ReactiveAuditorAware.getCurrentAuditor` of Spring Data
+|Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `load` and `save` of `ServerSecurityContextRepository`, `ServerAuthenticationConverter.convert`, `ServerAuthenticationEntryPoint.commence`, `ServerAccessDeniedHandler.handle`, `ServerWebExchangeMatcher.matches`, and the methods that handle the success and the failure of a sign-in and a sign-out
+|Requires all tests |Every callback that the gate doesn't know. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
+|Not a callback |The gate looks at none of these: lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
 |===
+
+{repo-url}/docs/CONTRACTS.md[The contracts], section 6, have the complete list of methods and the evidence for each. Some were seen in a run with the real library, others only in the code of the library.
 
 Three setups make this much wider:
 
@@ -307,10 +320,11 @@ A method can return before its result exists: it returns a future or a publisher
 |===
 |The method returns |What the gate does
 |A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more full runs
+|A `Future` of the JDK that is already done |Nothing. The result exists
 |Another asynchronous result: `Mono`, `Flux`, and every other Reactive Streams publisher, `Flow` and `Deferred` of Kotlin, the types of RxJava and Mutiny, a `Future` of Guava, Netty, or Scala, or a Grails `Promise` |It can't follow the result. If a framework may keep it, xref:troubleshooting.adoc#uncertain-async[the recording fails as uncertain], so there is no baseline, and every run is a full run
 |===
 
-A framework may keep the result of a cached method, of a bean that it keeps, and of a callback that is not in the rows `Stays scoped` above, if test classes share a context. Not affected are `@Async` methods, controllers that return a `Mono` or a future, calls with `WebClient` in a test, and test classes without a shared context.
+A framework may keep the result of a cached method, of a bean that it keeps, and of a callback that the gate doesn't know to be asked each time, if test classes share a context. Not affected are `@Async` methods, controllers that return a `Mono` or a future, calls with `WebClient` in a test, and test classes without a shared context.
 
 xref:known-limitations.adoc#late[Known limitations] names the late results that the gate does not notice.
 
@@ -390,7 +404,7 @@ Somebody asked for a full run with `-PtestGateForceFull=true`.
 [#SHADOW_MODE]
 === `SHADOW_MODE`
 
-`-PtestGateMode=shadow` always runs everything. The line `The selector alone would have chosen ...` shows what a scoped run would have done.
+`-PtestGateMode=shadow` always runs everything. If there are other reasons for a full run, such as <<BASELINE_MISSING>>, they come first, and `SHADOW_MODE` stands in an `also:` line, or only in `selection.json`. The line `The selector alone would have chosen ...` shows what a scoped run would have done. It is missing if the change itself requires all tests.
 
 [#KILLSWITCH_ACTIVE]
 === `KILLSWITCH_ACTIVE`
@@ -402,7 +416,7 @@ The kill-switch file exists. A file that can't be parsed counts too.
 [#test-reasons]
 == Why a Test Was Selected
 
-`testReasons` in `selection.json` says for each selected test class why it was chosen.
+In a `SCOPED` run, `testReasons` in `selection.json` says for each test class why it was chosen. In a `FULL` run, look at `escalations` first: a test class that runs only because everything runs has no reason of its own. Without a usable baseline only canaries have one.
 
 [cols="1,3",options="header"]
 |===

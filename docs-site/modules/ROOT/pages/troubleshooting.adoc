@@ -3,18 +3,21 @@
 [.is-before-toc]
 == Find Your Case
 
-Start with the last lines of the build output, below `What went wrong`. The gate says there what is wrong, and most lines begin with a code.
+Start with the last lines of the build output, below `What went wrong`. The gate says there what is wrong, and most lines begin with a code. Search this page for the code, or for a few words of the message that are not a name or a number.
 
 [cols="3,2",options="header"]
 |===
 |The output says |Go to
 |`The test gate failed (verify):`, followed by lines such as `TEST_FAILED: ...` |<<verify>>
 |`FEWER_TESTS: ...`, `NEW_SKIP: ...`, or `TEST_NOT_EXECUTED: ...` |<<missing-tests>>
+|`TEST_OWNERS: ...`, or a message about a file `....owners.json` |<<test-owners>>
+|A test passed when it was retried, and the gate still says `TEST_FAILED` |<<flaky>>
 |`MISSED_FAILURE: ...`, or `FULL: KILLSWITCH_ACTIVE: ...` |<<kill-switch>>
 |`... changed while the build ran`, or `... changed after testGateGraph had read them` |<<test-task>>
 |`Configuration error (...): ...`, or `The test gate engine ended with exit code 3` |<<engine>>
 |`The test gate failed (check-receipt):`, `There is no receipt at ...`, or `Participating test tasks missing from the checked plan` |<<check-receipt>>
 |`> Task :testGateMergeCoverage FAILED`, or a recording that stops earlier |<<recording>>
+|`... the recorder cannot follow that` |<<uncertain-async>>
 |Another message about the test gate, mostly before any test runs |<<build>>
 |A report, a receipt, or a plan is gone |<<deleted>>
 |`FULL: <CODE>: ...` although you expected `SCOPED` |xref:escalations.adoc#find[The entry of that code]
@@ -22,13 +25,13 @@ Start with the last lines of the build output, below `What went wrong`. The gate
 
 [TIP]
 ====
-If you need a result now: a plain `./gradlew test` is never gated. `./gradlew testGateVerify -PtestGateForceFull=true` runs every test through the gate and still writes a receipt. Neither needs a baseline. A forced full run still fails for a failing test, and for a test that is <<missing-tests,missing or newly skipped>>.
+If you need a result now: a plain `./gradlew test` is never gated. `./gradlew testGateVerify -PtestGateForceFull=true` runs every test through the gate and writes a receipt. Neither needs a baseline. A forced full run still fails for a failing test, and for a test that is <<missing-tests,missing or newly skipped>>.
 ====
 
 [#verify]
 == The Gate Failed
 
-`testGateVerify` fails with one line per problem, each with a code, and two lines that say where to look next. `build/test-gate/receipt.json` has the outcome `FAILED` and the same problems.
+`testGateVerify` fails with one line per problem, each with a code, and two lines that say where to look next. `build/test-gate/receipt.json` has the outcome `FAILED` and the same problems. Only after <<test-owners,`TEST_OWNERS`>> there is no receipt.
 
 [source,text]
 ----
@@ -48,7 +51,7 @@ Execution failed for task ':testGateVerify' (registered by plugin 'com.triumphin
   Why a test was selected: testGateExplain --file <changed file> --test <test class>
 ----
 
-The outputs of this page are from the xref:getting-started.adoc#example[example project], with one more test class, `PriceListTest`, that reads its rows from a data file. They are shortened: the failures of the second class and the absolute path are left out.
+The outputs of this page are from local runs, most of them of the xref:getting-started.adoc#example[example project] with one more test class, `PriceListTest`, that reads its rows from a data file. They are shortened, and other versions can word a message differently.
 
 While the gate is active, a `Test` task with failing tests does not fail by itself. `testGateVerify` fails for it.
 
@@ -58,7 +61,7 @@ While the gate is active, a `Test` task with failing tests does not fail by itse
 |`TEST_FAILED` |A test class has a failed test. Gradle names the test under the heading of the test task, and its report is in `build/reports/tests` |Fix the code or the test. This is the gate doing its job. If a retry plugin repeated the test and it passed then, see <<flaky>>
 |`TASK_NOT_EXECUTED` |A test task with selected tests did not run, or did not finish |Look for the failure that stopped it, above in the output
 |`TEST_NOT_EXECUTED`, `FEWER_TESTS`, `NEW_SKIP` |A test that the plan or the baseline expects has no result, ran less often, or was skipped |See <<missing-tests>>
-|`TEST_OWNERS` |Nothing says for certain which test class ran which result. This failure writes no receipt |See <<test-owners>>
+|`TEST_OWNERS` |The gate could not match the reported results to the test classes that ran them. This failure writes no receipt |See <<test-owners>>
 |`UNSELECTED_TEST_EXECUTED` |In a scoped run, a test class has a result in a test task although the plan did not select it. Or a result belongs to a test task that the plan does not know |Look for something that starts test classes apart from the filter of the task, or that writes JUnit XML into the report directory of the task while its tests run. If nothing does, report it
 |`STALE_EXECUTION` |The results of a test task belong to another plan |Two builds shared the build directory. Run again, one build at a time
 |`HEAD_CHANGED`, `WORKING_TREE_CHANGED`, `HEAD_GRAPH_CHANGED` |A file or the commit changed between the plan and the check |See <<tree-changed>>
@@ -90,7 +93,7 @@ In a recording, a test that failed and then passed counts once, and the baseline
 [#test-owners]
 === Test Owners
 
-A JUnit XML report names the class that declares a test. If two test classes inherit a `@Nested` class, or a suite class runs other test classes, that is not the class that ran it. Each test task therefore writes `build/test-gate/executions/<task>.owners.json` with all its results and the classes that ran them, and the gate compares it with the reports. The lines begin with `TEST_OWNERS:` in a gate run. A recording prints the same sentences without the code.
+A JUnit XML report names the class that declares a test. If two test classes inherit a `@Nested` class, or a suite class runs other test classes, that is not the class that ran it. Each test task therefore writes `build/test-gate/executions/<task>.owners.json` with all its results and the classes that ran them, and the gate compares it with the reports. The lines begin with `TEST_OWNERS:` in a gate run. A recording prints the same sentences without the code. There is no receipt then. Before you run again, keep the log, and the reports and the owners file of the task if you want to report the problem.
 
 [cols="2,3",options="header"]
 |===
@@ -98,15 +101,23 @@ A JUnit XML report names the class that declares a test. If two test classes inh
 |`:test has no test owners (<file>). The task writes them each time it runs for the gate or for a recording. Run the build again.` |Something deleted the file after the tests. Look for a task or a second build that cleans the build directory
 |`:test has test reports in <directory> and no execution marker, so it did not finish, ...` |Look for the failure that stopped the test task, above in the output
 |`:test has test owners that are not usable (<file>): ...` |The file is damaged, or it is from another run or another task. Run the build again, one build at a time
-|`:test has test owners that do not agree with its reports (<file>): <class> has '<test>' 1 times executed, ... in the reports, and 0, ... times in the test owners. ...` |Run the build again. If it happens again, another task or a test writes `TEST-*.xml` files into the report directory of the task while its tests run
+|`:test has test owners that do not agree with its reports (<file>): <class> has '<test>' 1 times executed, ... in the reports, and 0, ... times in the test owners. ...` |Run the build again. If it happens again, something changes the reports or the owners file: another task or a test that writes `TEST-*.xml` files into the report directory of the task, a second build in the same directory, or a tool that edits the reports. See also the three cases below
 |`... The reports have retries that are merged into one test case. Set reports.junitXml.mergeReruns to false for this task.` |The gate turns this option off for its test tasks. Look for what changes the reports after the tests
 |`:test ran '<test>' without a test class. ...` |The test engine has no classes, and the gate selects test classes. Run such tests in a task that is not in `testGate.testTasks`
 |===
 
+If the reports and the test owners still don't agree in a build that nothing else touches, Gradle may write a report in another way than the gate expects. Three cases are known:
+
+* a test factory that aborts after it has made some tests, with Gradle 9.0.0
+* a test engine without classes in a suite, with Gradle 9.4.1
+* two tests whose names are the same on the whole path, with Gradle 9.4 or later
+
+Give the tests different names, or take the engine out of the suite. {repo-url}/docs/CONTRACTS.md[The contracts], section 9, have the details.
+
 [#missing-tests]
 === A Test Is Missing, Skipped, Renamed, or Moved
 
-The gate compares every run, scoped or full and in every mode, with the tests of the baseline: for each test class, how often each test name ran and how often it was skipped. A passed run therefore never has fewer tests than the baseline without a visible reason. `-PtestGateForceFull=true` does not turn this off.
+The gate compares every run, scoped or full and in every mode, with the tests of the baseline: for each test class, how often each test name ran and how often it was skipped. If a test is missing and no edit explains it, the run fails. `-PtestGateForceFull=true` does not turn this off.
 
 A row removed from the data file of a parameterized test, without an edit of the test:
 
@@ -152,21 +163,23 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 [cols="2,3,3",options="header"]
 |===
 |What happened |What the gate does |What to do
-|You deleted a test or a test class, changed a test, or left a class without any test, for example as an abstract class or a helper |The plan runs everything, with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. The check accepts the smaller number, also zero, because the plan saw the edit |Nothing. The review sees the reason in the plan
+|You deleted a test or a test class, changed a test, or removed the last test of a class that stays as a helper |The plan runs everything, with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. The check accepts the smaller number, also zero, because the plan saw the edit |Nothing. The review sees the reason in the plan
+|You made a test class abstract |If a subclass runs its tests, the run passes. If not, `TEST_NOT_EXECUTED` with `It still has tests, or a base class from a library that can have some, and no test class runs them` |Add a subclass that runs the tests, make the class concrete again, or delete the tests
+|You renamed a test class, with or without a move |The plan runs everything, and the run passes: for the gate, one class was deleted and one is new. It does not compare their tests |Check in the review that no test got lost
 |A test ran less often, and no edit of its file explains it |`FEWER_TESTS`, with both numbers |Find what took the test away: a tag, a data file with fewer rows, a test factory that makes fewer tests, or <<names,a name that changes>>
 |A selected test class has no result |`TEST_NOT_EXECUTED`. For a class of the baseline that you edited, the message says why the edit does not explain it |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
 |The baseline has results of a class, the graph finds no test in it, and you did not edit it |`TEST_NOT_EXECUTED` with `the graph finds no test in it` |Something else took its tests away, for example a change in a base class or a library. Restore them, or delete the class
 |A test of the baseline is skipped now |`NEW_SKIP`, with the name and both numbers |Something that the test assumes is missing here, for example a service or an environment variable: provide it. If you disabled it on purpose, see below
 |You added a test that is disabled, or a class of disabled tests |The run passes with a `Note:`, if the baseline does not know the name and no test of the baseline is missing in this run |Nothing
-|You renamed a test and disabled it, or replaced a test by a disabled one |`NEW_SKIP`: the old name is missing in the same run, so the skipped test may stand in for it |Do it in two steps: first the rename, then a baseline, then the skip. Or accept the cost below
+|You renamed a test and disabled it, or replaced a test by a disabled one |`NEW_SKIP`: the old name is missing in the same run, so the skipped test may stand in for it |Enable the test. If you want the skip, see below. Two steps don't help: a baseline with only the new name knows the test, and refuses its skip too
 |You moved a test class to another test task, by its source set or by a tag |Everything runs (`TEST_WEAKENED`, for another source set also xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The check passes if the other tasks ran every test that the baseline has of the class. For a tag it prints a `Note:` |Nothing
-|You moved a test class, and a test got lost, or no task runs the class, for example because of a typing error in the tag |`TEST_NOT_EXECUTED` or `FEWER_TESTS`, with the first name that is missing, or `no other task has a result of it` |Correct the tag or the pattern, so that one task runs the class. If you also renamed a test, do it in two steps with a baseline in between. A test that is also disabled now is a `NEW_SKIP`
+|You moved a test class, and a test got lost, or no task runs the class, for example because of a typing error in the tag |`TEST_NOT_EXECUTED` or `FEWER_TESTS`, with the first name that is missing, or `no other task has a result of it` |Correct the tag or the pattern, so that one task runs the class. If you also renamed a test method and the class kept its name, do it in two steps with a baseline in between. A test that is also disabled now is a `NEW_SKIP`
 |You renamed a test task |Everything runs (xref:escalations.adoc#NEW_TEST_TASK[`NEW_TEST_TASK`], xref:escalations.adoc#TEST_TASK_MISSING[`TEST_TASK_MISSING`]), and its classes are compared with those of the old task |Nothing, if no test got lost on the way
 |===
 
-*A skip or a smaller number that you want.* No mode accepts a known test that is skipped now, and none accepts a missing test that no edit explains. The way out is a baseline that was recorded with the change, because a recording compares with nothing. Until then the gate is red for that change, on purpose: a skip is the cheapest way to turn a red test green.
+*A skip or a smaller number that you want.* No mode accepts a known test that is skipped now, and none accepts a missing test that no edit explains. The way out is to review the change and to record a baseline that contains it, because a recording compares with nothing. Until then the gate is red for that change, on purpose: a skip is the cheapest way to turn a red test green.
 
-*Without a usable baseline commit.* If the plan says xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`], xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for its receipt, the gate cannot compare the sources with the baseline, so it knows no edit. Then also a deleted or edited test fails with `FEWER_TESTS`, and a class that has no test any more with `TEST_NOT_EXECUTED`, and the message ends with that reason and what to do: fetch the history, or let the run decide that has the seal key, normally the one of CI.
+*Without a usable baseline commit.* If the plan says xref:escalations.adoc#BASELINE_COMMIT_UNAVAILABLE[`BASELINE_COMMIT_UNAVAILABLE`], xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for its receipt, the gate cannot compare the sources with the baseline, so it knows no edit. Then also a deleted or edited test fails with `FEWER_TESTS`, and a class that has no test any more with `TEST_NOT_EXECUTED`, and the message ends with that reason and what to do: fetch the history, or use the result of the trusted CI job that has the seal key.
 
 [#tree-changed]
 === A File Changed During the Run
@@ -174,7 +187,7 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 `WORKING_TREE_CHANGED` names the file. The usual causes:
 
 * You saved a file or switched branches while the build ran. Run again.
-* A test or a build task writes a file into the repository, for example a log file or a database file. Write it below `build/`. Outside of the source and resource directories, an entry in `.gitignore` is enough. Inside them, xref:escalations.adoc#generated[files that Git ignores count too].
+* A test or a build task writes a file into the repository, for example a log file or a database file. Write it below `build/`. Outside of the source and resource directories, an entry in `.gitignore` is enough. The gate then doesn't see changes of that file any more, so only do that for files that no test reads as input. Inside them, xref:escalations.adoc#generated[files that Git ignores count too].
 
 [#names]
 === Test Names That Change
@@ -185,15 +198,17 @@ Object identity hash codes such as `com.example.Row@1fa3c` are ignored in names.
 
 Gradle reports parameterized tests as `[1] value`, without the method, so methods of one class with equal indexes and values share a count. If you add a method to such a class, its invocations could stand in for missing ones of an old method. The gate prints a `Note:` and adds a notice to the receipt in that case.
 
+A `@TestFactory` that makes no tests counts as one test that ran, namely the factory itself. The gate can't know that it should have made some: it only misses tests that the baseline had. Gradle 9.0.0 writes no XML report for such a factory, but the owners file has it.
+
 [#kill-switch]
 == The Kill-Switch Tripped
 
-A full run found a failing test that a scoped run would have skipped, although nothing in the change required all tests. The gate wrote `.test-gate/killswitch.json`, and from now on every run is a full run with the reason `KILLSWITCH_ACTIVE`. Nothing is lost by that: full runs are always correct, only slower.
+A full run found a failing test that a scoped run would have skipped, although nothing in the change required all tests. The gate wrote `.test-gate/killswitch.json`, and from now on every run is a full run with the reason `KILLSWITCH_ACTIVE`. That costs time, not safety: a full run runs all tests of the test tasks, so the selection can't miss one.
 
 The file names the missed test, the commits, and the changed files.
 
 . Keep the file for later runs. On a hosted runner, see xref:ci-setup.adoc#kill-switch[CI setup].
-. Find out why the test failed. If it also fails, or passes by chance, without the change, it is flaky: fix it. If it fails because of an external system that you can't control, consider xref:configuration.adoc#shadow[`infrastructureFailures`].
+. Find out why the test failed. If it also fails, or passes by chance, without the change, it is flaky: fix it. If it fails because of an external system that you can't control, consider xref:configuration.adoc#shadow[`infrastructureFailures`]. A real failure of that test that the selection misses then no longer trips the switch.
 . Otherwise, look for the missing connection with <<explain,`testGateExplain`>>, once with the changed file and once with the test.
 . Close the gap. If the test reads a file, declare it in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. If a wrong entry in `ignored` hid the file, remove it. If the code uses a dynamic call, add a path to `alwaysFullRun` or replace the call. If the gate should have known the connection, report it as a {repo-url}/.github/SUPPORT.md[bug].
 . Clear the switch with the reason, which goes to the audit log:
@@ -236,22 +251,43 @@ A controlled task makes this comparison in every run, even if the plan selects n
 |`adapters` |The engine did not find an enabled adapter on its class path. The adapter plugins add it themselves, so report this with your build file
 |`repository` with `is not in a Git working tree` |Run the build in a checkout. A bare repository is not enough
 |`repository` with `has no commit that is checked out` |Commit first
-|`repository` with `Cannot run git` |Install Git, and put `git` on the `PATH` of the build
+|`repository` with `Cannot run git, which the gate needs on the PATH` |Install Git, and put `git` on the `PATH` of the build
 |===
 
 The plugin finds most wrong class names and globs earlier and then names the setting as the build script does: `testGate.policy.canaries names ..., which is not a class that :test looks for tests in`, or `testGate.policy.ignored has the glob '...', which uses '?'`.
 
-`The test gate engine ended with exit code 3 (plan). The gate counts as failed.` means that the engine could not do its work. The cause is the line above it.
+The plugin runs the engine as a process of its own, which ends with one of these codes:
+
+[cols="1,3,3",options="header"]
+|===
+|Exit code |Meaning |What Gradle shows
+|0 |Success |Nothing
+|2 |The gate, the recording, or the receipt was refused |`The test gate failed (verify):` with the reasons. For a recording it is `(merge)`, for a receipt `(check-receipt)`. `The engine gave no reason.` would be a bug
+|3 |The engine could not do its work |The cause, and `The test gate engine ended with exit code 3 (plan). The gate counts as failed.`
+|4 |A setting or the repository is not usable |`Configuration error (<option>): <message>`
+|Another one |The process crashed or was stopped, for example for lack of memory |`The test gate engine ended with exit code ... and without a message.`
+|===
+
+Gradle itself ends with 1 for each of them, so CI only has to look at whether the build failed.
+
+If the engine ended with 3, the cause is the line above it. It begins with the command, for example `plan failed: GitException: ...`.
 
 [cols="3,3",options="header"]
 |===
 |The line says |What to do
 |`The sources changed after the graph was built` |A source file changed while the build ran. Run again
 |`The files of ... changed while the gate compared them with a commit` |Something writes to the working tree during the build. Run again when nothing else does
-|A message that ends with `Add ... to .gitignore` |An untracked file could not be read. It is mostly output of a build, so ignore it as the message says
+|A message that ends with `Add ... to .gitignore`, or with `If a build writes it, add it to .gitignore` |An untracked file could not be read. If it is output of a build, ignore it as the message says. The gate then doesn't look at it any more
+|`Cannot read ...`, `... is in the wrong file`, `Different classes with the same name`, `Not a class directory`, `Not a class file` |A file is locked, damaged, or left from an earlier build. Run `./gradlew clean`, and build again. Two source sets must not have a class with the same name
+|`... has ... for single Java versions` |A jar on the class path of the tests has a test base class twice, for different versions of Java. Use a library without that, or report it
+|`Cannot read the test report ...` |The JUnit XML report of a test is damaged. Run again, and look for something that writes into the report directory
+|`The link ... leads to ..., which contains it` |A symbolic link in a source directory points to a directory above it. Remove it
+|`git ... failed with exit code ...`, `The repository has a file name that is not valid UTF-8`, `Interrupted while git was running` |The command `git` failed. Its own message follows. Try the same command in the checkout
+|`failed: JsonException: ...`, with a cause such as `Missing member`, `Unknown members in`, `Unsupported schemaVersion`, `Not valid UTF-8`, or `The digest of ... does not match its content` |A file of the gate is damaged, was edited, or is from another version. Delete `build/test-gate`, and run again. If it names a file of the baseline, record again. Use plugins of one version
+|`Unexpected class path entry after a manifest reference`, `Missing class path entry from a manifest`, `Unknown manifest reference in` |A jar on the class path of the tests changed while the build ran. Run again
+|`JVM options from JAVA_TOOL_OPTIONS`, or from another such variable |Not the cause itself: the engine's Java also got the options of that variable. If the engine did not start, try without it
+|`failed: IllegalStateException: ...`, `failed: IllegalArgumentException: ...`, and anything else that is not in this table |Most likely a bug. {repo-url}/.github/SUPPORT.md[Report it] with the complete line
 |===
-
-Anything else here is likely a bug. Report it with the complete line.
 
 [#check-receipt]
 == The Receipt Check Failed
@@ -263,6 +299,7 @@ xref:ci-setup.adoc#receipts[`testGateCheckReceipt`] reads the receipt and the pl
 |Code or message |Meaning |What to do
 |`There is no receipt at ...`, `There is no plan at ...` |The file that the task was told to read does not exist |Run `testGateVerify` first, in this build or in an earlier step, and keep `build/test-gate/` between the steps. Check `--receipt` and `--selection`
 |`Participating test tasks missing from the checked plan: [":integrationTest"]` |The build that checks has a test task in `testTasks` that the run of the receipt did not have |Run `testGateVerify` with all test tasks of the release, and check that receipt. A run with xref:ci-setup.adoc#developers[only some of the tasks] is not enough for a release
+|`RECEIPT_MISSING` |The receipt disappeared after the check had started. Normally you see `There is no receipt at ...` without a code |Take both files from the same successful job, and let nothing delete them during the check
 |`RECEIPT_NOT_PASSED` |The run failed |See <<verify>> for the run itself
 |`RECEIPT_COMMIT` |The receipt is for another commit than `--commit`, or than `HEAD` |The receipt is from an older run, or the release builds another commit. Run the gate at the commit that is released
 |`RECEIPT_DIRTY` |The run had uncommitted changes |A step before the tests changed or added a file that Git does not ignore. Find it with `git status`. `--allow-dirty` accepts such a run, and then the commit alone does not say what was tested
@@ -274,6 +311,9 @@ xref:ci-setup.adoc#receipts[`testGateCheckReceipt`] reads the receipt and the pl
 |`RECEIPT_TYPE` |The file is the receipt of a baseline |Pass the receipt of a run, `build/test-gate/receipt.json`
 |`RECEIPT_UNREADABLE` |The file is not a receipt, or a member is missing |Run the gate again. Do not edit receipts
 |`--commit must be the full id of a commit` |A short id, a branch, or a tag was passed |Pass what `git rev-parse <name>` prints
+|`--commit is empty` |The variable with the commit is not set in this job |Set it. The check does not guess, because `HEAD` could be another commit
+|`--accept-mode ... is not a mode of the test gate` |A typing error |Use `authoritative`, `preflight`, or `shadow`, and repeat the option for several
+|`No selectedTests in ...` |The plan is damaged or was edited |Run the gate again, and keep receipt and plan together
 |===
 
 [#recording]
@@ -286,7 +326,7 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |The output says |What to do
 |A test task fails, or `Test class ... of ... failed` |Only a green run can become a baseline. Fix the test
 |`A baseline needs a clean working tree at one commit` |Commit or remove the changes. If a test or a task writes files into the repository, add them to `.gitignore`
-|`Test classes overlapped: ...` |Turn off parallel execution within one JVM while recording. The recording does that itself for JUnit Jupiter. For Spock, turn off `runner.parallel`. `maxParallelForks` can stay
+|`Test classes overlapped: ...`, `Test classes ran at the same time in one JVM`, `Two test plans ran at the same time` |Turn off parallel execution within one JVM while recording. The recording does that itself for JUnit Jupiter. For Spock, turn off `runner.parallel`. `maxParallelForks` can stay
 |`... is incomplete: the test JVM of ... did not finish its tests` |A test JVM crashed, was stopped, or called `System.exit`. Look at the output of the test task
 |`... did not run in this recording. Take a task that can be skipped out of testGate.testTasks` |A condition skipped a test task. Run it in the recording, or name the other tasks in `testGate.testTasks`
 |`The test reports of ... are missing` |The task ran, but its JUnit XML directory does not exist. Look for a task or a test that deletes or moves it
@@ -297,10 +337,13 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |`... failed before it passed. A retry also repeats tests that passed ...` |Record again. See <<flaky>>
 |`Class ... differs from its class file`, `Class ... has no class file`, or `Class ... was loaded before the recording agent` |Another Java agent, load-time weaving, or a class that is generated at run time changed or added project classes. See xref:known-limitations.adoc#not-supported[what is not supported]
 |`Class ... was recorded with two different contents` |The recording saw one project class with two different contents. Look for two class directories or jars with the same class
-|`Spring AOT mode is not supported`, or a message about a context load that cannot be observed |The recorder could not follow Spring. Record without AOT. If the message is about a delegate or a context class, report it
+|`Spring AOT mode is not supported` |Record without AOT
+|Another message about a context, a delegate, or an operation |See <<recorder>>
 |`The test gate cannot record ...: its class path contains ..., which this project builds itself` |The test task uses an archive of the project other than the jar of its main classes or test fixtures. This is not supported
 |`The test gate cannot follow ...: ... the classes in that jar are not the compiled classes of the project` |See xref:configuration.adoc#project-jar[the jar of the project]
 |`The recording has no tests` |No test ran. Check `testGate.testTasks` and the filters of the tasks
+|`testGate.policy.perCallCallbacks has the entry ...`, or `The entry ... is not of the form Type.method` |Write the entry as `a.b.Type.method`, without white space. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
+|`Expected one ... jar in testGateRuntime` |The class path of the recorder has no jar or several. Remove your own dependencies from `testGateRuntime`
 |One of the messages of <<test-task>> |As described there
 |===
 
@@ -320,10 +363,33 @@ A method of your code returned a `Mono`, a `Flux`, or another result that arrive
 * `The operation CACHED_METHOD ...`: the message names the cached method. Cache the value itself instead of the `Mono`, or return a `CompletableFuture`.
 * Another operation, for example a bean that is itself a publisher: there is no setting for it. The project can't have a baseline as long as test classes share a context with that bean.
 
+If the library does keep the result, don't add it to `perCallCallbacks`: tests would be missed. Live with full runs until you have changed what is cached or shared.
+
+[#recorder]
+=== Rare Messages of the Recorder
+
+The recorder refuses a recording if it could not see everything. These messages are rare. The first one in the output is normally the cause, and the others follow from it.
+
+[cols="3,3",options="header"]
+|===
+|The output says |What to do
+|`The recording agent is not attached`, `The recording agent could not start`, `The system property testgate.task is missing`, `The system property testgate.classes is missing`, `Test Gate: testgate.shards is missing, the recording is lost` |Something removed or replaced JVM arguments of the test task, or its class path. Look for `jvmArgs = [...]`, `systemProperties = [...]`, or a plugin that starts the tests itself
+|`The shard could not be written`, `The shard could not be invalidated`, `... is not a valid shard`, `... belongs to the unknown test task` |The test JVM could not write into `build/test-gate/shards`, or something else did. Check the space on the disk and the rights, and that only one build uses the directory
+|`Test class ... started while a context booted`, `Test class ... finished while a context booted`, `Test class ... finished but never started`, `Boot of context ... finished but never started`, `Context test ... is not a recorded test class` |Tests or contexts ran at the same time in one JVM, for example because a test starts a context on a thread of its own and doesn't wait for it. Wait for it in the test
+|`No test class is known for ...`, `The top-level class of ... is not known` |A test engine reports tests without a class. Run such tests in a task that is not in `testGate.testTasks`
+|`A context that no observed load has made came from the context cache`, `A context was loaded although its delegate did not hear from the context cache`, `... but the delegate that loads its context was not found`, `Context loads of the delegate class ... cannot be observed` |The tests use a context cache or a context loader of their own. Record without it. If you have none, report it with the Spring version
+|`Calls of ... of the application context class ... cannot be observed`, `Beans that the bean factory of the application context class ... creates after the start of the context cannot be observed`, `Class ... has no method ... as the supported versions have it`, `The method ... of class ... does not call ... as the supported versions do` |The Spring, Grails, or library version is not one that the recorder knows, or the application has its own context class. Check xref:compatibility.adoc[the targets], and report it
+|`Class ... was loaded by a class loader that cannot see the recorder`, `Class ... could not be observed`, `Class ... could not be instrumented`, `The supertypes of the class file ... could not be read` |A test or a library loads classes in a way that the recorder can't follow, or a class file is damaged. Build again. If it stays, run the test in a task that is not recorded, or report it
+|`Internal error in the recorder`, `Internal error in the listener`, `Internal error at ...`, `Internal error inside of an observed call`, `The operation ... finished but never started`, `A window of container ... finished but never started` |A bug of the recorder. Report the complete line, with the stack trace if there is one
+|`Test Gate: a bean factory or an application context that was made during test class ... was not destroyed when the class ended` |Not a failure, but it makes more runs full. See xref:escalations.adoc#kept[a context that a test does not close]
+|===
+
 [#build]
 == Messages of the Plugin
 
 These messages come from the Gradle plugin itself, most of them before any test runs.
+
+Some rows suggest to take a task out of `testGate.testTasks`. The gate then never asks for its tests again, so run that task on your own, in every build that has to be safe.
 
 [cols="3,3",options="header"]
 |===
@@ -335,6 +401,10 @@ These messages come from the Gradle plugin itself, most of them before any test 
 |`testGate.testTasks names the tasks '...' and '...' ..., whose names differ only in upper and lower case` |Rename one of the tasks, or leave one out of `testTasks`
 |`-PtestGateMode=... has no effect: the build script sets testGate.mode to '...'` |Remove the `mode` line from the build script. xref:configuration.adoc#mode-property[The property decides then]
 |`... is '...', but must be one of [authoritative, preflight, shadow]` |Correct the mode
+|`testGate.policy.canaries names ..., which is not a class that ... looks for tests in` |Give the fully qualified name of a top-level test class. The same for `sourceReadingTests`
+|`testGate.policy.ignored has the glob '...', which ...` |See xref:configuration.adoc#globs[globs]. The same for the other options with globs
+|`Give comparedSystemProperties property names without values.` |Write `['spring.profiles.active']`, and set the value on the test task
+|`Only the test gate may set testgate.perCallCallbacks` |Remove that system property from the test task, and use `testGate.policy.perCallCallbacks`. With the configuration cache, the message can stand below another one about the cache
 |`-PtestGateCollect must be true or false`, also for `-PtestGateForceFull` |Pass `true` or `false`
 |`testGateMergeCoverage needs -PtestGateCollect=true` |Add the property
 |`testGateVerify and -PtestGateCollect=true do not work in one build` |Record and gate in two builds
@@ -343,37 +413,46 @@ These messages come from the Gradle plugin itself, most of them before any test 
 |`--tests ... does not work together with the test gate`, or `Unknown command-line option '--tests'` |Remove the option. The plan decides which tests run. For one test, use a plain `./gradlew test --tests ...`
 |`The test gate needs :test, which -x excludes`, also for `:compileJava` and other tasks |Don't exclude tasks that the gate needs. To leave a test task out, xref:ci-setup.adoc#developers[take it out of `testTasks`]
 |`testGateVerify cannot accept this run: :integrationTest did not compare itself with the plan in this build` |The task is disabled, or a condition skipped it. Every task of `testTasks` must take part in every run. Let it run, or take it out of `testTasks`
-|`The test gate ran ... for testGateVerify, but that task did not run` |`testGateVerify` is disabled, or a condition skipped it. In a gate run the tests do not fail the build themselves, so nothing checked them. Let it run
-|`... needs the work of ... in this build, but that task did not run`, `The test gate has no ... Did a task of it fail or not run?`, or `The test gate is active, but there is no plan at ...` |An earlier task of the gate did not run in this build. Run `testGateVerify`, not single tasks of it, and skip none of them
+|`The test gate ran ... for testGateVerify, but that task did not run`, or `testGatePlan selected tests for testGateVerify, but that task did not run` |`testGateVerify` is disabled, or a condition skipped it. In a gate run the tests do not fail the build themselves, so nothing checked them. Let it run
+|`... needs the work of ... in this build, but that task did not run`, `... needs the graph of this build, but testGateGraph did not run`, `The test gate has no ... Did a task of it fail or not run?`, or `The test gate is active, but there is no plan at ...` |An earlier task of the gate did not run in this build. Run `testGateVerify`, not single tasks of it, and skip none of them
 |`A condition skipped :compileJava` |A task that writes classes or resources was skipped by `onlyIf` or `enabled = false`. Let it run. A task that is up to date is fine
-|`A condition skipped :lib:compileJava, and :lib:jar reads what it left from an earlier build` |A skipped task left old output that the tests would use. Let the task run, or delete what it left. See xref:configuration.adoc#producers[tasks that build the class path]
+|`A condition skipped :lib:compileJava, and :lib:jar reads what it left from an earlier build`, `what it left from an earlier build is on the class path of ...`, or `the test gate cannot tell what it left from an earlier build` |A skipped task left old output that the tests would use, or it doesn't declare its outputs. Let the task run, declare them, or delete what it left. See xref:configuration.adoc#producers[tasks that build the class path]
 |`... writes to the classes or resources of ..., but the test gate cannot know when` |Let the `classes` task depend on that task
 |`... to fail if it cannot compile, but its failOnError is false` |Remove `failOnError = false` from the compiler options
 |`The test gate supports only the JUnit Platform` |Call `useJUnitPlatform()` on the task, or leave it out of `testGate.testTasks`
 |`The test gate needs the JUnit XML report of ...` |The gate turns the XML report of a controlled task on. Something turned it off again later. Remove that
+|`The test gate needs every result in the JUnit XML report of ...`, or `The value for property 'mergeReruns' is final and cannot be changed any further` |The gate turns `reports.junitXml.mergeReruns` off. Remove the action or the plugin that turns it on again
 |`... is a dry run and would not execute any test` |Remove `dryRun = true` from the task
 |`The test gate does not support tests that are not classes. ... has testDefinitionDirs` |Leave that task out of `testGate.testTasks`
 |`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]
 |`The test gate cannot follow ...: ... the classes in that jar are not the compiled classes of the project` |See xref:configuration.adoc#project-jar[the jar of the project]
-|`The test gate cannot find the one action of Gradle that runs the tests of ...` |A plugin replaces the actions of the test task, or this version of Gradle is not supported. Leave the task out of `testTasks`, and report it
+|`The test gate cannot find the one action of Gradle that runs the tests of ...`, `The test gate did not look at the reports of ... before its tests`, or `The test gate did not listen to the tests of ...` |A plugin replaces or removes actions of the test task, or this version of Gradle is not supported. Leave the task out of `testTasks`, and report it
+|`The test gate cannot tell whether --tests narrows ...`, or `The test gate cannot inspect ...` |This version of Gradle is not one that the gate knows. Report it with the version of Gradle and of the gate
+|`The test gate cannot ask an argument provider of ... for its arguments` |A `jvmArgumentProviders` entry failed. The message has its error. Correct the provider
+|`... found the id ..., but ... started ... in this build` |Two builds wrote into one build directory at the same time. Run again, one build at a time
+|`No planId in ...`, `No selectedTests in ...`, `No valid decision in ...`, `Not a test class in ...`, `The selected tests of ... are not a list in ...`, `Not a JSON object: ...`, `The test gate cannot read ...` |A file below `build/test-gate` is damaged or was edited. Delete that directory, and run again, one build at a time
+|`Cannot read the test reports in ...`, `Cannot copy the test reports of ...`, `Cannot delete ... in ...` |The gate can't read or write in the build directory. Another program may have a file open. Check the rights and the space on the disk
+|`The test gate cannot follow ...: its class path has ... of this project, but there is no such file` |The task that builds the jar did not run, or wrote it to another place. Let it run
+|`The test gate cannot tell ... and ... apart on a class path` |Two directories outside of the project would get the same name. Put the output of the project below its directory, or give the two different names
+|`The test gate cannot tell which file the manifest of ... adds to the class path` |The `Class-Path` of that jar has a percent sign that starts no escape. Correct the manifest, or take the jar off the class path of the tests
 |`Isolated projects are on: ...` |Not a failure. With isolated projects the gate cannot see skipped tasks of other projects. See xref:known-limitations.adoc#outside[what the gate does not check]
 |===
 
 [#deleted]
 == A Report, a Receipt, or a Plan Is Gone
 
-A gate run, which is a build with `testGateVerify`, starts by deleting what the run before it left: `build/test-gate/receipt.json` as soon as Gradle knows which tasks will run, and then `selection.json`, the JUnit XML reports (`TEST-*.xml`) of the controlled test tasks, and the working files of the gate. The start of a recording deletes the reports and the working files. Nothing else in the report directories is touched.
+A gate run, which is a build with `testGateVerify`, starts by deleting what the run before it left: `build/test-gate/receipt.json` as soon as its own code starts, and then `selection.json`, the JUnit XML reports (`TEST-*.xml`) of the controlled test tasks, and the working files of the gate. The start of a recording deletes the reports and the working files. Nothing else in the report directories is touched.
 
 So after a scoped run, the XML reports of the tests that did not run are gone, and a tool that reads them sees only the selected tests. Copy reports and receipts that you need before the next run of the gate.
 
 `testGatePlan` without `testGateVerify` is a preview. It writes a new `selection.json` and deletes nothing else.
 
-The reverse also happens: a build that fails before Gradle knows its tasks deletes nothing, so xref:ci-setup.adoc#receipts[an old receipt can still be there].
+The reverse also happens: if Gradle refuses a call before the gate starts, for example for a wrong option, nothing is deleted. xref:ci-setup.adoc#receipts[An old receipt is still there then], so never read one after a failed build.
 
 [#explain]
 == Ask the Gate Why
 
-For a test that a plan selected, look at xref:files.adoc#selection[`testReasons` in `build/test-gate/selection.json`] first. It has the reason for every selected test class, including canaries and `sourceReadingTests`.
+Open xref:files.adoc#selection[`build/test-gate/selection.json`] first. In a `SCOPED` run, `testReasons` has the reason for every test class that ran, including canaries and `sourceReadingTests`. In a `FULL` run, `escalations` says why everything ran. A class that ran only for that reason has no entry in `testReasons`.
 
 `testGateExplain` answers a narrower question: how are a file and a test connected in the graph and the recording?
 

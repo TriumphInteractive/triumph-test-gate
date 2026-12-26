@@ -22,6 +22,8 @@ NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A sc
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
+WARNING: `coverage.json`, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
+
 The xref:configuration.adoc#rules[rules] do not apply to the baseline, the kill-switch file, and the audit log, wherever they are, and they do not make the working tree count as changed. A committed baseline that differs from the one at the baseline commit still appears in `changedFiles`. The kill-switch file and the audit log never do.
 
 IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the run before it, the JUnit XML reports (`TEST-*.xml`) of the test tasks that take part, and the working files, and it writes a new plan. The start of a recording deletes the reports and the working files too. Copy what you want to keep before the next run. `testGatePlan` alone is a preview: it replaces the plan and deletes nothing else.
@@ -116,7 +118,7 @@ A plan without a baseline, shortened, from a run at commit `10254cb`. Later vers
 [#run-receipt]
 == The Receipt of a Run
 
-`testGateVerify` writes `build/test-gate/receipt.json`, also when the check fails. A build that fails before `testGateVerify` runs writes none. xref:ci-setup.adoc#receipts[`testGateCheckReceipt`] says whether a receipt covers a release.
+`testGateVerify` writes `build/test-gate/receipt.json` when it can compare the results, with the outcome `PASSED` or `FAILED`. A build that fails earlier writes none, and neither does a run that stops with xref:troubleshooting.adoc#test-owners[`TEST_OWNERS`]. xref:ci-setup.adoc#receipts[`testGateCheckReceipt`] says whether a receipt covers a release.
 
 [cols="1,3",options="header"]
 |===
