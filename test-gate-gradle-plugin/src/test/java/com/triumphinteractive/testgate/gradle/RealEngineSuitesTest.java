@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A suite class with the published plugin, the real engine, and the real recorder: all three have to take the suite
@@ -251,5 +253,42 @@ class RealEngineSuitesTest {
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.SpecSuite failed in :test."), red.getOutput());
         assertFalse(red.getOutput().contains("TEST_FAILED: demo.WordSpec"), red.getOutput());
         assertFalse(project.passed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyAChangeOfTheMemberCanRemoveItsTests(boolean byPackage) throws Exception {
+        project = RealEngineResultsTest.project(directory, "", """
+                dependencies { testImplementation 'org.junit.platform:junit-platform-suite' }
+                test { useJUnitPlatform(); include '**/WordSuite.class' }
+                """);
+        String path = "src/test/java/demo/WordSuite.java";
+        String suite = "package demo;\nimport org.junit.platform.suite.api.*;\n@Suite\n"
+                + (byPackage ? "@SelectPackages(\"demo\")" : "@SelectClasses({WordTest.class, CountTest.class})")
+                + "\npublic class WordSuite {}\n";
+        String order = "@org.junit.jupiter.api.Tag(\"slow\") @org.junit.jupiter.api.Test public void order() {}";
+        project.write(path, suite);
+        project.write(RealEngineResultsTest.WORD_TEST, Kind.PLATFORM.says(order));
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+
+        project.write(path, suite.replace("@Suite", "@Suite @ExcludeTags(\"slow\")"));
+        BuildResult filtered = project.fail(VERIFY);
+        String member = "demo.WordTest (run by demo.WordSuite)";
+        assertTrue(filtered.getOutput().contains("FEWER_TESTS: " + member + " ran 'order()' 0"), filtered.getOutput());
+
+        project.write(path, suite);
+        for (String replacement : List.of("", order.replace("order()", "request()"))) {
+            project.write(RealEngineResultsTest.WORD_TEST, Kind.PLATFORM.says(replacement));
+            BuildResult removed = project.run(VERIFY);
+            assertTrue(removed.getOutput().contains("removed 'order()' of " + member), removed.getOutput());
+        }
+        Files.delete(directory.resolve(RealEngineResultsTest.WORD_TEST));
+        if (!byPackage) {
+            project.write(path, suite.replace("WordTest.class, ", ""));
+        }
+        BuildResult deleted = project.run(VERIFY);
+        assertTrue(deleted.getOutput().contains("removed 'says()' of " + member), deleted.getOutput());
+        assertTrue(project.passed());
     }
 }
