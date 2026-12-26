@@ -38,6 +38,27 @@ public final class TestGateRecorder implements BootRecorder {
         run(recorder -> recorder.testStarted(testClass));
     }
 
+    /** @param suiteClass name of a top-level class that runs other test classes as its members */
+    public void suiteStarted(String suiteClass) {
+        run(recorder -> recorder.suiteStarted(suiteClass));
+    }
+
+    /**
+     * An initializer of the test class runs before the test platform reports the start of the class.
+     *
+     * @return the test class that it belongs to, for {@link #testFinished}: a running suite, or the class itself
+     */
+    public String initializerStarted(String testClass) {
+        if (state != null) {
+            try {
+                return state.initializerStarted(testClass);
+            } catch (Throwable e) {
+                state.uncertain("Internal error in the recorder: " + Failures.text(e));
+            }
+        }
+        return testClass;
+    }
+
     public void testFinished(String testClass) {
         run(recorder -> recorder.testFinished(testClass));
     }

@@ -42,6 +42,10 @@ import com.triumphinteractive.testgate.core.json.CanonicalJson;
 @Execution(ExecutionMode.CONCURRENT)
 class EndToEndTest {
 
+    private static final Set<String> IN_SPEC_SUITE = Set.of("InShared", "InSetupSpec", "InSetup", "InFeature",
+            "InIteration", "InCleanupSpec", "InBaseSetupSpec", "BaseSpec", "FirstSpec", "InStepShared",
+            "InStepSetupSpec", "InStep", "StepSpec", "InSecond", "SecondTest");
+
     @TempDir
     Path directory;
 
@@ -82,6 +86,61 @@ class EndToEndTest {
                 covered(shard, "MemberSuite"));
         assertEquals(Set.of("SecondTest", "InSecond"), covered(shard, "SecondTest"));
         assertFalse(covered(shard, "FirstTest").contains("InSecond"));
+    }
+
+    /**
+     * Spock runs the initializers of shared fields before it reports the start of a specification. In a suite they are
+     * the suite's, like everything else that its members do.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"sample.libraries", "sample.nextLibraries"})
+    void whatASpecificationDoesInASuiteBelongsToTheSuite(String libraries) throws Exception {
+        run(libraries, "SpecSuite");
+
+        Map<String, Object> shard = shard();
+        assertComplete(shard);
+        assertEquals(Set.of("sample.SpecSuite"), tests(shard).keySet());
+        assertEquals(IN_SPEC_SUITE, covered(shard, "SpecSuite"));
+        assertEquals(Map.of(), boot(shard));
+    }
+
+    /** Each run of a specification has its own owner, whichever comes first. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSpecificationRunsInASuiteAndOnItsOwn(boolean suiteLast) throws Exception {
+        if (suiteLast) {
+            run("sample.libraries", "FirstSpec,StepSpec,SecondTest", "SpecSuite");
+        } else {
+            run("SpecSuite,FirstSpec,StepSpec,SecondTest");
+        }
+
+        Map<String, Object> shard = shard();
+        assertComplete(shard);
+        assertEquals(Set.of("sample.SpecSuite", "sample.FirstSpec", "sample.StepSpec", "sample.SecondTest"),
+                tests(shard).keySet());
+        assertEquals(IN_SPEC_SUITE, covered(shard, "SpecSuite"));
+        assertEquals(Set.of("InShared", "InSetupSpec", "InSetup", "InFeature", "InIteration", "InCleanupSpec",
+                "InBaseSetupSpec", "BaseSpec", "FirstSpec"), covered(shard, "FirstSpec"));
+        assertEquals(Set.of("InStepShared", "InStepSetupSpec", "InStep", "StepSpec"), covered(shard, "StepSpec"));
+        assertEquals(Set.of("InSecond", "SecondTest"), covered(shard, "SecondTest"));
+    }
+
+    /** Two specifications at the same time overlap. In a suite, all that runs at the same time is the suite's. */
+    @Test
+    void parallelSpecificationsAreUncertainUnlessASuiteRunsThem() throws Exception {
+        Path configuration = Files.writeString(directory.resolve("SpockConfig.groovy"),
+                "runner { parallel { enabled true; fixed 2 } }\n");
+        jvmOptions.add("-Dspock.configuration=" + configuration);
+        run("ParallelASpec,ParallelBSpec");
+
+        assertPassed();
+        assertEquals(List.of("Test classes overlapped: sample.ParallelASpec, sample.ParallelBSpec"),
+                shard().get("uncertain"));
+
+        Files.delete(shardFile());
+        run("ParallelSpecSuite");
+        assertComplete(shard());
+        assertEquals(Set.of("sample.ParallelSpecSuite"), tests(shard()).keySet());
     }
 
     @Test

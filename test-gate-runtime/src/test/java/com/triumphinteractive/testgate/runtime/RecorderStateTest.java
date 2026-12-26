@@ -625,6 +625,42 @@ class RecorderStateTest {
         return bytes;
     }
 
+    /** Spock runs the initializers of shared fields before the platform reports the start of the specification. */
+    @Test
+    void anInitializerBelongsToTheRunningSuiteOrToItsClass() {
+        recorder.suiteStarted("a.Suite");
+        assertEquals("a.Suite", recorder.initializerStarted("a.Spec"));
+        run("a/InSuite");
+        recorder.testFinished("a.Suite");
+        // The suite is still running.
+        run("a/AfterTheInitializer");
+        recorder.testFinished("a.Suite");
+        assertEquals("a.Spec", recorder.initializerStarted("a.Spec"));
+        run("a/InSpec");
+        recorder.testFinished("a.Spec");
+
+        assertEquals(Map.of("a.Suite", Set.of("a/InSuite", "a/AfterTheInitializer"), "a.Spec", Set.of("a/InSpec")),
+                shard().get("tests"));
+        assertEquals(Set.of(), uncertain());
+        assertEquals(Set.of(), boot().keySet());
+    }
+
+    /** Another test class that runs is no suite, and a class that starts beside a suite is no member. */
+    @Test
+    void anInitializerDoesNotHideAnOverlap() {
+        recorder.testStarted("a.Other");
+        assertEquals("a.Spec", recorder.initializerStarted("a.Spec"));
+        recorder.testFinished("a.Spec");
+        recorder.testFinished("a.Other");
+        assertEquals(Set.of("Test classes overlapped: a.Other, a.Spec"), uncertain());
+
+        recorder.suiteStarted("a.Suite");
+        recorder.testStarted("a.Beside");
+        recorder.testFinished("a.Beside");
+        recorder.testFinished("a.Suite");
+        assertTrue(uncertain().contains("Test classes overlapped: a.Beside, a.Suite"), uncertain().toString());
+    }
+
     /** A stream of a build may block, or call code that needs the recorder. The note is written without the lock. */
     @Test
     void theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder() {
