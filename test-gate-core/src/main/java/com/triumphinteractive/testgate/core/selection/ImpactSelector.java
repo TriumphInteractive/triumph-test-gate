@@ -23,6 +23,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Decides which tests a change can affect, or that everything has to run. A pure function: it reads no files.
@@ -74,7 +75,7 @@ public final class ImpactSelector {
         if (comparable) {
             Set<String> compiled = ImpactGraph.sources(head);
             Set<String> recorded = input.base().classes().values().stream().filter(ClassInfo::testClass)
-                    .map(ClassInfo::sourceFile).collect(java.util.stream.Collectors.toSet());
+                    .map(ClassInfo::sourceFile).collect(Collectors.toSet());
             for (ChangedFile change : changes) {
                 if (change.status() != Status.DELETED && recorded.contains(change.path())
                         && !compiled.contains(change.path())) {
@@ -187,7 +188,9 @@ public final class ImpactSelector {
             return false;
         }
         return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
-                .map(ClassInfo::sourceFile).anyMatch(this::edited) && !TestFamily.leftTestsBehind(test, head);
+                .anyMatch(info -> edited(info.sourceFile()) || !info.testClass() && input.tree().changes().stream()
+                        .anyMatch(change -> change.status() != Status.EXCLUDED && change.path().equals(info.sourceFile())))
+                && !TestFamily.leftTestsBehind(test, head);
     }
 
     private boolean edited(String source) {

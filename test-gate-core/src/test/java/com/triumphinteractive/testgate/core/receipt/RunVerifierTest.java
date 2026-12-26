@@ -650,11 +650,14 @@ class RunVerifierTest {
 
     @Test
     void newTestCannotStandInForAMissingOne() {
+        graph.put("p/ATest", A_SOURCE, true, "one()V=1", "two()V=1", "three()V=1");
         report("p.ATest", counts(0, "one()", "three()"));
         problems("FEWER_TESTS");
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
         problems("FEWER_TESTS");
+        graph.put("p/ATest", A_SOURCE, true, "one()V=1", "three()V=1");
+        problems();
     }
 
     @Test

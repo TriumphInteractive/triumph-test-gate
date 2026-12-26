@@ -383,6 +383,7 @@ class RealEngineOwedTestsTest {
                 }
                 test { useJUnitPlatform() }
                 """);
+        project.append(".gitignore", ".jqwik-database\n");
         String checks = """
                 package demo;
                 import com.tngtech.archunit.junit.*;

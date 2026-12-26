@@ -226,8 +226,7 @@ final class BaselineAccount {
             if (more.isEmpty()) {
                 continue;
             }
-            List<TestCounts> everywhere = inventory.values().stream().map(tests -> tests.get(test))
-                    .filter(Objects::nonNull).toList();
+            List<TestCounts> everywhere = recorded(test);
             boolean ranBefore = sum(everywhere, unit::executed) > 0;
             boolean known = ranBefore || sum(everywhere, unit::skipped) > 0;
             if (missing(of, unit::executed) == 0) {
@@ -329,15 +328,6 @@ final class BaselineAccount {
         }
     }
 
-    /** Making the parent abstract alone does not shrink a table or a repetition count. */
-    private boolean changedBeyondAbstract(String test) {
-        String name = test.replace('.', '/');
-        ClassInfo before = input.base().classes().get(name);
-        ClassInfo now = input.head().classes().get(name);
-        return now.concreteShapeDigest() != null && (!before.shapeDigest().equals(now.concreteShapeDigest())
-                || !before.methodDigests().equals(now.methodDigests()));
-    }
-
     private boolean handedDown(String test) {
         return head.isAbstract(test) && base.hasClass(test) && !base.isAbstract(test) && editedClass(test);
     }
@@ -354,11 +344,10 @@ final class BaselineAccount {
                     return;
                 }
                 counts.methods().forEach((reported, methods) -> {
-                    boolean same = reported.equals(unit.reportedClass());
-                    String heir = same ? head.soleHeir(owner, test) : reported;
-                    if (heir != null && !head.isAbstract(heir) && head.inherits(heir, test)
-                            && (same || head.inherits(reported, unit.reportedClass())) && methods.containsKey(unit.name())) {
-                        runs.computeIfAbsent(heir, key -> new TreeMap<>()).merge(task, methods.get(unit.name()), Integer::sum);
+                    String heir = head.runner(owner, test, reported, unit.reportedClass());
+                    if (heir != null && methods.containsKey(unit.name())) {
+                        runs.computeIfAbsent(heir, key -> new TreeMap<>())
+                                .merge(task, methods.get(unit.name()), Integer::sum);
                     }
                 });
             });
@@ -368,7 +357,7 @@ final class BaselineAccount {
         int most = 0;
         for (Map<String, Integer> tasks : runs.values()) {
             int ran = tasks.values().stream().mapToInt(Integer::intValue).sum();
-            if (ran >= then || changedBeyondAbstract(test) && fewerRows(test, unit, before, tasks.size())) {
+            if (ran >= then || head.changedBeyondAbstract(test, base) && fewerRows(test, unit, before, tasks.size())) {
                 return new Inherited(ran, true);
             }
             most = Math.max(most, ran);
@@ -428,7 +417,7 @@ final class BaselineAccount {
     /** Removing a suite does not remove a still runnable member's last execution. */
     private void lostRunner(String test, Unit unit) {
         String type = unit.reportedClass();
-        if (!head.isTest(type) || head.isAbstract(type) || !head.declares(type, unit.name())) {
+        if ((!head.isTest(type) && !base.isTest(type)) || head.isAbstract(type) || !head.declares(type, unit.name())) {
             return;
         }
         boolean ran = reports.entrySet().stream().filter(entry -> isCurrent(entry.getKey()))
@@ -489,7 +478,7 @@ final class BaselineAccount {
             return !editedClass(test);
         }
         // Losing the last test annotation is not evidence that the method disappeared.
-        if (!head.isTest(test) && base.isTest(task, test) && editedFamily(test)) {
+        if (!head.isTest(test) && base.isTest(task, test)) {
             return true;
         }
         boolean left = !head.isTest(task, test) || !selection.selectedTests().containsKey(task);

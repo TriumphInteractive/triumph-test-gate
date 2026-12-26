@@ -34,6 +34,13 @@ final class TestDeclarations {
         graph.tests().values().forEach(tests::addAll);
     }
 
+    boolean changedBeyondAbstract(String test, TestDeclarations base) {
+        ClassInfo before = base.graph.classes().get(internal(test));
+        ClassInfo now = graph.classes().get(internal(test));
+        return now.concreteShapeDigest() != null && (!before.shapeDigest().equals(now.concreteShapeDigest())
+                || !before.methodDigests().equals(now.methodDigests()));
+    }
+
     boolean isAbstract(String test) {
         ClassInfo info = graph.classes().get(internal(test));
         return info != null && info.abstractType();
@@ -137,8 +144,14 @@ final class TestDeclarations {
                 .anyMatch(parent -> !graph.classes().containsKey(parent) && TestDiscovery.canDeclareTests(parent));
     }
 
-    /** A nested test inherited inside another class has that outer class as owner in the inventory. */
-    String soleHeir(String owner, String parent) {
+    /** Which concrete subclass supplied this result of a formerly concrete parent, if unambiguous. */
+    String runner(String owner, String parent, String reported, String original) {
+        String heir = reported.equals(original) ? soleHeir(owner, parent) : reported;
+        return heir != null && !isAbstract(heir) && inherits(heir, parent)
+                && (reported.equals(original) || inherits(reported, original)) ? heir : null;
+    }
+
+    private String soleHeir(String owner, String parent) {
         if (inherits(owner, parent)) {
             return owner;
         }
