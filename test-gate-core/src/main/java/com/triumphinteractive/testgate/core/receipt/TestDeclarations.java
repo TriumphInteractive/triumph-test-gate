@@ -102,15 +102,21 @@ final class TestDeclarations {
             return info -> info.spockFeatures().contains(name);
         }
         Set<String> methods = lineage(type).values().stream().flatMap(info -> info.methodDigests().keySet().stream())
-                .filter(method -> matches(method, name)).collect(Collectors.toCollection(HashSet::new));
+                .filter(method -> matches(method, name)).map(TestDeclarations::signature)
+                .collect(Collectors.toCollection(HashSet::new));
         if (methods.isEmpty()) {
             boolean field = lineage(type).values().stream().anyMatch(info -> info.fields().contains(name));
             return info -> field && info.fields().contains(name);
         }
-        if (methods.stream().anyMatch(method -> method.startsWith(name + "()"))) {
-            methods.removeIf(method -> !method.startsWith(name + "()"));
+        if (methods.contains(name + "()")) {
+            methods.retainAll(Set.of(name + "()"));
         }
-        return info -> methods.stream().anyMatch(info.methodDigests()::containsKey);
+        return info -> info.methodDigests().keySet().stream().map(TestDeclarations::signature).anyMatch(methods::contains);
+    }
+
+    /** Changing only the return type can stop discovery without removing the method. */
+    private static String signature(String method) {
+        return method.substring(0, method.indexOf(')') + 1);
     }
 
     private boolean spock(String type) {

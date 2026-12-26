@@ -107,8 +107,12 @@ An edit that removes a test or an assertion requires a full run, but it can pass
 *What to do:* a reviewer has to judge the edit.
 
 Deleted and renamed tests::
-Changing a class name, method name or method signature removes one identity and adds another. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
+Changing a class name, method name or parameter types removes one identity and adds another. Changing only the return type preserves the identity. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
+
+Package selectors and JUnitParams::
+Removing a package from `@SelectPackages` can fail because the graph has no explicit class selection to compare. Removing a JUnitParams method can also fail when a row name such as `pairs(1, a) [0]` contains argument values that the gate cannot match to a declaration. +
+*What to do:* use explicit class selectors or a runner with stable method names when possible. Otherwise review the intended removals and record a new baseline.
 
 The last subclass::
 Deleting the last concrete subclass of an abstract test class can pass. So can removing the last inheritance link to its nested tests. No concrete runner remains to execute those tests. +

@@ -496,6 +496,33 @@ class OwedTestsModelTest {
     }
 
     @Test
+    void aNonVoidMethodStillExistsAfterOnlyItsReturnTypeChanges() {
+        GraphFixture base = new GraphFixture().test(":test", "p/ATest").put("p/ATest", FIRST_SOURCE, true,
+                "check(I)Ljava/lang/String;=1", "other()V=1");
+        TestCounts before = result("p.ATest", "check(int)", "other()");
+        Map<String, TestCounts> now = Map.of("p.ATest", result("p.ATest", "other()"));
+        assertAccount(false, base, base.copy().put("p/ATest", FIRST_SOURCE, true, "check(I)I=2", "other()V=1"), before, now);
+        assertAccount(true, base, base.copy().put("p/ATest", FIRST_SOURCE, true, "check(J)I=2", "other()V=1"), before, now);
+    }
+
+    @Test
+    void aNestedSuiteMaySelectANestedMemberDirectlyOrThroughAnEnclosingClass() {
+        for (String target : List.of("p/BTest", "p/BTest$Inner", "p/BTest$Inner$Cases")) {
+            GraphFixture base = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")
+                    .put("p/ATest$Suite", FIRST_SOURCE, true).put("p/BTest$Inner", SECOND_SOURCE, true)
+                    .put("p/BTest$Inner$Cases", SECOND_SOURCE, true, "check()V=1")
+                    .edge("class:p/ATest$Suite", "class:" + target, "suiteMember");
+            TestCounts member = result("p.BTest$Inner$Cases", "check()");
+            GraphFixture after = base.copy();
+            after.edges.removeIf(edge -> edge.kind().equals("suiteMember"));
+            Map<String, TestCounts> ran = Map.of("p.ATest", result("p.ATest", "test()"), "p.BTest", member);
+            assertAccount(false, base, base, member, ran);
+            assertAccount(true, base, after, member, ran);
+            assertAccount(false, base, after, member, Map.of("p.ATest", result("p.ATest", "test()")));
+        }
+    }
+
+    @Test
     void nestedCasesNeedOneRunnerAfterAnExplicitSuiteEdit() {
         String nested = "p.BTest$Cases";
         TestCounts member = result(nested, "check[0: (a)]");
