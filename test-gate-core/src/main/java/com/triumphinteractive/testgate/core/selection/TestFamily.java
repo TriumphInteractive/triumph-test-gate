@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.selection;
 
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
@@ -13,6 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * The project classes that decide which tests a test class has: the class, its nested classes, and their base classes,
@@ -20,12 +23,61 @@ import java.util.TreeMap;
  */
 public final class TestFamily {
 
+    private final String test;
+    private final DependencyGraph current;
+    private final DependencyGraph recorded;
     private final SortedMap<String, ClassInfo> head;
     private final SortedMap<String, ClassInfo> base;
 
     public TestFamily(String test, DependencyGraph base, DependencyGraph head) {
+        this.test = test;
+        this.recorded = base;
+        this.current = head;
         this.base = members(test, base);
         this.head = members(test, head);
+    }
+
+    /** A named edit broke every route to this class, through inheritance or explicit suite membership. */
+    public boolean lostMember(String reported, Predicate<String> edited) {
+        String name = reported.replace('.', '/');
+        String member = TestOwners.topLevel(reported);
+        if (head.containsKey(name) || selects(current, member, edge -> true)) {
+            return false;
+        }
+        if (base.containsKey(name) && Stream.concat(base.values().stream(), head.values().stream())
+                .noneMatch(info -> edited.test(info.sourceFile()))) {
+            return false;
+        }
+        // No old path may survive if we only remove edges from suites with named edits.
+        return (base.containsKey(name) || selects(recorded, member, edge -> true))
+                && !selects(recorded, member, edge -> {
+                    ClassInfo suite = recorded.classes().get(edge.source().substring(NodeIds.CLASS.length()));
+                    return current.edges().contains(edge) || suite == null || !edited.test(suite.sourceFile());
+                });
+    }
+
+    private boolean selects(DependencyGraph graph, String member, Predicate<Edge> follow) {
+        String target = NodeIds.classNode(member.replace('.', '/'));
+        ArrayDeque<String> open = new ArrayDeque<>(List.of(NodeIds.classNode(test.replace('.', '/'))));
+        Set<String> seen = new HashSet<>();
+        while (!open.isEmpty()) {
+            String node = open.remove();
+            if (!seen.add(node)) {
+                continue;
+            }
+            for (Edge edge : graph.edges().tailSet(new Edge(node, "", ""))) {
+                if (!edge.source().equals(node)) {
+                    break;
+                }
+                if (edge.kind().equals(EdgeKinds.SUITE_MEMBER) && follow.test(edge)) {
+                    if (edge.target().equals(target)) {
+                        return true;
+                    }
+                    open.add(edge.target());
+                }
+            }
+        }
+        return false;
     }
 
     public static SortedMap<String, ClassInfo> members(String test, DependencyGraph graph) {

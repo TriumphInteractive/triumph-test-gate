@@ -442,8 +442,7 @@ class InheritedNestedChangesTest {
             run.first = all;
             run.withoutRunOf("p.LowerTest", reported);
             run.fails("FEWER_TESTS: " + reported + " (run by p.LowerTest) ran '"
-                    + nested.substring(nested.indexOf(' ') + 1) + "' 0 times in :test, and 1 times in the baseline.",
-                    "FEWER_TESTS: p.LowerTest ran 2 tests in :test, and 3 in the baseline.");
+                    + nested.substring(nested.indexOf(' ') + 1) + "' 0 times in :test, and 1 times in the baseline.");
         }
     }
 

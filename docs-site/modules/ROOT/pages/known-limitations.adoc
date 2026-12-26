@@ -111,8 +111,12 @@ Changing a class name, method name or method signature removes one identity and 
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
 
 The last subclass::
-Deleting the last concrete subclass of an abstract test class can pass. No concrete runner remains to execute the inherited tests. +
+Deleting the last concrete subclass of an abstract test class can pass. So can removing the last inheritance link to its nested tests. No concrete runner remains to execute those tests. +
 *What to do:* review the removed tests in the receipt and provide a new subclass if they should still run.
+
+A disabled test disappears::
+If a disabled test disappears without a source edit, extra results of other methods in the class can hide the missing skip. The gate compares the class total including skips, and the executions of each method. This lets a disabled class report its methods when its condition is met. +
+*What to do:* check the disabled tests in the test report when changing conditions or filters.
 
 New disabled tests::
 A new test that is disabled, or a new class of disabled tests, passes with a `Note:`, because it takes nothing away. Nothing requires that someone enables it later. +

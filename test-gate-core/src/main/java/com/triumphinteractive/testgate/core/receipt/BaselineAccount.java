@@ -46,10 +46,6 @@ final class BaselineAccount {
             return counts == null ? 0 : count(counts.skippedMethods());
         }
 
-        int results(TestCounts counts) {
-            return executed(counts) + skipped(counts);
-        }
-
         private int count(SortedMap<String, SortedMap<String, Integer>> methods) {
             return methods.getOrDefault(reportedClass, new TreeMap<>()).getOrDefault(name, 0);
         }
@@ -199,8 +195,9 @@ final class BaselineAccount {
             }
             if (of.owed().isEmpty() && !head.hasClass(test) && editedClass(test)) {
                 for (Unit unit : executedUnits(recorded(test))) {
-                    lostRunner(test, unit);
-                    noticeRemoval(test, unit);
+                    if (!lostRunner(test, unit)) {
+                        noticeRemoval(test, unit);
+                    }
                 }
             }
         }
@@ -251,16 +248,6 @@ final class BaselineAccount {
                 }
             }
         }
-        // A disabled test can start running. Extra rows of a different method cannot replace it.
-        // A short class total is already reported by the execution comparison.
-        if (!edited(test) && missing(of, TestCounts::tests) == 0) {
-            for (Unit unit : units(of.owed().values(), TestCounts::skippedMethods)) {
-                if (missing(of, unit::results) > 0 && missing(of, unit::executed) == 0) {
-                    problem("FEWER_TESTS", test, named(test, unit) + " has fewer results of '" + unit.name()
-                            + "' than in the baseline, including skips." + withoutComparison());
-                }
-            }
-        }
         return newSkips;
     }
 
@@ -289,8 +276,8 @@ final class BaselineAccount {
             boolean explained = edited;
             for (Unit unit : executedUnits(List.of(before))) {
                 if (unit.executed(now) < unit.executed(before) && missing(of, unit::executed) > 0) {
+                    explained = true;
                     if (excused(test, unit) || edited && newSkips.contains(unit)) {
-                        explained = true;
                         continue;
                     }
                     problem("FEWER_TESTS", test, named(test, unit) + " ran '" + unit.name() + "' "
@@ -391,19 +378,17 @@ final class BaselineAccount {
         return false;
     }
 
-    /** A suite can change what it selects without removing a single method of the member. */
     private boolean removed(String test, Unit unit) {
         String type = unit.reportedClass();
-        if (head.hasClass(type) && base.removedSelection(test, type, head, this::editedClass)) {
-            lostRunner(test, unit);
-            notices.add("An edit removed " + type + " from the member list of " + test + ".");
-            return true;
-        }
-        String key = type.replace('.', '/');
-        if (editedFamily(test) && base.family(test).containsKey(key) && !head.family(test).containsKey(key)
-                && head.hasClass(type)) {
-            lostRunner(test, unit);
-            noticeRemoval(test, unit);
+        if (!test.equals(type) && head.hasClass(type) && !edits.isEmpty() && input.base() != null
+                && new TestFamily(test, input.base(), input.head()).lostMember(type, this::changed)) {
+            if (!lostRunner(test, unit)) {
+                if (base.family(test).containsKey(type.replace('.', '/'))) {
+                    noticeRemoval(test, unit);
+                } else {
+                    notices.add("An edit removed " + TestOwners.topLevel(type) + " from the member list of " + test + ".");
+                }
+            }
             return true;
         }
         boolean removed = !head.hasClass(type) ? editedClass(type)
@@ -417,11 +402,11 @@ final class BaselineAccount {
     }
 
     /** Removing a suite does not remove a still runnable member's last execution. */
-    private void lostRunner(String test, Unit unit) {
+    private boolean lostRunner(String test, Unit unit) {
         String type = unit.reportedClass();
         if ((!head.isTest(type) && !base.isTest(type)) || head.isAbstract(TestOwners.topLevel(type))
                 || !head.retains(type, unit.name(), base)) {
-            return;
+            return false;
         }
         boolean ran = reports.entrySet().stream().filter(entry -> isCurrent(entry.getKey()))
                 .flatMap(entry -> entry.getValue().values().stream()).anyMatch(counts -> unit.executed(counts) > 0);
@@ -429,6 +414,7 @@ final class BaselineAccount {
             problem("FEWER_TESTS", test, named(test, unit) + " lost its runner, but '" + unit.name()
                     + "' still exists and no task ran it. Check the suite membership and test filters.");
         }
+        return !ran;
     }
 
     private boolean changedSource(String path) {

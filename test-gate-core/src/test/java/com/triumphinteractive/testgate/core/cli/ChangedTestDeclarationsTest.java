@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.core.cli;
 import static com.triumphinteractive.testgate.core.cli.EngineProject.UPPER_TEST;
 import static com.triumphinteractive.testgate.core.cli.RealRun.LOWER_TEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import java.io.File;
@@ -10,6 +11,8 @@ import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ChangedTestDeclarationsTest {
 
@@ -59,12 +62,16 @@ class ChangedTestDeclarationsTest {
         run.first = run.first.stream().filter(ran -> !ran.runner().equals("p.MemberTest")).toList();
         run.project.plan();
         run.writeResults();
+        run.project.expect(2, "verify", run.project.verifyRequest());
+        assertFalse(run.project.output.contains("removed 'inner()'"), run.project.output);
         run.fails("FEWER_TESTS: p.MemberTest$Details (run by p.AllSuite) lost its runner");
     }
 
-    @Test
-    void removingSuiteMemberWithNestedClassFromSelectClasses() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void removingSuiteMemberWithNestedClassFromSelectClasses(boolean appendOnly) throws Exception {
         RealRun run = new RealRun(temp, Tasks.ONE);
+        run.project.policy.put("enforceAppendOnlyTestEdits", appendOnly);
         addSuiteEngines(run);
         String suite = """
                 package p;
@@ -89,8 +96,11 @@ class ChangedTestDeclarationsTest {
         run.record();
 
         run.write("src/test/java/p/AllSuite.java", suite.replace(", OtherTest.class", ""));
-        run.commitPlanAndRun();
+        assertEquals("FULL", run.commitPlanAndRun().get("decision"));
         assertEquals(List.of("inner() by p.OtherTest"), RealRun.ran(run.first, "p.OtherTest$Details"));
+        run.passes();
+        run.delete("src/test/java/p/AllSuite.java");
+        assertEquals("FULL", run.commitPlanAndRun().get("decision"));
         run.passes();
     }
 

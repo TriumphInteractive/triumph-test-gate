@@ -213,6 +213,7 @@ A test task finds its tests in another way than in the recording, or runs them o
 * `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, and `defaultCharacterEncoding`
 * which test classes, and classes nested in them, a pattern leaves out
 * which test task has a test class: a class of the recording that moved to another task
+* with append-only checking off, whether a runner disappeared or stopped selecting or inheriting a class that still has tests. The full run checks whether another runner executes them
 
 *What to do:* use the same settings in the recording and in the gate. The typical causes are a property such as `-Pfast` that only one of the two runs sets, a `JAVA_TOOL_OPTIONS` variable with a `junit.*` property on one machine, and a Java with another patch version or from another vendor. If the build script changed on purpose, classes that the recording did not run now have to run, so the gate can stay red until you record a new baseline.
 
