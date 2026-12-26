@@ -123,7 +123,7 @@ A build in which the tasks of the gate and the test tasks are all disabled or sk
 *What to do:* let a release run xref:ci-setup.adoc#receipts[`testGateCheckReceipt`]. It refuses a receipt whose plan lacks a test task of the build that checks. A suite that is missing in both builds stays invisible, so look at the tasks that it prints.
 
 Invocations of one method::
-The gate compares invocation counts for each Jupiter method, dynamic factory or Spock feature. Replacing one row by another with the same totals can go unnoticed. An empty factory counts as one result, just like a factory that creates one dynamic test. After a named edit of the test family the gate accepts fewer invocations, even if a filter caused the drop. It still needs at least one execution for each baseline task that owes the method, across all tasks combined. +
+The gate compares invocation counts for each Jupiter method, dynamic factory or Spock feature. Replacing one row by another with the same totals can go unnoticed. An empty factory counts as one result, just like a factory that creates one dynamic test. After a named edit of the test family the gate accepts fewer invocations, even if a filter caused the drop. When the total drops, the method must still run in at least as many distinct tasks as owed it in this plan. +
 *What to do:* review changes to data, generators and filters together.
 
 Nothing selected::
@@ -136,7 +136,7 @@ The default seal detects accidents and is not a signature. Neither the seal nor 
 == A Run Can Fail Although No Test Is Broken
 
 A known test that you skip::
-A new skip in place of a known execution fails the run, including in another task. Removing a task or excluding a source without editing it leaves its tests due. +
+A new skip in place of a known execution fails the run, including in another task. Removing a task or excluding a source leaves its tests due, even if you also edit the file. A file that still exists but produces no classes cannot prove a deletion. +
 *What to do:* restore the test, or review the change and record a baseline with it. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
 
 Engines without a method descriptor::
