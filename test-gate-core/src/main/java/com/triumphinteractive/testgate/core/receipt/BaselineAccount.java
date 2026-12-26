@@ -90,6 +90,11 @@ final class BaselineAccount {
                 ? selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
                         .map(Reason::subject).collect(Collectors.toSet())
                 : selection.changedFiles().stream().map(NodeIds::fileNode).collect(Collectors.toSet());
+        if (!edits.isEmpty() && !input.plan().appendOnlyEnforced()) {
+            // Leaving a source directory changes the input inventory without deleting the test on disk.
+            selection.escalations().stream().filter(reason -> reason.code().equals("TEST_DISCOVERY_CHANGED"))
+                    .map(Reason::subject).forEach(edits::remove);
+        }
         this.inventory = input.baseline() == null ? new TreeMap<>() : input.baseline().inventory();
     }
 

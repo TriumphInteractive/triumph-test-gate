@@ -454,7 +454,8 @@ class OwedTestsModelTest {
                 head.tests.remove(":it");
             }
             CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
-                    new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
+                    new TreeMap<>(Map.of("p.ATest", GraphFixture.set("p/ATest"), "p.BTest", GraphFixture.set("p/BTest"))),
+                    new TreeSet<>(), inventory, new TreeMap<>());
             WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
             SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true,
                     layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);

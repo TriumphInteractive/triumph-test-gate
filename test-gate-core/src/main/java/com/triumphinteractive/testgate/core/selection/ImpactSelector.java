@@ -71,6 +71,15 @@ public final class ImpactSelector {
         List<ChangedFile> changes = input.tree().changes().stream()
                 .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
         checkFiles(changes, checkPolicy(changes));
+        if (comparable) {
+            for (ChangedFile change : changes) {
+                if (change.status() == Status.EXCLUDED && input.base().classes().values().stream()
+                        .anyMatch(info -> info.testClass() && change.path().equals(info.sourceFile()))) {
+                    escalations.add(new Reason("TEST_DISCOVERY_CHANGED", NodeIds.fileNode(change.path()),
+                            change.path() + " left the test source directories without a deletion on disk.", List.of()));
+                }
+            }
+        }
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
                 NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
         // A file that is a reason for a complete run after all was not left out.
@@ -179,7 +188,8 @@ public final class ImpactSelector {
 
     private boolean edited(String source) {
         return source != null && (input.weakenedTests().containsKey(source) || !input.appendOnlyEnforced()
-                && input.tree().changes().stream().anyMatch(change -> source.equals(change.path())));
+                && input.tree().changes().stream().anyMatch(change -> change.status() != Status.EXCLUDED
+                        && source.equals(change.path())));
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */

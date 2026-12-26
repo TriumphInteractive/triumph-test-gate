@@ -27,9 +27,8 @@ import org.junit.jupiter.params.provider.ValueSource;
  * <p>Each combination has a base class of its own, and all of them are in one project, so that one recording, one
  * plan, and one real run of the JUnit Platform for each test task serve them all. The checked run must pass with the
  * results of that run. If the results of the nested class of one of its classes are taken away, it must fail for each
- * combination and name that class. The exception is an added class that still ran a test
- * of its own, because nothing says how many tests a new class has. A renamed class has those of its old name, and a
- * class that became abstract still owes its tests, which its subclass has to run.
+ * combination and name that class. An added or renamed class that ran its own test has no history to establish a
+ * nested test count. A class that became abstract still owes its tests, which its subclass has to run.
  */
 class InheritedNestedCombinationsTest {
 
@@ -235,8 +234,7 @@ class InheritedNestedCombinationsTest {
                         results.removeIf(ran -> ran.reportedClass().equals(group.nested())
                                 && ran.runner().equals(missing));
                     }
-                    if (known.contains(missing) || !group.own()
-                            || missing.equals("p." + group.name("RTest"))) {
+                    if (known.contains(missing) || !group.own()) {
                         incomplete.add(missing);
                     }
                     if (missing.equals("p." + group.name("XTest"))) {

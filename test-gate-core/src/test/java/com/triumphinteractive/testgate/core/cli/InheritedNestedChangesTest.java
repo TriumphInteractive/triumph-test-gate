@@ -120,8 +120,7 @@ class InheritedNestedChangesTest {
 
         run.withoutRunOf("p.UpperTest", NESTED);
         run.fails("FEWER_TESTS: p.Base$Cases (run by p.UpperTest) ran 'inherited()' 0 times in the other tasks, and 1 "
-                + "times in the baseline of :test, which does not have the class any more.",
-                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
+                + "times in the baseline of :test, which does not have the class any more.");
     }
 
     /**
@@ -145,8 +144,7 @@ class InheritedNestedChangesTest {
         run.commitPlanAndRun();
         assertEquals(1, run.second.stream().filter(ran -> ran.runner().equals("p.UpperTest")).count());
         run.fails("FEWER_TESTS: p.UpperTest ran 'own()' 0 times in the other tasks, and 1 times in the "
-                + "baseline of :test",
-                "FEWER_TESTS: p.UpperTest ran 1 tests in the other tasks, and 2 in the baseline of :test");
+                + "baseline of :test");
     }
 
     @Test

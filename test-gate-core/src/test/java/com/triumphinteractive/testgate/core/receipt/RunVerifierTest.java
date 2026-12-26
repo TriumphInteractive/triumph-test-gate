@@ -196,8 +196,7 @@ class RunVerifierTest {
         report(":it", "p.ATest", counts(0, "one()", "two()"));
         // An edit of the build script can move it, and nothing is missing.
         problems();
-        assertEquals(List.of("An edit removed 'two()' of p.ATest.",
-                "p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
+        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
                 + "every test that the baseline has of it."), verify().notices());
         report(":it", "p.ATest", counts(0, "one()", "three()"));
         assertEquals(List.of("p.ATest was selected for :test but did not run. Other test tasks have results of it, but "
@@ -228,7 +227,8 @@ class RunVerifierTest {
         // A method that the edit removed is not owed, in no task.
         graph.put("p/ATest", A_SOURCE, true, "one()V=1", "three()V=1", "four()V=1");
         problems();
-        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
+        assertEquals(List.of("An edit removed 'two()' of p.ATest.",
+                "p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
                 + "every test that the baseline has of it and that its sources still have."), verify().notices());
         inventory.remove(":it");
         report(":it", "p.ATest", counts(0, "one()", "two()"));
@@ -369,7 +369,9 @@ class RunVerifierTest {
     @Test
     void testOfTheBaselineThatIsGoneFailsWithoutACommitToCompareWith() {
         decision = Decision.FULL;
-        graph.tests.get(":test").remove("p.BTest");
+        graph.remove("p/BTest");
+        problems("FEWER_TESTS");
+        escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/BTest.java", "deleted", List.of()));
         problems();
         base = null;
         String start = "p.BTest ran 1 tests in :test in the baseline, and this run has no result of it. The plan could "
@@ -389,7 +391,9 @@ class RunVerifierTest {
         inventory.put(":gone", new TreeMap<>(Map.of("p.CTest", counts(0, "c()"))));
         problems("FEWER_TESTS", "FEWER_TESTS");
         base = "b";
-        problems();
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/BTest.java", "deleted", List.of()));
+        problems("FEWER_TESTS");
     }
 
     /**
@@ -409,9 +413,11 @@ class RunVerifierTest {
         graph.tests.get(":test").remove("p.BTest");
         selected.put(":test", set("p.ATest"));
         reports.get(":test").remove("p.BTest");
-        problems("FEWER_TESTS");
-        assertEquals("p.ATest (run by p.BTest) ran 'x()' 0 times in the other tasks, and 1 times in the baseline of "
-                + ":test, which does not have the class any more.", verify().problems().getFirst().message());
+        problems("FEWER_TESTS", "FEWER_TESTS");
+        assertEquals("p.ATest (run by p.BTest) ran 'x()' 0 times in the other tasks, and 1 times in the baseline.",
+                verify().problems().getFirst().message());
+        assertEquals("p.BTest ran 1 tests in the other tasks, and 2 in the baseline.",
+                verify().problems().getLast().message());
         report(":it", "p.BTest", counts(0, "x()", "y()"));
         problems();
 
@@ -502,7 +508,8 @@ class RunVerifierTest {
         problems("NEW_SKIP", "NEW_SKIP");
         reports.get(":test").remove("p.ATest");
         report(":it", "p.ATest", counts(0, "~first()", "~second()"));
-        problems("TEST_NOT_EXECUTED", "NEW_SKIP", "NEW_SKIP");
+        problems("TEST_NOT_EXECUTED");
+        assertEquals(2, verify().notices().size());
     }
 
     /** The baseline has no results under the new name, and still says what the tests of the task were. */

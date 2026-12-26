@@ -161,7 +161,8 @@ class BoundBaselineTest {
         project.reportSecond("UpperTest", "other()");
         project.expect(2, "verify", project.verifyRequest());
         assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline "
-                + "of :test, which does not have the class any more.", project.errors.strip());
+                + "of :test, which does not have the class any more. The method is still there, so the edit did not "
+                + "remove the test: a tag, a condition, or a filter keeps it from running.", project.errors.strip());
     }
 
     /**
@@ -207,8 +208,9 @@ class BoundBaselineTest {
         project.report("AdderTest", "one()");
         project.reportSecond("UpperTest", "two()");
         project.expect(2, "verify", project.verifyRequest());
-        assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline "
-                + "of :test, which does not have the class any more.", project.errors.strip());
+        assertEquals("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in the other tasks, and 1 times in the baseline. "
+                + "The method is still there, so the edit did not remove the test: a tag, a condition, or a filter "
+                + "keeps it from running.", project.errors.strip());
 
         // The task that has the class now runs both.
         project.reportSecond("UpperTest", "one()", "two()");

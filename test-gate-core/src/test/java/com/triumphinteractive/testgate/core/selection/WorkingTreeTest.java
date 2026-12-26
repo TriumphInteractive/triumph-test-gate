@@ -39,9 +39,16 @@ class WorkingTreeTest {
         return new FileContent(bytes, null, null);
     }
 
+    @Test
+    void aFileThatStillExistsOutsideTheSourceSetIsNotADeletion() {
+        WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
+        assertEquals(List.of(new ChangedFile("a", Status.EXCLUDED), new ChangedFile("b", Status.DELETED)),
+                tree.comparedWith(Map.of("a", "1", "b", "2"), STORED, "b"::equals, Map::of).changes());
+    }
+
     private WorkingTree compared() {
         return new WorkingTree("h", true, List.copyOf(reportedByGit), new TreeMap<>(Map.of("x", "1")), onDisk,
-                new TreeSet<>(Set.of("local"))).comparedWith(recorded, STORED, () -> {
+                new TreeSet<>(Set.of("local"))).comparedWith(recorded, STORED, path -> true, () -> {
                     askedGit++;
                     return checkout;
                 });

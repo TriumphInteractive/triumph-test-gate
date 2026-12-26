@@ -43,6 +43,7 @@ import com.triumphinteractive.testgate.core.selection.TestEdits;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -147,7 +148,8 @@ final class Commands {
                 gateFiles);
         // Once, before any rule looks at a change: what Git reports and what the source directories show.
         WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
-                recorded, seal::fileDigest, () -> git.checkoutEndings(baseline.commit()));
+                recorded, seal::fileDigest, path -> Files.notExists(layout.repoRoot().resolve(path),
+                        LinkOption.NOFOLLOW_LINKS), () -> git.checkoutEndings(baseline.commit()));
         SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
