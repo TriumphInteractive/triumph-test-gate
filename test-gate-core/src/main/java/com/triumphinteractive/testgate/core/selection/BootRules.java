@@ -203,7 +203,8 @@ final class BootRules {
         for (String method : methods) {
             if (!changed.sameBody(method)) {
                 reasons.add(reason("BOOT_METHOD_CHANGED", changed, dotted(changed.name()) + "." + method
-                        + " changed. It " + SHARED + ".", null));
+                        + " changed. It " + SHARED + ". That includes code that completes such a result later, "
+                        + "as a future does.", null));
                 return;
             }
         }

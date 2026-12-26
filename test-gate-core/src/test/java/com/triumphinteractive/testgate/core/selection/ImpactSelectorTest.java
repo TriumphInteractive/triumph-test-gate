@@ -667,7 +667,9 @@ class ImpactSelectorTest {
         scoped("p.ATest");
         head().body("p/A", "boot()V", "2");
         Reason reason = full("BOOT_METHOD_CHANGED").escalations().getFirst();
-        assertTrue(reason.message().contains("framework keeps"), reason.message());
+        assertEquals("p.A.boot()V changed. It ran while a shared context booted or helped compute a result that a "
+                + "framework keeps. That includes code that completes such a result later, as a future does.",
+                reason.message());
         assertEquals(List.of("file:" + A, "class:p/A"), reason.path());
     }
 

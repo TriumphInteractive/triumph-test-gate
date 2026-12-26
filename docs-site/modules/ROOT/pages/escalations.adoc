@@ -271,7 +271,7 @@ With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first
 
 A method that ran while a Spring context started has a different body, or is gone. Every test with a context depends on it. Typical cases are `@Bean` methods, `@PostConstruct` methods, constructors, and runners.
 
-The same holds for <<kept,code whose result a framework keeps>>.
+The same holds for <<kept,code whose result a framework keeps>>. The method can also have run after the start or the call: code that completes a future counts for the result that this future holds.
 
 *What to do:* nothing. If such a method changes often, move the part that changes into a method that only requests run.
 
