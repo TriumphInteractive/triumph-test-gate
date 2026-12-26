@@ -18,12 +18,13 @@ import java.util.List;
  * @param sample     number of mutants to keep, or 0 for all
  * @param shard      one-based number of the part to run
  * @param shards     number of parts
+ * @param archive    directory of complete runs, or null to run everything here and now
  */
 record Options(Path root, String version, String app, String lane, int workers, List<String> only, Path work,
-        boolean crossCheck, boolean generated, int sample, int shard, int shards) {
+        boolean crossCheck, boolean generated, int sample, int shard, int shards, Path archive) {
 
     static Options parse(String[] args) {
-        if (args.length != 11) {
+        if (args.length != 12) {
             throw new IllegalArgumentException("Run the task proveMutations");
         }
         int workers = Integer.parseInt(args[4]);
@@ -40,7 +41,8 @@ record Options(Path root, String version, String app, String lane, int workers, 
         }
         return new Options(Path.of(args[0]), args[1], args[2], args[3], workers,
                 args[5].isEmpty() ? List.of() : List.of(args[5].split(",")), Path.of(args[6]),
-                flag(args[7]), flag(args[8]), sample, part, parts);
+                flag(args[7]), flag(args[8]), sample, part, parts,
+                args[11].isEmpty() ? null : Path.of(args[11]).toAbsolutePath());
     }
 
     private static boolean flag(String value) {

@@ -20,6 +20,10 @@ final class Workspace {
 
     private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
     private static final long TIMEOUT_MINUTES = 15;
+    /** For each build of a fixture. */
+    static final List<String> BUILD_OPTIONS = List.of("--console=plain", "--stacktrace", "--max-workers=2");
+    /** Names a variable with options for the daemons of the fixtures, see where it is used. */
+    static final String DAEMON_OPTIONS = "TESTGATE_DAEMON_OPTIONS";
 
     private final Path root;
     private final Path dir;
@@ -57,7 +61,7 @@ final class Workspace {
         // Builds with equal options share their daemons, across checkouts too, and a daemon can end together with the
         // program that started it. An option of its own keeps a proof apart, for example -XX:ErrorFile=<file>. A system
         // property does not, because Gradle does not compare it.
-        String options = System.getenv("TESTGATE_DAEMON_OPTIONS");
+        String options = System.getenv(DAEMON_OPTIONS);
         properties.add("org.gradle.jvmargs=-Xmx1g" + (options == null ? "" : " " + options));
         properties.add("org.gradle.configuration-cache=true");
         Files.write(dir.resolve("gradle.properties"), properties);
@@ -90,8 +94,8 @@ final class Workspace {
     /** Runs Gradle and returns its exit code. The output goes to {@code log}. */
     int gradle(Path log, String... arguments) throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of(
-                root.resolve(WINDOWS ? "gradlew.bat" : "gradlew").toString(), "-p", dir.toString(),
-                "--console=plain", "--stacktrace", "--max-workers=2"));
+                root.resolve(WINDOWS ? "gradlew.bat" : "gradlew").toString(), "-p", dir.toString()));
+        command.addAll(BUILD_OPTIONS);
         command.addAll(List.of(arguments));
         return run(command, log);
     }
