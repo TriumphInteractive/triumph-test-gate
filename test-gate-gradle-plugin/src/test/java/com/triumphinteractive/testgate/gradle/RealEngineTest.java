@@ -81,6 +81,37 @@ class RealEngineTest {
         assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
     }
 
+    /** The test reads the text of a source file, which nothing tells the gate. */
+    @Test
+    void missedFailureNamesTheKillSwitchAndHowToClearIt() throws Exception {
+        TestProject project = fixture();
+        project.write("src/test/java/com/example/shapes/TextTest.java", """
+                package com.example.shapes;
+                import org.junit.jupiter.api.Assertions;
+                import org.junit.jupiter.api.Test;
+                class TextTest {
+                    @Test void text() throws Exception {
+                        Assertions.assertFalse(java.nio.file.Files.readString(java.nio.file.Path.of("FILE"))
+                                .contains("BROKEN"));
+                    }
+                }
+                """.replace("FILE", CIRCLE));
+        RealEngineClassPathTest.commit(directory);
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+        project.append(CIRCLE, "// BROKEN\n");
+        String output = project.fail("testGateVerify", "-PtestGateMode=shadow").getOutput();
+        String failure = output.substring(output.indexOf("* What went wrong:"));
+        assertTrue(failure.contains("MISSED_FAILURE: com.example.shapes.TextTest failed in :test"), failure);
+        assertTrue(failure.contains("The kill-switch is active, so every run is a full run: "
+                + project.directory.resolve(".test-gate/killswitch.json")), failure);
+        assertTrue(failure.contains("When the cause is fixed: testGateClearKillSwitch --reason "), failure);
+        assertFalse(failure.contains("testGateExplain"), failure);
+        assertTrue(project.exists(".test-gate/killswitch.json"));
+
+        project.run("testGateClearKillSwitch", "--reason", "drill");
+        assertFalse(project.exists(".test-gate/killswitch.json"));
+    }
+
     @Test
     void worksWithGateFilesAtCustomPaths() throws Exception {
         TestProject project = fixture("""

@@ -4,6 +4,7 @@ import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -22,6 +23,9 @@ import org.gradle.api.tasks.UntrackedTask;
 /** Checks that exactly the planned tests ran and passed, and writes the receipt. */
 @UntrackedTask(because = "Depends on the state of the Git repository")
 public abstract class TestGateVerify extends ProjectEngineTask {
+
+    private static final String FAILED = "TEST_FAILED: ";
+    private static final String MISSED = "MISSED_FAILURE: ";
 
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
@@ -82,7 +86,32 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     @Override
     String failureHint(String reasons) {
         File receipt = getReceiptFile().get().getAsFile();
-        return (receipt.exists() ? "\nThe receipt has the details: " + receipt : "")
-                + "\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>";
+        File killSwitch = getKillSwitch().get().getAsFile();
+        List<String> lines = reasons.lines().toList();
+        StringBuilder hint = new StringBuilder();
+        if (receipt.exists()) {
+            hint.append("\nThe receipt has the details: ").append(receipt);
+        }
+        if (killSwitch.exists() && lines.stream().anyMatch(line -> line.startsWith(MISSED))) {
+            hint.append("\nThe kill-switch is active, so every run is a full run: ").append(killSwitch)
+                    .append("\nWhen the cause is fixed: testGateClearKillSwitch --reason \"<cause and fix>\"");
+        }
+        if (lines.stream().anyMatch(line -> isAboutASelectedTest(line, lines))) {
+            hint.append("\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>");
+        }
+        return hint.toString();
+    }
+
+    /** Whether the reason for the selection of a test can help here: a chosen test failed, or has no result. */
+    private static boolean isAboutASelectedTest(String line, List<String> lines) {
+        if (line.startsWith("TEST_NOT_EXECUTED: ")) {
+            return true;
+        }
+        if (!line.startsWith(FAILED)) {
+            return false;
+        }
+        // The same failure is there a second time if the selector would have left the test out.
+        String failure = line.substring(FAILED.length(), line.length() - 1);
+        return lines.stream().noneMatch(other -> other.startsWith(MISSED + failure + ", "));
     }
 }

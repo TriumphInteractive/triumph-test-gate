@@ -197,6 +197,43 @@ class GateRunTest {
         assertFalse(project.passed());
     }
 
+    /** Each hint stands only next to a problem that it helps with. */
+    @Test
+    void hintsAfterAFailureFitItsReasons() {
+        TestProject project = TestProject.java(directory, "");
+        project.run("testGateVerify");
+        project.write("stub/exit-verify", "2");
+        String explain = "Why a test was selected: testGateExplain";
+        String clear = "When the cause is fixed: testGateClearKillSwitch --reason \"<cause and fix>\"";
+        String missed = "TEST_FAILED: demo.BetaTest failed in :test.\n"
+                + "MISSED_FAILURE: demo.BetaTest failed in :test, but the selector would not have chosen it.\n";
+
+        assertHints(project, "TEST_FAILED: demo.BetaTest failed in :test.\n", List.of(explain), List.of(clear));
+        assertHints(project, "TEST_NOT_EXECUTED: demo.BetaTest was selected for :test.\n", List.of(explain),
+                List.of(clear));
+        assertHints(project, "FEWER_TESTS: demo.BetaTest ran 1 tests.\nNEW_SKIP: demo.BetaTest skipped 'a' 1 times.\n",
+                List.of(), List.of(explain, clear));
+        // Nothing tripped the switch: tripOnMissedFailure is off.
+        assertHints(project, missed, List.of(), List.of(explain, clear, "kill-switch"));
+
+        project.write(".test-gate/killswitch.json", "{}");
+        assertHints(project, missed, List.of("The kill-switch is active, so every run is a full run: "
+                + project.directory.resolve(".test-gate/killswitch.json"), clear), List.of(explain));
+        assertHints(project, missed + "TEST_FAILED: demo.BetaTest failed in :other.\n", List.of(clear, explain),
+                List.of());
+        // An active switch is no news in a run that missed nothing.
+        assertHints(project, "TEST_FAILED: demo.BetaTest failed in :test.\n", List.of(explain),
+                List.of(clear, "kill-switch"));
+    }
+
+    private static void assertHints(TestProject project, String problems, List<String> hints, List<String> none) {
+        project.write("stub/stderr-verify", problems);
+        String output = project.fail("testGateVerify").getOutput();
+        String failure = output.substring(output.indexOf("* What went wrong:"));
+        hints.forEach(hint -> assertTrue(failure.contains(hint), hint + "\n" + failure));
+        none.forEach(hint -> assertFalse(failure.contains(hint), hint + "\n" + failure));
+    }
+
     @Test
     void failedPlanStopsTheTests() {
         TestProject project = TestProject.java(directory, "");

@@ -143,7 +143,7 @@ Do this on a throwaway branch with a baseline of its own:
 
 . Take a test that reads a file with its own code, such as `data/prices.txt`. Name the file in `policy.ignored`, and don't declare the test in `sourceReadingTests`. That is the mistake.
 . Commit, and record a baseline on the branch. Without this step the edit of the build file requires all tests, and a run that is full anyway can't show a miss.
-. Change the file so that the test fails, and run `./gradlew testGateVerify -PtestGateMode=shadow`. It fails with `MISSED_FAILURE` and writes `.test-gate/killswitch.json`.
+. Change the file so that the test fails, and run `./gradlew testGateVerify -PtestGateMode=shadow`. It fails with `MISSED_FAILURE`, writes `.test-gate/killswitch.json`, and names this file and the task that clears it.
 . Let a later run of your CI find the file. Its plan says `KILLSWITCH_ACTIVE`.
 
 Delete the branch, its baseline, and the kill-switch file afterwards.

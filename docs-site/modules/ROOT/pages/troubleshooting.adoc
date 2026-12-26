@@ -31,7 +31,7 @@ If you need a result now: a plain `./gradlew test` is never gated. `./gradlew te
 [#verify]
 == The Gate Failed
 
-`testGateVerify` fails with one line per problem, each with a code, and two lines that say where to look next. `build/test-gate/receipt.json` has the outcome `FAILED` and the same problems. Only after <<test-owners,`TEST_OWNERS`>> there is no receipt.
+`testGateVerify` fails with one line per problem, each with a code, and with lines that say where to look next. `build/test-gate/receipt.json` has the outcome `FAILED` and the same problems. Only after <<test-owners,`TEST_OWNERS`>> there is no receipt.
 
 [source,text]
 ----
@@ -204,6 +204,18 @@ A `@TestFactory` that makes no tests counts as one test that ran, namely the fac
 == The Kill-Switch Tripped
 
 A full run found a failing test that a scoped run would have skipped, although nothing in the change required all tests. The gate wrote `.test-gate/killswitch.json`, and from now on every run is a full run with the reason `KILLSWITCH_ACTIVE`. That costs time, not safety: a full run runs all tests of the test tasks, so the selection can't miss one.
+
+The failure of the run that found it ends with the path of the file and the command that clears the switch:
+
+[source,text]
+----
+> The test gate failed (verify):
+  TEST_FAILED: com.example.PriceListTest failed in :test.
+  MISSED_FAILURE: com.example.PriceListTest failed in :test, but the selector would not have chosen it.
+  The receipt has the details: <project>/build/test-gate/receipt.json
+  The kill-switch is active, so every run is a full run: <project>/.test-gate/killswitch.json
+  When the cause is fixed: testGateClearKillSwitch --reason "<cause and fix>"
+----
 
 The file names the missed test, the commits, and the changed files.
 

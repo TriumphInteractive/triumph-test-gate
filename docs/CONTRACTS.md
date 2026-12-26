@@ -1418,7 +1418,10 @@ matched nothing). `docs/glob-cases.json` lists accepted and rejected
 patterns; the engine is tested against it, and so is the plugin, so that both decide the same.
 
 **Shadow check (Changed).** The kill-switch trips when a complete run has a failing test outside `wouldSelect` and
-`naturalDecision` is `SCOPED`. If the selector itself said `FULL`, it did not miss anything.
+`naturalDecision` is `SCOPED`. If the selector itself said `FULL`, it did not miss anything. After `MISSED_FAILURE` the
+failure of `testGateVerify` names the kill-switch file, if it exists, and `testGateClearKillSwitch` (**New**). The
+line about `testGateExplain` follows only after `TEST_NOT_EXECUTED` and after a `TEST_FAILED` that is no missed
+failure (**Changed**: it followed every failure, where the selection of a test often was not the question).
 
 ## 9. Engine command line
 
