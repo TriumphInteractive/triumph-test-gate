@@ -106,25 +106,25 @@ Weakened tests::
 An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. +
 *What to do:* a reviewer has to judge the edit.
 
-Deleted and renamed test classes::
-The gate accepts that a test class is gone if its file was deleted, renamed, or moved with another class name: for the gate, that is one deleted class and one new class. It does not compare the two, so a test that got lost on the way is not noticed. The plan runs everything and names the old file under `TEST_WEAKENED`. +
-*What to do:* compare the tests of both classes in the review.
+Deleted and renamed tests::
+Changing a class or method name removes one identity and adds another. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
+*What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
 
 New disabled tests::
 A new test that is disabled, or a new class of disabled tests, passes with a `Note:`, because it takes nothing away. Nothing requires that someone enables it later. +
 *What to do:* look for the note in the output, or for `notices` in the receipt.
 
 A baseline that is missing or damaged::
-The tests of a run are compared only with a baseline that can be read. Without one, and for a test task that the baseline does not have, a class passes with any number of tests above zero. Whoever deletes or damages the baseline turns the comparison off. The plan says so with xref:escalations.adoc#BASELINE_MISSING[`BASELINE_MISSING`] or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`]. +
+The gate compares results with any readable baseline, including in a new test task. If the baseline is missing or unreadable the plan runs everything and reports xref:escalations.adoc#BASELINE_MISSING[`BASELINE_MISSING`] or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`]. +
 *What to do:* look at these two codes when a pull request shows them. Let only the recording job write the baseline.
 
 A green build without a receipt::
 A build in which the tasks of the gate and the test tasks are all disabled or skipped is green, and the gate had no say in it. A receipt also covers only the test tasks of its plan. +
 *What to do:* let a release run xref:ci-setup.adoc#receipts[`testGateCheckReceipt`]. It refuses a receipt whose plan lacks a test task of the build that checks. A suite that is missing in both builds stays invisible, so look at the tasks that it prints.
 
-Invocations of parameterized tests::
-Gradle reports an invocation of a parameterized test as `[1] value`, without its method. Methods with equal indexes and values share a count. In an edited test, an invocation of a new method can therefore stand in for a missing one of an old method. The receipt gets a notice in that case. +
-*What to do:* give such tests display names that differ.
+Invocations of one method::
+The gate compares invocation counts for each Jupiter method, dynamic factory or Spock feature. Replacing one row by another with the same totals can go unnoticed. An empty factory counts as one result, just like a factory that creates one dynamic test. After a named edit of the test family the gate accepts fewer invocations, even if a filter caused the drop. It still needs at least one execution for each baseline task that owes the method, across all tasks combined. +
+*What to do:* review changes to data, generators and filters together.
 
 Nothing selected::
 `PASSED` with zero test classes means that the change reaches no test that the gate knows of. It is as reliable as the points under <<missed>>.
@@ -136,12 +136,12 @@ The default seal detects accidents and is not a signature. Neither the seal nor 
 == A Run Can Fail Although No Test Is Broken
 
 A known test that you skip::
-No mode and no full run accepts a test of the baseline that is skipped now, or one that is missing without an edit that explains it. If a test class moves to another test task and keeps its name, a test method that is renamed in the same step counts as missing. +
+A new skip in place of a known execution fails the run, including in another task. Removing a task or excluding a source without editing it leaves its tests due. +
 *What to do:* restore the test, or review the change and record a baseline with it. See xref:troubleshooting.adoc#missing-tests[missing and skipped tests].
 
-Test names that change::
-Names with a time, a random value, or the hash code of a class without a package differ from the baseline, so the run fails with `FEWER_TESTS`. +
-*What to do:* use xref:troubleshooting.adoc#names[stable display names].
+Engines without a method descriptor::
+Some engines, including the Vintage parameterized runner, give Gradle only a row name. Changing that name can cause `FEWER_TESTS` even after an edit because the graph cannot confirm the removal. +
+*What to do:* use xref:troubleshooting.adoc#names[stable row names] for these runners.
 
 A clone without the commit of the baseline::
 If the plan can't compare the sources with the baseline, it knows no edit. A test that you deleted or changed then fails the run with `FEWER_TESTS`. +
