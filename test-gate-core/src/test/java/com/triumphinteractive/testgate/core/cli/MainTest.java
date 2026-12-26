@@ -63,6 +63,17 @@ class MainTest {
     }
 
     @Test
+    void changingTheBaselineGraphAfterPlanningRefusesTheRun() throws Exception {
+        project.plan();
+        project.clearResults();
+        Path graph = project.root.resolve(".test-gate/baseline/graph.json");
+        Files.writeString(graph, "{}");
+        failsVerification("BASELINE_CHANGED");
+        Files.delete(graph);
+        failsVerification("BASELINE_CHANGED");
+    }
+
+    @Test
     void scopedRunFromPlanToReceipt() throws Exception {
         assertEquals("SCOPED", project.plan().get("decision"));
         assertEquals("SCOPED: 0 of 2 test classes (0.0%)", project.output.strip());
@@ -932,7 +943,7 @@ class MainTest {
     }
 
     @Test
-    void skipOfANewTestPassesWithANoteUnlessAKnownTestIsMissing() throws Exception {
+    void aNamedRemovalAndANewSkipBothHaveNotices() throws Exception {
         project.repo.write("src/test/java/p/LaterTest.java", EngineProject.test("Later", "soon", "")
                 .replace("@Test", "@org.junit.jupiter.api.Disabled @Test"));
         project.graph();
@@ -941,7 +952,7 @@ class MainTest {
         reportSkipped("LaterTest", "soon()");
         project.expect(0, "verify", project.verifyRequest());
         assertTrue(project.output.contains("Note: p.LaterTest skipped 'soon()' 1 times in :test. The baseline does not "
-                + "know this test, and every test that it knows is still there, so the skip takes nothing away."),
+                + "know this test. Check that it is meant to be skipped."),
                 project.output);
         assertEquals("PASSED", project.json("build/receipt.json").get("outcome"));
 
@@ -953,9 +964,9 @@ class MainTest {
         reportSkipped("LaterTest", "soon()");
         reportSkipped("AdderTest", "renamed()");
         project.report("UpperTest", "one()");
-        failsVerification("NEW_SKIP");
-        assertTrue(project.errors.contains("p.AdderTest ran 'one()' 0 times in :test and 1 times in the baseline"),
-                project.errors);
+        project.expect(0, "verify", project.verifyRequest());
+        assertTrue(project.output.contains("removed 'one()' of p.AdderTest"), project.output);
+        assertTrue(project.output.contains("p.AdderTest skipped 'renamed()'"), project.output);
     }
 
     @Test

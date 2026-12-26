@@ -113,7 +113,11 @@ class RunVerifierTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
         return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files),
-                digest(sources, local), local, seal, graph.data(null), graphDigest, baseline, baselineDigest,
+                digest(sources, local), local, seal, graph.data(null), graphDigest,
+                new GraphFixture().put("p/ATest", A_SOURCE, true, "one()V=1", "two()V=1", "three()V=1", "x()V=1", "y()V=1")
+                        .put("p/BTest", "src/test/java/p/BTest.java", true, "x()V=1")
+                        .put("p/Base$Cases", "src/test/java/p/Base.java", true, "inherited()V=1").data(null),
+                baseline, baselineDigest,
                 toolchain, markers, reports, infrastructure, killSwitch));
     }
 
@@ -192,7 +196,8 @@ class RunVerifierTest {
         report(":it", "p.ATest", counts(0, "one()", "two()"));
         // An edit of the build script can move it, and nothing is missing.
         problems();
-        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
+        assertEquals(List.of("An edit removed 'two()' of p.ATest.",
+                "p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
                 + "every test that the baseline has of it."), verify().notices());
         report(":it", "p.ATest", counts(0, "one()", "three()"));
         assertEquals(List.of("p.ATest was selected for :test but did not run. Other test tasks have results of it, but "
@@ -444,8 +449,8 @@ class RunVerifierTest {
     void skipOfATestThatTheBaselineDoesNotKnowIsANotice() {
         report("p.ATest", counts(0, "one()", "two()", "~three()"));
         problems();
-        assertEquals(List.of("p.ATest skipped 'three()' 1 times in :test. The baseline does not know this test, and "
-                + "every test that it knows is still there, so the skip takes nothing away."), verify().notices());
+        assertEquals(List.of("p.ATest skipped 'three()' 1 times in :test. The baseline does not know this test. "
+                + "Check that it is meant to be skipped."), verify().notices());
 
         addNewTest("~x()", "~y()");
         problems();
@@ -455,52 +460,36 @@ class RunVerifierTest {
     }
 
     @Test
-    void unknownSkipIsRefusedIfAKnownTestOfTheClassIsMissing() {
+    void unknownSkipAndRemovedTestHaveSeparateNotices() {
         weakened();
-        report("p.ATest", counts(0, "one()"));
-        problems();
         report("p.ATest", counts(0, "one()", "~renamed()"));
-        problems("NEW_SKIP");
-        assertEquals("p.ATest skipped 'renamed()' 1 times in :test, and 0 times in the baseline. The baseline does "
-                + "not know this test, but p.ATest ran 'two()' 0 times in :test and 1 times in the baseline, so the "
-                + "skipped test may stand in for it.", verify().problems().getFirst().message());
-        assertEquals(List.of(), verify().notices());
-    }
-
-    @Test
-    void unknownSkipIsRefusedIfAParameterizedNameIsMissing() {
-        weakened();
-        inventory.get(":test").put("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2"));
-        report("p.ATest", counts(0, "[1] 1", "[2] 2", "~check(int)"));
-        problems("NEW_SKIP");
-        report("p.ATest", counts(0, "[1] 1", "[2] two", "[2] two", "~[3] three"));
-        problems("NEW_SKIP");
-        report("p.ATest", counts(0, "[1] 1", "[2] 2", "[2] 2", "~[3] three"));
         problems();
+        assertEquals(2, verify().notices().size());
+        graph.put("p/ATest", A_SOURCE, true, "two()V=1");
+        problems("FEWER_TESTS");
     }
 
     @Test
-    void unknownSkipIsRefusedIfAKnownTestOfAnotherClassIsMissing() {
+    void anEditedMethodCanRunFewerTimesButCannotDisappear() {
         weakened();
-        fullRun();
-        graph.put("p/BTest", A_SOURCE, true);
-        inventory.get(":test").put("p.BTest", counts(0, "x()", "y()"));
+        inventory.get(":test").put("p.ATest", counts(0, "check(int)", "check(int)"));
+        graph.put("p/ATest", A_SOURCE, true, "check(I)V=1");
+        report("p.ATest", counts(0, "check(int)", "~other()"));
         problems();
-        addNewTest("~y()");
-        problems("NEW_SKIP");
+        report("p.ATest", counts(0, "one()", "~other()"));
+        problems("FEWER_TESTS");
     }
 
     @Test
-    void unknownSkipIsRefusedIfAKnownClassIsGone() {
+    void newSkipDoesNotHideAnUnexplainedClassLoss() {
         fullRun();
         graph.remove("p/BTest");
         selected.get(":test").remove("p.BTest");
         reports.get(":test").remove("p.BTest");
-        problems();
+        problems("FEWER_TESTS");
         addNewTest("~x()");
-        problems("NEW_SKIP");
-        assertTrue(verify().problems().getFirst().message().contains("p.BTest of the baseline is not a test class any more"),
-                verify().problems()::toString);
+        problems("FEWER_TESTS");
+        assertEquals(1, verify().notices().size());
     }
 
     @Test
@@ -626,7 +615,7 @@ class RunVerifierTest {
     }
 
     @Test
-    void testWithUnknownSourceCannotLoseTestsAndHasTheNotice() {
+    void testWithUnknownSourceCannotLoseTests() {
         graph.put("p/ATest", null, true).supertypes("p/ATest", "p/Base");
         problems();
         report("p.ATest", counts(0, "one()"));
@@ -634,7 +623,7 @@ class RunVerifierTest {
         inventory.get(":test").put("p.ATest", counts(0, "[1] x"));
         report("p.ATest", counts(0, "[1] x"));
         problems();
-        assertEquals(1, verify().notices().size());
+        assertEquals(List.of(), verify().notices());
     }
 
     @Test
@@ -667,7 +656,7 @@ class RunVerifierTest {
     }
 
     @Test
-    void collidingNamesOfParameterizedTestsAreSummed() {
+    void differentOpaqueDescriptorsAreNotInterchangeable() {
         inventory.get(":test").put("p.ATest", counts(0, "[1] x", "[1] x", "[2] y"));
         report("p.ATest", counts(0, "[1] x", "[2] y", "[2] z"));
         problems("FEWER_TESTS");
@@ -677,7 +666,7 @@ class RunVerifierTest {
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
         problems();
-        assertEquals(1, verify().notices().size());
+        assertEquals(List.of(), verify().notices());
     }
 
     /** The baseline has one test, and the run reports one test. */
@@ -726,12 +715,12 @@ class RunVerifierTest {
     }
 
     @Test
-    void nestedParameterizedTestHasTheNotice() throws IOException {
+    void nestedMethodWithAllInvocationsNeedsNoNotice() throws IOException {
         reported("p.ATest$Inner", "[1] x", "p.ATest$Inner", "[1] x");
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
         problems();
-        assertEquals(1, verify().notices().size());
+        assertEquals(List.of(), verify().notices());
     }
 
     @Test
@@ -816,30 +805,19 @@ class RunVerifierTest {
         assertEquals(2, verify().notices().size());
         // The class that ran it before may not skip it.
         report("p.ATest", withNested(counts(0, "one()", "two()"), "~inherited()", "~off()"));
-        problems("NEW_SKIP", "FEWER_TESTS", "NEW_SKIP", "NEW_SKIP");
+        problems("NEW_SKIP", "FEWER_TESTS");
     }
 
-    /**
-     * An edit that can remove tests excuses a lower count, and a new disabled test alone would pass with a notice.
-     * Together they can be one test that was renamed and disabled.
-     */
     @Test
-    void skippedTestInThePlaceOfARemovedTestOfAnInheritedNestedClassIsANewSkip() {
+    void onlyAnEditOfTheNestedClassCanExplainItsRemoval() {
         fullRun();
         inventory.get(":test").put("p.BTest", withNested(counts(0, "x()"), "inherited()"));
         escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/BTest.java", "", List.of()));
-        report("p.BTest", withNested(counts(0, "x()"), "inherited()", "~fresh()"));
-        problems();
-        assertEquals(1, verify().notices().size());
         report("p.BTest", withNested(counts(0, "x()"), "~fresh()"));
-        assertEquals(List.of(new Reason("NEW_SKIP", "p.BTest", "p.Base$Cases (run by p.BTest) skipped "
-                + "'fresh()' 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but "
-                + "p.Base$Cases (run by p.BTest) ran 'inherited()' 0 "
-                + "times in :test and 1 times in the baseline, so the skipped test may stand in for it.", List.of())),
-                verify().problems());
-        // The removed test alone is what the edit explains.
-        report("p.BTest", counts(0, "x()"));
+        problems("FEWER_TESTS");
+        escalations.add(new Reason("TEST_WEAKENED", "file:src/test/java/p/Base.java", "", List.of()));
         problems();
+        assertEquals(2, verify().notices().size());
     }
 
     @Test

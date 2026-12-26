@@ -560,8 +560,20 @@ class ImpactSelectorTest {
     }
 
     @Test
+    void missingOutputOfASuiteMemberTriggersACompleteRun() {
+        base.test(":test", "p/MemberTest");
+        inventory.get(":test").put("p.ATest", new TestCounts(1, 0, 0,
+                new TreeMap<>(Map.of("p.MemberTest", new TreeMap<>(Map.of("test()", 1)))), new TreeMap<>()));
+        head().remove("p/MemberTest");
+        Selection selection = full("TEST_DISCOVERY_CHANGED");
+        assertEquals(set("p.ATest", "p.BTest"), selection.selectedTests().get(":test"));
+    }
+
+    @Test
     void newTestIsSelectedAndDeletedTestIsNot() {
         head().test(":test", "p/NewTest").remove("p/BTest");
+        appendOnly = false;
+        changes.add(new ChangedFile("src/test/java/p/BTest.java", Status.DELETED));
         Selection selection = scoped("p.NewTest");
         assertEquals("NEW_TEST", selection.testReasons().get("p.NewTest").code().replace("TEST_CHANGED", "NEW_TEST"));
         coverage.remove("p.WebTest");

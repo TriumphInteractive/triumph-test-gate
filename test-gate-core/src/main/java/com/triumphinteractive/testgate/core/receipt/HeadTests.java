@@ -2,10 +2,9 @@ package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
-import com.triumphinteractive.testgate.core.graph.TestDiscovery;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayDeque;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,19 +12,11 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.objectweb.asm.Type;
 
 /** What the graph of this run says about a test that the baseline has: whether it is still there, and who inherits it. */
 final class HeadTests {
-
-    /** What became of a test that a class of the baseline ran. */
-    enum Fate {
-        /** The sources have the test, so an edit did not remove it. */
-        PRESENT,
-        /** The sources do not have the test any more. */
-        GONE,
-        /** The name in the reports does not say which method it is, or the test can come from a library. */
-        UNKNOWN
-    }
 
     private final DependencyGraph graph;
     private final SortedSet<String> tests = new TreeSet<>();
@@ -35,6 +26,11 @@ final class HeadTests {
     HeadTests(DependencyGraph graph) {
         this.graph = graph;
         graph.tests().values().forEach(tests::addAll);
+    }
+
+    boolean isAbstract(String test) {
+        ClassInfo info = graph.classes().get(internal(test));
+        return info != null && info.abstractType();
     }
 
     boolean isTest(String test) {
@@ -53,9 +49,10 @@ final class HeadTests {
         return families.computeIfAbsent(test, name -> TestFamily.members(name, graph));
     }
 
-    /** The test classes that have the class in their family, so that they can run its tests. */
+    /** The top-level owners that can run tests inherited from the class. */
     List<String> heirs(String test) {
-        return tests.stream().filter(other -> !other.equals(test) && family(other).containsKey(internal(test)))
+        return tests.stream().filter(other -> family(other).keySet().stream().map(name -> name.replace('/', '.'))
+                .anyMatch(type -> !isAbstract(type) && inherits(type, test)))
                 .toList();
     }
 
@@ -64,32 +61,24 @@ final class HeadTests {
         return !type.equals(ancestor) && lineage(type).containsKey(internal(ancestor));
     }
 
-    /** Whether a test name of a report is a method without parameters of the class or of a type that it inherits. */
+    /** Jupiter names methods by simple parameter types. Vintage reports a plain method without parentheses. */
     boolean declares(String reportedClass, String name) {
-        String method = (name.endsWith("()") ? name.substring(0, name.length() - 2) : name) + "()V";
-        return lineage(reportedClass).values().stream().anyMatch(type -> type.methodDigests().containsKey(method));
+        return lineage(reportedClass).values().stream().anyMatch(type -> type.spockFeatures().contains(name)
+                || type.methodDigests().keySet().stream().anyMatch(method -> matches(method, name)));
     }
 
-    Fate fate(String test, String reportedClass, String name) {
-        if (!hasClass(reportedClass)) {
-            // Another class can be one of a library.
-            return reportedClass.equals(test) || reportedClass.startsWith(test + "$") ? Fate.GONE : Fate.UNKNOWN;
+    private static boolean matches(String method, String name) {
+        int start = method.indexOf('(');
+        if (start < 0 || !name.startsWith(method.substring(0, start))) {
+            return false;
         }
-        if (!family(test).containsKey(internal(reportedClass))) {
-            return Fate.UNKNOWN;
+        if (name.length() == start) {
+            return method.endsWith("()V");
         }
-        if (declares(reportedClass, name)) {
-            return Fate.PRESENT;
-        }
-        Collection<ClassInfo> lineage = lineage(reportedClass).values();
-        if (lineage.stream().flatMap(type -> type.supertypes().stream())
-                .anyMatch(type -> !graph.classes().containsKey(type) && TestDiscovery.canDeclareTests(type))) {
-            return Fate.UNKNOWN;
-        }
-        // JUnit Jupiter names a method without parameters like this. Spock names a feature by its text.
-        boolean namesAMethod = name.endsWith("()") && lineage.stream().flatMap(
-                type -> type.methodDigests().keySet().stream()).noneMatch(method -> method.startsWith("$spock_"));
-        return namesAMethod || lineage.stream().noneMatch(TestDiscovery::marksTests) ? Fate.GONE : Fate.UNKNOWN;
+        String parameters = Arrays.stream(Type.getArgumentTypes(method.substring(start))).map(Type::getClassName)
+                .map(type -> type.substring(Math.max(type.lastIndexOf('.'), type.lastIndexOf('$')) + 1))
+                .collect(Collectors.joining(", ", "(", ")"));
+        return name.substring(start).equals(parameters);
     }
 
     /** The class with its supertypes and annotations, as far as they are classes of the project. */

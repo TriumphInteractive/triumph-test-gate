@@ -4,14 +4,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
+import com.triumphinteractive.testgate.core.selection.ImpactSelector;
+import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
+import com.triumphinteractive.testgate.core.selection.SelectionInput;
+import com.triumphinteractive.testgate.core.selection.SelectionPolicy;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,11 +28,13 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * Every small project with every result before and after every kind of change: one or two classes, one or two tests,
+ * Selected small projects with all combinations of results for each shape: one or two classes, one or two tests,
  * and up to three test tasks, one of them new. Each test runs, is skipped, or is absent in each task, before and after.
  *
  * <p>{@link #mustFail} says what the check has to say, from the definition and not from the product: a run fails if a
@@ -160,9 +170,7 @@ class OwedTestsModelTest {
     private static boolean mustFail(Project project, State[][][] before, State[][][] after) {
         Change change = project.change();
         boolean heir = project.second() == Second.HEIR;
-        boolean historyLost = change == Change.DELETE || change.renames() && !renameIsKnown(project, before);
-        boolean somethingIsGone = false;
-        boolean unknownSkip = false;
+        boolean historyLost = change == Change.DELETE || change.renames();
         for (int ofClass = 0; ofClass < project.classes(); ofClass++) {
             boolean first = ofClass == 0;
             boolean stays = !first || change != Change.DELETE && !change.makesAbstract();
@@ -170,7 +178,7 @@ class OwedTestsModelTest {
             if (stays && total(after[ofClass], project.tests()) == 0) {
                 return true;
             }
-            boolean named = change != Change.BUILD_SCRIPT && change != Change.MOVE && (first || heir);
+            boolean named = change != Change.BUILD_SCRIPT && (first || heir);
             // Without an edit even a disabled test does not vanish.
             if (!named && total(before[ofClass], project.tests()) > total(after[ofClass], project.tests())) {
                 return true;
@@ -178,29 +186,21 @@ class OwedTestsModelTest {
             for (int test = 0; test < project.tests(); test++) {
                 int ranBefore = count(before[ofClass], test, State.RUN);
                 State[][] now = first && change.makesAbstract() ? after[1] : after[ofClass];
-                int runsNow = first && historyLost ? 0 : count(now, test, State.RUN);
-                boolean removed = first && historyLost || change.removes(test) && (first || heir);
-                if (runsNow < ranBefore) {
-                    somethingIsGone = true;
-                    if (!removed) {
-                        return true;
-                    }
+                boolean replaced = historyLost && (first || heir && project.nested());
+                int runsNow = replaced ? 0 : count(now, test, State.RUN);
+                boolean removed = replaced || change.removes(test) && (first || heir);
+                if (runsNow < ranBefore && !removed) {
+                    return true;
                 }
                 if (!stays || count(after[ofClass], test, State.SKIPPED) == 0) {
                     continue;
                 }
-                int skippedBefore = count(before[ofClass], test, State.SKIPPED);
-                if (ranBefore + skippedBefore == 0 || first && historyLost) {
-                    boolean disabledInTheFormerClass = !first && change.makesAbstract()
-                            && count(before[0], test, State.RUN) == 0 && count(before[0], test, State.SKIPPED) > 0;
-                    unknownSkip |= !disabledInTheFormerClass;
-                } else if (ranBefore > 0 && skipsMore(before[ofClass], after[ofClass], test)) {
+                if (!replaced && ranBefore > 0 && skipsMore(before[ofClass], after[ofClass], test)) {
                     return true;
                 }
             }
         }
-        // A skipped test that nobody knows can be the one that is gone, with another name.
-        return unknownSkip && somethingIsGone;
+        return false;
     }
 
     /**
@@ -213,17 +213,6 @@ class OwedTestsModelTest {
             more += (after[task][test] == State.SKIPPED ? 1 : 0) - (before[task][test] == State.SKIPPED ? 1 : 0);
         }
         return more > 0;
-    }
-
-    /** The named limit: a rename can be told from a new class only if every recorded test came along. */
-    private static boolean renameIsKnown(Project project, State[][][] before) {
-        int a = 0;
-        int b = 0;
-        for (int ofClass = 0; ofClass < (project.nested() && project.second() == Second.HEIR ? 2 : 1); ofClass++) {
-            a += total(before[ofClass], 1);
-            b += total(before[ofClass], project.tests()) - total(before[ofClass], 1);
-        }
-        return a + b > 0 && (b == 0 || project.change() == Change.RENAME);
     }
 
     private static final String FIRST_SOURCE = "src/test/java/p/ATest.java";
@@ -245,6 +234,9 @@ class OwedTestsModelTest {
         }
         if (change != Change.DELETE) {
             declare(graph, firstName, firstSource, project.nested(), methods);
+        }
+        if (change.makesAbstract()) {
+            graph.makeAbstract("p/ATest");
         }
         if (project.second() == Second.HEIR) {
             graph.put("p/BTest", SECOND_SOURCE, true).supertypes("p/BTest", firstName.replace('.', '/'));
@@ -290,8 +282,14 @@ class OwedTestsModelTest {
                 new TreeMap<>(), new TreeSet<>(), counts(project, before, "p.ATest"), new TreeMap<>());
         SortedMap<String, String> markers = new TreeMap<>();
         expected.keySet().forEach(task -> markers.put(task, "plan"));
+        GraphFixture base = new GraphFixture();
+        declare(base, "p.ATest", FIRST_SOURCE, project.nested(), List.of("a()V=1", "b()V=1"));
+        if (heir) {
+            base.put("p/BTest", SECOND_SOURCE, true).supertypes("p/BTest", "p/ATest");
+        }
         return RunVerifier.verify(new RunInput(plan, "app", new WorkingTree("h", false, List.of(), new TreeMap<>()),
-                sources, new TreeMap<>(), "sha256", graph.data(null), "g", baseline, "c", new TreeMap<>(), markers,
+                sources, new TreeMap<>(), "sha256", graph.data(null), "g", base.data(null), baseline,
+                "c", new TreeMap<>(), markers,
                 counts(project, after, firstName), new TreeSet<>(), false)).problems();
     }
 
@@ -394,5 +392,111 @@ class OwedTestsModelTest {
             result *= 3;
         }
         return result;
+    }
+
+    /** Counts chosen before any reports are written. The oracle compares these integers alone. */
+    private record Calls(int first, int second, TestCounts results) {
+    }
+
+    /** Both methods have the same display. A later run can change that display for both at once. */
+    private static List<Calls> calls(Path directory, String display) throws Exception {
+        List<Calls> cases = new ArrayList<>();
+        Path owners = directory.resolve("owners.json");
+        List<String> chain = List.of("p.ATest");
+        for (int first = 0; first <= 3; first++) {
+            for (int second = 0; second <= 3; second++) {
+                String row = "<testcase classname='p.ATest' name='" + display + "'/>";
+                Files.writeString(directory.resolve("TEST-p.ATest.xml"), "<testsuite name='p.ATest'>"
+                        + row.repeat(first + second) + "</testsuite>");
+                new Ledger().tests(chain, display, "charge(int)", first, 0, 0)
+                        .tests(chain, display, "refund(int)", second, 0, 0).write(owners, ":test", "plan");
+                TestCounts results = TestOwners.results(":test", directory, owners, "plan").get("p.ATest");
+                cases.add(new Calls(first, second, results));
+            }
+        }
+        return cases;
+    }
+
+    private enum Layout {
+        SCOPED, REMOVE_TASK, EXCLUDE_CLASS, UNKNOWN_SOURCE, RENAME_BOTH
+    }
+
+    @Test
+    void selectionAndMethodCountsAgreeWithTheCalls(@TempDir Path directory) throws Exception {
+        List<Calls> original = calls(directory, "same");
+        List<Calls> changed = calls(directory, "other");
+        for (Layout layout : Layout.values()) {
+            GraphFixture base = new GraphFixture();
+            SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+            for (String task : List.of(":test", ":it")) {
+                base.test(task, "p/ATest").put("p/ATest", layout == Layout.UNKNOWN_SOURCE ? null : FIRST_SOURCE,
+                        true, "charge(I)V=1", "refund(I)V=1");
+                // Both tasks ran charge once and refund once. Together they owe two of each.
+                inventory.put(task, new TreeMap<>(Map.of("p.ATest", original.get(5).results())));
+            }
+            base.test(":test", "p/BTest");
+            TestCounts b = new TestCounts(1, 0, 0, new TreeMap<>(Map.of("p.BTest", new TreeMap<>(Map.of("test()", 1)))),
+                    new TreeMap<>());
+            inventory.get(":test").put("p.BTest", b);
+            GraphFixture head = base.copy();
+            SortedMap<String, String> edits = new TreeMap<>();
+            boolean excluded = layout == Layout.EXCLUDE_CLASS || layout == Layout.UNKNOWN_SOURCE;
+            boolean renamed = layout == Layout.RENAME_BOTH;
+            if (excluded || renamed) {
+                head.remove("p/ATest");
+            }
+            if (renamed) {
+                head.remove("p/BTest").test(":test", "q/ATest").test(":test", "q/BTest");
+                edits.put(FIRST_SOURCE, "deleted");
+                edits.put(SECOND_SOURCE, "deleted");
+            }
+            if (layout == Layout.REMOVE_TASK) {
+                head.tests.remove(":it");
+            }
+            CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
+                    new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
+            WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
+            SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true,
+                    layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);
+            Selection selection = ImpactSelector.select(new SelectionInput(baseline, base.data("b"), head.data(null),
+                    List.of(), new TreeMap<>(), "b", tree, edits, true, policy, null, false, false,
+                    new LibraryAnnotations(List.of())));
+            assertEquals(layout == Layout.SCOPED ? Decision.SCOPED : Decision.FULL, selection.decision(), layout.name());
+            if (layout == Layout.SCOPED) {
+                assertEquals(Map.of(":test", GraphFixture.set("p.ATest"), ":it", GraphFixture.set("p.ATest")),
+                        selection.selectedTests());
+            }
+            String sources = SourcesDigest.of(new TreeMap<>());
+            SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
+                    true, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+            SortedMap<String, String> markers = new TreeMap<>();
+            head.tests.keySet().forEach(task -> markers.put(task, "plan"));
+            for (Calls first : changed) {
+                for (Calls second : original) {
+                    SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
+                    reports.put(":test", new TreeMap<>());
+                    if (renamed) {
+                        reports.get(":test").put("q.ATest", b);
+                        reports.get(":test").put("q.BTest", b);
+                    } else if (layout != Layout.SCOPED) {
+                        reports.get(":test").put("p.BTest", b);
+                    }
+                    if (!renamed && !excluded && first.results() != null) {
+                        reports.get(":test").put("p.ATest", first.results());
+                    }
+                    if (layout == Layout.SCOPED && second.results() != null) {
+                        reports.put(":it", new TreeMap<>(Map.of("p.ATest", second.results())));
+                    }
+                    boolean enough = layout == Layout.SCOPED
+                            ? first.first() + second.first() >= 2 && first.second() + second.second() >= 2
+                            : first.first() >= 2 && first.second() >= 2;
+                    boolean expected = renamed || !excluded && enough;
+                    RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app", tree, sources,
+                            new TreeMap<>(), "sha256", head.data(null), "g", base.data("b"), baseline, "c",
+                            new TreeMap<>(), markers, reports, new TreeSet<>(), false));
+                    assertEquals(expected, result.passed(), () -> layout + " " + first + " " + second + result.problems());
+                }
+            }
+        }
     }
 }

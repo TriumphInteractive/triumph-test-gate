@@ -85,7 +85,17 @@ class InheritedResultsModelTest {
             expected.forEach((task, tests) -> tests.forEach(test -> graph.test(task, test.replace('.', '/'))
                     .put(test.replace('.', '/'), "src/test/java/" + test.replace('.', '/') + ".java", true, "own()V=1")
                     .supertypes(test.replace('.', '/'), "p/Base")));
-            Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", false, List.of(), escalations,
+            GraphFixture base = graph.copy();
+            List<Reason> changes = new ArrayList<>(escalations);
+            for (Ran ran : before) {
+                String type = ran.test().replace('.', '/');
+                if (!graph.classes.containsKey(type)) {
+                    String source = "src/test/java/" + type + ".java";
+                    base.put(type, source, true, "own()V=1").supertypes(type, "p/Base");
+                    changes.add(new Reason("TEST_WEAKENED", "file:" + source, "deleted", List.of()));
+                }
+            }
+            Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", false, List.of(), changes,
                     expected, expected, new TreeMap<>(), new TreeMap<>(), List.of());
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
@@ -96,8 +106,8 @@ class InheritedResultsModelTest {
             SortedMap<String, String> markers = new TreeMap<>();
             expected.keySet().forEach(task -> markers.put(task, "plan"));
             RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app", new WorkingTree("h", false,
-                    List.of(), new TreeMap<>()), sources, new TreeMap<>(), "sha256", graph.data(null), "g", baseline,
-                    "c", new TreeMap<>(Map.of("java", "21")), markers, counts(after, nested), new TreeSet<>(), false));
+                    List.of(), new TreeMap<>()), sources, new TreeMap<>(), "sha256", graph.data(null), "g",
+                    base.data(null), baseline, "c", new TreeMap<>(Map.of("java", "21")), markers, counts(after, nested), new TreeSet<>(), false));
             return result.problems().stream().map(Reason::code).sorted().toList();
         }
 

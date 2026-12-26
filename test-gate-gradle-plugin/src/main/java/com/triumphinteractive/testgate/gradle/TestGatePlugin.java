@@ -256,6 +256,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getSelectionFile().set(plan.flatMap(TestGatePlan::getSelectionFile));
                         task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
                         task.getBaselineCoverage().set(baseline.getCoverageFile());
+                        task.getBaselineGraph().set(baseline.getGraphFile());
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getTripOnMissedFailure().set(shadow.getTripOnMissedFailure());

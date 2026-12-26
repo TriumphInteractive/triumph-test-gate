@@ -6,6 +6,7 @@ import static com.triumphinteractive.testgate.core.cli.RealRun.SLOW_TEST;
 import static com.triumphinteractive.testgate.core.cli.RealRun.ran;
 import static com.triumphinteractive.testgate.core.cli.RealRun.testClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import java.nio.file.Path;
@@ -136,6 +137,22 @@ class OwedTestsTest {
         run.fails("TEST_NOT_EXECUTED: p.UpperTest ran 'roundTrip()' 1 times in :test in the baseline.");
     }
 
+    @Test
+    void twoPartialSubclassesDoNotMakeOneCompleteRun() throws Exception {
+        start(Tasks.ONE);
+        String parent = testClass("UpperTest", null,
+                "    @org.junit.jupiter.api.RepeatedTest(2) void check() { new Upper().of(\"x\"); }\n");
+        run.write(UPPER_TEST, parent);
+        run.record();
+        run.write(UPPER_TEST, parent.replace("class UpperTest", "abstract class UpperTest"));
+        run.write(LOWER_TEST, testClass("LowerTest extends UpperTest", null, ""));
+        run.write(NEW_TEST, testClass("NewTest extends UpperTest", null, ""));
+        run.commitPlanAndRun();
+        run.passes();
+        run.without(one -> one.name().equals("repetition 2 of 2"));
+        run.fails("TEST_NOT_EXECUTED: p.UpperTest ran 'check()' 2 times in :test");
+    }
+
     /** A disabled test of a class that becomes the base class of two new ones was disabled before. */
     @Test
     void disabledTestThatIsHandedDownIsNoNewSkip() throws Exception {
@@ -166,8 +183,7 @@ class OwedTestsTest {
         run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("one") + nested.replace("static class",
                 "@org.junit.jupiter.api.Disabled static class")).replaceFirst("class", "abstract class"));
         run.commitPlanAndRun();
-        run.fails("NEW_SKIP: p.UpperTest$Fast skipped", "NEW_SKIP: p.UpperTest$Slow skipped",
-                "FEWER_TESTS: p.UpperTest ran 'one()' 0 times in :test, and 1 times in the baseline.");
+        run.fails("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in :test, and 1 times in the baseline.");
     }
 
     /** A test that is deleted while the base class of its class becomes abstract is not owed. */
@@ -213,7 +229,7 @@ class OwedTestsTest {
 
     /** A disabled test is renamed with its class, and another class is the only new one. */
     @Test
-    void renamedClassHasTheHistoryOfTheOldOne() throws Exception {
+    void renamedClassStartsWithoutHistory() throws Exception {
         start(Tasks.ONE);
         run.write(RealRun.BASE, RealRun.base("", "inherited"));
         String members = RealRun.test("own") + DISABLED + RealRun.test("off");
@@ -225,16 +241,18 @@ class OwedTestsTest {
         run.passes();
 
         run.withoutRunOf("p.NewTest", "p.Base$Cases");
-        run.fails("FEWER_TESTS: p.Base$Cases (run by p.NewTest) ran 'inherited()' 0 times in :test");
+        run.passes();
+        assertTrue(run.project.output.contains("removed 'inherited()' of p.Base$Cases (run by p.LowerTest)"));
 
         run.write(NEW_TEST, RealRun.heir("NewTest", null, DISABLED + members));
         run.commitPlanAndRun();
-        run.fails("NEW_SKIP: p.NewTest skipped 'own()' 1 times in :test, and 0 times in the baseline.");
+        run.passes();
+        assertTrue(run.project.output.contains("p.NewTest skipped 'own()'"));
     }
 
     /** The base class is renamed: no test class of its own, but the reports have the names of its nested class. */
     @Test
-    void renamedBaseClassKeepsItsHistory() throws Exception {
+    void renamedBaseClassStartsWithoutHistory() throws Exception {
         start(Tasks.ONE);
         String base = RealRun.base("", "inherited").replace("        @Test", DISABLED + RealRun.test("off")
                 + "        @Test");
@@ -249,6 +267,7 @@ class OwedTestsTest {
                 ran(run.first, "p.Contract$Cases"));
         run.passes();
         run.withoutRunOf("p.UpperTest", "p.Contract$Cases");
-        run.fails("FEWER_TESTS: p.Contract$Cases (run by p.UpperTest) ran 'inherited()' 0 times in :test");
+        run.passes();
+        assertTrue(run.project.output.contains("removed 'inherited()' of p.Base$Cases (run by p.UpperTest)"));
     }
 }

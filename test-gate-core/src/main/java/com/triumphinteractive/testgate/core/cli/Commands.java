@@ -347,6 +347,7 @@ final class Commands {
         ProjectLayout layout = Request.project(request);
         Path selectionFile = Request.path(request, "selection");
         Path headGraph = Request.path(request, "headGraph");
+        Path baselineGraph = Request.nullablePath(request, "baselineGraph");
         Path baselineCoverage = Request.nullablePath(request, "baselineCoverage");
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
         SortedMap<String, Path> testOwners = testOwners(request, junitXml);
@@ -366,6 +367,13 @@ final class Commands {
         Snapshot planFile = Snapshot.read(selectionFile);
         SelectionDocument plan = SelectionDocument.parse(planFile);
         Snapshot headGraphFile = Snapshot.read(headGraph);
+        DependencyGraph base = null;
+        if (plan.baselineGraphSha256() != null && baselineGraph != null && Files.exists(baselineGraph)) {
+            Snapshot graphFile = Snapshot.read(baselineGraph).withUnixLineEndings();
+            if (plan.baselineGraphSha256().equals(graphFile.sha256())) {
+                base = GraphJson.parse(graphFile.text());
+            }
+        }
         CoverageBaseline coverage = null;
         String coverageSha256 = null;
         if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
@@ -400,7 +408,7 @@ final class Commands {
                 plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
         RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
                 tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.parse(headGraphFile.text()),
-                headGraphFile.sha256(), coverage, coverageSha256, toolchain, markers, reports,
+                headGraphFile.sha256(), base, coverage, coverageSha256, toolchain, markers, reports,
                 infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);
         if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {

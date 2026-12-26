@@ -104,7 +104,8 @@ public final class RunVerifier {
             problem("HEAD_GRAPH_CHANGED", "", "The graph is not the one that the tests were selected with.");
         }
         boolean sameSources = problems.isEmpty();
-        if (!Objects.equals(input.baselineSha256(), input.plan().baselineCoverageSha256())) {
+        if (!Objects.equals(input.baselineSha256(), input.plan().baselineCoverageSha256())
+                || input.plan().baselineGraphSha256() != null && input.base() == null) {
             problem("BASELINE_CHANGED", "", "The baseline is not the one that the tests were selected with.");
         }
         if (!input.toolchain().equals(input.plan().toolchain())) {

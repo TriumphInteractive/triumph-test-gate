@@ -8,6 +8,7 @@ import static com.triumphinteractive.testgate.core.cli.RealRun.heir;
 import static com.triumphinteractive.testgate.core.cli.RealRun.ran;
 import static com.triumphinteractive.testgate.core.cli.RealRun.testClass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.cli.RealRun.Tasks;
 import java.nio.file.Path;
@@ -577,13 +578,10 @@ class InheritedNestedChangesTest {
         run.fails("TEST_NOT_EXECUTED: p.UpperTest was selected for :test but did not run.");
     }
 
-    /**
-     * A skipped test that the baseline does not know takes nothing away, unless a test of the baseline is missing:
-     * then it may be that one with another name.
-     */
+    /** Removing a method and adding a disabled one leaves a notice for each. */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void skippedTestThatReplacesARemovedOneIsANewSkip(boolean inherited) throws Exception {
+    void newSkipAndRemovedMethodAreBothNamed(boolean inherited) throws Exception {
         start(Tasks.ONE);
         String off = "    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test void later() { }\n";
         String before = base("", "inherited", "removed");
@@ -601,14 +599,8 @@ class InheritedNestedChangesTest {
             run.write(UPPER_TEST, testClass("UpperTest", null, RealRun.test("own") + off));
         }
         assertDecision("FULL", run.commitPlanAndRun());
-        String lost = " 1 times in :test, and 0 times in the baseline. The baseline does not know this test, but ";
-        if (inherited) {
-            String why = "p.Base$Cases (run by p.LowerTest) ran 'removed()' 0 times in :test and 1 times in the baseline";
-            run.fails("NEW_SKIP: p.Base$Cases (run by p.LowerTest) skipped 'later()'" + lost + why,
-                    "NEW_SKIP: p.Base$Cases (run by p.UpperTest) skipped 'later()'" + lost + why);
-        } else {
-            run.fails("NEW_SKIP: p.UpperTest skipped 'later()'" + lost
-                    + "p.UpperTest ran 'removed()' 0 times in :test and 1 times in the baseline");
-        }
+        run.passes();
+        assertTrue(run.project.output.contains("removed 'removed()'"), run.project.output);
+        assertTrue(run.project.output.contains("skipped 'later()'"), run.project.output);
     }
 }

@@ -321,11 +321,17 @@ final class EngineProject {
      * One result of a run of the JUnit Platform, as Gradle passes it to a listener.
      *
      * @param classes    the class descriptors that it is in, from the outermost one to the one that a report names
+     * @param method     the descriptor of the method above its invocations
      * @param name       the display name, as in a report
      * @param descriptor what Gradle calls the name of a container that ended without a child, or {@code null} for a
      *                   test. It is the last of {@code classes} if the container is that class
      */
-    record Ran(List<String> classes, String name, String descriptor, boolean skipped, boolean failed) {
+    record Ran(List<String> classes, String name, String descriptor, boolean skipped, boolean failed,
+            String method) {
+
+        Ran(List<String> classes, String name, String descriptor, boolean skipped, boolean failed) {
+            this(classes, name, descriptor, skipped, failed, descriptor == null ? name : descriptor);
+        }
 
         /** The top-level class that JUnit ran, which is what the recorder writes into a shard. */
         String runner() {
@@ -429,13 +435,16 @@ final class EngineProject {
                 }
             }
             List<String> classes = new ArrayList<>();
+            String method = test.getLegacyReportingName();
             for (TestIdentifier level = test; level != null; level = plan.getParent(level).orElse(null)) {
                 if (isClass(level)) {
                     classes.addFirst(((ClassSource) level.getSource().orElseThrow()).getClassName());
+                } else if (classes.isEmpty() && level.getSource().orElse(null) instanceof MethodSource) {
+                    method = level.getLegacyReportingName();
                 }
             }
             if (test.isTest()) {
-                results.add(new Ran(classes, test.getDisplayName(), null, skipped, false));
+                results.add(new Ran(classes, test.getDisplayName(), null, skipped, false, method));
             } else if (!classes.isEmpty() && !withChildren.contains(test.getUniqueIdObject())) {
                 // Gradle calls a class a success, also if it is disabled.
                 results.add(new Ran(classes, test.getDisplayName(), isClass(test) ? classes.getLast()
@@ -531,7 +540,8 @@ final class EngineProject {
         for (Ran one : ran.getOrDefault(directory, owned.getOrDefault(directory, List.of()))) {
             int skipped = one.skipped() ? 1 : 0;
             if (one.descriptor() == null) {
-                ledger.tests(one.classes(), one.name(), 1 - skipped, skipped, one.failed() ? 1 : 0);
+                ledger.tests(one.classes(), one.name(), one.method(), 1 - skipped, skipped,
+                        one.failed() ? 1 : 0);
             } else {
                 ledger.childless(one.classes(), one.name(), one.descriptor(), 1 - skipped, skipped, 0);
             }
@@ -673,6 +683,7 @@ final class EngineProject {
         Map<String, Object> request = with("selection", path("build/selection.json"));
         recordingPolicy(request);
         request.put("headGraph", path("build/graph.json"));
+        request.put("baselineGraph", path(".test-gate/baseline/graph.json"));
         request.put("baselineCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("junitXml", ofTasks("build/results", "build/itresults"));
         request.put("testOwners", ofTasks(OWNERS, SECOND_OWNERS));

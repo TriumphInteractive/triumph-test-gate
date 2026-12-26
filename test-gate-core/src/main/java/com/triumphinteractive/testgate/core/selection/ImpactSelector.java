@@ -120,6 +120,11 @@ public final class ImpactSelector {
             if (inTask == null) {
                 return;
             }
+            SortedSet<String> reported = new TreeSet<>();
+            tests.values().forEach(counts -> {
+                reported.addAll(counts.methods().keySet());
+                reported.addAll(counts.skippedMethods().keySet());
+            });
             for (String test : tests.keySet()) {
                 String name = test.replace('.', '/');
                 if (head.classes().containsKey(name)) {
@@ -128,13 +133,29 @@ public final class ImpactSelector {
                     if (!head.movedFrom(task, test) && !lostItsTests(task, test)) {
                         inTask.add(test);
                     }
-                } else if (!inTask.contains(test) && !input.base().classes().containsKey(name)) {
+                } else if (input.base().classes().containsKey(name)) {
+                    reported.add(test);
+                } else if (!inTask.contains(test)) {
                     escalations.add(new Reason("UNMAPPED_TEST", NodeIds.testNode(test), "The baseline of " + task
                             + " has the test " + test + ", which is not a class of this project.", List.of()));
                 }
             }
+            if (comparable) {
+                for (String type : reported) {
+                    String name = type.replace('.', '/');
+                    ClassInfo before = input.base().classes().get(name);
+                    if (before != null && !head.classes().containsKey(name) && !edited(before.sourceFile())) {
+                        if (tests.containsKey(type)) {
+                            inTask.add(type);
+                        }
+                        escalations.add(new Reason("TEST_DISCOVERY_CHANGED", task, task + " no longer has the compiled "
+                                + "class " + type + " and no edit explains its removal. Check the test source sets "
+                                + "and their exclusions.", List.of()));
+                    }
+                }
+            }
             if (discoveryDifferences(task).isEmpty()) {
-                dropProvenNonTests(task, inTask, tests.keySet());
+                dropProvenNonTests(task, inTask, tests.keySet(), reported);
             }
         });
     }
@@ -152,12 +173,13 @@ public final class ImpactSelector {
                 || head.tests().values().stream().anyMatch(tests -> tests.contains(test))) {
             return false;
         }
-        Set<String> edited = new HashSet<>(input.weakenedTests().keySet());
-        if (!input.appendOnlyEnforced()) {
-            input.tree().changes().forEach(change -> edited.add(change.path()));
-        }
         return List.of(input.base(), head).stream().flatMap(graph -> TestFamily.members(test, graph).values().stream())
-                .map(ClassInfo::sourceFile).anyMatch(edited::contains) && !TestFamily.leftTestsBehind(test, head);
+                .map(ClassInfo::sourceFile).anyMatch(this::edited) && !TestFamily.leftTestsBehind(test, head);
+    }
+
+    private boolean edited(String source) {
+        return source != null && (input.weakenedTests().containsKey(source) || !input.appendOnlyEnforced()
+                && input.tree().changes().stream().anyMatch(change -> source.equals(change.path())));
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */
@@ -191,7 +213,8 @@ public final class ImpactSelector {
      * <p>A baseline that may not narrow the run takes no class out of it. Such a class may still be without a result,
      * as far as the baseline can tell: else every complete run of a project with such a class would fail.
      */
-    private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded) {
+    private void dropProvenNonTests(String task, SortedSet<String> inTask, Set<String> recorded,
+            Set<String> reported) {
         SortedSet<String> before = input.base().tests().getOrDefault(task, new TreeSet<>());
         SortedSet<String> undecided = new TreeSet<>();
         inTask.removeIf(test -> {
@@ -200,6 +223,10 @@ public final class ImpactSelector {
             }
             TestFamily family = new TestFamily(test, input.base(), head);
             if (!family.sameShapes()) {
+                // This task ran the member through its suite only. The suite still owes the member's methods.
+                if (reported.contains(test)) {
+                    undecided.add(test);
+                }
                 return false;
             }
             if (comparable && family.sameBodies()) {
