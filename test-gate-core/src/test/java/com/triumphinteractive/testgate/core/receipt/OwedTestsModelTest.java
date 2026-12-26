@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
@@ -418,7 +419,7 @@ class OwedTestsModelTest {
     }
 
     private enum Layout {
-        SCOPED, REMOVE_TASK, EXCLUDE_CLASS, UNKNOWN_SOURCE, RENAME_BOTH
+        SCOPED, REMOVE_TASK, EXCLUDE_CLASS, UNKNOWN_SOURCE, RENAME_BOTH, EDIT, EDIT_REMOVE_TASK, EDIT_EXCLUDE_CLASS
     }
 
     @Test
@@ -426,13 +427,14 @@ class OwedTestsModelTest {
         List<Calls> original = calls(directory, "same");
         List<Calls> changed = calls(directory, "other");
         for (Layout layout : Layout.values()) {
+            boolean edit = layout == Layout.EDIT || layout == Layout.EDIT_REMOVE_TASK || layout == Layout.EDIT_EXCLUDE_CLASS;
             GraphFixture base = new GraphFixture();
             SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
             for (String task : List.of(":test", ":it")) {
                 base.test(task, "p/ATest").put("p/ATest", layout == Layout.UNKNOWN_SOURCE ? null : FIRST_SOURCE,
                         true, "charge(I)V=1", "refund(I)V=1");
-                // Both tasks ran charge once and refund once. Together they owe two of each.
-                inventory.put(task, new TreeMap<>(Map.of("p.ATest", original.get(5).results())));
+                // The edit cases start with two rows per method in each task.
+                inventory.put(task, new TreeMap<>(Map.of("p.ATest", original.get(edit ? 10 : 5).results())));
             }
             base.test(":test", "p/BTest");
             TestCounts b = new TestCounts(1, 0, 0, new TreeMap<>(Map.of("p.BTest", new TreeMap<>(Map.of("test()", 1)))),
@@ -440,7 +442,8 @@ class OwedTestsModelTest {
             inventory.get(":test").put("p.BTest", b);
             GraphFixture head = base.copy();
             SortedMap<String, String> edits = new TreeMap<>();
-            boolean excluded = layout == Layout.EXCLUDE_CLASS || layout == Layout.UNKNOWN_SOURCE;
+            boolean excluded = layout == Layout.EXCLUDE_CLASS || layout == Layout.UNKNOWN_SOURCE
+                    || layout == Layout.EDIT_EXCLUDE_CLASS;
             boolean renamed = layout == Layout.RENAME_BOTH;
             if (excluded || renamed) {
                 head.remove("p/ATest");
@@ -450,13 +453,17 @@ class OwedTestsModelTest {
                 edits.put(FIRST_SOURCE, "deleted");
                 edits.put(SECOND_SOURCE, "deleted");
             }
-            if (layout == Layout.REMOVE_TASK) {
+            if (edit) {
+                edits.put(FIRST_SOURCE, "edited");
+            }
+            if (layout == Layout.REMOVE_TASK || layout == Layout.EDIT_REMOVE_TASK) {
                 head.tests.remove(":it");
             }
             CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                     new TreeMap<>(Map.of("p.ATest", GraphFixture.set("p/ATest"), "p.BTest", GraphFixture.set("p/BTest"))),
                     new TreeSet<>(), inventory, new TreeMap<>());
-            WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
+            WorkingTree tree = new WorkingTree("h", false, edit
+                    ? List.of(new ChangedFile(FIRST_SOURCE, ChangedFile.Status.MODIFIED)) : List.of(), new TreeMap<>());
             SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true,
                     layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);
             Selection selection = ImpactSelector.select(new SelectionInput(baseline, base.data("b"), head.data(null),
@@ -485,13 +492,15 @@ class OwedTestsModelTest {
                     if (!renamed && !excluded && first.results() != null) {
                         reports.get(":test").put("p.ATest", first.results());
                     }
-                    if (layout == Layout.SCOPED && second.results() != null) {
+                    if ((layout == Layout.SCOPED || layout == Layout.EDIT) && second.results() != null) {
                         reports.put(":it", new TreeMap<>(Map.of("p.ATest", second.results())));
                     }
                     boolean enough = layout == Layout.SCOPED
                             ? first.first() + second.first() >= 2 && first.second() + second.second() >= 2
                             : first.first() >= 2 && first.second() >= 2;
-                    boolean expected = renamed || !excluded && enough;
+                    // No one task in the edited cases can produce the four baseline rows of either method.
+                    boolean expected = edit ? layout == Layout.EDIT && first.first() > 0 && second.first() > 0
+                            && first.second() > 0 && second.second() > 0 : renamed || !excluded && enough;
                     RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app", tree, sources,
                             new TreeMap<>(), "sha256", head.data(null), "g", base.data("b"), baseline, "c",
                             new TreeMap<>(), markers, reports, new TreeSet<>(), false));

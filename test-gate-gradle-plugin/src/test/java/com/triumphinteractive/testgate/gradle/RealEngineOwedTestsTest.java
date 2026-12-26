@@ -138,6 +138,10 @@ class RealEngineOwedTestsTest {
         project.append("build.gradle", "\nsourceSets.test.java.exclude '**/WordTest.java'\n");
         BuildResult excluded = project.fail(VERIFY);
         assertTrue(excluded.getOutput().contains("TEST_NOT_EXECUTED: demo.WordTest"), excluded.getOutput());
+        project.write(WORD_TEST, renamed);
+        BuildResult edited = project.fail(VERIFY);
+        assertTrue(edited.getOutput().contains("TEST_DISCOVERY_CHANGED"), edited.getOutput());
+        assertTrue(edited.getOutput().contains("demo.WordTest"), edited.getOutput());
         Files.delete(directory.resolve(WORD_TEST));
         BuildResult deleted = project.run(VERIFY);
         assertTrue(deleted.getOutput().contains("removed 'refunds()' of demo.WordTest"), deleted.getOutput());
@@ -264,6 +268,9 @@ class RealEngineOwedTestsTest {
         BuildResult lost = project.fail(VERIFY);
         assertTrue(lost.getOutput().contains("TEST_TASK_MISSING"), lost.getOutput());
         assertTrue(lost.getOutput().contains("FEWER_TESTS: demo.WordTest"), lost.getOutput());
+        project.write(source, test.replace("one()", "edited()"));
+        BuildResult edited = project.fail(VERIFY);
+        assertTrue(edited.getOutput().contains("FEWER_TESTS: demo.WordTest"), edited.getOutput());
         project.append("build.gradle", "\ntestGate.policy.alwaysFullRun.enforceAppendOnlyTestEdits = false\n");
         BuildResult relaxed = project.fail(VERIFY);
         assertTrue(relaxed.getOutput().contains("FEWER_TESTS: demo.WordTest"), relaxed.getOutput());

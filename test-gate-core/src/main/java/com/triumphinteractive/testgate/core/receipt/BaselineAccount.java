@@ -90,8 +90,8 @@ final class BaselineAccount {
                 ? selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
                         .map(Reason::subject).collect(Collectors.toSet())
                 : selection.changedFiles().stream().map(NodeIds::fileNode).collect(Collectors.toSet());
-        if (!edits.isEmpty() && !input.plan().appendOnlyEnforced()) {
-            // Leaving a source directory changes the input inventory without deleting the test on disk.
+        if (!edits.isEmpty()) {
+            // Without any compiled class from that file the plan cannot confirm what the edit removed.
             selection.escalations().stream().filter(reason -> reason.code().equals("TEST_DISCOVERY_CHANGED"))
                     .map(Reason::subject).forEach(edits::remove);
         }
@@ -334,10 +334,9 @@ final class BaselineAccount {
         if (handedDown(test)) {
             return ranByHeirs(test, unit) >= sum(sides(test).owed().values(), unit::executed);
         }
-        int ran = sum(current(test), unit::executed);
-        // Editing the rows can shrink a table, but one invocation cannot cover two baseline tasks.
-        long tasks = sides(test).owed().values().stream().filter(counts -> unit.executed(counts) > 0).count();
-        if (ran >= tasks && editedFamily(unit.reportedClass())) {
+        // A smaller table must still run in at least as many tasks as before.
+        if (missing(sides(test), counts -> unit.executed(counts) > 0 ? 1 : 0) == 0
+                && (editedFamily(unit.reportedClass()) || editedFamily(test))) {
             notices.add(named(test, unit) + " ran '" + unit.name() + "' fewer times after an edit of its sources.");
             return true;
         }
@@ -393,6 +392,10 @@ final class BaselineAccount {
         }
         if (!head.hasClass(test)) {
             return !editedClass(test);
+        }
+        // Losing the last test annotation is not evidence that the method disappeared.
+        if (!head.isTest(test) && base.isTest(task, test) && editedFamily(test)) {
+            return true;
         }
         boolean left = !head.isTest(task, test) || !selection.selectedTests().containsKey(task);
         return left && (selection.decision() == Decision.FULL

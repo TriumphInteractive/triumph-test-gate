@@ -115,7 +115,10 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
             ChangedFile.Status reported = statuses.get(path);
             boolean sameBytes = before != null && now != null
                     && (before.equals(now.recorded(false, stored)) || before.equals(now.recorded(true, stored)));
-            if (reported != null) {
+            if (before != null && now == null && !deleted.test(path)) {
+                // Even a file edited in Git can have left the build without being deleted.
+                statuses.put(path, ChangedFile.Status.EXCLUDED);
+            } else if (reported != null) {
                 if (reported == ChangedFile.Status.ADDED && before != null && now != null) {
                     if (sameBytes) {
                         statuses.remove(path);
@@ -126,7 +129,7 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
             } else if (before == null) {
                 statuses.put(path, ChangedFile.Status.ADDED);
             } else if (now == null) {
-                statuses.put(path, deleted.test(path) ? ChangedFile.Status.DELETED : ChangedFile.Status.EXCLUDED);
+                statuses.put(path, ChangedFile.Status.DELETED);
             } else if (before.equals(now.recordedWithOtherEnding(stored))) {
                 otherEnding.add(path);
             } else if (!sameBytes) {

@@ -41,7 +41,7 @@ class WorkingTreeTest {
 
     @Test
     void aFileThatStillExistsOutsideTheSourceSetIsNotADeletion() {
-        WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
+        WorkingTree tree = new WorkingTree("h", false, List.of(new ChangedFile("a", Status.MODIFIED)), new TreeMap<>());
         assertEquals(List.of(new ChangedFile("a", Status.EXCLUDED), new ChangedFile("b", Status.DELETED)),
                 tree.comparedWith(Map.of("a", "1", "b", "2"), STORED, "b"::equals, Map::of).changes());
     }
