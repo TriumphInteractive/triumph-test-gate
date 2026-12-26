@@ -19,6 +19,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -108,12 +109,14 @@ class EndToEndTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aSpecificationRunsInASuiteAndOnItsOwn(boolean suiteLast) throws Exception {
-        if (suiteLast) {
-            run("sample.libraries", "FirstSpec,StepSpec,SecondTest", "SpecSuite");
-        } else {
-            run("SpecSuite,FirstSpec,StepSpec,SecondTest");
-        }
+        jvmOptions.add("-Dsample.log=true");
+        // Within one test plan the order of the engines decides, so each side has a plan of its own.
+        String alone = "FirstSpec,StepSpec,SecondTest";
+        run("sample.libraries", suiteLast ? alone : "SpecSuite", suiteLast ? "SpecSuite" : alone);
 
+        List<String> started = startedOnTheirOwn();
+        assertEquals(4, started.size(), started.toString());
+        assertEquals(suiteLast ? 3 : 0, started.indexOf("sample.SpecSuite"), started.toString());
         Map<String, Object> shard = shard();
         assertComplete(shard);
         assertEquals(Set.of("sample.SpecSuite", "sample.FirstSpec", "sample.StepSpec", "sample.SecondTest"),
@@ -141,6 +144,24 @@ class EndToEndTest {
         run("ParallelSpecSuite");
         assertComplete(shard());
         assertEquals(Set.of("sample.ParallelSpecSuite"), tests(shard()).keySet());
+    }
+
+    /**
+     * A known limit: nothing reports the test plan of such a launcher. The extension of Spock still sees the
+     * initializers, and takes them for those of a member if a suite is open.
+     */
+    @Test
+    void aSpecificationOfALauncherWithoutListenersIsNotNoticedInASuite() throws Exception {
+        run("QuietLaunchTest");
+        assertPassed();
+        assertEquals(List.of("Test classes overlapped: sample.FirstSpec, sample.QuietLaunchTest"),
+                shard().get("uncertain"));
+
+        Files.delete(shardFile());
+        run("QuietLaunchSuite");
+        assertComplete(shard());
+        assertEquals(Set.of("sample.QuietLaunchSuite"), tests(shard()).keySet());
+        assertTrue(covered(shard(), "QuietLaunchSuite").contains("InShared"));
     }
 
     @Test
@@ -475,6 +496,12 @@ class EndToEndTest {
                 Files.move(file, reports.resolve("TEST-" + process.pid() + file.getFileName()));
             }
         }
+    }
+
+    /** The classes that ran and are no members of a suite, in the order of their starts. */
+    private List<String> startedOnTheirOwn() {
+        return Pattern.compile("Execution Started: .* - \\[engine:[^]]+]/\\[(?:class|spec|suite):([^]]+)]\\R")
+                .matcher(output).results().map(start -> start.group(1)).toList();
     }
 
     private void assertPassed() {

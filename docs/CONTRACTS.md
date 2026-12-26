@@ -1219,7 +1219,9 @@ public final class TestGateRecorder {
     public static TestGateRecorder current();      // a no-op instance unless recording is enabled
     public boolean enabled();
     public void testStarted(String testClass);     // top-level class; nested calls for the same class are counted
-    public void testFinished(String testClass);
+    public void suiteStarted(String suiteClass);   // the same as testStarted, for a class that runs others as its members
+    public String initializerStarted(String testClass); // before the class starts; returns the owner for testFinished
+    public void testFinished(String testClass);    // also ends a suite, and an initializer with its owner
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
     public void containerStarted(String container);   // before its first keep window
@@ -1255,8 +1257,10 @@ without it. The extension does nothing else.
 While a suite of the JUnit Platform (`@Suite`) runs, the initializers belong to the suite, like all that its members do
 (**Changed**: they started the specification as a second test class, and no recording of such a suite was accepted). The
 listener marks only a class of the engine `junit-platform-suite` as a suite, and the engines of a test plan run one after
-the other, so a specification that starts during a suite is its member. An initializer that runs during any other test
-class is still an overlap (`anInitializerBelongsToTheRunningSuiteOrToItsClass` and `anInitializerDoesNotHideAnOverlap` of
+the other, so a specification that starts during a suite is its member. That assumes that the recorder observes every
+test plan in the JVM: two plans that it observes at the same time are `uncertain`, and for a plan that it does not
+observe see the known limits at the end of this section. An initializer that runs during any other test class is still
+an overlap (`anInitializerBelongsToTheRunningSuiteOrToItsClass` and `anInitializerDoesNotHideAnOverlap` of
 `RecorderStateTest`; `whatASpecificationDoesInASuiteBelongsToTheSuite` and `aSpecificationRunsInASuiteAndOnItsOwn` of
 `EndToEndTest`, with `@Shared` fields, `setupSpec`, and a `@Stepwise` specification).
 
@@ -1313,7 +1317,12 @@ recording does. A test avoids both with a display name or a `toString()`.
 Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
-later test, and mutable state that tests share within a JVM is visible only through the rules above.
+later test, and mutable state that tests share within a JVM is visible only through the rules above. The recorder does
+not observe the test plan of a second launcher that turns off the automatic registration of listeners
+(`enableTestExecutionListenerAutoRegistration(false)`). If such a launcher runs a specification of Spock while a suite is
+open, the specification is credited to the suite, and an overlap of the two stays hidden. While any other test class is
+open, its initializers of `@Shared` fields are reported as an overlap
+(`aSpecificationOfALauncherWithoutListenersIsNotNoticedInASuite` of `EndToEndTest`).
 
 ## 8. Selection
 
