@@ -147,7 +147,7 @@ A reason can end with `Git reports ... as unchanged, but its bytes, usually its 
 
 That happens if an editor or a script wrote the file with other line endings than a checkout does, for example with `\n` in a clone with `core.autocrlf=true`. It is the file here, or the file at the time of the recording:
 
-. Delete the file and restore it with `git checkout -- <file>`. Edits that you did not commit are lost, so look at the file first.
+. Delete the file and restore it with `+git checkout -- <file>+`. Edits that you did not commit are lost, so look at the file first.
 . If the plan still names it, the recording had the other bytes. Record a new baseline from a fresh checkout. `testGateMergeCoverage` prints a `Warning:` with the names of such files.
 
 [#generated]
