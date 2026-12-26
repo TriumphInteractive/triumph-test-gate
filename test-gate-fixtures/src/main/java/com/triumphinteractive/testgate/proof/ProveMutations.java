@@ -87,6 +87,8 @@ public final class ProveMutations {
         System.out.printf("%d of %d mutants chosen%n", mutants.size(), all.size());
 
         long start = System.nanoTime();
+        Revision revision = Revision.of(root);
+        System.out.printf("Mutants of %s on %s at %s%n", app, lane, revision);
         require(template.gradle(logs.resolve("baseline.log"), "-PtestGateCollect=true", "testGateMergeCoverage"),
                 "baseline.log");
         System.out.printf("Baseline of %s on %s recorded in %d s%n", app, lane, seconds(start));
@@ -120,6 +122,7 @@ public final class ProveMutations {
 
     private static SortedMap<String, Object> summary(List<Result> results) {
         SortedMap<String, Integer> decisions = new TreeMap<>();
+        revision.addTo(document);
         SortedMap<String, Integer> codes = new TreeMap<>();
         long percent = 0;
         int scoped = 0;

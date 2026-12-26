@@ -45,7 +45,7 @@
 ./gradlew :test-gate-fixtures:proveMutations -Plane=grails8 -Papp=spring-boot-app -Pgenerated=true -Psample=20
 ----
 
-`ESCAPED` means that the gate missed a failure, and the task fails. For a mutant that was run with the gate, no selected test failed, or the gate passed although one did. With the cross-check, a test class failed in the complete run that the plan had not selected, and the output names it. A generated mutant only gets a plan, and if that is `SCOPED`, the complete run. The gate itself does not run its tests. The summary and `test-gate-fixtures/build/proof/<app>-<lane>/result.json` contain the number of scoped, full, escaped, and not compiling mutants, the reason codes of the full runs, and the average share of the selected test classes in scoped plans.
+`ESCAPED` means that the gate missed a failure, and the task fails. For a mutant that was run with the gate, no selected test failed, or the gate passed although one did. With the cross-check, a test class failed in the complete run that the plan had not selected, and the output names it. `FAILED` means that something else differs from what the mutant should show, and it fails the task as well. That includes a gate build that ended without a receipt, for example because its Gradle daemon was killed: it says nothing about the mutant, and the output has the cause that Gradle gave. A generated mutant only gets a plan, and if that is `SCOPED`, the complete run. The gate itself does not run its tests. The summary and `test-gate-fixtures/build/proof/<app>-<lane>/result.json` contain the number of scoped, full, escaped, and not compiling mutants, the reason codes of the full runs, and the average share of the selected test classes in scoped plans. In `result.json`, `gitRevision` and `gitDirty` name the commit that the proof ran on, and whether the checkout had changes that are not in it.
 
 The proof has limits. Generated mutants change one method, literal, or text each. They do not add or remove members, and they do not cover SQL, configuration files, messages, or attributes in templates. A literal that is part of a constant expression is changed in the source, so a mutant can also fail to compile. A full run is not checked for whether it was necessary.
 
@@ -65,7 +65,7 @@ The drill uses the published plugins on `spring-boot-app`. It adds a test that r
 * `testGateClearKillSwitch` fails without `--reason`, and with one it removes the switch and appends to the audit log
 * the run after that is scoped again
 
-The result of each check is in `test-gate-fixtures/build/drill/<lane>/result.json`, and the output of each build in `logs` next to it.
+The result of each check is in `test-gate-fixtures/build/drill/<lane>/result.json`, with `gitRevision` and `gitDirty` like the results of the mutants, and the output of each build in `logs` next to it.
 
 == Measuring the Recording
 

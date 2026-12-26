@@ -73,6 +73,8 @@ public final class ProveKillSwitch {
     public static void main(String[] args) throws Exception {
         Path root = Path.of(args[0]);
         Path work = Path.of(args[3]);
+        Revision revision = Revision.of(root);
+        System.out.println("Kill-switch drill on " + args[2] + " at " + revision);
         Workspace.delete(work);
         Files.createDirectories(work.resolve("logs"));
         SortedMap<String, String> versions = Lanes.versions(root, args[2], APP);
@@ -85,6 +87,7 @@ public final class ProveKillSwitch {
         document.put("app", APP);
         document.put("lane", args[2]);
         document.put("versions", versions);
+        revision.addTo(document);
         document.put("checks", drill.checks);
         CanonicalJson.writeFile(work.resolve("result.json"), document);
         System.out.printf("%d of %d checks passed. Results: %s%n", drill.checks.size() - drill.failed,
