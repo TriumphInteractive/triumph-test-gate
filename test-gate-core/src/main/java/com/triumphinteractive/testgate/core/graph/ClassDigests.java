@@ -89,9 +89,9 @@ final class ClassDigests {
         return result;
     }
 
-    String shape() {
+    String shape(int classAccess) {
         Text text = new Text();
-        text.add(node.version, node.access, node.name, node.signature, node.superName).list(node.interfaces);
+        text.add(node.version, classAccess, node.name, node.signature, node.superName).list(node.interfaces);
         text.add(node.outerClass, node.outerMethod, node.outerMethodDesc).list(node.permittedSubclasses);
         annotations(text, node.visibleAnnotations, node.invisibleAnnotations,
                 node.visibleTypeAnnotations, node.invisibleTypeAnnotations);

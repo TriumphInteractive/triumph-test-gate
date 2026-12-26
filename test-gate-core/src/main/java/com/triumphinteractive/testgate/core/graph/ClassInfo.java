@@ -21,6 +21,7 @@ import java.util.TreeSet;
  * @param testClass      compiled from a test source set
  * @param abstractType   has the abstract flag in the class file
  * @param spockFeatures  names in Spock feature metadata, since the JVM method names are generated
+ * @param concreteShapeDigest shape of an abstract class with just its abstract flag cleared, else null
  */
 public record ClassInfo(
         String name,
@@ -32,12 +33,13 @@ public record ClassInfo(
         boolean interfaceType,
         boolean testClass,
         boolean abstractType,
-        SortedSet<String> spockFeatures) {
+        SortedSet<String> spockFeatures,
+        String concreteShapeDigest) {
 
     public ClassInfo(String name, String sourceFile, String shapeDigest, SortedMap<String, String> methodDigests,
             SortedSet<String> supertypes, SortedSet<String> annotations, boolean interfaceType, boolean testClass) {
         this(name, sourceFile, shapeDigest, methodDigests, supertypes, annotations, interfaceType, testClass,
-                false, new TreeSet<>());
+                false, new TreeSet<>(), null);
     }
 
     /**

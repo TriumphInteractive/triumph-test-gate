@@ -58,7 +58,7 @@ public final class GraphFixture {
     public GraphFixture makeAbstract(String name) {
         ClassInfo old = classes.get(name);
         return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
-                old.annotations(), old.interfaceType(), old.testClass(), true, old.spockFeatures()));
+                old.annotations(), old.interfaceType(), old.testClass(), true, old.spockFeatures(), old.shapeDigest()));
     }
 
     public GraphFixture body(String name, String method, String digest) {

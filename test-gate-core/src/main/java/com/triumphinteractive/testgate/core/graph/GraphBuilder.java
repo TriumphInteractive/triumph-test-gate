@@ -175,7 +175,7 @@ public final class GraphBuilder {
                     (type.access & Opcodes.ACC_INTERFACE) != 0,
                     testClass,
                     (type.access & Opcodes.ACC_ABSTRACT) != 0,
-                    Collections.unmodifiableSortedSet(type.spockFeatures)));
+                    Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest));
         }
         return names;
     }

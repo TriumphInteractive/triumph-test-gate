@@ -56,6 +56,7 @@ final class ScannedClass {
     final List<String> memberClasses = new ArrayList<>();
 
     final String shapeDigest;
+    final String concreteShapeDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
     final SortedSet<String> suiteMembers = new TreeSet<>();
@@ -131,7 +132,9 @@ final class ScannedClass {
         }
 
         ClassDigests digests = new ClassDigests(node);
-        this.shapeDigest = digests.shape();
+        this.shapeDigest = digests.shape(access);
+        this.concreteShapeDigest = (access & Opcodes.ACC_ABSTRACT) == 0 ? null
+                : digests.shape(access & ~Opcodes.ACC_ABSTRACT);
         this.methodDigests = digests.methods();
         this.uses = references.uses;
         this.nest = references.nest;

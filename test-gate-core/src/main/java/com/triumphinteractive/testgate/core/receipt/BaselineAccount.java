@@ -320,6 +320,15 @@ final class BaselineAccount {
         }
     }
 
+    /** Making the parent abstract alone does not shrink a table or a repetition count. */
+    private boolean changedBeyondAbstract(String test) {
+        String name = test.replace('.', '/');
+        ClassInfo before = input.base().classes().get(name);
+        ClassInfo now = input.head().classes().get(name);
+        return now.concreteShapeDigest() != null && (!before.shapeDigest().equals(now.concreteShapeDigest())
+                || !before.methodDigests().equals(now.methodDigests()));
+    }
+
     private boolean handedDown(String test) {
         return head.isAbstract(test) && base.hasClass(test) && !base.isAbstract(test) && editedClass(test);
     }
@@ -350,7 +359,7 @@ final class BaselineAccount {
         int most = 0;
         for (Map<String, Integer> tasks : runs.values()) {
             int ran = tasks.values().stream().mapToInt(Integer::intValue).sum();
-            if (ran >= then || fewerRows(test, unit, before, tasks.size())) {
+            if (ran >= then || changedBeyondAbstract(test) && fewerRows(test, unit, before, tasks.size())) {
                 return new Inherited(ran, true);
             }
             most = Math.max(most, ran);
