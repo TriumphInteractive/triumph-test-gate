@@ -9,6 +9,7 @@ import com.sun.nio.file.ExtendedOpenOption;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.TemporaryRepository;
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
@@ -359,7 +360,7 @@ class MainTest {
         project.clearResults();
         project.report("AdderTest", "one()");
         project.expect(0, "verify", project.verifyRequest());
-        String head = project.repo.git("rev-parse", "HEAD").strip();
+        String head = ThrowawayGit.head(project.root);
 
         Map<String, Object> request = project.checkReceiptRequest();
         project.expect(0, "check-receipt", request);

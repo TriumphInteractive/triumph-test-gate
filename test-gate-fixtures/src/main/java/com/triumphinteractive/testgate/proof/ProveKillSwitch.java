@@ -96,8 +96,7 @@ public final class ProveKillSwitch {
         Files.writeString(workspace.file("src/test/java/com/example/teashop/HiddenReadTest.java"), TEST_SOURCE);
         Path build = workspace.file("build.gradle");
         Files.writeString(build, Files.readString(build) + BUILD_SCRIPT);
-        workspace.git("add", "-A");
-        workspace.git("commit", "-q", "-m", "Drill");
+        workspace.commit("Drill");
         if (gradle("baseline", "-PtestGateCollect=true", "testGateMergeCoverage") != 0) {
             throw new IllegalStateException("The recording failed, see " + logs.resolve("baseline.log"));
         }

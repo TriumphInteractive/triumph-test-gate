@@ -4,10 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -178,12 +178,8 @@ class RealEngineTest {
                 + "\nrepositories { " + repository + " }\n" + script);
         // The baseline stays untracked here, as in projects that keep it as an artifact of the build server.
         project.write(".gitignore", "build/\n.gradle/\n");
-        for (List<String> command : List.of(List.of("init", "-q"), List.of("add", "-A"),
-                List.of("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "Baseline"))) {
-            List<String> git = new ArrayList<>(List.of("git", "-c", "core.autocrlf=false"));
-            git.addAll(command);
-            assertEquals(0, new ProcessBuilder(git).directory(directory.toFile()).inheritIO().start().waitFor());
-        }
+        ThrowawayGit.init(directory);
+        ThrowawayGit.commitAll(directory, "Baseline");
         return project;
     }
 }

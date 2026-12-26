@@ -59,12 +59,8 @@ final class Workspace {
         Files.write(dir.resolve("gradle.properties"), properties);
         Files.writeString(dir.resolve(".gitignore"), "build/\n.gradle/\n.test-gate/\n");
 
-        workspace.git("init", "-q");
-        workspace.git("config", "core.autocrlf", "false");
-        workspace.git("config", "user.name", "proof");
-        workspace.git("config", "user.email", "proof@example.com");
-        workspace.git("add", "-A");
-        workspace.git("commit", "-q", "-m", "Baseline");
+        ThrowawayGit.init(dir);
+        workspace.commit("Baseline");
         return workspace;
     }
 
@@ -80,12 +76,11 @@ final class Workspace {
     }
 
     void git(String... arguments) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>(List.of("git"));
-        command.addAll(List.of(arguments));
-        Path log = file("build/git.log");
-        if (run(command, log) != 0) {
-            throw new IllegalStateException(String.join(" ", command) + ":\n" + Files.readString(log));
-        }
+        ThrowawayGit.run(dir, arguments);
+    }
+
+    void commit(String message) throws IOException, InterruptedException {
+        ThrowawayGit.commitAll(dir, message);
     }
 
     /** Runs Gradle and returns its exit code. The output goes to {@code log}. */

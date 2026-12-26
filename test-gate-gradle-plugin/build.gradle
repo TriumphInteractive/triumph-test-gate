@@ -17,6 +17,10 @@ dependencies {
     stubRuntimeCompileOnly libs.junit.platform.launcher
     testImplementation gradleTestKit()
     testImplementation project(':test-gate-core')
+    // The Git repositories of the tests. Only that: the engine of the proof harness is not a part of it.
+    testImplementation(project(':test-gate-fixtures')) {
+        transitive = false
+    }
 }
 
 gradlePlugin {

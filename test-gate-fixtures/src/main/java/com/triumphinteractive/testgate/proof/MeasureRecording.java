@@ -175,8 +175,7 @@ public final class MeasureRecording {
                 + System.nanoTime() + "\norg.gradle.daemon.idletimeout=300000\n");
         Path build = workspace.file("build.gradle");
         Files.writeString(build, Files.readString(build) + BUILD_SCRIPT);
-        workspace.git("add", "-A");
-        workspace.git("commit", "-q", "-m", "Measurement");
+        workspace.commit("Measurement");
 
         String output = gradle("environment", "measureEnvironment");
         SortedMap<String, Object> environment = new TreeMap<>();
@@ -371,6 +370,7 @@ public final class MeasureRecording {
         return text.toString().replaceAll(" *\\R", "\n");
     }
 
+    /** Reads the state of this checkout, which has the configuration of the user, for example for line endings. */
     private static String git(Path root, String... arguments) throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of("git"));
         command.addAll(List.of(arguments));

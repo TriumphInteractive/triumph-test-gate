@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.charset.StandardCharsets;
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -41,14 +41,6 @@ class RealEngineReceiptTest {
         return fixture.fixture(script);
     }
 
-    static String head(Path repository) throws Exception {
-        Process git = new ProcessBuilder("git", "rev-parse", "HEAD").directory(repository.toFile())
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
-        String id = new String(git.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-        assertEquals(0, git.waitFor());
-        return id;
-    }
-
     /** The reasons of a failed check: what the task says after the line that names the command. */
     private static String refused(TestProject project, String... options) {
         String[] arguments = new String[options.length + 1];
@@ -68,7 +60,7 @@ class RealEngineReceiptTest {
         project.run(MERGE, COLLECT);
         project.run(VERIFY);
         assertTrue(project.passed());
-        String head = head(project.directory);
+        String head = ThrowawayGit.head(project.directory);
 
         // What the engine added to its two files, and what the plugin has to leave alone when it reads them.
         assertEquals("", project.json(SELECTION).get("project"));

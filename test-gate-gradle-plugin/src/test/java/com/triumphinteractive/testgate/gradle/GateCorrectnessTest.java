@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -203,9 +204,7 @@ class GateCorrectnessTest {
         String test = "src/test/java/com/example/shapes/CircleTest.java";
         project.write(test, project.read(test).replace("class CircleTest {",
                 "class CircleTest {\n    static class Helper { }\n"));
-        assertEquals(0, new ProcessBuilder("git", "-c", "core.autocrlf=false", "-c", "user.name=test", "-c",
-                "user.email=test@example.com", "commit", "-q", "-a", "-m", "Add a helper")
-                .directory(directory.toFile()).inheritIO().start().waitFor());
+        ThrowawayGit.commitAll(directory, "Add a helper");
         project.run(MERGE, COLLECT, "-Pfast");
         assertFalse(project.reports("test").contains("com.example.shapes.CircleTest"));
         breakCircle(project);

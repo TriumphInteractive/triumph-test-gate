@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.triumphinteractive.testgate.proof.ThrowawayGit;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,11 +44,8 @@ class ProjectShapesTest {
 
     /** Adds files before the recording, which needs a clean working tree. */
     private void commit(Path repository) throws Exception {
-        for (List<String> command : List.of(List.of("git", "init", "-q"),
-                List.of("git", "-c", "core.autocrlf=false", "add", "-A"),
-                List.of("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "x"))) {
-            assertEquals(0, new ProcessBuilder(command).directory(repository.toFile()).inheritIO().start().waitFor());
-        }
+        ThrowawayGit.init(repository);
+        ThrowawayGit.commitAll(repository, "x");
     }
 
     private static Object decision(TestProject project, String path) {
