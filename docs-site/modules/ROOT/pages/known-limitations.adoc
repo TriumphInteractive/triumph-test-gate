@@ -111,7 +111,7 @@ Changing a class name, method name or parameter types removes one identity and a
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
 
 One of two suites below the same suite::
-If an outer suite runs two suites that both list a class, the class runs twice below the outer suite. Removing it from one of the two fails with `FEWER_TESTS`, although the edit was intended and the other suite still runs the class. The gate accepts a removed member only if the outer suite does not reach the class on any way any more. +
+If an outer suite runs two suites that both list a class, the class runs twice below the outer suite. Removing it from one of the two fails with `FEWER_TESTS`, although the edit was intended and the other suite still runs the class. The gate accepts a removed member only if the outer suite does not reach the class by any path any more. +
 *What to do:* review the removal and record a new baseline.
 
 Package selectors and JUnitParams::

@@ -52,7 +52,7 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`project` |The directory of the Gradle project in the repository, empty for the root. It tells the plans of several gates in one build apart
 |`baseCommit`, `headCommit`, `dirty` |The commit of the baseline that the files were compared with, the current commit, and whether Git sees a difference between the working tree and the current commit. `baseCommit` is `null` if the baseline is missing or can't be read, if its receipt is not acceptable, or if this clone does not have its commit. It is set if only the toolchain differs. A file that Git ignores does not make the tree dirty: see `localFiles`
 |`baseRef` |The value of `testGate.baseRef`. Information only
-|`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline files. `null` only if there is no baseline that can be read. A baseline that can be read, but whose receipt or commit is not usable, still has them, because the check compares the results with it
+|`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline files. `null` only if there is no baseline that can be read and comes from one commit with all tests green. A baseline that can be read, but whose receipt or commit is not usable, still has them, because the check compares the results with it
 |`headGraphSha256` |Digest of the graph of the current code. Always set
 |`appendOnlyEnforced` |The value of `enforceAppendOnlyTestEdits`
 |`toolchain` |See <<toolchain>>
