@@ -54,7 +54,7 @@ public final class ProveMutations {
     record Verdict(Outcome outcome, String problem) {
     }
 
-    private record Result(Mutant mutant, Outcome outcome, String problem, SortedMap<String, Object> data) {
+    record Result(Mutant mutant, Outcome outcome, String problem, SortedMap<String, Object> data) {
 
         boolean passed() {
             return outcome.passes();
@@ -130,17 +130,26 @@ public final class ProveMutations {
         document.put("mutants", results.stream().map(Result::data).toList());
         CanonicalJson.writeFile(work.resolve("result.json"), document);
         results.stream().filter(result -> !result.passed()).forEach(result -> System.out.println(line(result)));
-        System.out.println("Summary: " + document.get("summary"));
+        Map<String, Object> summary = CanonicalJson.object(document.get("summary"), "summary");
+        System.out.println("Summary: " + summary);
+        System.out.printf("Evidence for the selection: %s SCOPED mutants that broke a test. %s SCOPED mutants broke none, "
+                + "and for %s FULL mutants only the decision was checked.%n", summary.get("scopedThatBrokeATest"),
+                summary.get("scopedThatBrokeNoTest"), summary.get("full"));
         System.out.printf("%d of %d mutants behaved as expected. Results: %s%n", results.size() - failed, results.size(),
                 work.resolve("result.json"));
         return failed == 0;
     }
 
-    private static SortedMap<String, Object> summary(List<Result> results) {
+    /**
+     * Only a {@code SCOPED} mutant that broke a test says something about the selection. One that broke none passes
+     * with every selection, and for {@code FULL} no test runs. So both are counted apart.
+     */
+    static SortedMap<String, Object> summary(List<Result> results) {
         SortedMap<String, Integer> decisions = new TreeMap<>();
         SortedMap<String, Integer> codes = new TreeMap<>();
         long percent = 0;
         int scoped = 0;
+        int broke = 0;
         for (Result result : results) {
             Map<String, Object> data = result.data();
             if (data.get("decision") == null) {
@@ -149,6 +158,8 @@ public final class ProveMutations {
             decisions.merge(data.get("decision").toString(), 1, Integer::sum);
             if (data.get("decision").equals("SCOPED")) {
                 scoped++;
+                broke += Stream.of("failedTests", "fullRunFailedTests").map(data::get)
+                        .anyMatch(tests -> tests instanceof SortedSet<?> red && !red.isEmpty()) ? 1 : 0;
                 percent += 100L * (Integer) data.get("selected") / (Integer) data.get("total");
             } else {
                 CanonicalJson.strings(new ArrayList<>((SortedSet<?>) data.get("reasonCodes")), "reasonCodes")
@@ -157,6 +168,8 @@ public final class ProveMutations {
         }
         SortedMap<String, Object> summary = new TreeMap<>();
         summary.put("scoped", decisions.getOrDefault("SCOPED", 0));
+        summary.put("scopedThatBrokeATest", broke);
+        summary.put("scopedThatBrokeNoTest", scoped - broke);
         summary.put("full", decisions.getOrDefault("FULL", 0));
         summary.put("fullReasonCodes", codes);
         summary.put("escaped", count(results, Outcome.ESCAPED));

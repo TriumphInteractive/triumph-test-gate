@@ -52,6 +52,29 @@ class ProveMutationsTest {
         assertThrows(IllegalStateException.class, () -> ProveMutations.reports(workspace()));
     }
 
+    /** A mutant that no test notices would pass with an empty selection too, so it is no evidence. */
+    @Test
+    void summaryCountsTheMutantsThatBrokeATest() {
+        Map<String, Object> summary = ProveMutations.summary(List.of(
+                result("SCOPED", Set.of(), Set.of(":test p.OneTest")),
+                result("SCOPED", Set.of(":test p.OneTest"), null),
+                result("SCOPED", Set.of(), Set.of()),
+                result("FULL", Set.of(), null)));
+        assertEquals(3, summary.get("scoped"));
+        assertEquals(2, summary.get("scopedThatBrokeATest"));
+        assertEquals(1, summary.get("scopedThatBrokeNoTest"));
+        assertEquals(1, summary.get("full"));
+    }
+
+    private static ProveMutations.Result result(String decision, Set<String> gated, Set<String> complete) {
+        TreeMap<String, Object> data = new TreeMap<>(Map.of("decision", decision, "selected", 1, "total", 4,
+                "reasonCodes", new TreeSet<>(Set.of("POLICY_PATH")), "failedTests", new TreeSet<>(gated)));
+        if (complete != null) {
+            data.put("fullRunFailedTests", new TreeSet<>(complete));
+        }
+        return new ProveMutations.Result(null, Outcome.PASSED, null, data);
+    }
+
     @Test
     void killCountsOnlyIfTheGateReportedIt() throws IOException {
         report("test", "p.OneTest", 1);
