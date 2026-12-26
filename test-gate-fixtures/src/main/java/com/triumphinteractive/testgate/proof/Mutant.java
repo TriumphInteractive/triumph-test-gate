@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedSet;
-import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** One deliberate defect, or one change that must not be scoped. */
@@ -37,22 +36,6 @@ record Mutant(String id, String category, String expected, SortedSet<String> kil
                 Files.delete(file);
             }
         }
-    }
-
-    /** What the mutant changes, for JSON. A text that an edit does not have is left out. */
-    List<Object> describeEdits() {
-        List<Object> result = new ArrayList<>();
-        for (Edit edit : edits) {
-            Map<String, Object> value = new TreeMap<>(Map.of("path", edit.path()));
-            if (edit.find() != null) {
-                value.put("find", edit.find());
-            }
-            if (edit.replacement() != null) {
-                value.put("replacement", edit.replacement());
-            }
-            result.add(value);
-        }
-        return result;
     }
 
     static List<Mutant> read(Path file) throws IOException {

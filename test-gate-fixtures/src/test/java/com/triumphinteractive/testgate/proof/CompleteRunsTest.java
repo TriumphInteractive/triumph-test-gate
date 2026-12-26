@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.proof;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -12,6 +13,7 @@ import com.triumphinteractive.testgate.proof.CompleteRuns.Run;
 import com.triumphinteractive.testgate.proof.ProveMutations.Outcome;
 import com.triumphinteractive.testgate.proof.ProveMutations.Result;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -49,13 +51,18 @@ class CompleteRunsTest {
     void fixture() throws IOException {
         root = Files.createDirectories(directory.resolve("checkout"));
         template = Files.createDirectories(root.resolve("template"));
-        environment = new TreeMap<>(Map.of("JAVA_HOME", directory.resolve("jdk").toString(),
-                "GRADLE_USER_HOME", directory.resolve("user").toString()));
+        environment = Workspace.environment(variables()::get);
         write("jdk/release", "JAVA_VERSION=\"21.0.11\"\n");
         write("checkout/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=gradle-9.9.4-bin.zip\n");
         write("checkout/template/src/main/java/A.java", "class A { int right; }\n");
         write("checkout/template/build.gradle", "id 'gate' version '0.1'\nurl = '" + root.toUri() + "repo'\n");
-        write("checkout/template/gradle.properties", "junitVersion=6.0.3\n");
+        write("checkout/template/gradle.properties", "junitVersion=6.0.3\norg.gradle.jvmargs=-Xmx1g\n");
+    }
+
+    /** What the archive looks at in the session that starts a proof. */
+    private Map<String, String> variables() {
+        return new TreeMap<>(Map.of("JAVA_HOME", directory.resolve("jdk").toString(),
+                "GRADLE_USER_HOME", directory.resolve("user").toString(), "SystemRoot", "C:\\Windows"));
     }
 
     @Test
@@ -75,7 +82,7 @@ class CompleteRunsTest {
     void everyInfluenceCounts() throws IOException {
         archive().store(MUTANT, TASKS, RED);
         differs("checkout/template/src/main/java/A.java", "class A { int righT; }\n");
-        differs("checkout/template/gradle.properties", "junitVersion=6.1.3\n");
+        differs("checkout/template/gradle.properties", "junitVersion=6.1.3\norg.gradle.jvmargs=-Xmx1g\n");
         differs("checkout/template/src/main/resources/new.txt", "");
         differs("checkout/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=gradle-9.9.5-bin.zip\n");
         differs("jdk/release", "JAVA_VERSION=\"21.0.12\"\n");
@@ -83,6 +90,53 @@ class CompleteRunsTest {
         differs("user/init.d/company.gradle", "println 'hello'\n");
         environment.put("SERVER_PORT", "1");
         assertNull(archive().find(MUTANT, TASKS), "another environment");
+    }
+
+    /** Two proofs never have the same crash file. Every other option changes the builds. */
+    @Test
+    void ofTheOptionsForTheDaemonsOnlyTheCrashFileDoesNotCount() throws IOException {
+        archive().store(MUTANT, TASKS, RED);
+        String properties = "junitVersion=6.0.3\norg.gradle.jvmargs=-Xmx1g";
+        differs("checkout/template/gradle.properties", properties + " -Dspring.profiles.active=x\n");
+        differs("checkout/template/gradle.properties", properties + " -XX:ErrorFile=C:/a/hs.log -Xmx256m\n");
+        write("checkout/template/gradle.properties", properties + " -XX:ErrorFile=C:/a/hs.log\n");
+        assertNotNull(archive().find(MUTANT, TASKS));
+    }
+
+    @Test
+    void completeRunsHaveTheSameEnvironmentInEverySession() {
+        Map<String, String> session = variables();
+        session.putAll(Map.of("PATH", "/tools", "TEMP", "/session", "SERVER_PORT", "1", "JAVA_TOOL_OPTIONS", "-Dx=y",
+                "TESTGATE_DAEMON_OPTIONS", "-Xmx256m", "GRADLE_OPTS", "-Dx=y"));
+        assertEquals(environment, Workspace.environment(session::get));
+        for (String name : List.of("SERVER_PORT", "JAVA_TOOL_OPTIONS", "TESTGATE_DAEMON_OPTIONS", "GRADLE_OPTS")) {
+            assertFalse(environment.containsKey(name), name);
+        }
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            assertTrue(environment.keySet().containsAll(List.of("SystemRoot", "SystemDrive", "ComSpec", "PATH",
+                    "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")), environment.toString());
+        }
+        session.remove("JAVA_HOME");
+        assertThrows(NullPointerException.class, () -> Workspace.environment(session::get));
+    }
+
+    /** The same text can mean another library tomorrow. */
+    @Test
+    void versionsThatMoveAreRefused() throws IOException {
+        for (String version : List.of("6.1.0-SNAPSHOT", "6.+", "+", "latest.release",
+                "[6.0,7.0)", "[6.0, )", "(,7.0]")) {
+            write("checkout/template/gradle.properties", "junitVersion=" + version + "\n");
+            assertThrows(IllegalStateException.class, this::archive, version);
+            write("checkout/template/gradle.properties", "junitVersion=6.0.3\n");
+            write("checkout/template/build.gradle", "implementation 'a:b:" + version + "'\n");
+            assertThrows(IllegalStateException.class, this::archive, version);
+            write("checkout/template/build.gradle", "id 'gate' version '0.1'\n");
+        }
+        archive();
+        // Ours is a snapshot most of the time, and it has no part in the run.
+        write("checkout/template/build.gradle", "id 'gate' version '0.2-SNAPSHOT'\n");
+        assertThrows(IllegalStateException.class, this::archive);
+        Influences.of(root, template, "0.2-SNAPSHOT", environment);
     }
 
     /** Neither has a part in a run without the gate. The live controls would show it if that changed. */
@@ -107,7 +161,7 @@ class CompleteRunsTest {
     void withoutJava21NothingIsArchived() throws IOException {
         write("jdk/release", "JAVA_VERSION=\"25.0.1\"\n");
         assertThrows(IllegalStateException.class, this::archive);
-        environment.remove("JAVA_HOME");
+        Files.delete(directory.resolve("jdk/release"));
         assertThrows(IllegalStateException.class, this::archive);
     }
 
@@ -128,13 +182,16 @@ class CompleteRunsTest {
         for (String member : List.of("tests", "failedTests", "exitCode", "commit", "inputs")) {
             Map<String, Object> content = content(text);
             content.remove(member);
-            SealedJson.write(entry, content);
+            CompleteRuns.write(entry, content);
             assertNull(archive().find(MUTANT, TASKS), "without " + member);
         }
         Map<String, Object> content = content(text);
         content.put("exitCode", 0);
-        SealedJson.write(entry, content);
+        CompleteRuns.write(entry, content);
         assertNull(archive().find(MUTANT, TASKS), "red tests and a green build");
+        content.put("exitCode", 1L + Integer.MAX_VALUE);
+        CompleteRuns.write(entry, content);
+        assertNull(archive().find(MUTANT, TASKS), "no exit code");
 
         // The next live run replaces it.
         assertEquals(Outcome.PASSED, check(archive(), false, RED, Set.of(ONE)).outcome());
@@ -160,6 +217,12 @@ class CompleteRunsTest {
         assertEquals(Outcome.ESCAPED, escaped.outcome());
         assertNull(escaped.data().get("reusedFrom"));
         assertEquals(2, runs);
+
+        // It ran live to settle a doubt, and not as a control. The two must agree all the same.
+        assertFalse(escaped.data().containsKey("control"));
+        Result differs = check(archive, false, run(1, TWO), Set.of(TWO));
+        assertEquals(Outcome.FAILED, differs.outcome());
+        assertFalse(differs.data().containsKey("control"));
     }
 
     @Test
@@ -177,6 +240,7 @@ class CompleteRunsTest {
             assertEquals(Outcome.FAILED, differs.outcome());
             assertEquals(false, differs.data().get("control"));
             assertTrue(differs.problem().contains("no reused run of this proof counts"), differs.problem());
+            assertTrue(differs.problem().contains("exit code " + other.exit()), differs.problem());
         }
         assertTrue(RED.sameAs(archive.find(MUTANT, TASKS)), "the entry stays as evidence");
     }
@@ -188,10 +252,44 @@ class CompleteRunsTest {
         assertNull(archive.find(MUTANT, TASKS), "a class has no report");
         check(archive, false, run(1), Set.of(ONE));
         assertNull(archive.find(MUTANT, TASKS), "failed for something else than a test");
+    }
 
-        Files.writeString(directory.resolve("m.full.log"), "Gradle build daemon disappeared unexpectedly");
-        crossCheck(archive, false, RED, Set.of(ONE));
-        assertNull(archive.find(MUTANT, TASKS), "lost its daemon after the last report");
+    /** Also if it did so after the last report, when everything looks complete, and also without an archive. */
+    @Test
+    void aCompleteRunThatLostItsDaemonNeverPasses() throws Exception {
+        // Not UTF-8, as a log on Windows can be.
+        Files.write(directory.resolve("m.full.log"), "\u00e9 Gradle build daemon disappeared unexpectedly"
+                .getBytes(StandardCharsets.ISO_8859_1));
+        CompleteRuns archive = archive();
+        for (CompleteRuns used : new CompleteRuns[] {null, archive}) {
+            Result lost = crossCheck(used, false, RED, Set.of(ONE));
+            assertEquals(Outcome.FAILED, lost.outcome());
+            assertTrue(lost.problem().contains("lost its daemon"), lost.problem());
+        }
+        assertNull(archive.find(MUTANT, TASKS));
+        assertEquals(Outcome.ESCAPED, crossCheck(archive, false, RED, Set.of(TWO)).outcome(), "what it showed holds");
+        assertNull(archive.find(MUTANT, TASKS));
+
+        archive.store(MUTANT, TASKS, RED);
+        Result control = crossCheck(archive, true, RED, Set.of(ONE));
+        assertEquals(Outcome.FAILED, control.outcome());
+        assertFalse(control.data().containsKey("control"), "it has confirmed nothing");
+    }
+
+    /** With the single repetition that a lost daemon gets. */
+    @Test
+    void aCompleteRunThatLostItsDaemonIsRepeatedOnce() throws Exception {
+        CompleteRuns archive = archive();
+        int before = runs;
+        Result second = ProveMutations.repeatedAfterALoss(directory, "m", () -> {
+            Files.writeString(directory.resolve("m.full.log"),
+                    runs == before ? "Gradle build daemon disappeared unexpectedly" : "BUILD");
+            return crossCheck(archive, false, RED, Set.of(ONE));
+        });
+        assertEquals(Outcome.PASSED, second.outcome());
+        assertTrue(second.data().containsKey("repeated"));
+        assertEquals(before + 2, runs);
+        assertNotNull(archive.find(MUTANT, TASKS), "the second run is complete");
     }
 
     @Test

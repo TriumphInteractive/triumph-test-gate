@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.proof;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,6 +93,8 @@ public final class ProveMutations {
     /** Null to run everything here and now. */
     private CompleteRuns archive;
     private SortedSet<String> controls = new TreeSet<>();
+    /** Of the complete runs. Null for the one of this process. */
+    private SortedMap<String, String> environment;
 
     private ProveMutations(Options options) {
         this.options = options;
@@ -138,7 +141,8 @@ public final class ProveMutations {
         if (options.archive() != null) {
             useArchive(template, mutants);
         }
-        List<Result> results = runAll(template, mutants, Math.min(options.workers(), mutants.size()));
+        int workers = Math.min(options.workers(), mutants.size());
+        List<Result> results = runAll(template, mutants, workers);
         long failed = results.stream().filter(result -> !result.passed()).count();
         SortedMap<String, Object> document = new TreeMap<>();
         document.put("schemaVersion", 1);
@@ -149,7 +153,7 @@ public final class ProveMutations {
         document.put("generated", options.generated());
         document.put("crossCheck", options.crossCheck());
         document.put("available", all.size());
-        document.put("workers", options.workers());
+        document.put("workers", workers);
         document.put("controls", controls);
         document.put("summary", summary(results));
         document.put("mutants", results.stream().map(Result::data).toList());
@@ -173,9 +177,9 @@ public final class ProveMutations {
             // The commit would not say what an entry was made with.
             throw new IllegalStateException("-PproofArchive needs a checkout without changes");
         }
-        SortedMap<String, Object> influences =
-                Influences.of(root, template.file(""), options.version(), System.getenv());
-        archive = new CompleteRuns(options.archive(), influences);
+        environment = Workspace.environment(System::getenv);
+        archive = new CompleteRuns(options.archive(),
+                Influences.of(root, template.file(""), options.version(), environment));
         if (options.generated() || options.crossCheck()) {
             controls = archive.controls(mutants, inventory(template).keySet(), revision.commit());
         }
@@ -312,7 +316,8 @@ public final class ProveMutations {
     }
 
     private static boolean lostADaemon(Path log) throws IOException {
-        return Files.readString(log).contains(LOST_DAEMON);
+        // Any byte is a character here: a log has the encoding of the machine.
+        return Files.readString(log, StandardCharsets.ISO_8859_1).contains(LOST_DAEMON);
     }
 
     private static String logName(Mutant mutant) {
@@ -440,7 +445,7 @@ public final class ProveMutations {
         List<String> arguments = new ArrayList<>(inventory(workspace).keySet());
         arguments.addAll(List.of("--continue", "--no-build-cache"));
         long start = System.nanoTime();
-        int exit = workspace.gradle(log, arguments.toArray(String[]::new));
+        int exit = workspace.gradle(log, environment, arguments.toArray(String[]::new));
         Reports reports = reports(workspace);
         data.put("fullRunSeconds", seconds(start));
         return new CompleteRuns.Run(reports.all(), reports.red(), exit, revision.commit());
@@ -448,7 +453,8 @@ public final class ProveMutations {
 
     /**
      * Compares the selection with a complete run. An archived one can only confirm the selection: whatever else it
-     * would say is settled by a live one. For a control both run, and the two must agree.
+     * would say is settled by a live one. For a control both run, and the two must agree. A live run that lost its
+     * daemon never confirms anything, even if every report was there by then.
      *
      * @param archive null to run live and keep nothing
      */
@@ -468,17 +474,23 @@ public final class ProveMutations {
         }
         CompleteRuns.Run now = live.run();
         Result result = compare(mutant, now, known, selected, log.getFileName().toString(), data);
+        if (lostADaemon(log)) {
+            return result.outcome() == Outcome.ESCAPED ? result : new Result(mutant, Outcome.FAILED,
+                    "the complete run lost its daemon, see " + log.getFileName(), data);
+        }
         if (archived == null) {
-            if (archive != null && now.isComplete(known) && !lostADaemon(log)) {
+            if (archive != null && now.isComplete(known)) {
                 archive.store(mutant, inventory.keySet(), now);
             }
             return result;
         }
-        data.put("control", now.sameAs(archived));
+        if (control) {
+            data.put("control", now.sameAs(archived));
+        }
         return now.sameAs(archived) || result.outcome() == Outcome.ESCAPED ? result
-                : new Result(mutant, Outcome.FAILED, "the archived run of " + archived.commit() + " broke "
-                        + archived.red() + " and this one " + now.red() + " of " + now.all().size()
-                        + " test classes, so no reused run of this proof counts, see " + log.getFileName(), data);
+                : new Result(mutant, Outcome.FAILED, "the archived run of " + archived.commit() + " "
+                        + archived.describe() + ", and this one " + now.describe()
+                        + ", so no reused run of this proof counts, see " + log.getFileName(), data);
     }
 
     /** @param log where the run is described */

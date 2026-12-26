@@ -11,8 +11,13 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.SortedMap;
+import java.util.TimeZone;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 /** A standalone copy of a fixture in its own Git repository. */
@@ -22,8 +27,6 @@ final class Workspace {
     private static final long TIMEOUT_MINUTES = 15;
     /** For each build of a fixture. */
     static final List<String> BUILD_OPTIONS = List.of("--console=plain", "--stacktrace", "--max-workers=2");
-    /** Names a variable with options for the daemons of the fixtures, see where it is used. */
-    static final String DAEMON_OPTIONS = "TESTGATE_DAEMON_OPTIONS";
 
     private final Path root;
     private final Path dir;
@@ -61,7 +64,7 @@ final class Workspace {
         // Builds with equal options share their daemons, across checkouts too, and a daemon can end together with the
         // program that started it. An option of its own keeps a proof apart, for example -XX:ErrorFile=<file>. A system
         // property does not, because Gradle does not compare it.
-        String options = System.getenv(DAEMON_OPTIONS);
+        String options = System.getenv("TESTGATE_DAEMON_OPTIONS");
         properties.add("org.gradle.jvmargs=-Xmx1g" + (options == null ? "" : " " + options));
         properties.add("org.gradle.configuration-cache=true");
         Files.write(dir.resolve("gradle.properties"), properties);
@@ -93,17 +96,24 @@ final class Workspace {
 
     /** Runs Gradle and returns its exit code. The output goes to {@code log}. */
     int gradle(Path log, String... arguments) throws IOException, InterruptedException {
+        return gradle(log, null, arguments);
+    }
+
+    /** @param environment all variables of the build, or null for those of this process */
+    int gradle(Path log, Map<String, String> environment, String... arguments)
+            throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of(
                 root.resolve(WINDOWS ? "gradlew.bat" : "gradlew").toString(), "-p", dir.toString()));
         command.addAll(BUILD_OPTIONS);
         command.addAll(List.of(arguments));
-        return run(command, log);
-    }
-
-    private int run(List<String> command, Path log) throws IOException, InterruptedException {
         Files.createDirectories(log.getParent());
-        Process process = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
-                .redirectOutput(log.toFile()).start();
+        ProcessBuilder builder = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
+                .redirectOutput(log.toFile());
+        if (environment != null) {
+            builder.environment().clear();
+            builder.environment().putAll(environment);
+        }
+        Process process = builder.start();
         process.getOutputStream().close();
         if (!process.waitFor(TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -111,6 +121,42 @@ final class Workspace {
             throw new IllegalStateException("Timed out, see " + log);
         }
         return process.exitValue();
+    }
+
+    /**
+     * A small environment that is the same in every session of a user on a machine. Spring reads each variable as a
+     * property, so an archived run must say which ones there were, and most of a session have no part in a build.
+     *
+     * @param variable finds the value of a variable, or null
+     */
+    static SortedMap<String, String> environment(UnaryOperator<String> variable) {
+        String java = Objects.requireNonNull(variable.apply("JAVA_HOME"), "-PproofArchive needs JAVA_HOME");
+        String gradle = variable.apply("GRADLE_USER_HOME");
+        Path home = Path.of(System.getProperty("user.home"));
+        SortedMap<String, String> result = new TreeMap<>();
+        result.put("JAVA_HOME", java);
+        result.put("GRADLE_USER_HOME", gradle == null ? home.resolve(".gradle").toString() : gradle);
+        result.put("TZ", TimeZone.getDefault().getID());
+        if (WINDOWS) {
+            String system = Objects.requireNonNull(variable.apply("SystemRoot"), "SystemRoot is not set");
+            String local = home + "\\AppData\\Local";
+            result.put("SystemRoot", system);
+            result.put("SystemDrive", system.substring(0, 2));
+            result.put("ComSpec", system + "\\System32\\cmd.exe");
+            result.put("PATH", java + "\\bin;" + system + "\\System32;" + system);
+            result.put("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+            result.put("USERPROFILE", home.toString());
+            result.put("APPDATA", home + "\\AppData\\Roaming");
+            result.put("LOCALAPPDATA", local);
+            result.put("TEMP", local + "\\Temp");
+            result.put("TMP", local + "\\Temp");
+        } else {
+            result.put("PATH", java + "/bin:/usr/bin:/bin");
+            result.put("HOME", home.toString());
+            result.put("LANG", "C.UTF-8");
+            result.put("TMPDIR", "/tmp");
+        }
+        return result;
     }
 
     private static void replaceFirst(Path file, String find, String replacement) throws IOException {
