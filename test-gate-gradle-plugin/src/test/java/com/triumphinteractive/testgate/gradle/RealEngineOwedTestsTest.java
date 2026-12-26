@@ -431,8 +431,9 @@ class RealEngineOwedTestsTest {
         project.write(properties, props.replace("@Property boolean positive(@ForAll int n) { return true; }", ""));
         project.write(WORD_TEST, vintage.replace("@Test public void other() {}", "").replace("\"z\"", "\"new\""));
         String removed = project.run(VERIFY).getOutput();
-        for (String method : List.of("other", "verify", "positive", "other()")) {
-            assertTrue(removed.contains("removed '" + method + "'"), removed);
+        for (String declaration : List.of("'other' of demo.RulesTest", "'verify' of demo.RulesTest",
+                "'positive' of demo.WordProps", "'other' of demo.WordTest")) {
+            assertTrue(removed.contains("removed " + declaration), removed);
         }
         project.write(WORD_TEST, vintage.replace(", \"z\"", ""));
         project.run(VERIFY);
