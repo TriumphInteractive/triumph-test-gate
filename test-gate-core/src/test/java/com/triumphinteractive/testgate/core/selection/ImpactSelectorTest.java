@@ -50,6 +50,8 @@ class ImpactSelectorTest {
     private final SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
     private final List<ChangedFile> changes = new ArrayList<>();
     private final List<Reason> baselineProblems = new ArrayList<>();
+    /** Changed files of which Git reports no change. */
+    private final SortedSet<String> hidden = new TreeSet<>();
     private final SortedMap<String, String> weakened = new TreeMap<>();
     private final List<String> alwaysFull = new ArrayList<>();
     private final List<String> ignored = new ArrayList<>();
@@ -95,9 +97,12 @@ class ImpactSelectorTest {
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
+        SortedMap<String, String> digests = new TreeMap<>();
+        changes.stream().filter(change -> !hidden.contains(change.path()) && !localFiles.contains(change.path()))
+                .forEach(change -> digests.put(change.path(), change.status() == Status.DELETED ? null : "digest"));
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
-                new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>(), sources, localFiles), weakened,
+                new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         canaries, readers, ".test-gate/baseline/graph.json"::equals),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
@@ -1227,5 +1232,70 @@ class ImpactSelectorTest {
         killSwitch = "Tripped.";
         forceFull = true;
         full("POLICY_PATH", "UNMAPPED_FILE", "TEST_WEAKENED", "KILLSWITCH_ACTIVE", "FORCED");
+    }
+
+    /**
+     * Another line ending of a file that Git calls unchanged. Whatever reason the file is, the decision is the one
+     * for a change that Git reports, and only the message says more.
+     */
+    @Test
+    void fileThatGitCallsUnchangedChangesOnlyTheMessage() {
+        String test = "src/test/java/p/ATest.java";
+        base.files.add("views/x.html");
+        base.unknownUsers.put("views/x.html", "nobody names it.");
+        base.files.add("templates/mail.html");
+        base.edge("class:p/A", "file:templates/mail.html", "view");
+        boot.put("p/A", set("boot()V"));
+        head().body("p/A", "boot()V", "2");
+        List<String> files = List.of("build.gradle", "notes.txt", ".gitattributes", "views/x.html",
+                "templates/mail.html", A, test);
+        files.forEach(this::changed);
+        weakened.put(test, "test() changed.");
+        Selection reported = full("POLICY_PATH", "UNANALYZABLE_FILE", "UNMAPPED_FILE", "UNMAPPED_FILE", "UNMAPPED_FILE",
+                "TEST_WEAKENED", "BOOT_METHOD_CHANGED", "BOOT_VIEW_CHANGED");
+        assertTrue(reported.escalations().stream().noneMatch(reason -> reason.message().contains("Git reports")),
+                reported.toString());
+
+        hidden.addAll(files);
+        Selection unseen = select();
+        List<Reason> withoutHint = new ArrayList<>();
+        for (Reason reason : unseen.escalations()) {
+            String file = reason.path().getFirst().substring(NodeIds.FILE.length());
+            String hint = " Git reports " + file + " as unchanged, but its bytes, usually its line endings, differ "
+                    + "from the recording. Delete the file and restore it with git checkout. If it still differs, "
+                    + "record a new baseline from a fresh checkout.";
+            assertTrue(reason.message().endsWith("." + hint), reason.message());
+            withoutHint.add(new Reason(reason.code(), reason.subject(), reason.message().replace(hint, ""),
+                    reason.path()));
+        }
+        assertEquals(reported.escalations(), withoutHint);
+        assertEquals(reported, new Selection(unseen.decision(), unseen.naturalDecision(), unseen.baseCommit(),
+                unseen.headCommit(), unseen.dirty(), unseen.changedFiles(), withoutHint, unseen.selectedTests(),
+                unseen.wouldSelect(), unseen.testReasons(), unseen.mayNotRun(), unseen.ignoredChanges()));
+    }
+
+    /** Such a file is in no commit, or it is gone or new: nothing about its bytes would help. */
+    @Test
+    void onlyATrackedFileWithOtherBytesHasOneMoreSentence() {
+        hidden.add("notes.txt");
+        for (Status status : List.of(Status.ADDED, Status.DELETED)) {
+            changes.clear();
+            changes.add(new ChangedFile("notes.txt", status));
+            assertEquals("Nothing is known about what depends on notes.txt.",
+                    full("UNMAPPED_FILE").escalations().getFirst().message());
+        }
+    }
+
+    @Test
+    void weakenedTestNamesItsFile() {
+        weakened.put("src/test/java/p/ATest.java", "test() changed.");
+        assertEquals("The existing test source src/test/java/p/ATest.java changed: test() changed.",
+                full("TEST_WEAKENED").escalations().getFirst().message());
+        // Many of these reasons are no sentence with a full stop.
+        weakened.put("src/test/java/p/ATest.java", "test 'a' changed");
+        changed("src/test/java/p/ATest.java");
+        hidden.add("src/test/java/p/ATest.java");
+        assertTrue(full("TEST_WEAKENED").escalations().getFirst().message()
+                .contains(" changed: test 'a' changed. Git reports src/test/java/p/ATest.java as unchanged, "));
     }
 }

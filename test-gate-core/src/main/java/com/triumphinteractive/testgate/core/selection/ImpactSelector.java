@@ -40,6 +40,9 @@ public final class ImpactSelector {
             + "with the baseline inventory. If the build generates it, let it write the same content each time. "
             + "policy.ignored may name it only if no production code depends on what changes in it.";
 
+    /** Begins the message about a file that nothing models. */
+    public static final String NOTHING_KNOWN = "Nothing is known about what depends on ";
+
     private final SelectionInput input;
     private final DependencyGraph head;
     private final List<Reason> escalations = new ArrayList<>();
@@ -72,7 +75,8 @@ public final class ImpactSelector {
                 .filter(change -> !input.policy().gateFiles().test(change.path())).sorted().toList();
         checkFiles(changes, checkPolicy(changes));
         input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
-                NodeIds.fileNode(path), "An existing test source changed: " + why, List.of(NodeIds.fileNode(path)))));
+                NodeIds.fileNode(path), "The existing test source " + path + " changed: " + why,
+                List.of(NodeIds.fileNode(path)))));
         // A file that is a reason for a complete run after all was not left out.
         escalations.forEach(reason -> ignoredChanges.removeIf(path -> NodeIds.fileNode(path).equals(reason.subject())));
 
@@ -87,6 +91,7 @@ public final class ImpactSelector {
             choose(canary, "CANARY", "It is configured to run always.", List.of(NodeIds.testNode(canary)));
         }
 
+        escalations.replaceAll(this::withHiddenChange);
         SortedMap<String, SortedSet<String>> wouldSelect = comparable ? restrictToChosen() : known;
         Decision natural = escalations.isEmpty() ? Decision.SCOPED : Decision.FULL;
         if (input.killSwitch() != null) {
@@ -253,6 +258,25 @@ public final class ImpactSelector {
         return local;
     }
 
+    /**
+     * Adds to a reason that begins at a file which Git calls unchanged why it is a changed file, and what to do. Only
+     * the message changes.
+     */
+    private Reason withHiddenChange(Reason reason) {
+        String start = reason.path().isEmpty() ? reason.subject() : reason.path().getFirst();
+        if (!start.startsWith(NodeIds.FILE)) {
+            return reason;
+        }
+        String path = start.substring(NodeIds.FILE.length());
+        if (!input.tree().hiddenFromGit(path)) {
+            return reason;
+        }
+        String message = reason.message() + (reason.message().endsWith(".") ? "" : ".") + " Git reports " + path
+                + " as unchanged, but its bytes, usually its line endings, differ from the recording. Delete the file "
+                + "and restore it with git checkout. If it still differs, record a new baseline from a fresh checkout.";
+        return new Reason(reason.code(), reason.subject(), message, reason.path());
+    }
+
     /** In a source or resource directory and not in the checked-out commit: a local setting, or output of a build. */
     private boolean isLocal(String path) {
         return input.tree().localFiles().contains(path)
@@ -299,7 +323,7 @@ public final class ImpactSelector {
             } else if (!modeled.contains(path) && !explained.contains(path)
                     && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
                 if (!matches(userIgnored, path)) {
-                    problem = "Nothing is known about what depends on " + path + "." + (isLocal(path) ? LOCAL : "");
+                    problem = NOTHING_KNOWN + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
                     ignoredChanges.add(path);
                 }

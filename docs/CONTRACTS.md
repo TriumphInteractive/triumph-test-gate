@@ -253,6 +253,14 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     each time; recorded with `\n` and checked out with `core.autocrlf=true`, and the reverse, where the plan stays
     `SCOPED` with no changed source; a file with mixed line endings, a file with `ident`, with
     `working-tree-encoding`, with a filter, and a pointer of Git LFS, each of which is a change.
+    A tracked file with another entry about which Git reports nothing is hard to find, because `git status` is empty.
+    So a reason whose path begins at such a file (or that is about it, without a path) ends with the sentences
+    `Git reports <path> as unchanged, but its bytes, usually its line endings, differ from the recording. Delete the
+    file and restore it with git checkout. If it still differs, record a new baseline from a fresh checkout.`
+    (**New**). Only the message differs from that of a change that Git reports
+    (`fileThatGitCallsUnchangedChangesOnlyTheMessage`). `merge` prints a line that begins with `Warning:` with the
+    number and up to five paths of the tracked files of the inventory that do not have the ending of a checkout,
+    where Git names one (**New**); the recording succeeds as before.
   - *Attributes.* A changed file with the name `.gitattributes`, in any directory, is `UNMAPPED_FILE` and so `FULL`
     (**Changed**: it was ignored by default). It decides which bytes a checkout writes for other files, Git calls
     those files the same afterwards, and case 2 takes the ending of a checkout for granted. No option turns this
@@ -1359,6 +1367,13 @@ are not in the baseline inventory; plus tests without recorded coverage; plus ca
 cannot tell which change lets the tests run. It is selected whenever any file differs from the baseline (reason
 `NO_COVERAGE`). If its tests are skipped again, that costs nothing. A class in which only some tests were skipped is
 selected through what the others and its conditions ran; what a skipped test alone would have run is not known.
+
+**The summary (Changed).** `selection.json` has every reason, and the decision, `verify`, and the kill-switch use only
+that. The summary on stdout has one line for each reason that says something of its own, up to five, and then the
+number of the other lines. It leaves out an `UNMAPPED_FILE` that says that nothing is known about a file if the same
+file has a `POLICY_PATH`; the other messages of `UNMAPPED_FILE` (`.gitattributes`, a deleted source with classes)
+stay. Reasons with `BOOT_VIEW_CHANGED` for classes with the same top-level class and otherwise the same message are one
+line, which says how many closures and nested classes it stands for. `TEST_WEAKENED` names the file in its message.
 
 **Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
 use, and literal rows at the end of the only table of a Spock feature. Everything else is `TEST_WEAKENED`. The rules

@@ -519,7 +519,8 @@ class MainTest {
         project.repo.write(ADDER_TEST, EngineProject.test("Adder", "one", ""));
         project.graph();
         assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(project.plan()));
-        assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: An existing test source changed: "), project.output);
+        assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: The existing test source " + ADDER_TEST
+                + " changed: "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", false);
         assertEquals("SCOPED", project.plan().get("decision"));
         project.policy.put("enforceAppendOnlyTestEdits", true);
@@ -822,6 +823,9 @@ class MainTest {
         project.repo.write(path, "{}");
         Map<String, Object> selection = project.plan();
         assertEquals(List.of("POLICY_PATH", "UNMAPPED_FILE"), EngineProject.codes(selection));
+        // The plan has both reasons. For a person the rule says it all.
+        assertTrue(project.output.startsWith("FULL: POLICY_PATH: " + path + " matches the rule "), project.output);
+        assertEquals(1, project.output.lines().count(), project.output);
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("wouldSelect"));
         assertEquals(List.of(path), CanonicalJson.array(selection.get("changedFiles"), "changedFiles").stream()
                 .filter(file -> !file.toString().startsWith(".test-gate/baseline/")).toList());

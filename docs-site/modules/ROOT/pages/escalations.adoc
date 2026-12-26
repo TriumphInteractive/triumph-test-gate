@@ -5,11 +5,16 @@ A change that requires all tests is called an escalation. `testGatePlan` then pr
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: An existing test source changed: it was deleted or renamed.
+FULL: TEST_WEAKENED: The existing test source src/integrationTest/java/com/example/OrderFlowTest.java changed: it was deleted or renamed.
   also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
 ----
 
-With more than five reasons, a last line says `and N more reasons in selection.json`.
+With more than five lines, a last line says `and N more reasons in selection.json`.
+
+`selection.json` always has every reason. The output leaves out what would only repeat a line:
+
+* If a file matches a rule (<<POLICY_PATH>>), a second reason that nothing is known about the same file (<<UNMAPPED_FILE>>) is not printed.
+* Groovy closures and nested classes are classes of their own. For <<BOOT_VIEW_CHANGED>>, they are counted in the line of their top-level class.
 
 A full run runs every test that the test tasks find, so the selection can't miss one. This page is for the case that you expected a scoped run: find the code in the table, and read what it means and what to do.
 
@@ -126,8 +131,19 @@ Some messages with this code say more:
 |`The checked-out commit does not contain this path. The gate compares it with the baseline inventory. If the build generates it, let it write the same content each time. policy.ignored may name it only if no production code depends on what changes in it.` |See <<generated>>. An entry in `policy.ignored` is the last way out there, not the first
 |`... changed. It decides which bytes a checkout writes for other files` |A `.gitattributes` file changed, in any directory. No option turns this off. Record a new baseline after the merge
 |`... was deleted, but compiled classes still come from it` |Old class files are left in the build directory. Build again
+|`Git reports ... as unchanged, but its bytes, usually its line endings, differ from the recording`. Other codes can have this addition, too |See <<hidden>>
 |The path of a Git submodule |The submodule is not checked out, is at another commit than the one that is recorded, or has changed files. Check the submodules out for the recording and for every run
 |===
+
+[#hidden]
+=== Files That Git Calls Unchanged
+
+A reason can end with `Git reports ... as unchanged, but its bytes, usually its line endings, differ from the recording`. Git compares a file after its own conversions, so `git status` and `git diff` show nothing. A test reads the bytes, so the gate counts the file as changed.
+
+That happens if an editor or a script wrote the file with other line endings than a checkout does, for example with `\n` in a clone with `core.autocrlf=true`. It is the file here, or the file at the time of the recording:
+
+. Delete the file and restore it with `git checkout -- <file>`. Edits that you did not commit are lost, so look at the file first.
+. If the plan still names it, the recording had the other bytes. Record a new baseline from a fresh checkout. `testGateMergeCoverage` prints a `Warning:` with the names of such files.
 
 [#generated]
 === Files That Git Does Not Track

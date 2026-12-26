@@ -136,7 +136,7 @@ FULL: UNMAPPED_FILE: Nothing is known about what depends on src/test/resources/p
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: An existing test source changed: test 'greetsByName' changed
+FULL: TEST_WEAKENED: The existing test source src/test/java/com/example/GreetingTest.java changed: test 'greetsByName' changed
 
 > The test gate failed (verify):
   NEW_SKIP: com.example.GreetingTest skipped 'greetsByName()' 1 times in :test, and 0 times in the baseline.

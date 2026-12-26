@@ -322,6 +322,7 @@ final class Commands {
             }
         }
         out.accept("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
+        warnAboutLineEndings(sourceFiles, checkedOut);
         List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
                 .filter(test -> !coverage.inventory().values().stream()
                         .anyMatch(tests -> tests.containsKey(test))).toList();
@@ -331,6 +332,21 @@ final class Commands {
         printWithoutTests(withoutTests.stream().filter(test -> !head.undecidedTests().contains(test)).toList(),
                 "test class, for example because its tags are excluded",
                 "test classes, for example because their tags are excluded");
+    }
+
+    /**
+     * Git calls such a file unchanged, so nobody notices it here. It becomes a changed file as soon as Git writes it
+     * again, and in every other checkout. Files that Git ignores or does not convert in a known way have no entry.
+     */
+    private void warnAboutLineEndings(SortedMap<String, FileContent> sourceFiles, Map<String, LineEnding> checkedOut) {
+        List<String> others = sourceFiles.entrySet().stream().filter(file -> checkedOut.containsKey(file.getKey())
+                && file.getValue().ending() != checkedOut.get(file.getKey())).map(Map.Entry::getKey).toList();
+        if (!others.isEmpty()) {
+            out.accept("Warning: " + Summary.number(others.size(), "tracked file") + " of the source directories "
+                    + (others.size() == 1 ? "does" : "do") + " not have the line endings that a checkout writes here: "
+                    + Summary.some(others) + ". Git reports no change, but a plan in another checkout can see a "
+                    + "changed file. Delete such a file, restore it with git checkout, and record again.");
+        }
     }
 
     private void printWithoutTests(List<String> classes, String one, String many) {

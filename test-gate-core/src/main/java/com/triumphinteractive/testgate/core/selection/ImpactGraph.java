@@ -154,7 +154,7 @@ public final class ImpactGraph {
     }
 
     /** Fully qualified name of the top-level class. */
-    static String topLevel(String internalName) {
+    public static String topLevel(String internalName) {
         int simpleName = internalName.lastIndexOf('/') + 1;
         int nested = internalName.indexOf('$', simpleName + 1);
         return (nested < 0 ? internalName : internalName.substring(0, nested)).replace('/', '.');

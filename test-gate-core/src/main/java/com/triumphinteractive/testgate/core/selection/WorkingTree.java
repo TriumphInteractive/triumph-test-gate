@@ -146,6 +146,15 @@ public record WorkingTree(String headCommit, boolean dirty, List<ChangedFile> ch
     }
 
     /**
+     * Whether the checked-out commit has the file, Git reports no change of it since the baseline, and
+     * {@link #comparedWith} still found other bytes than in the baseline.
+     */
+    boolean hiddenFromGit(String path) {
+        return changes.contains(new ChangedFile(path, ChangedFile.Status.MODIFIED)) && !digests.containsKey(path)
+                && !localFiles.contains(path);
+    }
+
+    /**
      * One digest for the files of the source directories, of their paths and bytes.
      *
      * @param stored converts the SHA-256 of a file to the form in which a document may keep it

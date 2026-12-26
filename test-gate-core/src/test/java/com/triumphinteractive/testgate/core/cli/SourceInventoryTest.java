@@ -31,6 +31,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 class SourceInventoryTest {
 
     private static final String RESOURCE = "src/test/resources/expected.txt";
+    private static final String HIDDEN = " Git reports " + RESOURCE + " as unchanged, but its bytes, usually its line "
+            + "endings, differ from the recording. Delete the file and restore it with git checkout. If it still "
+            + "differs, record a new baseline from a fresh checkout.";
 
     private static Path template;
 
@@ -161,6 +164,12 @@ class SourceInventoryTest {
         // Fails if Git sees a difference.
         project.repo.git("diff", "--quiet", "--", "src");
         isFullFor("other bytes", RESOURCE);
+        assertEquals("FULL: UNMAPPED_FILE: Nothing is known about what depends on " + RESOURCE + "." + HIDDEN,
+                project.output.strip());
+
+        project.repo.write(RESOURCE, "BAD\n");
+        isFullFor("other bytes", RESOURCE);
+        assertFalse(project.output.contains("Git reports"), "Git sees this change: " + project.output);
     }
 
     /** Checks a file out again, as Git writes it with the attributes and settings of now. */
@@ -232,6 +241,46 @@ class SourceInventoryTest {
         checkOutAgain(RESOURCE);
         assertEquals("one\ntwo\n", Files.readString(project.root.resolve(RESOURCE)));
         isFullFor("other bytes", RESOURCE);
+        assertTrue(project.output.contains(HIDDEN), project.output);
+    }
+
+    /** Git calls the working tree clean, so the recording succeeds, and only this line says what comes of it. */
+    @Test
+    void recordingWarnsAboutTrackedFilesWithOtherLineEndingsThanACheckout() throws Exception {
+        String mixed = "src/test/resources/mixed.txt";
+        String ignored = "src/test/resources/ignored.txt";
+        String binary = "src/test/resources/data.bin";
+        project.repo.write(".gitattributes", "*.txt text eol=lf\n*.bin -text\n");
+        project.repo.write(".gitignore", "build/\n" + ignored + "\n");
+        project.repo.write(RESOURCE, "one\ntwo\n");
+        project.repo.write(mixed, "one\ntwo\n");
+        project.repo.write(binary, "one\r\ntwo\n");
+        project.repo.write(ignored, "one\r\ntwo\r\n");
+        project.repo.commit();
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        assertFalse(project.output.contains("Warning"), project.output);
+
+        project.repo.write(RESOURCE, "one\r\ntwo\r\n");
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        String after = ". Git reports no change, but a plan in another checkout can see a changed file. Delete such a "
+                + "file, restore it with git checkout, and record again.";
+        assertTrue(project.output.lines().toList().contains("Warning: 1 tracked file of the source directories does "
+                + "not have the line endings that a checkout writes here: " + RESOURCE + after), project.output);
+
+        project.repo.write(mixed, "one\r\ntwo\n");
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        assertTrue(project.output.lines().toList().contains("Warning: 2 tracked files of the source directories do not "
+                + "have the line endings that a checkout writes here: " + RESOURCE + ", " + mixed + after),
+                project.output);
+
+        checkOutAgain(RESOURCE);
+        checkOutAgain(mixed);
+        project.graph();
+        project.expect(0, "merge", project.mergeRequest());
+        assertFalse(project.output.contains("Warning"), project.output);
     }
 
     @Test

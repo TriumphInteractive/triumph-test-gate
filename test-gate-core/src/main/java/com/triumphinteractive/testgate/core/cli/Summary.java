@@ -1,9 +1,17 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
+import com.triumphinteractive.testgate.core.selection.ImpactGraph;
+import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.SequencedMap;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.function.Consumer;
@@ -12,7 +20,7 @@ import java.util.function.Consumer;
 final class Summary {
 
     private static final int TOP_REASONS = 5;
-    private static final int TOP_IGNORED = 5;
+    private static final int TOP_FILES = 5;
 
     private Summary() {
     }
@@ -22,9 +30,9 @@ final class Summary {
         if (selection.decision() == Decision.SCOPED) {
             out.accept("SCOPED: " + scoped);
         } else {
-            List<Reason> reasons = selection.escalations();
-            out.accept("FULL: " + line(reasons.getFirst()));
-            reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.accept("  also: " + line(reason)));
+            List<String> reasons = lines(selection.escalations());
+            out.accept("FULL: " + reasons.getFirst());
+            reasons.stream().skip(1).limit(TOP_REASONS - 1).forEach(reason -> out.accept("  also: " + reason));
             if (reasons.size() > TOP_REASONS) {
                 out.accept("  and " + number(reasons.size() - TOP_REASONS, "more reason") + " in selection.json");
             }
@@ -35,14 +43,60 @@ final class Summary {
         List<String> ignored = selection.ignoredChanges();
         if (!ignored.isEmpty()) {
             out.accept("  policy.ignored leaves out " + number(ignored.size(), "changed file") + ": "
-                    + String.join(", ", ignored.subList(0, Math.min(TOP_IGNORED, ignored.size())))
-                    + (ignored.size() > TOP_IGNORED ? " and " + (ignored.size() - TOP_IGNORED) + " more" : ""));
+                    + some(ignored));
         }
     }
 
+    /**
+     * One line for each reason that says something of its own. The plan keeps them all.
+     *
+     * <p>That nothing is known about a file adds nothing to a rule that names it. Closures and nested classes are
+     * classes of their own, but whoever reads the message has written one class.
+     */
+    static List<String> lines(List<Reason> reasons) {
+        Set<String> withRule = new HashSet<>();
+        reasons.stream().filter(reason -> reason.code().equals("POLICY_PATH"))
+                .forEach(reason -> withRule.add(reason.subject()));
+        SequencedMap<List<String>, List<Reason>> groups = new LinkedHashMap<>();
+        for (Reason reason : reasons) {
+            if (reason.code().equals("UNMAPPED_FILE") && withRule.contains(reason.subject())
+                    && reason.message().startsWith(ImpactSelector.NOTHING_KNOWN)) {
+                continue;
+            }
+            List<String> group = List.of(reason.code(), reason.subject(), reason.message());
+            if (reason.code().equals("BOOT_VIEW_CHANGED")) {
+                // The rest of the message can be about another file. Then it is no repetition.
+                String name = className(reason);
+                group = List.of(reason.code(), ImpactGraph.topLevel(name),
+                        reason.message().replace(name.replace('/', '.'), ""));
+            }
+            groups.computeIfAbsent(group, key -> new ArrayList<>()).add(reason);
+        }
+        return groups.values().stream().map(Summary::line).toList();
+    }
+
     /** The code is what the documentation and {@code selection.json} list a reason under. */
-    private static String line(Reason reason) {
-        return reason.code() + ": " + reason.message();
+    private static String line(List<Reason> group) {
+        Reason first = group.getFirst();
+        String line = first.code() + ": " + first.message();
+        int others = group.size() - 1;
+        if (others == 0) {
+            return line;
+        }
+        String name = className(first);
+        String topLevel = ImpactGraph.topLevel(name);
+        return line + " The same holds for " + others + (name.replace('/', '.').equals(topLevel) ? "" : " other")
+                + (others == 1 ? " closure or nested class of " : " closures or nested classes of ") + topLevel + ".";
+    }
+
+    private static String className(Reason reason) {
+        return reason.subject().substring(NodeIds.CLASS.length());
+    }
+
+    /** The first files, and how many more there are. */
+    static String some(List<String> files) {
+        return String.join(", ", files.subList(0, Math.min(TOP_FILES, files.size())))
+                + (files.size() > TOP_FILES ? " and " + (files.size() - TOP_FILES) + " more" : "");
     }
 
     /** To the nearest tenth of a percent. A selection never shows as 0.0%, and less than everything never as 100.0%. */

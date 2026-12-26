@@ -71,7 +71,7 @@ A baseline narrows a run only if all of this is the same as in the recording. Ot
 |The seal key: set in both runs with the same value, or in neither |See <<hmac>> |xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`], or xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`] for another key
 |===
 
-Line endings are no difference: a baseline that was recorded with `\n` is usable in a checkout with `\r\n`, and the reverse. That holds for files as Git checks them out. A file that had other line endings in the recording than a checkout writes there, for example one that an editor saved with `\n` in a clone with `core.autocrlf=true`, is compared by its bytes. It counts as changed as soon as Git writes it again, until the next baseline.
+Line endings are no difference: a baseline that was recorded with `\n` is usable in a checkout with `\r\n`, and the reverse. That holds for files as Git checks them out. A file that had other line endings in the recording than a checkout writes there, for example one that an editor saved with `\n` in a clone with `core.autocrlf=true`, is compared by its bytes. It counts as changed as soon as Git writes it again, until the next baseline. `testGateMergeCoverage` prints a `Warning:` with the names of such files, and xref:escalations.adoc#hidden[Escalations] says what to do about them.
 
 A baseline that may not narrow the run is still read. The run is then compared with its tests, so a test of the baseline that is missing or newly skipped fails the gate as always.
 
@@ -227,7 +227,7 @@ testGate {
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: An existing test source changed: it was deleted or renamed.
+FULL: TEST_WEAKENED: The existing test source src/integrationTest/java/com/example/OrderFlowTest.java changed: it was deleted or renamed.
   also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
 ----
 +
