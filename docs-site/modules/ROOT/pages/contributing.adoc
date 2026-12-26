@@ -10,7 +10,7 @@
 ----
 
 * A change that narrows a rule needs a test for each case that still has to escalate.
-* The mutation proof changes the fixture applications on purpose. A scoped mutant must fail in the selected tests, and a boundary mutant must lead to a full run. It covers both lanes and both applications.
+* The mutation proof changes the fixture applications on purpose. A mutant of the catalog that should stay scoped must fail in the selected tests, and a boundary mutant must lead to a full run. The proof covers both lanes and both applications.
 * Report a missed test as a bug, with the change and the test that fails in a full run. Report security issues {repo-url}/SECURITY.md[privately].
 
 == Mutation Proof Options
@@ -45,7 +45,7 @@
 ./gradlew :test-gate-fixtures:proveMutations -Plane=grails8 -Papp=spring-boot-app -Pgenerated=true -Psample=20
 ----
 
-`ESCAPED` means that a test fails which the gate did not select. The task then fails and names the test classes. The summary and `test-gate-fixtures/build/proof/<app>-<lane>/result.json` contain the number of scoped, full, escaped, and not compiling mutants, the reason codes of the full runs, and the average share of the selected test classes in scoped plans.
+`ESCAPED` means that the gate missed a failure, and the task fails. For a mutant that was run with the gate, no selected test failed, or the gate passed although one did. With the cross-check, a test class failed in the complete run that the plan had not selected, and the output names it. A generated mutant only gets a plan, and if that is `SCOPED`, the complete run. The gate itself does not run its tests. The summary and `test-gate-fixtures/build/proof/<app>-<lane>/result.json` contain the number of scoped, full, escaped, and not compiling mutants, the reason codes of the full runs, and the average share of the selected test classes in scoped plans.
 
 The proof has limits. Generated mutants change one method, literal, or text each. They do not add or remove members, and they do not cover SQL, configuration files, messages, or attributes in templates. A literal that is part of a constant expression is changed in the source, so a mutant can also fail to compile. A full run is not checked for whether it was necessary.
 
@@ -91,7 +91,9 @@ The results are in `test-gate-fixtures/build/measure/<app>-<lane>/`, with the va
 
 == Documentation
 
-`./gradlew :docs-site:antora` builds this site into `build/site`. Gradle downloads the Node.js version that the build needs. In a linked Git worktree, Antora reads the last commit of the branch, not uncommitted changes.
+`./gradlew :docs-site:antora` builds this site into `build/site`. Gradle downloads the Node.js version that the build needs. In a linked Git worktree, check out a local branch first: the build stops on a detached commit. Antora then reads the last commit of the branch, not uncommitted changes.
+
+The index of xref:troubleshooting.adoc[troubleshooting] has to have every message that a user can meet. If you add or change one, add or change it there too, or give it a code that has an entry.
 
 == Design and Releases
 

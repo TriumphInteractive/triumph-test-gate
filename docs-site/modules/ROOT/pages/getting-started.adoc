@@ -1,8 +1,8 @@
 = Getting Started
 
-This page takes one Gradle project from nothing to a first scoped run. The steps need two complete runs of your test suite: one to record a baseline and one in shadow mode. Nothing else is needed: no server, no account, and no option in the build file.
+This page takes one Gradle project from nothing to a first scoped run. It needs two complete runs of your test suite: one to record a baseline and one in shadow mode.
 
-No project at hand? <<example,A tiny example project>> has everything that this page needs, and the outputs on this page come from it.
+No project at hand? <<unreleased,Build the plugin>>, create <<example,the tiny example project>>, and continue with <<record,step 2>>. The outputs on this page come from it.
 
 == Before You Start
 
@@ -27,14 +27,14 @@ Apply it to the Gradle project that contains the tests. One gate covers one proj
 [#unreleased]
 === Until the Release: Build the Plugin from Source
 
-Version `0.1.0` is the first planned release and is *not published yet*. Until it is, build the plugin from a checkout of {repo-url}/README.md[the repository]:
+Version `0.1.0` is the first planned release and is *not published yet*. Until it is, no build can resolve it. Build the plugin from a checkout of {repo-url}/README.md[the repository] first:
 
 [source,bash]
 ----
 ./gradlew publishToTestMavenRepo
 ----
 
-This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`:
+This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`. On Windows, the address looks like `+file:///C:/work/triumph-test-gate/build/test-maven-repo+`:
 
 [source,groovy]
 ----
@@ -68,19 +68,7 @@ plugins {
     id 'com.triumphinteractive.test-gate' version '0.1.0'
 }
 
-repositories {
-    mavenCentral()
-}
-
-dependencies {
-    testImplementation platform('org.junit:junit-bom:6.0.3')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-tasks.named('test') {
-    useJUnitPlatform()
-}
+// keep the existing repositories, dependencies, and useJUnitPlatform()
 ----
 
 === Spring Boot
@@ -114,18 +102,15 @@ The Grails adapter includes the Spring Boot adapter. It adds GSPs, layouts, tag 
 
 === No Configuration Yet
 
-Every option has a default, so there is no `testGate` block to write. The one thing that you choose is the xref:how-it-works.adoc#modes[mode], and you choose it on the command line with `-PtestGateMode=...`. Without the property the mode is `authoritative`: the gate selects tests from the first run on. This page starts with `shadow`, in which all tests run and the gate only reports what it would have selected.
-
-xref:configuration.adoc[Configuration] has the options for later.
+Every option has a default, so there is no `testGate` block to write. You only choose the xref:how-it-works.adoc#modes[mode], on the command line with `-PtestGateMode=...`. This page starts with `shadow`, in which all tests run and the gate only reports what it would have selected. Without the property the mode is `authoritative`, which selects tests.
 
 [#record]
 == 2. Record a Baseline
 
-Add the baseline directory to `.gitignore` for now, and commit everything. A recording with uncommitted changes can't become a baseline.
+Add the line `.test-gate/baseline/` to `.gitignore` for now, and commit everything. A recording with uncommitted changes can't become a baseline.
 
 [source,bash]
 ----
-echo '.test-gate/baseline/' >> .gitignore
 git add -A
 git commit -m "Add Triumph Test Gate"
 ./gradlew testGateMergeCoverage -PtestGateCollect=true
@@ -234,7 +219,7 @@ With only `--file`, it lists every test class that the file can affect. With onl
 == Good to Know
 
 * A plain `./gradlew test` works as before and is not gated.
-* `--tests`, `--test-dry-run`, and an excluded task (`-x`) can't be combined with the gate or a recording. The build fails if you try.
+* `--tests`, `--test-dry-run`, and `-x` on a task that the gate or the recording needs fail the build. `-x` on another task, such as `javadoc`, is fine.
 * A baseline narrows a run only on the system that recorded it: the same operating system, architecture, Gradle version, and Java. On another system everything runs until you xref:ci-setup.adoc#developers[record a baseline there].
 * A test that reads the text of files of the repository needs an entry in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. Tests with ArchUnit and similar libraries, which read compiled classes, need none.
 
@@ -250,12 +235,43 @@ With only `--file`, it lists every test class that the file can affect. With onl
 
 Two classes that don't know each other, each with one test. Use it if you have no project at hand, or if your own project answers `FULL` and you want to see a scoped run first.
 
-Create an empty directory with these seven files. `build.gradle` is the block under <<java>>.
+Do <<unreleased>> first. Then create an empty directory with these seven files, and write the path of your checkout into the first two.
 
 [source,groovy]
 ----
 // settings.gradle
+pluginManagement {
+    repositories {
+        maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+        gradlePluginPortal()
+    }
+}
+
 rootProject.name = 'gate-example'
+----
+
+[source,groovy]
+----
+// build.gradle
+plugins {
+    id 'java'
+    id 'com.triumphinteractive.test-gate' version '0.1.0-SNAPSHOT'
+}
+
+repositories {
+    maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:6.0.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
 ----
 
 [source,text]
@@ -335,7 +351,7 @@ gradle wrapper
 git init
 ----
 
-The outputs on this page are from a local run of exactly these files with a plugin built from source (commit `21c5ea8`) and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. The outputs of xref:ci-setup.adoc[CI setup] and xref:troubleshooting.adoc[troubleshooting] are from the same project and the same plugin, with a second test task and one more test class. The commit in the output of step 2 is different for you.
+The outputs on this page are from a local run of these files with a plugin built from source (commit `21c5ea8`) and a copied wrapper, on Windows 11 with Gradle 9.9.4, Java 21, and the configuration cache. The outputs of xref:ci-setup.adoc[CI setup] and xref:troubleshooting.adoc[troubleshooting] are from the same project with more test classes and a second test task. Some of them were made with later commits. The commit in the output of step 2 is different for you.
 
 [#agent-prompt]
 == With a Coding Agent
@@ -345,9 +361,10 @@ The setup is packaged as an Agent Skill at {repo-url}/skills/triumph-test-gate-s
 [source,text]
 ----
 Set up Triumph Test Gate in this Gradle project:
+0. The plugin is not released. It was built from source with ./gradlew publishToTestMavenRepo in <checkout>. Add <checkout>/build/test-maven-repo to pluginManagement.repositories in settings.gradle and to repositories in build.gradle, and use version 0.1.0-SNAPSHOT.
 1. Apply com.triumphinteractive.test-gate to the project that has the tests. Add com.triumphinteractive.test-gate.spring-boot for Spring Boot 4.1/4.2, or com.triumphinteractive.test-gate.grails for Grails 8/9.
 2. Add no testGate block and do not set testGate.mode. Choose the mode on the command line: -PtestGateMode=shadow. Only if a test reads the text of project files, declare it in policy.sourceReadingTests.
-3. Do not disable rules and do not ignore files to get fewer full runs.
+3. Do not disable rules and do not ignore files to get fewer full runs. Ask me before you change policy.ignored.
 4. Commit, record a baseline with ./gradlew testGateMergeCoverage -PtestGateCollect=true on the clean checkout, and run ./gradlew testGateVerify -PtestGateMode=shadow.
 5. Report the decision, the codes after FULL:, and anything that made the recording uncertain.
 ----

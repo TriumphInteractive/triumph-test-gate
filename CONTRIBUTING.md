@@ -36,7 +36,7 @@ The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app` 
 
 `-PcrossCheck=true` also runs all tests after each scoped mutant, and `-Pgenerated=true -Psample=20` uses mutants derived from the main sources. All options are described in `docs-site/modules/ROOT/pages/contributing.adoc`.
 
-Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The build fails on a cross reference to a page that does not exist. The site is not part of `check`. In a linked worktree, Antora reads the last commit of the branch, not uncommitted changes.
+Build the documentation with `./gradlew :docs-site:antora` and open `build/site/index.html`. The build fails on a cross reference to a page that does not exist. The site is not part of `check`. In a linked worktree, check out a local branch first. Antora then reads the last commit of the branch, not uncommitted changes.
 
 User documentation states what the code does. Check each option, message, and command against the source, run each example, and copy output from a real run.
 

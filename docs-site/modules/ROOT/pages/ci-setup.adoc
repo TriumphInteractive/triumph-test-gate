@@ -116,11 +116,11 @@ jobs:
             .test-gate/killswitch.json
 ----
 
-* Start in shadow mode, as shown. Check once that it took effect: the output says `FULL: SHADOW_MODE: Shadow mode runs everything and checks the selection.`, and the plan in the artifact has `"mode": "shadow"`.
+* Start in shadow mode, as shown. Check once that it took effect: the plan in the artifact has `"mode": "shadow"`, and xref:escalations.adoc#SHADOW_MODE[`SHADOW_MODE`] is among its `escalations`. In the output the code can also stand in an `also:` line, after another reason for the full run.
 * `fetch-depth: 0` matters: the commit of the baseline must be <<reuse,in the clone>>.
 * The restore key has no exact match on purpose. GitHub then takes the newest entry that begins with `restore-keys`.
 * Without a baseline everything runs, so a missing cache entry is not an error.
-* The artifact has the xref:files.adoc#selection[plan], the xref:files.adoc#run-receipt[receipt], and the <<kill-switch,kill-switch file>> if the run wrote one. `.test-gate` is a hidden directory, which the upload action leaves out without `include-hidden-files`. These files contain names of classes, tests, and files.
+* The artifact has the xref:files.adoc#selection[plan], the xref:files.adoc#run-receipt[receipt], and the <<kill-switch,kill-switch file>> if the run wrote one. `.test-gate` is a hidden directory, which the upload action leaves out without `include-hidden-files`. These files contain names of classes, tests, and files, and sometimes xref:configuration.adoc#clear-text[values of system properties].
 * Pin actions to commit SHAs in real workflows.
 
 [#leave-shadow]
@@ -131,10 +131,22 @@ In shadow mode every run executes all tests and compares each failure with what 
 . *Scoped plans happen.* Look at `naturalDecision` and `wouldSelect` in the xref:files.adoc#selection[plans] of real changes. If most plans say `FULL`, find out why first (xref:escalations.adoc[escalations]). A gate that always runs everything has nothing to gain.
 . *Scoped plans leave tests out, and the right ones stay in.* For a few typical changes of your team (a service, a controller, a template, a test), compare `wouldSelect` with the tests that you would have run by hand.
 . *A real failure is caught.* Break something on purpose on a branch: change the result of a method that tests cover. The run must fail, and the failing tests must be in `wouldSelect`. If one is not, the run fails with `MISSED_FAILURE`.
-. *The kill-switch path works in your CI.* After such a `MISSED_FAILURE`, or after one that you provoke with a wrong `ignored` entry on a branch, the file must arrive where <<kill-switch,later runs find it>>, and the next plan must say `FULL: KILLSWITCH_ACTIVE: The selector missed failures at ...`.
+. *The kill-switch path works in your CI.* After a `MISSED_FAILURE`, the file must arrive where <<kill-switch,later runs find it>>, and the next plan must have `KILLSWITCH_ACTIVE` among its reasons. <<drill>> says how to provoke one.
 . *You have read the xref:known-limitations.adoc[known limitations]* and know which of them apply to your tests.
 
 How long that takes is your decision. This project can't give you a number.
+
+[#drill]
+=== Provoke a Missed Failure
+
+Do this on a throwaway branch with a baseline of its own:
+
+. Take a test that reads a file with its own code, such as `data/prices.txt`. Name the file in `policy.ignored`, and don't declare the test in `sourceReadingTests`. That is the mistake.
+. Commit, and record a baseline on the branch. Without this step the edit of the build file requires all tests, and a run that is full anyway can't show a miss.
+. Change the file so that the test fails, and run `./gradlew testGateVerify -PtestGateMode=shadow`. It fails with `MISSED_FAILURE` and writes `.test-gate/killswitch.json`.
+. Let a later run of your CI find the file. Its plan says `KILLSWITCH_ACTIVE`.
+
+Delete the branch, its baseline, and the kill-switch file afterwards.
 
 Then switch the property in the gate job:
 
@@ -160,7 +172,7 @@ The run on the main branch needs the same checkout depth and the same restored b
 
 The gate does not know what a workflow file affects, so a changed one requires all tests with xref:escalations.adoc#UNMAPPED_FILE[`UNMAPPED_FILE`] until a baseline contains the change. That is right for most of them: a workflow can set the Java version, an environment variable, or a Gradle property, and each can change the result of a test.
 
-Don't ignore the whole directory. If single files are known to affect no build, such as `.github/CODEOWNERS` or `.github/dependabot.yml`, name exactly those in xref:configuration.adoc#ignored[`ignored`].
+Don't ignore the whole directory. If single files are known to affect no build and no test reads them, such as `.github/CODEOWNERS` or `.github/dependabot.yml`, name exactly those in xref:configuration.adoc#ignored[`ignored`]. The gate then never looks at them again.
 
 [#storage]
 == Where to Keep the Baseline
@@ -174,6 +186,10 @@ Don't ignore the whole directory. If single files are known to affect no build, 
 |===
 
 Ignore `.test-gate/baseline/` in Git if you don't commit it.
+
+WARNING: The baseline has the values of all JUnit options and of the system properties in `comparedSystemProperties` as clear text. Everybody who can read the storage can read them. Before you share a baseline, check that xref:configuration.adoc#clear-text[none of them is a secret].
+
+Keep only `.test-gate/baseline/` there, never `build/` or `build/test-gate/`: an old receipt could then <<receipts,pass for the result of a later run>>.
 
 Only two jobs should be able to write shared state: the recording job writes the baseline, and the full run on the main branch may write the kill-switch file. Both build reviewed code of a protected branch. Jobs that build pull requests only read.
 
@@ -193,7 +209,7 @@ If the team commits its baseline, a local recording overwrites those three files
 
 === Only the Unit Tests
 
-Every test task of `testGate.testTasks` takes part in every gate run. `-x integrationTest`, `enabled = false`, and a condition that skips such a task fail the gate, because a task that did not run its checks can't be compared with the plan. To leave a task out, take it out of `testTasks`. A Gradle property keeps that out of the build file:
+Every test task of `testGate.testTasks` takes part in every gate run. `-x integrationTest`, `enabled = false`, and a condition that skips such a task fail the gate, because a task that did not run its checks can't be compared with the plan. To leave a task out, take it out of `testTasks`. The gate then knows nothing about its tests, so something else has to run them. A Gradle property keeps the choice out of the build file:
 
 [source,groovy]
 ----
@@ -249,25 +265,55 @@ A pull request can remove or change the file. Protect `.test-gate/` with code ow
 
 `testGateVerify` writes xref:files.adoc#run-receipt[`build/test-gate/receipt.json`], which describes one run: commit, digest of the change set, decision, toolchain, input digests, and executed tests. Archive it together with the plan, `build/test-gate/selection.json`: a receipt is checked against its plan.
 
-A green build is not enough for a release. A build in which the tasks of the gate and the test tasks are all disabled or skipped is green and has no receipt, because no code of the gate ran. A release must therefore ask for the receipt:
+A green build is not enough for a release. A build in which the tasks of the gate and the test tasks are all disabled or skipped is green and has no receipt, because no code of the gate ran. A release must therefore ask for the receipt, in the job that ran the gate:
 
-[source,bash]
+[source,yaml]
 ----
-./gradlew testGateVerify -PtestGateMode=authoritative
-./gradlew testGateCheckReceipt --commit "$GITHUB_SHA" --accept-mode authoritative
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v6
+        with:
+          path: .test-gate/baseline   # only the baseline, never build/test-gate
+          key: test-gate-${{ runner.os }}-${{ runner.arch }}-java21-none
+          restore-keys: test-gate-${{ runner.os }}-${{ runner.arch }}-java21-
+      - name: Run the gate
+        run: ./gradlew testGateVerify -PtestGateMode=authoritative
+      - name: Check the receipt
+        run: ./gradlew testGateCheckReceipt --commit "$GITHUB_SHA" --accept-mode authoritative
+      - name: Release
+        run: ./gradlew publish
 ----
 
-`GITHUB_SHA` stands for the commit that your pipeline releases. Both commands can also be one Gradle call: the check then runs after the gate.
+`GITHUB_SHA` stands for the commit that your pipeline releases, and `publish` for what your release does.
+
+[IMPORTANT]
+====
+The check can't tell whether a receipt is from this job. An older receipt and its plan for the same commit pass it too. A gate build deletes the old receipt as soon as its own code starts, so an old one is left only if Gradle refuses the call before that, for example for a wrong option or a broken settings file, or if the job restores old files. So:
+
+* The check runs only if the gate step of the same job succeeded. That is the default of GitHub Actions. Don't put `if: always()` or `continue-on-error` on these steps.
+* The job starts from a fresh checkout. On a runner that keeps its workspace, delete `build/test-gate` before the gate.
+* The job never restores `build/` or `build/test-gate/` from a cache.
+====
+
+Both commands can also be one Gradle call: `./gradlew testGateVerify -PtestGateMode=authoritative testGateCheckReceipt --commit "$GITHUB_SHA" --accept-mode authoritative`. The check then runs after the gate, and not at all if the gate fails.
 
 `testGateCheckReceipt` reads the receipt and the plan, and without `--commit` the commit that is checked out. It compiles nothing, runs no test, and deletes nothing. It fails unless all of this holds:
 
 [cols="1,3",options="header"]
 |===
 |Check |Meaning
-|The receipt is there |A build that failed early wrote none
+|The receipt is there |A build that failed early wrote none, and neither did a run that stopped with xref:troubleshooting.adoc#test-owners[`TEST_OWNERS`]
 |It is the receipt of a run, with an intact seal |The receipt of a baseline has the same file name
 |The plan is the one that the receipt names |By the digest of the plan file, and the two agree on commit, mode, decision, and project
-|`outcome` is `PASSED` |A failed gate writes a receipt too
+|`outcome` is `PASSED` |A failed gate normally writes a receipt too
 |It is for this project |In a build with several gates
 |It is for the commit of `--commit` |Without the option: the commit that is checked out
 |The run had no uncommitted changes |Otherwise the commit does not say what was tested. `--allow-dirty` accepts it
@@ -282,7 +328,7 @@ A green build is not enough for a release. A build in which the tasks of the gat
 |`--accept-mode <mode>` |A mode that the run may have had. Repeat it for several
 |`--require-hmac` |Accepts only a receipt that is sealed with the key in `TEST_GATE_SEAL_KEY`
 |`--allow-dirty` |Accepts a run with uncommitted changes
-|`--receipt <path>`, `--selection <path>` |Other places than `build/test-gate/`, relative to the project directory. For a release job that downloads both files from the job that ran the gate
+|`--receipt <path>`, `--selection <path>` |Other places than `build/test-gate/`, relative to the project directory. For a release job that downloads both files from the job that ran the gate. That must be a job of the same workflow run, and the release job must need its success (`needs:`)
 |===
 
 After a receipt is accepted, the output looks like this:
@@ -311,8 +357,6 @@ If the check fails, the build fails with one line for each problem. This is the 
 ----
 
 xref:troubleshooting.adoc#check-receipt[Troubleshooting] lists the codes.
-
-A gate run deletes the receipt of the run before it as soon as Gradle has its task graph, so a build that fails later leaves no old receipt. Two cases remain: a build that fails before that, for example because a build script does not compile, and a Gradle process that is killed. `--commit` and the comparison with the plan are what catches those. Never ignore the exit code of the gate.
 
 A `PASSED` receipt with an empty `executedInventory` is possible: nothing that changed since the baseline reaches a test. The evidence is then the green recording of the baseline.
 

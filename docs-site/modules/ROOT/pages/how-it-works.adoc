@@ -27,7 +27,7 @@ Code that runs between two test classes, for example on a request thread, counts
 
 The graph contains typed references of the compiled classes, implementations behind interfaces, class names in string constants, and, with an adapter, views, layouts, tag libraries, and routes. The gate uses the graph of the baseline *and* that of the current code, so deleted and new connections both count.
 
-Classes are compared by content, not by date or debug information. A changed comment affects no test. A changed constant affects every class that the compiler copied it into.
+Classes are compared by content, not by date or debug information. A changed comment therefore selects no test, except those that read the source file: declared in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`], or recognized as readers of class files. A changed constant affects every class that the compiler copied it into.
 
 One kind of test sees more than its references: a test that reads class files, such as an architecture test. The gate xref:configuration.adoc#class-readers[recognizes the usual libraries] and connects such a test with every class of the project.
 
@@ -35,7 +35,7 @@ One kind of test sees more than its references: a test that reads class files, s
 
 The first test of a JVM starts the application context, and later tests reuse it. The recorder puts that startup into a set of its own, the _boot set_, instead of crediting it to the first test. This includes reboots after `@DirtiesContext` or an eviction from the context cache, and the restart of a paused context.
 
-The agent observes the method through which Spring loads contexts for tests. The gate adds no test listener and no context customizer, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
+The agent observes the method through which Spring loads contexts for tests, and a listener of the JUnit Platform tells it which test class runs. The gate adds no listener and no context customizer to Spring, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
 
 The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method xref:escalations.adoc#BOOT_METHOD_CHANGED[requires all tests].
 
@@ -73,7 +73,16 @@ After the tests, `testGateVerify` compares the results of the test tasks with th
 * In a scoped run, the kill-switch was not tripped in the meantime.
 * The commit, the changed files, the graph, the baseline, the toolchain, and the seal key are still those of the plan.
 
-Gradle's JUnit XML report names the class that declares a test. For an inherited `@Nested` class and for the member of a suite class (`@Suite`, or `@RunWith(Suite.class)` of JUnit 4) that is not the class that ran it. Each test task therefore notes which test class ran each result, and the gate counts the result for that class. It also compares these notes with the reports, and fails if they differ.
+Gradle's JUnit XML report names the class that declares a test. For an inherited `@Nested` class and for the member of a suite class (`@Suite`, or `@RunWith(Suite.class)` of JUnit 4) that is not the class that ran it. Each test task therefore notes which test class ran each result, and the gate counts the result for that class. For example, `GroupTest` is a suite with `PriceCalculatorTest`, which also runs on its own:
+
+[source,text]
+----
+                          JUnit XML report             <task>.owners.json
+runs on its own           PriceCalculatorTest          PriceCalculatorTest
+runs in the suite         PriceCalculatorTest          GroupTest > PriceCalculatorTest
+----
+
+The report has the same class name twice. The notes tell the two apart, and the second result counts for `GroupTest`. The gate also compares the notes with the reports, and xref:troubleshooting.adoc#test-owners[fails] if they differ.
 
 A suite class is a test class like any other. A test class that runs on its own and in a suite has results in both ways, and a change that affects it selects both.
 
@@ -90,18 +99,19 @@ The check is strict about what is missing, and it accepts the following:
 |In a full run, test classes that the plan does not name |A full run executes whatever the test tasks find
 |A planned class without a result in one test task, if another task ran it and the baseline had no result for it in this task |Two tasks can share classes and split them by tag
 |A class of the baseline whose tests all ran in another test task, after an edit of its source |A tag moved it. The receipt gets a notice. The same names must have run at least as often as in all tasks of the baseline together
-|A class of the baseline that has no test any more, after an edit of its source |It became abstract, or it stays as a helper. The plan requires all tests because of the edit
+|A class of the baseline that has no test any more, after an edit of its source |It stays as a helper, or it became abstract and a subclass runs its tests. The plan requires all tests because of the edit. Tests that are still in the source and that no class runs fail the run
+|A test class whose file was deleted or renamed |The plan requires all tests because of it. The gate does not compare a new class with an old one of another name, so a reviewer has to look for lost tests
 |A planned class without a result that had no test in the baseline and whose members are the same (`mayNotRun` in the plan) |It is selected in case an edit gave it a test, and it may still have none
 |A planned class without a result of which the graph can't tell whether it is a test, because it depends on a library |The test task ran and found no test in it. The receipt gets a notice
 |Fewer tests in a class whose source was edited in a way that can remove tests |Such an edit requires all tests (xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]), and the counts of the old test then say nothing. With `enforceAppendOnlyTestEdits = false` this holds for every changed test source. It does not hold if the plan could not compare the sources with the commit of the baseline
 |No comparison with the baseline at all |Without a baseline that can be read, and for a test task that was added while all tasks of the baseline are still there. A renamed task is compared with the old one
 |===
 
-So `PASSED` says that the planned classes ran, that no reported test failed, and that nothing went missing compared with the baseline. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.
+So `PASSED` says that the planned classes ran, that no reported test failed, and that no loss and no new skip is unexplained compared with the baseline, if there is one. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.
 
-`PASSED: 0 test classes ran as planned (SCOPED)` is a normal result. The change reaches no test, for example an edited comment, so no test ran.
+`PASSED: 0 test classes ran as planned (SCOPED)` is a normal result. The change reaches no test that the gate knows of, for example an edited comment, so no test ran.
 
-The xref:files.adoc#run-receipt[receipt] records the commit, the digest of the change set, the toolchain, the decision, and the tests. If a check fails, the build fails with a xref:troubleshooting.adoc#verify[code], and the receipt has the outcome `FAILED`.
+The xref:files.adoc#run-receipt[receipt] records the commit, the digest of the change set, the toolchain, the decision, and the tests. If a check fails, the build fails with a xref:troubleshooting.adoc#verify[code], and the receipt has the outcome `FAILED`. Only `TEST_OWNERS` stops the check before there is a receipt.
 
 [#modes]
 == Modes
