@@ -283,7 +283,7 @@ A plain `./gradlew test` is not changed. The rules of this section hold while `t
 Each test task of `testTasks`
 
 * always runs, and never comes from the build cache
-* must use the JUnit Platform and write its JUnit XML report. Several tasks may share a report directory: the gate keeps its own copy of the reports of each task
+* must use the JUnit Platform and write its JUnit XML report. In a gate run and in a recording the gate turns `reports.junitXml.mergeReruns` off for the task, because it needs every attempt of a repeated test. If something turns it on again while the build starts, the task fails. A plain `test` run keeps your setting. Several tasks may share a report directory: the gate keeps its own copy of the reports of each task
 * must take part in every run, even if the plan selects none of its tests. `enabled = false`, a condition (`onlyIf`) that skips it, and `-x` on it fail the gate, because only a task that the gate could look at is known to have the filters, the options, and the class path of the plan. To leave a task out, take it out of `testTasks`
 * must not change its filters, its options, the classes that it looks at, or its class path while the build runs, for example in `doFirst`. The gate compares them before and after the tests, and xref:troubleshooting.adoc#test-task[the task fails] if they differ
 * is skipped by the gate itself if the plan selected none of its tests
@@ -293,7 +293,7 @@ The options `--tests` and `--test-dry-run` on such a task fail the build, becaus
 
 While recording, the gate adds its recorder as a Java agent and as the last entry of the test class path, and turns the parallel execution of JUnit Jupiter off for that run, because the recorder can't tell apart test classes that run at the same time in one JVM. `forkEvery` and `maxParallelForks` stay as they are. Parallel execution of Spock (`runner.parallel`) is not turned off for you: the recording fails and says how to do it.
 
-The `org.gradle.test-retry` plugin is tried in version 1.6.6: its retries run within the selection. Test executers of products that need an account, such as test distribution, are not tried.
+The `org.gradle.test-retry` plugin is tried in version 1.6.6: its retries run within the selection. A flaky test that passes in its retry xref:troubleshooting.adoc#flaky[still fails a gate run]. Test executers of products that need an account, such as test distribution, are not tried.
 
 [#junit-options]
 === JUnit Options

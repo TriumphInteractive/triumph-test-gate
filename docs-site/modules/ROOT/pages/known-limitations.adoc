@@ -207,12 +207,11 @@ Most of these stop the build or the recording with a message. xref:troubleshooti
 * Recording with load-time weaving, or with another Java agent that changes or loads project classes before the recorder. Inline mocks of Mockito 5.23.0 and the probes of JaCoCo 0.8.13 and 0.8.16 are tested. Another JaCoCo version that writes different probes fails the recording.
 * Recording of Spring tests in AOT mode.
 * In a project whose test classes share a context: a cached method that returns a reactive type or a future other than `CompletableFuture`, and a singleton bean that is itself a publisher, such as a `FluxMessageChannel`. xref:escalations.adoc#late-results[The recording fails], so there is no baseline, and no setting changes that.
-* A `@TestFactory` that makes no tests, as the only test of its class, with Gradle 9.0.0. That version writes no report for it, so the recording fails. Gradle 9.4.1, 9.8.0, and 9.9.4 are fine.
 * A test task whose class path contains an archive that the project builds itself, other than the jar of its main classes or test fixtures. That jar must contain xref:configuration.adoc#project-jar[exactly the compiled classes], so a multi-release jar is not supported either.
 * `Test` tasks on JUnit 4 or TestNG (`useJUnit()`, `useTestNG()`), and tasks with `dryRun` or `testDefinitionDirs`.
 * A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`.
 * Compilers with `failOnError = false`.
-* Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
+* Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested, but a flaky test that passes in its retry xref:troubleshooting.adoc#flaky[still fails a gate run]. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
 * Gradle's isolated projects, for the checks of skipped tasks in other projects.
 * Recording that is distributed over several machines.
 * Gradle on a Java older than 21.

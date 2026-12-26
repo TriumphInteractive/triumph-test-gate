@@ -55,10 +55,10 @@ While the gate is active, a `Test` task with failing tests does not fail by itse
 [cols="2,3,3",options="header"]
 |===
 |Code |Meaning |What to do
-|`TEST_FAILED` |A test class has a failed test. Gradle names the test under the heading of the test task, and its report is in `build/reports/tests` |Fix the code or the test. This is the gate doing its job
+|`TEST_FAILED` |A test class has a failed test. Gradle names the test under the heading of the test task, and its report is in `build/reports/tests` |Fix the code or the test. This is the gate doing its job. If a retry plugin repeated the test and it passed then, see <<flaky>>
 |`TASK_NOT_EXECUTED` |A test task with selected tests did not run, or did not finish |Look for the failure that stopped it, above in the output
 |`TEST_NOT_EXECUTED`, `FEWER_TESTS`, `NEW_SKIP` |A test that the plan or the baseline expects has no result, ran less often, or was skipped |See <<missing-tests>>
-|`TEST_OWNERS` |The file in which a test task notes which class ran each inherited `@Nested` test is missing, is from another run, or does not fit the reports. This failure writes no receipt |Run the build again, so that the task writes its reports and the file together. If it happens again, look for another task that writes `TEST-*.xml` files into the report directory
+|`TEST_OWNERS` |Nothing says for certain which test class ran which result. This failure writes no receipt |See <<test-owners>>
 |`UNSELECTED_TEST_EXECUTED` |In a scoped run, a test class has a result in a test task although the plan did not select it. Or a result belongs to a test task that the plan does not know |Look for something that starts test classes apart from the filter of the task, or that writes JUnit XML into the report directory of the task while its tests run. If nothing does, report it
 |`STALE_EXECUTION` |The results of a test task belong to another plan |Two builds shared the build directory. Run again, one build at a time
 |`HEAD_CHANGED`, `WORKING_TREE_CHANGED`, `HEAD_GRAPH_CHANGED` |A file or the commit changed between the plan and the check |See <<tree-changed>>
@@ -72,6 +72,36 @@ While the gate is active, a `Test` task with failing tests does not fail by itse
 A passed check can print lines that begin with `Note:`. They name what the check accepted but could not rule out, and they are also in `notices` of the receipt.
 
 xref:how-it-works.adoc#verification[Verification] lists what a passed check covers and what it does not.
+
+[#flaky]
+=== A Flaky Test Passed in Its Retry
+
+A plugin such as `org.gradle.test-retry` makes each attempt a result of its own. In a gate run every failed result is `TEST_FAILED`, also if a later attempt passed: two results with one name can also be two different tests of which one is broken, and the results do not tell the difference.
+
+Run the build again. If the test does not fail this time, the gate passes. To get rid of the failure for good, fix the test.
+
+In a recording, a test that failed and then passed counts once, and the baseline is as good as one without the failure. There is one exception. A retry can also repeat tests that had passed, for example all invocations of a parameterized method. Then nothing says how many tests have the name, and `testGateMergeCoverage` refuses the recording:
+
+[source,text]
+----
+:test ran '[1] 1' of com.example.PriceListTest 2 times, and a test of this class failed before it passed. A retry also repeats tests that passed, so nothing says how many tests have this name. Record the baseline again.
+----
+
+[#test-owners]
+=== Test Owners
+
+A JUnit XML report names the class that declares a test. If two test classes inherit a `@Nested` class, or a suite class runs other test classes, that is not the class that ran it. Each test task therefore writes `build/test-gate/executions/<task>.owners.json` with all its results and the classes that ran them, and the gate compares it with the reports. The lines begin with `TEST_OWNERS:` in a gate run. A recording prints the same sentences without the code.
+
+[cols="2,3",options="header"]
+|===
+|The message says |What to do
+|`:test has no test owners (<file>). The task writes them each time it runs for the gate or for a recording. Run the build again.` |Something deleted the file after the tests. Look for a task or a second build that cleans the build directory
+|`:test has test reports in <directory> and no execution marker, so it did not finish, ...` |Look for the failure that stopped the test task, above in the output
+|`:test has test owners that are not usable (<file>): ...` |The file is damaged, or it is from another run or another task. Run the build again, one build at a time
+|`:test has test owners that do not agree with its reports (<file>): <class> has '<test>' 1 times executed, ... in the reports, and 0, ... times in the test owners. ...` |Run the build again. If it happens again, another task or a test writes `TEST-*.xml` files into the report directory of the task while its tests run
+|`... The reports have retries that are merged into one test case. Set reports.junitXml.mergeReruns to false for this task.` |The gate turns this option off for its test tasks. Look for what changes the reports after the tests
+|`:test ran '<test>' without a test class. ...` |The test engine has no classes, and the gate selects test classes. Run such tests in a task that is not in `testGate.testTasks`
+|===
 
 [#missing-tests]
 === A Test Is Missing, Skipped, Renamed, or Moved
@@ -260,10 +290,11 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |`... is incomplete: the test JVM of ... did not finish its tests` |A test JVM crashed, was stopped, or called `System.exit`. Look at the output of the test task
 |`... did not run in this recording. Take a task that can be skipped out of testGate.testTasks` |A condition skipped a test task. Run it in the recording, or name the other tasks in `testGate.testTasks`
 |`The test reports of ... are missing` |The task ran, but its JUnit XML directory does not exist. Look for a task or a test that deletes or moves it
-|`Test class ... ran but is in no shard` |The class has a report, but the recorder did not see it run. It ran outside the recorded test JVM
-|`Test class ... is in a shard but has no report` |The recorder saw the class, but there is no JUnit XML for it. Look for something that deletes or filters reports. With Gradle 9.0.0, a class whose only test is a `@TestFactory` without tests has no report either: use a newer Gradle, let the factory make a test, or leave the class out of the task
+|`Test class ... ran but is in no shard` |The class has a result, but the recorder did not see it run. It ran outside the recorded test JVM
+|`Test class ... is in a shard but has no result: it started, and nothing says what it ran` |The recorder saw the class, but Gradle has no result of it. Give the class a test, or leave it out of the task
 |`... returned a ... whose value may be made after the method has returned: the recorder cannot follow that` |See <<uncertain-async>>
-|A message about the test owners of a task, with a file `....owners.json` |Record again. The causes are those of `TEST_OWNERS` in <<verify>>
+|A message about the test owners of a task, with a file `....owners.json` |See <<test-owners>>
+|`... failed before it passed. A retry also repeats tests that passed ...` |Record again. See <<flaky>>
 |`Class ... differs from its class file`, `Class ... has no class file`, or `Class ... was loaded before the recording agent` |Another Java agent, load-time weaving, or a class that is generated at run time changed or added project classes. See xref:known-limitations.adoc#not-supported[what is not supported]
 |`Class ... was recorded with two different contents` |The recording saw one project class with two different contents. Look for two class directories or jars with the same class
 |`Spring AOT mode is not supported`, or a message about a context load that cannot be observed |The recorder could not follow Spring. Record without AOT. If the message is about a delegate or a context class, report it

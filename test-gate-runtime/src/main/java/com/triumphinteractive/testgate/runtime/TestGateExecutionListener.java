@@ -1,6 +1,5 @@
 package com.triumphinteractive.testgate.runtime;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -16,12 +15,11 @@ import org.junit.platform.launcher.TestPlan;
 
 /**
  * Reports the start and end of top-level test classes. The outermost identifier with a class decides; everything below
- * it (nested classes, class templates, methods, invocations, dynamic tests) belongs to that class, whatever its own
- * source is. An engine that has no class level gets one start and end for each method.
+ * it (nested classes, class templates, methods, invocations, dynamic tests, and the members of a suite class) belongs to
+ * that class, whatever its own source is. The engine takes the outermost class of a result in the same way. A test
+ * engine that has no class level gets one start and end for each method.
  */
 public final class TestGateExecutionListener implements TestExecutionListener {
-
-    private static final String SUITE_ENGINE = "junit-platform-suite";
 
     private final TestGateRecorder recorder = TestGateRecorder.current();
     private final Map<UniqueId, Owner> running = new ConcurrentHashMap<>();
@@ -97,16 +95,6 @@ public final class TestGateExecutionListener implements TestExecutionListener {
     }
 
     private String testClass(TestIdentifier identifier) {
-        List<UniqueId.Segment> segments = identifier.getUniqueIdObject().getSegments();
-        for (int i = segments.size() - 1; i >= 0; i--) {
-            if (segments.get(i).getType().equals("engine")) {
-                // A suite class only lists test classes, it is none itself.
-                if (segments.get(i).getValue().equals(SUITE_ENGINE)) {
-                    return null;
-                }
-                break;
-            }
-        }
         TestSource source = identifier.getSource().orElse(null);
         if (source instanceof ClassSource classSource) {
             return topLevel(classSource.getClassName(), classSource::getJavaClass);

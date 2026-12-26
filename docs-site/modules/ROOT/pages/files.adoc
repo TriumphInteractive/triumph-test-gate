@@ -17,7 +17,7 @@ NOTE: The formats have `schemaVersion` 1 and can change before version 1.0. A sc
 |`build/test-gate/selection.json` |The <<selection,plan>> of the last `testGatePlan` |Useful as a CI artifact
 |`build/test-gate/receipt.json` |The <<run-receipt,receipt of the last gate>> |Yes, archive it with the build
 |`build/test-gate/graph.json` |The static graph of the current code |No
-|`build/test-gate/run.json`, `shards/`, `executions/`, `recording/`, `reports/` |Working files of one build. `reports/` has the gate's own copy of the JUnit XML reports of each test task |No
+|`build/test-gate/run.json`, `shards/`, `executions/`, `recording/`, `reports/` |Working files of one build. `reports/` has the gate's own copy of the JUnit XML reports of each test task. `executions/` has a marker for each test task that finished, and xref:troubleshooting.adoc#test-owners[its results with the classes that ran them] |No
 |===
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
@@ -131,7 +131,7 @@ A plan without a baseline, shortened, from a run at commit `10254cb`. Later vers
 |`decision`, `naturalDecision`, `mode`, `baseCommit`, `baseRef`, `planId`, `project`, `sourceFilesSha256` |As in the plan
 |`baselineCoverageSha256`, `baselineGraphSha256`, `headGraphSha256` |As in the plan
 |`selectionSha256` |SHA-256 of the plan file that the run followed. This is another value than the member of the same name inside that file
-|`executedInventory` |The test classes that have a report, by test task. `tests` counts all tests of the class, the skipped and failed ones included
+|`executedInventory` |The test classes that have a result, by test task. `tests` counts all tests of the class, the skipped and failed ones included
 |`toolchain` |See <<toolchain>>
 |`sealAlgorithm`, `seal` |See <<seal>>
 |===

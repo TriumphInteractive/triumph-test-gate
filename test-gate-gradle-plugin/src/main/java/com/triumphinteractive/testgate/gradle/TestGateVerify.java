@@ -74,13 +74,14 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         request.put("tripOnMissedFailure", getTripOnMissedFailure().get());
         request.put("infrastructureFailures", new ArrayList<>(new TreeSet<>(getInfrastructureFailures().get())));
         request.put("output", path(getReceiptFile()));
-        // The engine also writes a receipt when the gate fails. It says so.
+        // The engine also writes a receipt when the gate fails, unless the results have no owners (TEST_OWNERS).
         runProjectEngine("verify", request);
     }
 
     @Override
     String failureHint(String reasons) {
-        return "\nThe receipt has the details: " + getReceiptFile().get().getAsFile()
+        File receipt = getReceiptFile().get().getAsFile();
+        return (receipt.exists() ? "\nThe receipt has the details: " + receipt : "")
                 + "\nWhy a test was selected: testGateExplain --file <changed file> --test <test class>";
     }
 }

@@ -69,6 +69,21 @@ class EndToEndTest {
         assertEquals(List.of("sample/FirstTest"), shard.get("initialized"));
     }
 
+    /** A member class that runs on its own as well is a test class of its own, before and after the suite. */
+    @ParameterizedTest
+    @ValueSource(strings = {"sample.libraries", "sample.nextLibraries"})
+    void whatASuiteRunsBelongsToTheSuite(String libraries) throws Exception {
+        run(libraries, "MemberSuite,FirstTest,SecondTest");
+
+        Map<String, Object> shard = shard();
+        assertComplete(shard);
+        assertEquals(Set.of("sample.FirstTest", "sample.MemberSuite", "sample.SecondTest"), tests(shard).keySet());
+        assertEquals(Set.of("SecondTest", "InSecond", "ClassTemplateTest", "InClassTemplate"),
+                covered(shard, "MemberSuite"));
+        assertEquals(Set.of("SecondTest", "InSecond"), covered(shard, "SecondTest"));
+        assertFalse(covered(shard, "FirstTest").contains("InSecond"));
+    }
+
     @Test
     void spockLifecycleBelongsToTheSpecification() throws Exception {
         run("FirstSpec,SecondSpec");

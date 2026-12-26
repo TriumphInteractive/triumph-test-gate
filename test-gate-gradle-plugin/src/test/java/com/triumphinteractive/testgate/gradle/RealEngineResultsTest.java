@@ -3,16 +3,18 @@ package com.triumphinteractive.testgate.gradle;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Results that a test task of Gradle writes under another name or in another task than the test class of the
@@ -27,15 +29,15 @@ class RealEngineResultsTest {
     private static final String COLLECT = "-PtestGateCollect=true";
     private static final String SELECTION = "build/test-gate/selection.json";
     private static final String COVERAGE = ".test-gate/baseline/coverage.json";
-    private static final String WORD = "src/main/java/demo/Word.java";
+    static final String WORD = "src/main/java/demo/Word.java";
     private static final String COUNT = "src/main/java/demo/Count.java";
-    private static final String WORD_TEST = "src/test/java/demo/WordTest.java";
+    static final String WORD_TEST = "src/test/java/demo/WordTest.java";
     private static final String NESTED = "demo.Base$Cases";
 
     @TempDir
     Path directory;
 
-    private static String word(String result) {
+    static String word(String result) {
         return """
                 package demo;
                 public class Word {
@@ -46,6 +48,11 @@ class RealEngineResultsTest {
 
     /** A Java project with two production classes and a test of the second one. The baseline stays untracked. */
     private TestProject project(String script) throws Exception {
+        return project(directory, "", script);
+    }
+
+    /** The same with one more plugin. */
+    static TestProject project(Path directory, String plugin, String script) throws Exception {
         String repository = "maven { url = uri('" + Path.of(System.getProperty("testgate.mavenRepo")).toUri() + "') }";
         Files.writeString(directory.resolve("settings.gradle"), """
                 pluginManagement { repositories { %s; gradlePluginPortal(); mavenCentral() } }
@@ -56,6 +63,7 @@ class RealEngineResultsTest {
                 plugins {
                     id 'java-library'
                     id 'com.triumphinteractive.test-gate' version '%s'
+                    %s
                 }
                 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
                 repositories { %s; mavenCentral() }
@@ -64,7 +72,7 @@ class RealEngineResultsTest {
                     testImplementation 'org.junit.jupiter:junit-jupiter'
                     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
                 }
-                """.formatted(TestProject.VERSION, repository, System.getProperty("testgate.junit")) + script);
+                """.formatted(TestProject.VERSION, plugin, repository, System.getProperty("testgate.junit")) + script);
         project.write(".gitignore", "build/\n.gradle/\n");
         project.write(WORD, word("word"));
         project.write(COUNT, """
@@ -83,18 +91,18 @@ class RealEngineResultsTest {
         return project;
     }
 
-    private static Object reason(TestProject project, String test) {
+    static Object reason(TestProject project, String test) {
         return ((Map<?, ?>) ((Map<?, ?>) project.json(SELECTION).get("testReasons")).get(test)).get("code");
     }
 
     /**
      * Two test classes inherit a nested class from their base class, and one of them has no test of its own. Gradle
      * reports the nested class as it is declared, once for each of them, and writes no file for the class without a
-     * test of its own. The recording is accepted, an edit that only one of the two ran selects both, and the run has a
-     * receipt.
+     * test of its own. The recording is accepted, an edit that only one of the two ran selects that one alone, and the
+     * run has a receipt.
      *
      * <p>WordTest reaches Word by a name that it puts together while it runs. With a reference in its source the
-     * graph alone would select both classes, as subclasses of one class, and nothing would show the new rule.
+     * graph selects both classes, as subclasses of one class.
      */
     @Test
     void inheritedNestedClassOfTwoTestClassesIsRecordedSelectedAndVerified() throws Exception {
@@ -144,27 +152,21 @@ class RealEngineResultsTest {
         assertEquals(Map.of(":test", List.of()), project.json(SELECTION).get("selectedTests"));
         assertTrue(project.passed());
 
-        // Only the recording knows that WordTest ran Word, so the graph, which takes the subclasses of a class
-        // together, does not lead to PlainTest. PlainTest runs with it, because the reports would not tell the two
-        // apart.
+        // Only the recording knows that WordTest ran Word. PlainTest inherits the same nested class, but
+        // its results are its own, so nothing has to run it, too.
         project.write(WORD, word("ward"));
         project.runTwice(VERIFY);
         assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
-        assertEquals(Map.of(":test", List.of("demo.PlainTest", "demo.WordTest")),
-                project.json(SELECTION).get("selectedTests"));
+        assertEquals(Map.of(":test", List.of("demo.WordTest")), project.json(SELECTION).get("selectedTests"));
         assertEquals("DEPENDENCY_CHANGED", reason(project, "demo.WordTest"));
-        assertEquals("SHARED_RESULTS", reason(project, "demo.PlainTest"));
-        Set<String> selected = project.reports("test");
-        assertFalse(selected.contains("demo.CountTest"), selected.toString());
-        assertEquals(all.stream().filter(report -> !report.equals("demo.CountTest")).collect(Collectors.toSet()),
-                selected);
+        assertEquals(Set.of("demo.WordTest | says() 1/0/0", "demo.WordTest > demo.Base$Cases | inherited() 1/0/0"),
+                TestLedger.rows(project, "", "test", false));
         assertTrue(project.passed());
 
         // A receipt speaks for a commit, so the edit is committed, and with it the baseline that it is compared with.
         RealEngineClassPathTest.commit(directory);
         project.run(VERIFY);
-        assertEquals(Map.of(":test", List.of("demo.PlainTest", "demo.WordTest")),
-                project.json(SELECTION).get("selectedTests"));
+        assertEquals(Map.of(":test", List.of("demo.WordTest")), project.json(SELECTION).get("selectedTests"));
         assertTrue(project.run(CHECK).getOutput().contains("Receipt accepted: PASSED, mode authoritative, commit "
                 + project.json(SELECTION).get("headCommit") + ", decision SCOPED"));
 
@@ -172,18 +174,19 @@ class RealEngineResultsTest {
         project.write(WORD, word("words"));
         BuildResult red = project.fail(VERIFY);
         assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
-        assertEquals("SHARED_RESULTS", reason(project, "demo.PlainTest"));
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.WordTest"), red.getOutput());
         assertFalse(project.passed());
 
-        // The inherited test fails, and its report does not say for which class.
+        // The inherited test fails for each class that runs it, although all its reports have one name.
         project.write(WORD, word("ward"));
         project.write(COUNT, project.read(COUNT).replace("text.length()", "text.length() + 1"));
         BuildResult both = project.fail(VERIFY);
         assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
         assertEquals(Map.of(":test", List.of("demo.CountTest", "demo.PlainTest", "demo.WordTest")),
                 project.json(SELECTION).get("selectedTests"));
-        assertTrue(both.getOutput().contains("TEST_FAILED: "), both.getOutput());
+        for (String test : List.of("CountTest", "PlainTest", "WordTest")) {
+            assertTrue(both.getOutput().contains("TEST_FAILED: demo." + test + " failed in :test."), both.getOutput());
+        }
         assertFalse(project.passed());
     }
 
@@ -321,6 +324,60 @@ class RealEngineResultsTest {
 
         // With the tag of the baseline the same build passes.
         project.write(slowTest, tagged.formatted("slow", "SlowTest", "extends Base", ""));
+        project.run(VERIFY);
+        assertTrue(project.passed());
+    }
+
+    /**
+     * A class whose only test is a factory without tests. Gradle 9.0.0 writes no report for it and 9.9.4 writes one, and
+     * with both the class is recorded, selected, and verified.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"9.0.0", ""})
+    void classWithAnEmptyFactoryHasAResultWithoutAReport(String version) throws Exception {
+        assumeTrue(Runtime.version().feature() < 25 || !version.equals("9.0.0"));
+        TestProject project = project("test { useJUnitPlatform() }\n");
+        if (!version.isEmpty()) {
+            project.gradleVersion(version);
+        }
+        project.write(WORD_TEST, """
+                package demo;
+                class WordTest {
+                    @org.junit.jupiter.api.TestFactory
+                    java.util.List<org.junit.jupiter.api.DynamicTest> words() {
+                        new Word().say();
+                        return java.util.List.of();
+                    }
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        assertEquals(!version.equals("9.0.0"), project.reports("test").contains("demo.WordTest"));
+        project.write(WORD, word("ward"));
+        project.run(VERIFY);
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
+        assertEquals(Map.of(":test", List.of("demo.WordTest")), project.json(SELECTION).get("selectedTests"));
+        assertTrue(project.passed());
+    }
+
+    /** Without the file nothing says which class ran what, so there is no receipt, and the message says what to do. */
+    @Test
+    void lostTestOwnersFailTheGateWithoutAReceipt() throws Exception {
+        TestProject project = project("""
+                test { useJUnitPlatform() }
+                def owners = layout.buildDirectory.file('test-gate/executions/test.owners.json')
+                def lost = providers.gradleProperty('lost').isPresent()
+                tasks.named('testGateVerify') { doFirst { if (lost) { owners.get().asFile.delete() } } }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(VERIFY);
+        assertTrue(project.passed());
+        BuildResult lost = project.fail(VERIFY, "-Plost");
+        assertTrue(lost.getOutput().contains("TEST_OWNERS: :test has no test owners ("), lost.getOutput());
+        assertTrue(lost.getOutput().contains("The task writes them each time it runs for the gate or for a recording. "
+                + "Run the build again."), lost.getOutput());
+        assertFalse(lost.getOutput().contains("The receipt has the details"), lost.getOutput());
+        assertFalse(project.exists("build/test-gate/receipt.json"));
         project.run(VERIFY);
         assertTrue(project.passed());
     }
