@@ -341,6 +341,111 @@ class RealEngineOwedTestsTest {
     }
 
     @Test
+    void inheritedFixtureMethodCanBeDeletedFromItsDeclaringSource() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "id 'java-test-fixtures'", """
+                dependencies {
+                    testFixturesImplementation platform('org.junit:junit-bom:%s')
+                    testFixturesImplementation 'org.junit.jupiter:junit-jupiter'
+                }
+                test { useJUnitPlatform() }
+                """.formatted(System.getProperty("testgate.junit")));
+        String path = "src/testFixtures/java/demo/WordContract.java";
+        String contract = """
+                package demo;
+                public abstract class WordContract {
+                    @org.junit.jupiter.api.Test public void again() { new Word().say(); }
+                }
+                """;
+        project.write(path, contract);
+        project.write(WORD_TEST, """
+                package demo;
+                class WordTest extends WordContract {
+                    @org.junit.jupiter.api.Test void own() {}
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.write(path, contract.replace("@org.junit.jupiter.api.Test ", ""));
+        assertTrue(project.fail(VERIFY).getOutput().contains("FEWER_TESTS: demo.WordTest"));
+        project.write(path, "package demo; public abstract class WordContract {}\n");
+        String removed = project.run(VERIFY).getOutput();
+        assertTrue(removed.contains("removed 'again()' of demo.WordTest"), removed);
+    }
+
+    @Test
+    void bareMethodsFieldsAndVintageRowsFollowTheirDeclarations() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "", """
+                dependencies {
+                    testImplementation 'junit:junit:4.13.2'
+                    testRuntimeOnly 'org.junit.vintage:junit-vintage-engine'
+                    testImplementation 'com.tngtech.archunit:archunit-junit5:1.4.1'
+                    testImplementation 'net.jqwik:jqwik:1.9.3'
+                }
+                test { useJUnitPlatform() }
+                """);
+        String checks = """
+                package demo;
+                import com.tngtech.archunit.junit.*;
+                import com.tngtech.archunit.lang.ArchRule;
+                import com.tngtech.archunit.core.domain.JavaClasses;
+                import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+                @AnalyzeClasses(packages = "demo")
+                class RulesTest {
+                    @ArchTest static final ArchRule word = classes().that().haveSimpleName("Word").should().bePublic();
+                    @ArchTest static final ArchRule other = word;
+                    @ArchTest static void verify(JavaClasses classes) { word.check(classes); }
+                }
+                """;
+        String props = """
+                package demo;
+                import net.jqwik.api.*;
+                class WordProps {
+                    @Example void other() {}
+                    @Property boolean positive(@ForAll int n) { return true; }
+                }
+                """;
+        String vintage = """
+                package demo;
+                import org.junit.Test;
+                import org.junit.runners.Parameterized;
+                @org.junit.runner.RunWith(Parameterized.class)
+                public class WordTest {
+                    @Parameterized.Parameters(name = "{0}") public static Object[] data() {
+                        return new Object[]{"x", "y", "z"};
+                    }
+                    @Parameterized.Parameter public String s;
+                    @Test public void legacy() { new Word().say(); }
+                    @Test public void other() {}
+                }
+                """;
+        String rules = "src/test/java/demo/RulesTest.java";
+        String properties = "src/test/java/demo/WordProps.java";
+        project.write(rules, checks);
+        project.write(properties, props);
+        project.write(WORD_TEST, vintage);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.write(rules, checks.replace("@ArchTest static final ArchRule other = word;", "")
+                .replace("@ArchTest static void verify(JavaClasses classes) { word.check(classes); }", ""));
+        project.write(properties, props.replace("@Property boolean positive(@ForAll int n) { return true; }", ""));
+        project.write(WORD_TEST, vintage.replace("@Test public void other() {}", "").replace("\"z\"", "\"new\""));
+        String removed = project.run(VERIFY).getOutput();
+        for (String method : List.of("other", "verify", "positive", "other()")) {
+            assertTrue(removed.contains("removed '" + method + "'"), removed);
+        }
+        project.write(WORD_TEST, vintage.replace(", \"z\"", ""));
+        project.run(VERIFY);
+        project.write(WORD_TEST, """
+                package demo;
+                class WordTest {
+                    @org.junit.jupiter.api.Test void legacy() { new Word().say(); }
+                    @org.junit.jupiter.api.Test void other() {}
+                }
+                """);
+        project.run(VERIFY);
+    }
+
+    @Test
     void movingAPackageReportsTheRemovedTestsAndNewSkips() throws Exception {
         TestProject project = RealEngineResultsTest.project(directory, "", """
                 test { useJUnitPlatform { excludeTags 'slow' } }

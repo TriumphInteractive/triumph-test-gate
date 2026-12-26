@@ -264,6 +264,16 @@ class RealEngineSuitesTest {
         assertFalse(project.passed());
     }
 
+    @Test
+    void deletingTheOnlySuiteDoesNotDeleteTheMembers() throws Exception {
+        record(Kind.PLATFORM, "test { useJUnitPlatform(); exclude '**/WordTest.class' }\n");
+        Files.delete(directory.resolve("src/test/java/demo/WordSuite.java"));
+        String output = project.fail(VERIFY).getOutput();
+        assertTrue(output.contains("FEWER_TESTS: demo.WordTest (run by demo.WordSuite) lost its runner"), output);
+        Files.delete(directory.resolve(RealEngineResultsTest.WORD_TEST));
+        project.run(VERIFY);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void onlyAChangeOfTheMemberCanRemoveItsTests(boolean byPackage) throws Exception {
@@ -286,6 +296,11 @@ class RealEngineSuitesTest {
         String member = "demo.WordTest (run by demo.WordSuite)";
         assertTrue(filtered.getOutput().contains("FEWER_TESTS: " + member + " ran 'order()' 0"), filtered.getOutput());
 
+        if (!byPackage) {
+            project.write(path, suite.replace("WordTest.class, ", ""));
+            String lost = project.fail(VERIFY).getOutput();
+            assertTrue(lost.contains("lost its runner"), lost);
+        }
         project.write(path, suite);
         for (String replacement : List.of("", order.replace("order()", "request()"))) {
             project.write(RealEngineResultsTest.WORD_TEST, Kind.PLATFORM.says(replacement));
