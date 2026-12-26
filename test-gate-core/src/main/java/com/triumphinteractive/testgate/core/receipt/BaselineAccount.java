@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
@@ -45,6 +46,10 @@ final class BaselineAccount {
             return counts == null ? 0 : count(counts.skippedMethods());
         }
 
+        int results(TestCounts counts) {
+            return executed(counts) + skipped(counts);
+        }
+
         private int count(SortedMap<String, SortedMap<String, Integer>> methods) {
             return methods.getOrDefault(reportedClass, new TreeMap<>()).getOrDefault(name, 0);
         }
@@ -71,8 +76,8 @@ final class BaselineAccount {
 
     private final RunInput input;
     private final Selection selection;
-    private final HeadTests head;
-    private final HeadTests base;
+    private final TestDeclarations head;
+    private final TestDeclarations base;
     private final Set<String> edits;
     private final SortedMap<String, SortedMap<String, TestCounts>> inventory;
     private final SortedMap<String, SortedMap<String, TestCounts>> reports;
@@ -83,19 +88,19 @@ final class BaselineAccount {
     BaselineAccount(RunInput input) {
         this.input = input;
         this.selection = input.plan().selection();
-        this.reports = input.reports();
-        this.head = new HeadTests(input.head());
-        this.base = new HeadTests(input.base() == null ? input.head() : input.base());
+        this.head = new TestDeclarations(input.head());
+        this.base = new TestDeclarations(input.base() == null ? input.head() : input.base());
+        this.reports = head.resolve(input.reports(), base);
         this.edits = selection.baseCommit() == null ? Set.of() : input.plan().appendOnlyEnforced()
                 ? selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
                         .map(Reason::subject).collect(Collectors.toSet())
                 : selection.changedFiles().stream().map(NodeIds::fileNode).collect(Collectors.toSet());
-        if (!edits.isEmpty() && !input.plan().appendOnlyEnforced()) {
-            // Leaving a source directory changes the input inventory without deleting the test on disk.
+        if (!edits.isEmpty()) {
+            // Without any compiled class from that file the plan cannot confirm what the edit removed.
             selection.escalations().stream().filter(reason -> reason.code().equals("TEST_DISCOVERY_CHANGED"))
                     .map(Reason::subject).forEach(edits::remove);
         }
-        this.inventory = input.baseline() == null ? new TreeMap<>() : input.baseline().inventory();
+        this.inventory = input.baseline() == null ? new TreeMap<>() : base.resolve(input.baseline().inventory(), head);
     }
 
     List<Reason> problems() {
@@ -146,7 +151,7 @@ final class BaselineAccount {
                 excused = true;
             }
         }
-        if (!edited(test) && missing(of, TestCounts::tests) > 0) {
+        if (!excused && !edited(test) && missing(of, TestCounts::tests) > 0) {
             return start + test + " ran " + sum(current(test), TestCounts::tests) + " tests in the other tasks, and "
                     + sum(of.owed().values(), TestCounts::tests) + " in the baseline." + withoutComparison();
         }
@@ -158,6 +163,9 @@ final class BaselineAccount {
     private String withoutAnyResult(String test) {
         if (selection.baseCommit() == null) {
             return withoutComparison();
+        }
+        if (!head.hasClass(test)) {
+            return " Its compiled class is missing. Check the test source sets, compilation and exclusions.";
         }
         if (!head.isTest(test)) {
             if (TestFamily.leftTestsBehind(test, input.head())) {
@@ -191,6 +199,7 @@ final class BaselineAccount {
             }
             if (of.owed().isEmpty() && !head.hasClass(test) && editedClass(test)) {
                 for (Unit unit : executedUnits(recorded(test))) {
+                    lostRunner(test, unit);
                     noticeRemoval(test, unit);
                 }
             }
@@ -218,8 +227,7 @@ final class BaselineAccount {
             if (more.isEmpty()) {
                 continue;
             }
-            List<TestCounts> everywhere = inventory.values().stream().map(tests -> tests.get(test))
-                    .filter(Objects::nonNull).toList();
+            List<TestCounts> everywhere = recorded(test);
             boolean ranBefore = sum(everywhere, unit::executed) > 0;
             boolean known = ranBefore || sum(everywhere, unit::skipped) > 0;
             if (missing(of, unit::executed) == 0) {
@@ -243,6 +251,16 @@ final class BaselineAccount {
                 }
             }
         }
+        // A disabled test can start running. Extra rows of a different method cannot replace it.
+        // A short class total is already reported by the execution comparison.
+        if (!edited(test) && missing(of, TestCounts::tests) == 0) {
+            for (Unit unit : units(of.owed().values(), TestCounts::skippedMethods)) {
+                if (missing(of, unit::results) > 0 && missing(of, unit::executed) == 0) {
+                    problem("FEWER_TESTS", test, named(test, unit) + " has fewer results of '" + unit.name()
+                            + "' than in the baseline, including skips." + withoutComparison());
+                }
+            }
+        }
         return newSkips;
     }
 
@@ -256,7 +274,8 @@ final class BaselineAccount {
                 return;
             }
             if (now == null && !ran) {
-                if (edited(test) && executedUnits(List.of(before)).stream().allMatch(unit -> removed(test, unit))) {
+                if (executedUnits(List.of(before)).stream().allMatch(unit -> removed(test, unit))
+                        && (before.tests() > before.skipped() || edited)) {
                     return;
                 }
                 problem("FEWER_TESTS", test, test + " ran " + before.tests() + " tests in " + task
@@ -267,16 +286,20 @@ final class BaselineAccount {
             Collection<TestCounts> prior = now == null ? of.owed().values() : List.of(before);
             String origin = now != null || prior.size() > 1 ? "in the baseline."
                     : "in the baseline of " + task + ", which does not have the class any more.";
+            boolean explained = edited;
             for (Unit unit : executedUnits(List.of(before))) {
-                if (unit.executed(now) < unit.executed(before) && missing(of, unit::executed) > 0
-                        && !excused(test, unit) && !(edited && newSkips.contains(unit))) {
+                if (unit.executed(now) < unit.executed(before) && missing(of, unit::executed) > 0) {
+                    if (excused(test, unit) || edited && newSkips.contains(unit)) {
+                        explained = true;
+                        continue;
+                    }
                     problem("FEWER_TESTS", test, named(test, unit) + " ran '" + unit.name() + "' "
                             + (now == null ? sum(current(test), unit::executed) : unit.executed(now)) + " times "
                             + where + ", and " + sum(prior, unit::executed) + " times " + origin + stillThere(test, unit)
                             + withoutComparison());
                 }
             }
-            if (edited) {
+            if (explained) {
                 return;
             }
             int tests = now == null ? sum(current(test), TestCounts::tests) : now.tests();
@@ -292,14 +315,14 @@ final class BaselineAccount {
         List<TestCounts> before = recorded(test);
         for (Unit unit : executedUnits(before)) {
             int then = sum(before, unit::executed);
-            int now = ranByHeirs(test, unit);
-            if (now < then && !removed(test, unit)) {
+            Inherited now = ranByHeirs(test, unit);
+            if (!now.enough() && !removed(test, unit)) {
                 String tasks = inventory.entrySet().stream()
                         .filter(task -> unit.executed(task.getValue().get(test)) > 0).map(Map.Entry::getKey)
                         .collect(Collectors.joining(" and "));
                 problem("TEST_NOT_EXECUTED", test, named(test, unit) + " ran '" + unit.name() + "' " + then
                         + " times in " + tasks + " in the baseline. " + test + " does not run on its own any more, and "
-                        + "the classes that inherit its tests ran this one " + now + " times: "
+                        + "the classes that inherit its tests ran this one " + now.executions() + " times: "
                         + String.join(", ", head.heirs(test)) + ".");
                 return;
             }
@@ -310,21 +333,38 @@ final class BaselineAccount {
         return head.isAbstract(test) && base.hasClass(test) && !base.isAbstract(test) && editedClass(test);
     }
 
-    /** A single concrete subclass has to run the method often enough, over all its tasks together. */
-    private int ranByHeirs(String test, Unit unit) {
-        Map<String, Integer> runs = new TreeMap<>();
+    private record Inherited(int executions, boolean enough) {
+    }
+
+    /** Each subclass must stand on its own, also when an edit reduced the number of rows. */
+    private Inherited ranByHeirs(String test, Unit unit) {
+        Map<String, Map<String, Integer>> runs = new TreeMap<>();
         for (String owner : head.heirs(test)) {
-            for (TestCounts counts : current(owner)) {
+            sides(owner).now().forEach((task, counts) -> {
+                if (!isCurrent(task)) {
+                    return;
+                }
                 counts.methods().forEach((reported, methods) -> {
-                    String heir = reported.equals(unit.reportedClass()) ? owner : reported;
-                    if (!head.isAbstract(heir) && head.inherits(heir, test)
-                            && (reported.equals(unit.reportedClass()) || head.inherits(reported, unit.reportedClass()))) {
-                        runs.merge(heir, methods.getOrDefault(unit.name(), 0), Integer::sum);
+                    String heir = head.runner(owner, test, reported, unit.reportedClass());
+                    if (heir != null && methods.containsKey(unit.name())) {
+                        runs.computeIfAbsent(heir, key -> new TreeMap<>())
+                                .merge(task, methods.get(unit.name()), Integer::sum);
                     }
                 });
-            }
+            });
         }
-        return runs.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        List<TestCounts> before = recorded(test);
+        int then = sum(before, unit::executed);
+        int most = 0;
+        for (Map<String, Integer> tasks : runs.values()) {
+            int ran = tasks.values().stream().mapToInt(Integer::intValue).sum();
+            if (ran >= then || head.changedBeyondAbstract(test, unit.reportedClass(), base)
+                    && fewerRows(test, unit, before, tasks.size())) {
+                return new Inherited(ran, true);
+            }
+            most = Math.max(most, ran);
+        }
+        return new Inherited(most, false);
     }
 
     private boolean excused(String test, Unit unit) {
@@ -332,12 +372,19 @@ final class BaselineAccount {
             return true;
         }
         if (handedDown(test)) {
-            return ranByHeirs(test, unit) >= sum(sides(test).owed().values(), unit::executed);
+            return ranByHeirs(test, unit).enough();
         }
-        int ran = sum(current(test), unit::executed);
-        // Editing the rows can shrink a table, but one invocation cannot cover two baseline tasks.
-        long tasks = sides(test).owed().values().stream().filter(counts -> unit.executed(counts) > 0).count();
-        if (ran >= tasks && editedFamily(unit.reportedClass())) {
+        return fewerRows(test, unit, sides(test).owed().values(), executingTasks(current(test), unit));
+    }
+
+    private static long executingTasks(Collection<TestCounts> counts, Unit unit) {
+        return counts.stream().filter(result -> unit.executed(result) > 0).count();
+    }
+
+    private boolean fewerRows(String test, Unit unit, Collection<TestCounts> before, long tasks) {
+        // An inheriting class can supply data to a nested test. A suite merely selecting a member cannot.
+        if (tasks > 0 && tasks >= executingTasks(before, unit) && (editedFamily(unit.reportedClass())
+                || editedFamily(test) && head.family(test).containsKey(unit.reportedClass().replace('.', '/')))) {
             notices.add(named(test, unit) + " ran '" + unit.name() + "' fewer times after an edit of its sources.");
             return true;
         }
@@ -347,12 +394,47 @@ final class BaselineAccount {
     /** A suite can change what it selects without removing a single method of the member. */
     private boolean removed(String test, Unit unit) {
         String type = unit.reportedClass();
+        if (head.hasClass(type) && base.removedSelection(test, type, head, this::editedClass)) {
+            lostRunner(test, unit);
+            notices.add("An edit removed " + type + " from the member list of " + test + ".");
+            return true;
+        }
+        String key = type.replace('.', '/');
+        if (editedFamily(test) && base.family(test).containsKey(key) && !head.family(test).containsKey(key)
+                && head.hasClass(type)) {
+            lostRunner(test, unit);
+            noticeRemoval(test, unit);
+            return true;
+        }
         boolean removed = !head.hasClass(type) ? editedClass(type)
-                : editedFamily(type) && base.declares(type, unit.name()) && !head.declares(type, unit.name());
+                : !head.retains(type, unit.name(), base) && (base.declaredIn(type, unit.name(), this::changedSource)
+                        || editedFamily(type) && (base.declares(type, unit.name())
+                        || base.inheritsLibraryTests(type) && !head.inheritsLibraryTests(type)));
         if (removed) {
             noticeRemoval(test, unit);
         }
         return removed;
+    }
+
+    /** Removing a suite does not remove a still runnable member's last execution. */
+    private void lostRunner(String test, Unit unit) {
+        String type = unit.reportedClass();
+        if ((!head.isTest(type) && !base.isTest(type)) || head.isAbstract(TestOwners.topLevel(type))
+                || !head.retains(type, unit.name(), base)) {
+            return;
+        }
+        boolean ran = reports.entrySet().stream().filter(entry -> isCurrent(entry.getKey()))
+                .flatMap(entry -> entry.getValue().values().stream()).anyMatch(counts -> unit.executed(counts) > 0);
+        if (!ran) {
+            problem("FEWER_TESTS", test, named(test, unit) + " lost its runner, but '" + unit.name()
+                    + "' still exists and no task ran it. Check the suite membership and test filters.");
+        }
+    }
+
+    private boolean changedSource(String path) {
+        return selection.baseCommit() != null && path != null && selection.changedFiles().contains(path)
+                && selection.escalations().stream().noneMatch(reason -> reason.code().equals("TEST_DISCOVERY_CHANGED")
+                        && NodeIds.fileNode(path).equals(reason.subject()));
     }
 
     private void noticeRemoval(String test, Unit unit) {
@@ -360,7 +442,12 @@ final class BaselineAccount {
     }
 
     private String stillThere(String test, Unit unit) {
-        return edited(test) && head.declares(unit.reportedClass(), unit.name()) ? " The method is still there, so the edit "
+        if (!edited(test) && (sum(current(test), unit::executed) > 0 || !base.hasClass(unit.reportedClass()))) {
+            return " No test source edit explains the drop. Check the input data and filters. If you deliberately "
+                    + "removed cases, review the change and record a new baseline.";
+        }
+        return edited(test) && head.retains(unit.reportedClass(), unit.name(), base)
+                ? " The method is still there, so the edit "
                 + "did not remove the test: a tag, a condition, or a filter keeps it from running." : "";
     }
 
@@ -393,6 +480,10 @@ final class BaselineAccount {
         }
         if (!head.hasClass(test)) {
             return !editedClass(test);
+        }
+        // Losing the last test annotation is not evidence that the method disappeared.
+        if (!head.isTest(test) && base.isTest(task, test)) {
+            return true;
         }
         boolean left = !head.isTest(task, test) || !selection.selectedTests().containsKey(task);
         return left && (selection.decision() == Decision.FULL
@@ -482,9 +573,16 @@ final class BaselineAccount {
     }
 
     private boolean edited(String test) {
-        return editedFamily(test) || recorded(test).stream()
+        List<TestCounts> before = recorded(test);
+        if (editedFamily(test) || before.stream()
                 .anyMatch(counts -> counts.methods().keySet().stream().anyMatch(this::editedFamily)
-                        || counts.skippedMethods().keySet().stream().anyMatch(this::editedFamily));
+                        || counts.skippedMethods().keySet().stream().anyMatch(this::editedFamily))) {
+            return true;
+        }
+        // A fixture can be a changed source without being a test source. A deleted skip affects the total too.
+        return units(before, TestCounts::skippedMethods).stream().anyMatch(unit ->
+                base.declaredIn(unit.reportedClass(), unit.name(), this::changedSource)
+                        && !head.retains(unit.reportedClass(), unit.name(), base));
     }
 
     /**

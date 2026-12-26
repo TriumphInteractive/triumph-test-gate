@@ -69,7 +69,7 @@ final class CompiledProject implements GraphContext, GraphSink {
                 }
                 bytes.put(reader.getClassName(), content);
                 classes.put(reader.getClassName(), new ClassInfo(reader.getClassName(), sourceFile(reader), "",
-                        new TreeMap<>(), supertypes, new TreeSet<>(), false, test));
+                        new TreeMap<>(), supertypes, new TreeSet<>(), false, test, false, new TreeSet<>(), null, new TreeSet<>()));
             }
         }
     }

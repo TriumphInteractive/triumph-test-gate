@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
@@ -179,16 +180,16 @@ class OwedTestsModelTest {
                 return true;
             }
             boolean named = change != Change.BUILD_SCRIPT && (first || heir);
-            // Without an edit even a disabled test does not vanish.
-            if (!named && total(before[ofClass], project.tests()) > total(after[ofClass], project.tests())) {
-                return true;
-            }
             for (int test = 0; test < project.tests(); test++) {
                 int ranBefore = count(before[ofClass], test, State.RUN);
                 State[][] now = first && change.makesAbstract() ? after[1] : after[ofClass];
                 boolean replaced = historyLost && (first || heir && project.nested());
                 int runsNow = replaced ? 0 : count(now, test, State.RUN);
                 boolean removed = replaced || change.removes(test) && (first || heir);
+                if (!named && ranBefore + count(before[ofClass], test, State.SKIPPED)
+                        > runsNow + count(now, test, State.SKIPPED)) {
+                    return true;
+                }
                 if (runsNow < ranBefore && !removed) {
                     return true;
                 }
@@ -417,8 +418,157 @@ class OwedTestsModelTest {
         return cases;
     }
 
+    private static TestCounts result(String reported, String... names) {
+        SortedMap<String, Integer> counts = new TreeMap<>();
+        for (String name : names) {
+            counts.merge(name, 1, Integer::sum);
+        }
+        return new TestCounts(names.length, 0, 0, new TreeMap<>(Map.of(reported, counts)), new TreeMap<>());
+    }
+
+    /** The examples choose which declarations and runs survive independently of the graph lookup. */
+    @Test
+    void engineDescriptorsFollowTheChangedMember() {
+        GraphFixture base = new GraphFixture().test(":test", "p/ATest").put("p/ATest", FIRST_SOURCE, true,
+                "rule(Ljava/lang/Object;)V=1", "row()V=2", "keep()V=3").fields("p/ATest", "field");
+        TestCounts before = result("p.ATest", "rule", "field", "row[first]", "row[second]", "keep");
+        for (boolean keepRule : List.of(true, false)) {
+            for (boolean keepField : List.of(true, false)) {
+                GraphFixture after = base.copy();
+                if (!keepRule) {
+                    after.put("p/ATest", FIRST_SOURCE, true, "row()V=2", "keep()V=3");
+                }
+                after.fields("p/ATest", keepField ? new String[] {"field"} : new String[0]);
+                for (boolean keepRows : List.of(true, false)) {
+                    TestCounts now = keepRows ? result("p.ATest", "row[changed]", "keep()") : result("p.ATest", "keep()");
+                    assertAccount(!keepRule && !keepField && keepRows, base, after, before, Map.of("p.ATest", now));
+                }
+            }
+        }
+        GraphFixture overloaded = base.copy().put("p/ATest", FIRST_SOURCE, true, "keep()V=3", "keep(I)V=4");
+        assertAccount(false, overloaded, overloaded, result("p.ATest", "keep"),
+                Map.of("p.ATest", result("p.ATest", "keep()")));
+    }
+
+    private static TestCounts specification(String spec, String... executed) {
+        return new TestCounts(executed.length + 1, 1, 0, result(spec, executed).methods(),
+                new TreeMap<>(Map.of(spec, new TreeMap<>(Map.of("ignored feature", 1)))));
+    }
+
+    @Test
+    void renamedSpecificationKeepsAnOldSkipAndAnAbstractOneCanDropAFeature() {
+        GraphFixture original = new GraphFixture().test(":test", "p/ATest")
+                .features("p/ATest", "kept feature", "removed feature", "ignored feature");
+        TestCounts recorded = specification("p.ATest", "kept feature", "removed feature");
+        GraphFixture renamed = new GraphFixture().test(":test", "p/BTest")
+                .features("p/BTest", "kept feature", "removed feature", "ignored feature");
+        assertAccount(true, original, renamed, recorded,
+                Map.of("p.BTest", specification("p.BTest", "kept feature", "removed feature")));
+
+        GraphFixture inherited = original.copy().makeAbstract("p/ATest").test(":test", "p/BTest")
+                .supertypes("p/BTest", "p/ATest");
+        inherited.tests.get(":test").remove("p.ATest");
+        Map<String, TestCounts> runs = Map.of("p.BTest", specification("p.BTest", "kept feature"));
+        assertAccount(false, original, inherited, recorded, runs);
+        assertAccount(true, original, inherited.features("p/ATest", "kept feature", "ignored feature"), recorded, runs);
+    }
+
+    @Test
+    void removingARunnerLeavesTheLastConcreteMemberDue() {
+        GraphFixture base = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")
+                .edge("class:p/ATest", "class:p/BTest", "suiteMember");
+        TestCounts member = result("p.BTest", "test()");
+        GraphFixture deleted = base.copy().remove("p/ATest");
+        assertAccount(false, base, deleted, member, Map.of());
+        assertAccount(true, base, deleted, member, Map.of("p.BTest", member));
+        assertAccount(true, base, deleted.copy().remove("p/BTest"), member, Map.of());
+
+        GraphFixture inherited = new GraphFixture().test(":test", "p/ATest")
+                .put("p/Base", "src/test/java/p/Base.java", true, "check()V=1")
+                .supertypes("p/ATest", "p/Base");
+        TestCounts tests = result("p.ATest", "check()", "test()");
+        Map<String, TestCounts> own = Map.of("p.ATest", result("p.ATest", "test()"));
+        assertAccount(false, inherited, inherited, tests, own);
+        assertAccount(true, inherited, inherited.copy().supertypes("p/ATest", "java/lang/Object"), tests, own);
+
+        GraphFixture custom = new GraphFixture().put("p/ATest", FIRST_SOURCE, true);
+        custom.tests.put(":unit", GraphFixture.set());
+        assertAccount(false, custom, custom, result("p.ATest", "opaque"), Map.of());
+    }
+
+    @Test
+    void nestedCasesNeedOneRunnerAfterAnExplicitSuiteEdit() {
+        String nested = "p.BTest$Cases";
+        TestCounts member = result(nested, "check[0: (a)]");
+        for (boolean indirect : List.of(false, true)) {
+            String suite = indirect ? "p/Inner" : "p/ATest";
+            GraphFixture base = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")
+                    .put("p/BTest$Cases", SECOND_SOURCE, true, "check()V=1", "check(I)V=2")
+                    .edge("class:" + suite, "class:p/BTest", "suiteMember");
+            if (indirect) {
+                base.put(suite, FIRST_SOURCE, true).edge("class:p/ATest", "class:" + suite, "suiteMember");
+            }
+            for (boolean removed : List.of(false, true)) {
+                GraphFixture after = base.copy();
+                if (removed) {
+                    after.edges.removeIf(edge -> edge.target().equals("class:p/BTest") && edge.kind().equals("suiteMember"));
+                }
+                for (boolean standalone : List.of(false, true)) {
+                    Map<String, TestCounts> ran = new TreeMap<>();
+                    ran.put("p.ATest", result("p.ATest", "test()"));
+                    if (standalone) {
+                        ran.put("p.BTest", result(nested, "check[1: (b)]"));
+                    }
+                    assertAccount(removed && standalone, base, after, member, ran);
+                }
+            }
+        }
+    }
+
+    @Test
+    void nestedRowsNeedAnEditBeyondTheAbstractFlagOrDeletionOfTheirExactMethod() {
+        String nested = "p.ATest$Cases";
+        GraphFixture base = new GraphFixture().test(":test", "p/ATest")
+                .put("p/ATest$Cases", FIRST_SOURCE, true, "check()V=1", "check(I)V=2")
+                .fields("p/ATest$Cases", "check");
+        TestCounts recorded = result(nested, "check[0]", "check[1]");
+        GraphFixture inherited = base.copy().makeAbstract("p/ATest").test(":test", "p/BTest")
+                .supertypes("p/BTest", "p/ATest");
+        inherited.tests.get(":test").remove("p.ATest");
+        Map<String, TestCounts> fewer = Map.of("p.BTest", result(nested, "check[0]"));
+        Map<String, TestCounts> none = Map.of("p.BTest", result(nested, "check(int)"));
+        assertAccount(false, base, inherited, recorded, fewer);
+        assertAccount(true, base, inherited, recorded, Map.of("p.BTest", recorded));
+        inherited.shape("p/ATest$Cases", "edited");
+        assertAccount(true, base, inherited, recorded, fewer);
+        assertAccount(false, base, inherited, recorded, none);
+        inherited.put("p/ATest$Cases", FIRST_SOURCE, true, "check(I)V=2").fields("p/ATest$Cases", "check");
+        assertAccount(true, base, inherited, recorded, none);
+    }
+
+    private static void assertAccount(boolean expected, GraphFixture before, GraphFixture after, TestCounts recorded,
+            Map<String, TestCounts> ran) {
+        String task = after.tests.containsKey(":unit") ? ":unit" : ":test";
+        SortedMap<String, SortedSet<String>> selected = new TreeMap<>(Map.of(task, new TreeSet<>(ran.keySet())));
+        Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", false, List.of(FIRST_SOURCE),
+                List.of(new Reason("TEST_WEAKENED", "file:" + FIRST_SOURCE, "edit", List.of())),
+                selected, selected, new TreeMap<>(), new TreeMap<>(), List.of());
+        String sources = SourcesDigest.of(new TreeMap<>());
+        SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
+                true, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
+                new TreeMap<>(), new TreeSet<>(),
+                new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("p.ATest", recorded)))), new TreeMap<>());
+        RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app",
+                new WorkingTree("h", false, List.of(), new TreeMap<>()), sources, new TreeMap<>(), "sha256",
+                after.data(null), "g", before.data("b"), baseline, "c", new TreeMap<>(),
+                new TreeMap<>(Map.of(task, "plan")), new TreeMap<>(Map.of(task, new TreeMap<>(ran))),
+                new TreeSet<>(), false));
+        assertEquals(expected, result.passed(), () -> recorded + " -> " + ran + " " + result.problems());
+    }
+
     private enum Layout {
-        SCOPED, REMOVE_TASK, EXCLUDE_CLASS, UNKNOWN_SOURCE, RENAME_BOTH
+        SCOPED, REMOVE_TASK, EXCLUDE_CLASS, UNKNOWN_SOURCE, RENAME_BOTH, EDIT, EDIT_REMOVE_TASK, EDIT_EXCLUDE_CLASS
     }
 
     @Test
@@ -426,13 +576,14 @@ class OwedTestsModelTest {
         List<Calls> original = calls(directory, "same");
         List<Calls> changed = calls(directory, "other");
         for (Layout layout : Layout.values()) {
+            boolean edit = layout == Layout.EDIT || layout == Layout.EDIT_REMOVE_TASK || layout == Layout.EDIT_EXCLUDE_CLASS;
             GraphFixture base = new GraphFixture();
             SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
             for (String task : List.of(":test", ":it")) {
                 base.test(task, "p/ATest").put("p/ATest", layout == Layout.UNKNOWN_SOURCE ? null : FIRST_SOURCE,
                         true, "charge(I)V=1", "refund(I)V=1");
-                // Both tasks ran charge once and refund once. Together they owe two of each.
-                inventory.put(task, new TreeMap<>(Map.of("p.ATest", original.get(5).results())));
+                // The edit cases start with two rows per method in each task.
+                inventory.put(task, new TreeMap<>(Map.of("p.ATest", original.get(edit ? 10 : 5).results())));
             }
             base.test(":test", "p/BTest");
             TestCounts b = new TestCounts(1, 0, 0, new TreeMap<>(Map.of("p.BTest", new TreeMap<>(Map.of("test()", 1)))),
@@ -440,7 +591,8 @@ class OwedTestsModelTest {
             inventory.get(":test").put("p.BTest", b);
             GraphFixture head = base.copy();
             SortedMap<String, String> edits = new TreeMap<>();
-            boolean excluded = layout == Layout.EXCLUDE_CLASS || layout == Layout.UNKNOWN_SOURCE;
+            boolean excluded = layout == Layout.EXCLUDE_CLASS || layout == Layout.UNKNOWN_SOURCE
+                    || layout == Layout.EDIT_EXCLUDE_CLASS;
             boolean renamed = layout == Layout.RENAME_BOTH;
             if (excluded || renamed) {
                 head.remove("p/ATest");
@@ -450,13 +602,17 @@ class OwedTestsModelTest {
                 edits.put(FIRST_SOURCE, "deleted");
                 edits.put(SECOND_SOURCE, "deleted");
             }
-            if (layout == Layout.REMOVE_TASK) {
+            if (edit) {
+                edits.put(FIRST_SOURCE, "edited");
+            }
+            if (layout == Layout.REMOVE_TASK || layout == Layout.EDIT_REMOVE_TASK) {
                 head.tests.remove(":it");
             }
             CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                     new TreeMap<>(Map.of("p.ATest", GraphFixture.set("p/ATest"), "p.BTest", GraphFixture.set("p/BTest"))),
                     new TreeSet<>(), inventory, new TreeMap<>());
-            WorkingTree tree = new WorkingTree("h", false, List.of(), new TreeMap<>());
+            WorkingTree tree = new WorkingTree("h", false, edit
+                    ? List.of(new ChangedFile(FIRST_SOURCE, ChangedFile.Status.MODIFIED)) : List.of(), new TreeMap<>());
             SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true,
                     layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);
             Selection selection = ImpactSelector.select(new SelectionInput(baseline, base.data("b"), head.data(null),
@@ -485,13 +641,15 @@ class OwedTestsModelTest {
                     if (!renamed && !excluded && first.results() != null) {
                         reports.get(":test").put("p.ATest", first.results());
                     }
-                    if (layout == Layout.SCOPED && second.results() != null) {
+                    if ((layout == Layout.SCOPED || layout == Layout.EDIT) && second.results() != null) {
                         reports.put(":it", new TreeMap<>(Map.of("p.ATest", second.results())));
                     }
                     boolean enough = layout == Layout.SCOPED
                             ? first.first() + second.first() >= 2 && first.second() + second.second() >= 2
                             : first.first() >= 2 && first.second() >= 2;
-                    boolean expected = renamed || !excluded && enough;
+                    // No one task in the edited cases can produce the four baseline rows of either method.
+                    boolean expected = edit ? layout == Layout.EDIT && first.first() > 0 && second.first() > 0
+                            && first.second() > 0 && second.second() > 0 : renamed || !excluded && enough;
                     RunVerifier.Result result = RunVerifier.verify(new RunInput(plan, "app", tree, sources,
                             new TreeMap<>(), "sha256", head.data(null), "g", base.data("b"), baseline, "c",
                             new TreeMap<>(), markers, reports, new TreeSet<>(), false));

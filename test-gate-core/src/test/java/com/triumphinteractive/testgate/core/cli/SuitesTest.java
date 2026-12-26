@@ -115,7 +115,7 @@ class SuitesTest {
         run.fails("TEST_NOT_EXECUTED: p.AllSuite was selected for :test but did not run.");
         run.first = both;
         run.withoutRunOf("p.AllSuite", "p.LowerTest");
-        run.fails("FEWER_TESTS: p.LowerTest (run by p.AllSuite) ran '" + a + "' 0 times in :test, and 1 times in the "
+        run.fails("FEWER_TESTS: p.LowerTest (run by p.AllSuite) ran 'a()' 0 times in :test, and 1 times in the "
                 + "baseline.", "FEWER_TESTS: p.AllSuite ran 1 tests in :test, and 2 in the baseline.");
     }
 

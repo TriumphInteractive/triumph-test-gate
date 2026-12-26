@@ -138,6 +138,10 @@ class RealEngineOwedTestsTest {
         project.append("build.gradle", "\nsourceSets.test.java.exclude '**/WordTest.java'\n");
         BuildResult excluded = project.fail(VERIFY);
         assertTrue(excluded.getOutput().contains("TEST_NOT_EXECUTED: demo.WordTest"), excluded.getOutput());
+        project.write(WORD_TEST, renamed);
+        BuildResult edited = project.fail(VERIFY);
+        assertTrue(edited.getOutput().contains("TEST_DISCOVERY_CHANGED"), edited.getOutput());
+        assertTrue(edited.getOutput().contains("demo.WordTest"), edited.getOutput());
         Files.delete(directory.resolve(WORD_TEST));
         BuildResult deleted = project.run(VERIFY);
         assertTrue(deleted.getOutput().contains("removed 'refunds()' of demo.WordTest"), deleted.getOutput());
@@ -233,7 +237,7 @@ class RealEngineOwedTestsTest {
             assertTrue(skipped.getOutput().contains("skipped '" + method + "'"), skipped.getOutput());
         }
         project.write(WORD_TEST, java);
-        project.write(path, spec.replace("    def \"order\"() { expect: 1 + 1 == 2 }\n", ""));
+        project.write(path, spec.replace("    def \"order\"() { expect: 1 + 1 == 2 }\n", "    void order() {}\n"));
         BuildResult removed = project.run(VERIFY);
         assertTrue(removed.getOutput().contains("removed 'order' of demo.CashSpec"), removed.getOutput());
     }
@@ -264,6 +268,9 @@ class RealEngineOwedTestsTest {
         BuildResult lost = project.fail(VERIFY);
         assertTrue(lost.getOutput().contains("TEST_TASK_MISSING"), lost.getOutput());
         assertTrue(lost.getOutput().contains("FEWER_TESTS: demo.WordTest"), lost.getOutput());
+        project.write(source, test.replace("one()", "edited()"));
+        BuildResult edited = project.fail(VERIFY);
+        assertTrue(edited.getOutput().contains("FEWER_TESTS: demo.WordTest"), edited.getOutput());
         project.append("build.gradle", "\ntestGate.policy.alwaysFullRun.enforceAppendOnlyTestEdits = false\n");
         BuildResult relaxed = project.fail(VERIFY);
         assertTrue(relaxed.getOutput().contains("FEWER_TESTS: demo.WordTest"), relaxed.getOutput());
@@ -331,6 +338,119 @@ class RealEngineOwedTestsTest {
         project.write(WORD_TEST, added.replace("void refund()", "void refund(TestInfo info)"));
         BuildResult changed = project.run(VERIFY);
         assertTrue(changed.getOutput().contains("removed 'refund()' of demo.WordTest"), changed.getOutput());
+    }
+
+    @Test
+    void inheritedFixtureMethodCanBeDeletedFromItsDeclaringSource() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "id 'java-test-fixtures'", """
+                dependencies {
+                    testFixturesImplementation platform('org.junit:junit-bom:%s')
+                    testFixturesImplementation 'org.junit.jupiter:junit-jupiter'
+                }
+                test { useJUnitPlatform() }
+                """.formatted(System.getProperty("testgate.junit")));
+        String path = "src/testFixtures/java/demo/WordContract.java";
+        String contract = """
+                package demo;
+                public abstract class WordContract {
+                    @org.junit.jupiter.api.Test public void again() { new Word().say(); }
+                    @org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test public void later() {}
+                }
+                """;
+        project.write(path, contract);
+        project.write(WORD_TEST, """
+                package demo;
+                class WordTest extends WordContract {
+                    @org.junit.jupiter.api.Test void own() {}
+                }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.write(path, contract.replace("@org.junit.jupiter.api.Test public void later()", "public void later()"));
+        assertTrue(project.fail(VERIFY).getOutput().contains("FEWER_TESTS: demo.WordTest"));
+        project.write(path, contract.replace(
+                "@org.junit.jupiter.api.Disabled @org.junit.jupiter.api.Test public void later() {}", ""));
+        project.run(VERIFY);
+        project.write(path, contract.replace("@org.junit.jupiter.api.Test ", ""));
+        assertTrue(project.fail(VERIFY).getOutput().contains("FEWER_TESTS: demo.WordTest"));
+        project.write(path, "package demo; public abstract class WordContract {}\n");
+        String removed = project.run(VERIFY).getOutput();
+        assertTrue(removed.contains("removed 'again()' of demo.WordTest"), removed);
+    }
+
+    @Test
+    void bareMethodsFieldsAndVintageRowsFollowTheirDeclarations() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "", """
+                dependencies {
+                    testImplementation 'junit:junit:4.13.2'
+                    testRuntimeOnly 'org.junit.vintage:junit-vintage-engine'
+                    testImplementation 'com.tngtech.archunit:archunit-junit5:1.4.1'
+                    testImplementation 'net.jqwik:jqwik:1.9.3'
+                }
+                test { useJUnitPlatform() }
+                """);
+        project.append(".gitignore", ".jqwik-database\n");
+        String checks = """
+                package demo;
+                import com.tngtech.archunit.junit.*;
+                import com.tngtech.archunit.lang.ArchRule;
+                import com.tngtech.archunit.core.domain.JavaClasses;
+                import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+                @AnalyzeClasses(packages = "demo")
+                class RulesTest {
+                    @ArchTest static final ArchRule word = classes().that().haveSimpleName("Word").should().bePublic();
+                    @ArchTest static final ArchRule other = word;
+                    @ArchTest static void verify(JavaClasses classes) { word.check(classes); }
+                }
+                """;
+        String props = """
+                package demo;
+                import net.jqwik.api.*;
+                class WordProps {
+                    @Example void other() {}
+                    @Property boolean positive(@ForAll int n) { return true; }
+                }
+                """;
+        String vintage = """
+                package demo;
+                import org.junit.Test;
+                import org.junit.runners.Parameterized;
+                @org.junit.runner.RunWith(Parameterized.class)
+                public class WordTest {
+                    @Parameterized.Parameters(name = "{0}") public static Object[] data() {
+                        return new Object[]{"x", "y", "z"};
+                    }
+                    @Parameterized.Parameter public String s;
+                    @Test public void legacy() { new Word().say(); }
+                    @Test public void other() {}
+                }
+                """;
+        String rules = "src/test/java/demo/RulesTest.java";
+        String properties = "src/test/java/demo/WordProps.java";
+        project.write(rules, checks);
+        project.write(properties, props);
+        project.write(WORD_TEST, vintage);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.write(rules, checks.replace("@ArchTest static final ArchRule other = word;", "")
+                .replace("@ArchTest static void verify(JavaClasses classes) { word.check(classes); }", ""));
+        project.write(properties, props.replace("@Property boolean positive(@ForAll int n) { return true; }", ""));
+        project.write(WORD_TEST, vintage.replace("@Test public void other() {}", "").replace("\"z\"", "\"new\""));
+        String removed = project.run(VERIFY).getOutput();
+        for (String declaration : List.of("'other' of demo.RulesTest", "'verify' of demo.RulesTest",
+                "'positive' of demo.WordProps", "'other' of demo.WordTest")) {
+            assertTrue(removed.contains("removed " + declaration), removed);
+        }
+        project.write(WORD_TEST, vintage.replace(", \"z\"", ""));
+        project.run(VERIFY);
+        project.write(WORD_TEST, """
+                package demo;
+                class WordTest {
+                    @org.junit.jupiter.api.Test void legacy() { new Word().say(); }
+                    @org.junit.jupiter.api.Test void other() {}
+                }
+                """);
+        project.run(VERIFY);
     }
 
     @Test

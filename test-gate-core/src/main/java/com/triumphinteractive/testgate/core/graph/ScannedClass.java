@@ -56,8 +56,11 @@ final class ScannedClass {
     final List<String> memberClasses = new ArrayList<>();
 
     final String shapeDigest;
+    final String concreteShapeDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
+    final SortedSet<String> fields = new TreeSet<>();
+    final SortedSet<String> suiteMembers = new TreeSet<>();
     final SortedSet<String> spockFeatures = new TreeSet<>();
     final SortedSet<String> uses;
     final SortedSet<String> nest;
@@ -91,6 +94,9 @@ final class ScannedClass {
 
         addNames(classAnnotations, node.visibleAnnotations, node.invisibleAnnotations);
         annotations.addAll(classAnnotations);
+        if (node.visibleAnnotations != null) {
+            node.visibleAnnotations.forEach(this::readSuiteMembers);
+        }
         addNames(annotations, node.visibleTypeAnnotations, node.invisibleTypeAnnotations);
         if (node.recordComponents != null) {
             for (RecordComponentNode component : node.recordComponents) {
@@ -99,6 +105,9 @@ final class ScannedClass {
             }
         }
         for (FieldNode field : node.fields) {
+            if ((field.access & Opcodes.ACC_SYNTHETIC) == 0) {
+                fields.add(field.name);
+            }
             addNames(fieldAnnotations, field.visibleAnnotations, field.invisibleAnnotations);
             addNames(annotations, field.visibleTypeAnnotations, field.invisibleTypeAnnotations);
         }
@@ -127,7 +136,9 @@ final class ScannedClass {
         }
 
         ClassDigests digests = new ClassDigests(node);
-        this.shapeDigest = digests.shape();
+        this.shapeDigest = digests.shape(access);
+        this.concreteShapeDigest = (access & Opcodes.ACC_ABSTRACT) == 0 ? null
+                : digests.shape(access & ~Opcodes.ACC_ABSTRACT);
         this.methodDigests = digests.methods();
         this.uses = references.uses;
         this.nest = references.nest;
@@ -151,6 +162,25 @@ final class ScannedClass {
             return new ScannedClass(file, node, references);
         } catch (RuntimeException e) {
             throw new IOException("Cannot read class file " + file + ": " + e, e);
+        }
+    }
+
+    /** Keep explicit class selectors separate from a tag, a filter or another reference to the member. */
+    private void readSuiteMembers(AnnotationNode annotation) {
+        if (annotation.values == null || !("Lorg/junit/platform/suite/api/SelectClasses;".equals(annotation.desc)
+                || "Lorg/junit/runners/Suite$SuiteClasses;".equals(annotation.desc))) {
+            return;
+        }
+        for (int i = 1; i < annotation.values.size(); i += 2) {
+            if (annotation.values.get(i) instanceof List<?> members) {
+                for (Object member : members) {
+                    if (member instanceof Type type) {
+                        suiteMembers.add(type.getInternalName());
+                    } else if (member instanceof String name) {
+                        suiteMembers.add(name.replace('.', '/'));
+                    }
+                }
+            }
         }
     }
 

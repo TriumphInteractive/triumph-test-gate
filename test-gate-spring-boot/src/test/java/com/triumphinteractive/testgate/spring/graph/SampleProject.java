@@ -117,7 +117,7 @@ final class SampleProject implements GraphContext, GraphSink {
                 TreeSet<String> supertypes = new TreeSet<>(Arrays.asList(reader.getInterfaces()));
                 supertypes.add(reader.getSuperName());
                 classes.put(reader.getClassName(), new ClassInfo(reader.getClassName(), null, "", new TreeMap<>(),
-                        supertypes, new TreeSet<>(), false, test));
+                        supertypes, new TreeSet<>(), false, test, false, new TreeSet<>(), null, new TreeSet<>()));
             }
         }
     }

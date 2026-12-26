@@ -175,7 +175,9 @@ public final class GraphBuilder {
                     (type.access & Opcodes.ACC_INTERFACE) != 0,
                     testClass,
                     (type.access & Opcodes.ACC_ABSTRACT) != 0,
-                    Collections.unmodifiableSortedSet(type.spockFeatures)));
+                    Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest,
+                    testClass || !type.fieldAnnotations.isEmpty()
+                            ? Collections.unmodifiableSortedSet(type.fields) : Collections.emptySortedSet()));
         }
         return names;
     }
@@ -220,7 +222,7 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedSet(supertypes),
                 Collections.unmodifiableSortedSet(annotations),
                 (type.access & Opcodes.ACC_INTERFACE) != 0,
-                testClass && (known == null || known.testClass())));
+                testClass && (known == null || known.testClass()), false, new TreeSet<>(), null, new TreeSet<>()));
     }
 
     private static SortedSet<String> supertypes(ScannedClass type) {
@@ -239,6 +241,11 @@ public final class GraphBuilder {
         for (ScannedClass type : definitions) {
             String source = NodeIds.classNode(type.name);
             Set<String> supertypes = classes.get(type.name).supertypes();
+            for (String member : type.suiteMembers) {
+                if (isOther(type, member)) {
+                    edges.add(new Edge(source, NodeIds.classNode(member), EdgeKinds.SUITE_MEMBER));
+                }
+            }
             for (String used : type.uses) {
                 if (isOther(type, used)) {
                     edges.add(new Edge(source, NodeIds.classNode(used), EdgeKinds.TYPE));

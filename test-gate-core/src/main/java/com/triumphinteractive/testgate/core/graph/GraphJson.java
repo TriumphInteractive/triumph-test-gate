@@ -26,7 +26,8 @@ public final class GraphJson {
             Set.of("schemaVersion", "commitSha", "sourcesDigest", "classes", "edges", "tests", "undecidedTests",
                     "declaredFiles", "unanalyzableFiles", "unknownUsers");
     private static final Set<String> CLASS_MEMBERS = Set.of("sourceFile", "shapeDigest", "methodDigests",
-            "supertypes", "annotations", "interfaceType", "testClass", "abstractType", "spockFeatures");
+            "supertypes", "annotations", "interfaceType", "testClass", "abstractType", "spockFeatures",
+            "concreteShapeDigest", "fields");
 
     private GraphJson() {
     }
@@ -56,7 +57,9 @@ public final class GraphJson {
             Map<String, Object> item = new TreeMap<>();
             item.put("sourceFile", info.sourceFile());
             item.put("shapeDigest", info.shapeDigest());
+            item.put("concreteShapeDigest", info.concreteShapeDigest());
             item.put("methodDigests", info.methodDigests());
+            item.put("fields", info.fields());
             item.put("supertypes", new TreeSet<>(info.supertypes()));
             item.put("annotations", new TreeSet<>(info.annotations()));
             item.put("interfaceType", info.interfaceType());
@@ -111,7 +114,9 @@ public final class GraphJson {
                     CanonicalJson.bool(item.get("interfaceType"), name + ".interfaceType"),
                     CanonicalJson.bool(item.get("testClass"), name + ".testClass"),
                     CanonicalJson.bool(item.get("abstractType"), name + ".abstractType"),
-                    sorted(item.get("spockFeatures"), name + ".spockFeatures")));
+                    sorted(item.get("spockFeatures"), name + ".spockFeatures"),
+                    nullableString(item.get("concreteShapeDigest"), name + ".concreteShapeDigest"),
+                    sorted(item.get("fields"), name + ".fields")));
         });
 
         List<Edge> edges = new ArrayList<>();

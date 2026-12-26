@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import static com.triumphinteractive.testgate.core.selection.GraphFixture.classInfo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,7 +22,7 @@ class GraphJsonTest {
     private static final DependencyGraph GRAPH = new DependencyGraph(
             null,
             "d",
-            new TreeMap<>(Map.of("p/A", new ClassInfo("p/A", null, "s", new TreeMap<>(Map.of("f()V", "m")),
+            new TreeMap<>(Map.of("p/A", classInfo("p/A", null, "s", new TreeMap<>(Map.of("f()V", "m")),
                     new TreeSet<>(List.of("java/lang/Object")), new TreeSet<>(List.of("p/X", "p/Y")), false, true))),
             new TreeSet<>(List.of(new Edge("test:p.A", "class:p/A", "test"), new Edge("class:p/A", "file:a", "k"))),
             new TreeMap<>(Map.of(":test", new TreeSet<>(List.of("p.A")), ":other", new TreeSet<>())),
