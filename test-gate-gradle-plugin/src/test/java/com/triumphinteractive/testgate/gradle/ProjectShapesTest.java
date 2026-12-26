@@ -74,7 +74,7 @@ class ProjectShapesTest {
     void changeInTestFixturesSelectsTheirUsers() throws Exception {
         TestProject project = fixture("""
                 apply plugin: 'java-test-fixtures'
-                dependencies { testImplementation(testFixtures(project)) }
+                dependencies { testImplementation(testFixtures(project(':'))) }
                 """);
         project.write("src/testFixtures/java/demo/Helper.java", type("Helper", "1"));
         project.write("src/test/java/demo/HelperTest.java", TEST_OF.formatted("Helper", "Helper"));
