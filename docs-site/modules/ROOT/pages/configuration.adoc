@@ -116,7 +116,7 @@ Leave `mode` out of the build file. An edit of a build file requires all tests u
 
 Globs are relative to the root of the Git repository, also in a project below it, and use forward slashes. `+*+` stays within a directory, and `+**+` crosses directories, including none, so `+docs/**+` also matches `docs` itself. Everything else is literal and case-sensitive.
 
-These patterns fail the build with `Configuration error (<option>): ...`, because read as literal text they would silently match nothing: other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading or trailing `/`, a double slash, a path segment that is `.` or `..`, white space at the beginning or the end, and an empty pattern.
+These patterns fail the build with `testGate.policy.<option> has the glob '...', which ...`, because read as literal text they would silently match nothing: other glob syntax (`?`, `[]`, `{}`, `!`, `\`), a leading or trailing `/`, a double slash, a path segment that is `.` or `..`, white space at the beginning or the end, and an empty pattern.
 
 [#source-reading-tests]
 === Tests That Read Files

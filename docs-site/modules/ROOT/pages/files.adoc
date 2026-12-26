@@ -41,8 +41,8 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`mode` |The xref:how-it-works.adoc#modes[mode] of the run
 |`escalations` |The reasons for a full run. Each has a xref:escalations.adoc[`code`], a `message`, a `subject` (the file, class, or test), and a `path`
 |`selectedTests` |The test classes that this run executes, by test task
-|`wouldSelect` |The test classes that a scoped run would execute. In a scoped run it equals `selectedTests`. Without a usable baseline it has every test class
-|`testReasons` |Why a test class is in `wouldSelect`: a xref:escalations.adoc#test-reasons[`code`], a `message`, and the `path` from the changed thing to the test. Without a usable baseline it has only the canaries. Tests that run only because the run is a full one have no entry
+|`wouldSelect` |The test classes that a scoped run would execute. In a scoped run it equals `selectedTests`. If `baseCommit` is `null`, it has every test class
+|`testReasons` |Why a test class is in `wouldSelect`: a xref:escalations.adoc#test-reasons[`code`], a `message`, and the `path` from the changed thing to the test. If `baseCommit` is `null`, it has only the canaries. Tests that run only because the run is a full one have no entry
 |`mayNotRun` |Selected classes in which a test task may find no test, by test task. The check accepts that such a class does not run there
 |`changedFiles` |The files that differ from the baseline, including uncommitted and untracked ones, and files in the source directories that Git ignores
 |`changedFileDigests` |The SHA-256 of each file that Git reports as changed, and `null` for a deleted one. The check compares them after the tests
@@ -50,14 +50,14 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`sourceFilesSha256` |One digest over every file of the source and resource directories. The check computes it again after the tests, so an edit of a file that Git ignores is found too
 |`localFiles` |The files of the source and resource directories that the current commit does not contain, with their digests: ignored files and files that are not added yet. They were part of what was tested
 |`project` |The directory of the Gradle project in the repository, empty for the root. It tells the plans of several gates in one build apart
-|`baseCommit`, `headCommit`, `dirty` |The commit of the baseline, the current commit, and whether Git sees a difference between the working tree and the current commit. A file that Git ignores does not make the tree dirty: see `localFiles`
+|`baseCommit`, `headCommit`, `dirty` |The commit of the baseline that the files were compared with, the current commit, and whether Git sees a difference between the working tree and the current commit. `baseCommit` is `null` if the baseline is missing or can't be read, if its receipt is not acceptable, or if this clone does not have its commit. It is set if only the toolchain differs. A file that Git ignores does not make the tree dirty: see `localFiles`
 |`baseRef` |The value of `testGate.baseRef`. Information only
-|`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline. `null` without a usable baseline
+|`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline files. `null` only if there is no baseline that can be read. A baseline that can be read, but whose receipt or commit is not usable, still has them, because the check compares the results with it
 |`headGraphSha256` |Digest of the graph of the current code. Always set
 |`appendOnlyEnforced` |The value of `enforceAppendOnlyTestEdits`
 |`toolchain` |See <<toolchain>>
 |`planId` |A random id that links the plan, the test tasks, and the receipt of one build
-|`seal` |`sha256`, or `hmac-sha256` with a fingerprint of the key if `TEST_GATE_SEAL_KEY` was set. The check fails with `SEAL_CHANGED` if it runs with another key or without it. With a key, the digests of files in the plan and in the baseline are keyed too
+|`seal` |`sha256`, or `hmac-sha256` with a fingerprint of the key if `TEST_GATE_SEAL_KEY` was set. The check fails with `SEAL_CHANGED` if it runs with another key or without it. With a key, `sourceFilesSha256` and the digests in `localFiles` are keyed too, and so are those in `sourceFiles` of `coverage.json`. `changedFileDigests` and the digests of the baseline and the graph are always plain SHA-256
 |`selectionSha256` |Digest of all other members of this file. The engine refuses a plan that was edited
 |===
 

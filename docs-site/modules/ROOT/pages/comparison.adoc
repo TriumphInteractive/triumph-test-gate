@@ -20,7 +20,7 @@ Several open-source and commercial tools select tests for JVM projects. This pag
 
 * *Shared Spring contexts.* Startup is recorded separately, by method, without one JVM per test class.
 * *Views and routes.* Templates, GSPs, layouts, tag libraries, and URL mappings are part of the graph.
-* *A gate, not only a filter.* After the tests, the gate xref:how-it-works.adoc#verification[checks] that every planned test class ran on the planned sources. It also looks for tests that are missing or newly skipped compared with the baseline, and that no edit explains. An edit that can weaken an existing test requires all tests and is named in the plan. The result is a sealed receipt.
+* *A gate, not only a filter.* After the tests, the gate xref:how-it-works.adoc#verification[checks] that every planned test class ran on the planned sources. It also fails if a test of the baseline is newly skipped, or is missing without an edit that explains it. An edit that can weaken an existing test requires all tests and is named in the plan. The result is a sealed receipt.
 
 == What Speaks Against It
 

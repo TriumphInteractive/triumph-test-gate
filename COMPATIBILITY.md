@@ -4,7 +4,7 @@
 
 ## Targets
 
-One release line supports both lanes. Published modules compile for Java 21 and against the lower lane.
+One release line targets both lanes. Published modules compile for Java 21 and against the lower lane.
 
 | Lane | Grails | Spring Boot | Groovy | Spock | JUnit |
 | --- | --- | --- | --- | --- | --- |

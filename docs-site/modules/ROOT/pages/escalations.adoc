@@ -214,7 +214,7 @@ A new test also requires all tests where the gate can't know what the addition d
 
 * a new JUnit test in a Java class whose superclass or interface comes from a library, or declares a method with the name of the test
 * a new JUnit test in any Groovy class with a superclass or interface
-* a new test or nested class in an abstract class, or in a class that has a subclass
+* a new JUnit test or a new nested class in an abstract class, or in a class that has a subclass
 * a new test in a class with a fixed order of methods or classes, such as `@TestMethodOrder` or Spock's `@Stepwise`. One case stays scoped: a new feature at the end of such a specification
 * a new Spock feature or row in a class that is not proven to be a specification
 * a test in Kotlin or another language without a verifier: every edit
@@ -321,7 +321,7 @@ For libraries that this table does not know, the gate looks at _callbacks_: meth
 |===
 |Stays scoped |Callbacks that a library asks each time and whose result it does not keep. The common ones: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
 |Stays scoped, WebFlux |`WebFilter.filter`, `WebHandler.handle`, `WebExceptionHandler.handle`, `HandlerFunction.handle`, `HandlerFilterFunction.filter`, `ExchangeFilterFunction.filter`, `WebSocketHandler.handle` (not `getSubProtocols`), `resolveArgument` of an argument resolver, `Decoder.decode` and `decodeToMono` (not `canDecode`), `Encoder.encode` (not `encodeValue`), `read`, `readMono`, and `write` of an HTTP message, and `ReactiveAuditorAware.getCurrentAuditor` of Spring Data
-|Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `load` and `save` of `ServerSecurityContextRepository`, `ServerAuthenticationConverter.convert`, `ServerAuthenticationEntryPoint.commence`, `ServerAccessDeniedHandler.handle`, `ServerWebExchangeMatcher.matches`, and the methods that handle the success and the failure of a sign-in and a sign-out
+|Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `load` and `save` of `ServerSecurityContextRepository`, `ServerAuthenticationConverter.convert`, `ServerAuthenticationEntryPoint.commence`, `ServerAccessDeniedHandler.handle`, `ServerWebExchangeMatcher.matches`, the success and failure handlers of a sign-in, and the logout and logout success handlers of a sign-out
 |Requires all tests |Every callback that the gate doesn't know. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
 |Not a callback |The gate looks at none of these: lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
 |===
@@ -365,7 +365,7 @@ A class that a framework can find without any reference to it was added or delet
 
 *Application classes.* A class counts if one of its annotations or supertypes comes from Spring, Jakarta, `javax.inject`, Grails, AspectJ, or Hibernate. Annotations and supertypes of the project are followed, so a composed annotation of your own and a base class with such an annotation count too.
 
-For an annotation of another library, the gate reads from the class path of the tests what the annotation carries. It counts if a framework annotation is behind it, or if it can't be read, for example because the library is on the compile class path only. If the tests share a context, it counts on an application class in any case, because a library can act on its annotation by name, as an aspect does. Annotations of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations, never count.
+For an annotation of another library, the gate reads from the class path of the tests what the annotation carries. It counts if a framework annotation is behind it, or if it can't be read, for example because the library is on the compile class path only, or because a multi-release jar has another copy of the annotation for some Java versions. The message then says that the annotation `cannot be read from the class path of the tests`. If the tests share a context, it counts on an application class in any case, because a library can act on its annotation by name, as an aspect does. Annotations of well-known libraries that register nothing, such as Lombok, Jackson, or nullness annotations, never count.
 
 *Test classes.* A test class is on the class path of every other test, and component scanning takes it for a bean if it carries a stereotype. So only these count as harmless on a test class:
 
@@ -439,7 +439,7 @@ The kill-switch file exists. A file that can't be parsed counts too.
 [#test-reasons]
 == Why a Test Was Selected
 
-In a `SCOPED` run, `testReasons` in `selection.json` says for each test class why it was chosen. In a `FULL` run, look at `escalations` first: a test class that runs only because everything runs has no reason of its own. Without a usable baseline only canaries have one.
+In a `SCOPED` run, `testReasons` in `selection.json` says for each test class why it was chosen. In a `FULL` run, look at `escalations` first: a test class that runs only because everything runs has no reason of its own. If the gate has no baseline commit to compare with, only canaries have one.
 
 [cols="1,3",options="header"]
 |===

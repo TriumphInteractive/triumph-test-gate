@@ -9,7 +9,7 @@ Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot
 1. **Records** which project methods each test class enters, in one complete run on a clean commit. The result is a sealed baseline.
 2. **Plans**: compares the working tree with the baseline commit, and combines the recording with a static dependency graph of the compiled classes, templates, tag libraries, and routes.
 3. **Runs** the selected tests, or everything if the change requires it. Every such decision has a [reason code](docs-site/modules/ROOT/pages/escalations.adoc).
-4. **Verifies** the run: every planned test class ran, no test failed, a scoped run ran nothing else, no test of the baseline is missing or newly skipped without an explanation, and the sources are still those of the plan. Then it writes a receipt. An edit of a test can explain a missing one, so review such edits. [How it works](docs-site/modules/ROOT/pages/how-it-works.adoc#verification) lists the checks and what they accept.
+4. **Verifies** the run: every planned test class ran, no test failed, a scoped run ran nothing else, no test of the baseline is newly skipped, none is missing without an edit that explains it, and the sources are still those of the plan. Then it writes a receipt. An edit of a test can explain a missing one, so review such edits. [How it works](docs-site/modules/ROOT/pages/how-it-works.adoc#verification) lists the checks and what they accept.
 
 Three properties set the design apart from a filter for pull requests:
 

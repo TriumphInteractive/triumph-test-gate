@@ -154,6 +154,7 @@ Every full run also computes what a selection would have chosen. If a test outsi
 | `testGatePlan` | Writes `selection.json` and prints a summary |
 | `testGateVerify` | Runs the planned tests, checks them, and writes `receipt.json` |
 | `testGateMergeCoverage` | Creates a baseline from a complete run with `-PtestGateCollect=true` |
+| `testGateCheckReceipt` | Checks that the receipt of a run covers the commit that is released |
 | `testGateExplain` | Explains how a file (`--file`) and a test (`--test`) are connected |
 | `testGateClearKillSwitch` | Clears the kill-switch, with `--reason`, and writes the audit log |
 

@@ -6,7 +6,7 @@ other half of the contract.
 
 ## 1. Targets (**Changed**)
 
-One release line supports both lanes. Published modules compile for Java 21 and against the lower lane.
+One release line targets both lanes. Published modules compile for Java 21 and against the lower lane.
 
 | Lane | Grails | Spring Boot | Groovy | Spock | JUnit |
 |---|---|---|---|---|---|
@@ -1222,8 +1222,7 @@ neither lines nor branches, only "was this method entered", so the recorder is a
 - `ContextLoadTransformer` and `ContextLoads` report the boots of Spring contexts and the keep windows (section 6), for the
   rows of `Operation`. They use reflection and names, so that the jar has no dependency on a framework. Each call that
   the transformer adds passes the row and the method that it is in as a text, for the reasons of an uncertain
-  recording. Statistics are observed facts: contexts returned by a load, returned again for the same configuration
-  object, and closed during a load.
+  recording. Statistics are observed facts: contexts returned by a load, and contexts closed during a load.
 
 ```java
 public final class TestGateRecorder {
@@ -1242,7 +1241,6 @@ public final class TestGateRecorder {
     public void keepStarted(String container);     // a window that also stays with the running test classes
     public void keepFinished(String container);
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
-    public void contextRebooted();                 // stats only: that boot was not the first of its configuration object
     public void contextEvicted();                  // stats only
     public void contextUsed();                     // marks the running test class, or both neighbors of a gap
     public void uncertain(String reason);          // the recording cannot become a baseline
@@ -1546,7 +1544,9 @@ running on its own have separate histories. A display name is evidence for recon
   of an abstract test class can pass. So can severing the last inheritance link to its nested tests.
   Review the removal notices. **Limit.** Removing a package from `@SelectPackages` can fail because
   the graph has no explicit member edge to remove. List the classes explicitly before recording, or
-  review the intended change and record a new baseline.
+  review the intended change and record a new baseline. **Limit.** If two suites below the same runner list a
+  class, removing it from one of them is refused with `FEWER_TESTS`: a path from the runner to the member
+  remains, so nothing explains that it runs once less. Review the change and record a new baseline.
 - A named edit to the method's class family can explain fewer rows, with a notice. An inheriting class may also
   supply data to its nested tests. When the total drops, the method must still execute in at least as many
   distinct tasks as owed it in this plan. Two rows in one task never justify losing a second task under this

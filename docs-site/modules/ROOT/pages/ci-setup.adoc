@@ -388,7 +388,7 @@ The plain SHA-256 seal finds damaged and mixed-up files. It does not stop somebo
 
 All builds with the key need baselines with an HMAC, and builds without the key can't check such a baseline. In both cases the run requires all tests with xref:escalations.adoc#BASELINE_UNSEALED[`BASELINE_UNSEALED`].
 
-With a key, the digests of files in the baseline and in the plan are keyed too, so nobody can test a guess about the content of a local file against them. A plan and its check need the same key. They are steps of one Gradle call, so that only matters if the variable changes in between: the gate then fails with `SEAL_CHANGED`.
+With a key, the digests of source and resource files in the baseline, and `sourceFilesSha256` and `localFiles` in the plan, are keyed too, so nobody can test a guess about the content of a file that Git ignores against them. `changedFileDigests` in the plan stays plain SHA-256. It has the files that Git reports as changed, also untracked ones, so don't publish the plan of a working tree with a secret in such a file. A plan and its check need the same key. They are steps of one Gradle call, so that only matters if the variable changes in between: the gate then fails with `SEAL_CHANGED`.
 
 For a release, add `--require-hmac` to <<receipts,`testGateCheckReceipt`>>, and give that step the key too.
 

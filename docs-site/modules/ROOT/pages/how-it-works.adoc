@@ -108,7 +108,7 @@ The check is strict about what is missing, and it accepts the following:
 |No comparison with a baseline |Only when no baseline can be read. A new task participates in the comparison when there is a baseline
 |===
 
-So `PASSED` says that the planned classes ran, that no reported test failed, and that no loss and no new skip is unexplained compared with the baseline, if there is one. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.
+So `PASSED` says that the planned classes ran, that no reported test failed, and, if there is a baseline to compare with, that no loss is unexplained and no test of the baseline is newly skipped. It does not say that the tests are good. A test that somebody weakened requires a full run, but it can pass that run: the gate makes such an edit visible, and a reviewer has to judge it.
 
 `PASSED: 0 test classes ran as planned (SCOPED)` is a normal result. The change reaches no test that the gate knows of, for example an edited comment, so no test ran.
 

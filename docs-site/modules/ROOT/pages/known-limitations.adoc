@@ -100,7 +100,7 @@ Line endings are no difference for the gate, so that one baseline works with `\n
 [#passed]
 == What a Passed Run Does Not Say
 
-xref:how-it-works.adoc#verification[Verification] compares the results with the plan, and with the baseline if there is one that can be read: it looks for losses and new skips that no edit explains. It does not check more than that.
+xref:how-it-works.adoc#verification[Verification] compares the results with the plan, and with the baseline if there is one that can be read: it looks for losses that no edit explains, and for tests of the baseline that are newly skipped. It does not check more than that.
 
 Weakened tests::
 An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. +
@@ -109,6 +109,10 @@ An edit that removes a test or an assertion requires a full run, but it can pass
 Deleted and renamed tests::
 Changing a class name, method name or parameter types removes one identity and adds another. Changing only the return type preserves the identity. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
+
+One of two suites below the same suite::
+If an outer suite runs two suites that both list a class, the class runs twice below the outer suite. Removing it from one of the two fails with `FEWER_TESTS`, although the edit was intended and the other suite still runs the class. The gate accepts a removed member only if the outer suite does not reach the class on any way any more. +
+*What to do:* review the removal and record a new baseline.
 
 Package selectors and JUnitParams::
 Removing a package from `@SelectPackages` can fail because the graph has no explicit class selection to compare. Removing a JUnitParams method can also fail when a row name such as `pairs(1, a) [0]` contains argument values that the gate cannot match to a declaration. +
