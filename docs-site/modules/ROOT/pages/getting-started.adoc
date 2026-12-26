@@ -34,7 +34,7 @@ Version `0.1.0` is the first planned release and is *not published yet*. Until i
 ./gradlew publishToTestMavenRepo
 ----
 
-This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`. On Windows, the address looks like `file:///C:/work/triumph-test-gate/build/test-maven-repo`:
+This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`. On Windows, the address looks like `+file:///C:/work/triumph-test-gate/build/test-maven-repo+`:
 
 [source,groovy]
 ----
