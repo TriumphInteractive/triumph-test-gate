@@ -78,8 +78,9 @@ class TestOwnersTest {
         List<String> problems = refused("plan");
         assertEquals(1, problems.size(), problems::toString);
         String start = ":test has test owners that do not agree with its reports (" + file + "): ";
-        String end = ". Run the build again. The task then writes both together. If it happens again, another task "
-                + "writes TEST-*.xml files into " + reports + ".";
+        String end = ". Run the build again. The task then writes both together. If it happens again, look at the "
+                + "directory of the JUnit XML reports of :test: either another task writes TEST-*.xml files there too, or "
+                + "this version of Gradle reports these results in a form that the gate does not know.";
         assertTrue(problems.getFirst().startsWith(start) && problems.getFirst().endsWith(end), problems::toString);
         return problems.getFirst().substring(start.length(), problems.getFirst().length() - end.length());
     }
@@ -301,6 +302,31 @@ class TestOwnersTest {
         ledger.tests(List.of(), "ok", 1, 0, 0).write(file, ":test", "plan");
         assertEquals(List.of(":test ran 'ok' without a test class. The gate selects test classes, so it could neither "
                 + "select nor miss it. Run such tests in a task that is not in testGate.testTasks."), refused("plan"));
+    }
+
+    /** What Gradle 9.9.4 wrote for {@code @RunWith(Suite.class)} with nothing but a specification of Spock 2.4. */
+    @Test
+    void suiteOfJUnit4WithoutATestThatItCanRunIsRefused() throws IOException {
+        report("Gradle-Test-Run--test", "Gradle Test Run :test", "Empty4");
+        ledger.tests(List.of("UnknownClass"), "Empty4", 1, 0, 0).write(file, ":test", "plan");
+        List<String> expected = List.of(":test has a suite without results: suite 'Empty4' ran no recognizable tests. "
+                + "Check its members and test engines. Use the JUnit Platform @Suite for Spock 2 specifications.");
+        assertEquals(expected, refused("plan"));
+        assertEquals(expected, assertThrows(TestOwnersException.class,
+                () -> TestOwners.recorded(":test", reports, file, "plan")).problems());
+
+        // Next to the results of other classes too.
+        report("p.ATest", "p.ATest", "one()");
+        ledger.tests(List.of("p.ATest"), "one()", 1, 0, 0).write(file, ":test", "plan");
+        assertEquals(expected, refused("plan"));
+
+        // Any other result without a known class is refused as before, whether the reports agree or not.
+        String withoutClass = ":test ran 'Empty4' without a test class. The gate selects test classes, so it could "
+                + "neither select nor miss it. Run such tests in a task that is not in testGate.testTasks.";
+        Files.delete(reports.resolve("TEST-Gradle-Test-Run--test.xml"));
+        assertEquals(List.of(withoutClass), refused("plan"));
+        report("UnknownClass", "UnknownClass", "Empty4");
+        assertEquals(List.of(withoutClass), refused("plan"));
     }
 
     private static final String EMPTY = "\"executed\": {}, \"skipped\": {}, \"failed\": {}, \"childless\": []";

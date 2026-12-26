@@ -81,17 +81,6 @@ public final class CoverageMerger {
                 testOwners, recordingId).merge(shards, junitXml, commitSha, toolchain);
     }
 
-    /**
-     * For the tests of the recorder, which the engine cannot change: without test owners, so every result counts for
-     * the top-level class of the class that its report names. The command line always has test owners.
-     */
-    public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
-            Map<String, Path> junitXml, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
-            String commitSha, SortedMap<String, String> toolchain) throws IOException {
-        return new CoverageMerger(layout, testTasks, finished, new RuntimePages(graph, layout.repoRoot().toString()),
-                null, null).merge(shards, junitXml, commitSha, toolchain);
-    }
-
     private CoverageBaseline merge(Path shards, Map<String, Path> junitXml, String commitSha,
             SortedMap<String, String> toolchain) throws IOException {
         List<Path> files;
@@ -235,8 +224,7 @@ public final class CoverageMerger {
         }
         SortedMap<String, TestCounts> result;
         try {
-            result = testOwners == null ? TestOwners.withoutOwners(reports)
-                    : TestOwners.recorded(task, reports, testOwners.get(task), recordingId);
+            result = TestOwners.recorded(task, reports, testOwners.get(task), recordingId);
         } catch (TestOwnersException e) {
             // Without them nothing says which class ran what, so no other problem of these results is one.
             problems.addAll(e.problems());

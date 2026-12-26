@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.JunitXmlReports;
+import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
@@ -687,7 +689,9 @@ class RunVerifierTest {
     private TestCounts read(String className, String name) throws IOException {
         Files.writeString(directory.resolve("TEST-p.ATest.xml"), "<testsuite name='" + className
                 + "'><testcase classname='" + className + "' name='" + name + "'/></testsuite>");
-        return TestOwners.withoutOwners(directory).get("p.ATest");
+        Path owners = directory.resolve("owners.json");
+        new Ledger().addReports(JunitXmlReports.read(directory)).write(owners, ":test", "run");
+        return TestOwners.results(":test", directory, owners, "run").get("p.ATest");
     }
 
     @Test

@@ -1661,10 +1661,16 @@ default path. A request without the member is a usage error (exit code 3), as fo
 5. **Anything else fails closed.** `merge` refuses the recording. `verify` ends with exit code 2, one line
    `TEST_OWNERS: <sentence>` for each problem, and no receipt. The sentence names the task and the file, for rule 3
    the reported class, the name, and both numbers, and the remedy: run the build again, so that the task writes
-   reports and file together, and keep other tasks from writing `TEST-*.xml` files into the report directory. If the
+   reports and file together. If that does not help, another task writes `TEST-*.xml` files into the directory of the
+   JUnit XML reports of the test task, or this version of Gradle reports something in a form that the engine does not
+   know (**Changed**: it named the directory in which the gate keeps its copies). If the
    reports have a merged retry (`flakyFailure`, `rerunFailure`, and the same with `Error`), the sentence says to turn
    `reports.junitXml.mergeReruns` off, which writes several results as one test case. A result with an empty chain is
-   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it.
+   refused with a sentence of its own: a gate that selects test classes can neither select nor miss it. So is one with
+   the class `UnknownClass`, which is what Gradle writes for a descriptor without a class. One such case has a sentence
+   that says what to do (**Changed**: it was told to run the build again): a suite of JUnit 4 that lists nothing that
+   JUnit 4 can run, for example only specifications of Spock 2, is a test of `UnknownClass` with the name of the suite
+   in the file, and one of `Gradle Test Run <task>` in the reports.
 
 *Retries.* A plugin that repeats failed tests, such as `org.gradle.test-retry`, makes each attempt a result of its own.
 

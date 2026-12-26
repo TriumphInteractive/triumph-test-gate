@@ -34,6 +34,8 @@ public final class TestOwners {
     /** More differences than this say nothing new. */
     private static final int NAMED = 10;
     private static final String AGAIN = "Run the build again.";
+    /** What Gradle calls the class of a test descriptor that says of no class what it is. */
+    private static final String UNKNOWN_CLASS = "UnknownClass";
 
     private final String task;
     private final Path reports;
@@ -100,20 +102,6 @@ public final class TestOwners {
     }
 
     /**
-     * The results of reports alone: each one for the top-level class of its reported class. For callers that have
-     * no test owners, which the command line always has.
-     */
-    public static SortedMap<String, TestCounts> withoutOwners(Path reports) throws IOException {
-        SortedMap<String, Counts> byTest = new TreeMap<>();
-        JunitXmlReports.read(reports).classes().forEach((reportedClass, reported) -> {
-            Counts counts = byTest.computeIfAbsent(topLevel(reportedClass), key -> new Counts());
-            counts.failed += reported.otherFailures();
-            reported.names().forEach((name, tally) -> counts.add(reportedClass, name, tally));
-        });
-        return counts(byTest);
-    }
-
-    /**
      * The part of the name before the first {@code $}. Nothing tells a nested class from a top-level class with a
      * dollar sign in its name; the latter gets a name that no recording knows, which fails closed.
      */
@@ -136,6 +124,7 @@ public final class TestOwners {
         }
         try {
             List<Entry> entries = entries(marker);
+            requireTestsInSuites(entries, found);
             requireClasses(entries);
             requireAgreement(entries, found);
             return counts(byTest(green ? withoutAttempts(entries) : entries, found));
@@ -229,9 +218,28 @@ public final class TestOwners {
         names.merge(JunitXmlReports.normalize(name), tally, Tally::plus);
     }
 
+    /**
+     * A suite of JUnit 4 without a test that JUnit 4 runs, for example one that lists only specifications of Spock 2,
+     * is a test without a class for Gradle. It has the display name of the suite, and the reports have it below the
+     * name of the test run.
+     */
+    private void requireTestsInSuites(List<Entry> entries, Reports found) {
+        String testRun = "Gradle Test Run " + task;
+        SortedMap<String, Tally> ofTestRun = found.classes().containsKey(testRun)
+                ? found.classes().get(testRun).names() : new TreeMap<>();
+        List<String> empty = entries.stream().filter(entry -> entry.classes().equals(List.of(UNKNOWN_CLASS)))
+                .flatMap(entry -> entry.tests().entrySet().stream())
+                .filter(test -> test.getValue().equals(ofTestRun.get(test.getKey()))).map(Map.Entry::getKey).toList();
+        if (!empty.isEmpty()) {
+            throw new TestOwnersException(empty.stream().map(name -> task + " has a suite without results: suite '"
+                    + name + "' ran no recognizable tests. Check its members and test engines. Use the JUnit Platform "
+                    + "@Suite for Spock 2 specifications.").toList());
+        }
+    }
+
     private void requireClasses(List<Entry> entries) {
         for (Entry entry : entries) {
-            if (entry.classes().isEmpty()) {
+            if (entry.classes().isEmpty() || entry.classes().contains(UNKNOWN_CLASS)) {
                 SortedSet<String> names = new TreeSet<>(entry.tests().keySet());
                 entry.childless().forEach(row -> names.add(row.name()));
                 throw refused("ran '" + (names.isEmpty() ? "" : names.first()) + "' without a test class. The gate "
@@ -282,7 +290,9 @@ public final class TestOwners {
         }
         String remedy = found.mergedRetries() ? " The reports have retries that are merged into one test case. Set "
                 + "reports.junitXml.mergeReruns to false for this task." : " " + AGAIN + " The task then writes both "
-                + "together. If it happens again, another task writes TEST-*.xml files into " + reports + ".";
+                + "together. If it happens again, look at the directory of the JUnit XML reports of " + task + ": "
+                + "either another task writes TEST-*.xml files there too, or this version of Gradle reports these "
+                + "results in a form that the gate does not know.";
         List<String> problems = new ArrayList<>();
         for (String difference : differences.subList(0, Math.min(NAMED, differences.size()))) {
             problems.add(task + " has test owners that do not agree with its reports (" + file + "): " + difference
