@@ -12,6 +12,7 @@ import com.triumphinteractive.testgate.proof.ProveMutations.Verdict;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +65,40 @@ class ProveMutationsTest {
         assertEquals(2, summary.get("scopedThatBrokeATest"));
         assertEquals(1, summary.get("scopedThatBrokeNoTest"));
         assertEquals(1, summary.get("full"));
+    }
+
+    /** Each attempt writes its log, and one attempt more than planned is an error of the test. */
+    private ProveMutations.Result afterALoss(List<Outcome> outcomes, List<String> texts) throws Exception {
+        Iterator<String> rest = texts.iterator();
+        Iterator<Outcome> outcome = outcomes.iterator();
+        ProveMutations.Result result = ProveMutations.repeatedAfterALoss(directory, "m", () -> {
+            Files.writeString(directory.resolve("m.log"), rest.next());
+            return new ProveMutations.Result(null, outcome.next(), "why", new TreeMap<>(Map.of("id", "m")));
+        });
+        assertFalse(rest.hasNext(), "an attempt is missing");
+        return result;
+    }
+
+    @Test
+    void mutantWhoseDaemonWasLostIsRepeatedOnceAndSaysSo() throws Exception {
+        String lost = "* What went wrong:\nGradle build daemon disappeared unexpectedly (it may have been killed)\n";
+        ProveMutations.Result repeated = afterALoss(List.of(Outcome.FAILED, Outcome.PASSED), List.of(lost, "fine"));
+        assertEquals(Outcome.PASSED, repeated.outcome());
+        assertEquals(Map.of("reason", "Gradle build daemon disappeared unexpectedly", "firstProblem", "why",
+                "firstLogs", List.of("void-m.log")), repeated.data().get("repeated"));
+        assertEquals(lost, Files.readString(directory.resolve("void-m.log")));
+        assertEquals(List.of("m"), ProveMutations.summary(List.of(repeated)).get("repeatedAfterALostDaemon"));
+        Files.delete(directory.resolve("void-m.log"));
+
+        // A second loss stays a failure.
+        ProveMutations.Result twice = afterALoss(List.of(Outcome.FAILED, Outcome.FAILED), List.of(lost, lost));
+        assertEquals(Outcome.FAILED, twice.outcome());
+        assertNotNull(twice.data().get("repeated"));
+        Files.delete(directory.resolve("void-m.log"));
+
+        // Nothing else is repeated: no other failure, and no mutant that escaped.
+        assertNull(afterALoss(List.of(Outcome.FAILED), List.of("a test failed")).data().get("repeated"));
+        assertNull(afterALoss(List.of(Outcome.ESCAPED), List.of(lost)).data().get("repeated"));
     }
 
     private static ProveMutations.Result result(String decision, Set<String> gated, Set<String> complete) {

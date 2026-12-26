@@ -54,7 +54,10 @@ final class Workspace {
         versions.forEach((key, value) -> properties.replaceAll(
                 line -> line.startsWith(key + "=") ? key + "=" + value : line));
         properties.removeIf(line -> line.startsWith("org.gradle.jvmargs"));
-        properties.add("org.gradle.jvmargs=-Xmx1g");
+        // Daemons with an id of their own. Without it another build with the same settings could take over an idle one,
+        // and a daemon can end together with the program that started it.
+        String daemon = System.getenv("TESTGATE_DAEMON");
+        properties.add("org.gradle.jvmargs=-Xmx1g" + (daemon == null ? "" : " -Dtestgate.daemon=" + daemon));
         properties.add("org.gradle.configuration-cache=true");
         Files.write(dir.resolve("gradle.properties"), properties);
         Files.writeString(dir.resolve(".gitignore"), "build/\n.gradle/\n.test-gate/\n");

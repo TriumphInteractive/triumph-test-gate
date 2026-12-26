@@ -41,6 +41,14 @@ public final class ProveMutations {
     private static final Pattern CAUSE =
             Pattern.compile("\\* What went wrong:\\R(.+?)(?:(?>\\R)\\h*(?>\\R)|\\z)", Pattern.DOTALL);
 
+    /** What Gradle prints if the process of its daemon is gone. The build then says nothing about the mutant. */
+    private static final String LOST_DAEMON = "Gradle build daemon disappeared unexpectedly";
+
+    /** One try of a mutant. */
+    interface Attempt {
+        Result run() throws IOException, InterruptedException;
+    }
+
     enum Outcome {
         PASSED, FAILED, ESCAPED, NOT_COMPILING;
 
@@ -175,6 +183,8 @@ public final class ProveMutations {
         summary.put("escaped", count(results, Outcome.ESCAPED));
         summary.put("failed", count(results, Outcome.FAILED));
         summary.put("notCompiling", count(results, Outcome.NOT_COMPILING));
+        summary.put("repeatedAfterALostDaemon", results.stream().filter(result -> result.data().containsKey("repeated"))
+                .map(result -> result.data().get("id")).toList());
         summary.put("averageSelectedPercentOfScoped", scoped == 0 ? null : percent / scoped);
         return summary;
     }
@@ -196,9 +206,7 @@ public final class ProveMutations {
                     Workspace workspace = idle.take();
                     Result result;
                     try {
-                        result = check(workspace, mutant);
-                    } catch (IOException | RuntimeException e) {
-                        result = new Result(mutant, Outcome.FAILED, e.toString(), data(mutant));
+                        result = repeatedAfterALoss(logs, logName(mutant), () -> attempt(workspace, mutant));
                     } finally {
                         idle.add(workspace);
                     }
@@ -216,6 +224,49 @@ public final class ProveMutations {
         }
     }
 
+    private Result attempt(Workspace workspace, Mutant mutant) throws InterruptedException {
+        try {
+            return check(workspace, mutant);
+        } catch (IOException | RuntimeException e) {
+            return new Result(mutant, Outcome.FAILED, e.toString(), data(mutant));
+        }
+    }
+
+    /**
+     * Repeats a failed mutant once if the daemon of one of its builds disappeared, for example because another program
+     * ended it. The result names the first attempt, and its logs stay. A second loss is a failure like any other, and
+     * a mutant that escaped is never repeated: what it showed holds without the rest of the build.
+     */
+    static Result repeatedAfterALoss(Path logs, String name, Attempt attempt) throws IOException, InterruptedException {
+        Result first = attempt.run();
+        if (first.outcome() != Outcome.FAILED) {
+            return first;
+        }
+        List<Path> written = Stream.of(name + ".log", name + ".full.log").map(logs::resolve).filter(Files::exists)
+                .toList();
+        boolean lost = false;
+        for (Path log : written) {
+            lost |= Files.readString(log).contains(LOST_DAEMON);
+        }
+        if (!lost) {
+            return first;
+        }
+        List<String> kept = new ArrayList<>();
+        for (Path log : written) {
+            String voided = "void-" + log.getFileName();
+            Files.move(log, logs.resolve(voided));
+            kept.add(voided);
+        }
+        Result second = attempt.run();
+        second.data().put("repeated", new TreeMap<>(Map.of("reason", LOST_DAEMON, "firstProblem",
+                String.valueOf(first.problem()), "firstLogs", kept)));
+        return second;
+    }
+
+    private static String logName(Mutant mutant) {
+        return mutant.id().replaceAll("[^\\w.-]", "_");
+    }
+
     private Result check(Workspace workspace, Mutant mutant) throws IOException, InterruptedException {
         workspace.reset();
         // A plan, report, or receipt of the previous mutant must never be mistaken for this one.
@@ -228,7 +279,7 @@ public final class ProveMutations {
         boolean generated = mutant.expected().equals(MutantGenerator.GENERATED);
         boolean gated = mutant.expected().equals("SCOPED");
         long start = System.nanoTime();
-        String name = mutant.id().replaceAll("[^\\w.-]", "_");
+        String name = logName(mutant);
         String log = name + ".log";
         int exit = workspace.gradle(logs.resolve(log), gated ? "testGateVerify" : "testGatePlan");
         SortedMap<String, Object> data = data(mutant);
@@ -380,15 +431,16 @@ public final class ProveMutations {
 
     private static String line(Result result) {
         Map<String, Object> data = result.data();
+        String repeated = data.containsKey("repeated") ? ", repeated after a lost daemon" : "";
         if (data.get("decision") == null) {
-            return String.format("%-13s %-34s%s", result.outcome(), result.mutant().id(),
+            return String.format("%-13s %-34s%s%s", result.outcome(), result.mutant().id(), repeated,
                     result.problem() == null ? "" : " <- " + result.problem());
         }
-        return String.format("%-13s %-34s %-6s %s/%s selected, red %s%s%s%s", result.outcome(), result.mutant().id(),
+        return String.format("%-13s %-34s %-6s %s/%s selected, red %s%s%s%s%s", result.outcome(), result.mutant().id(),
                 data.get("decision"), data.get("selected"), data.get("total"), data.get("failedTests"),
                 data.get("decision").equals("FULL") ? ", reasons " + data.get("reasonCodes") : "",
                 data.containsKey("fullRunFailedTests") ? ", red in a complete run " + data.get("fullRunFailedTests") : "",
-                result.problem() == null ? "" : " <- " + result.problem());
+                repeated, result.problem() == null ? "" : " <- " + result.problem());
     }
 
     private static Map<String, Object> selection(Workspace workspace) throws IOException {
