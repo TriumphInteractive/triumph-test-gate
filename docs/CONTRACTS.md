@@ -1902,8 +1902,11 @@ named as limits in this section.
   cache.
   Not covered, because no code of the plugin runs: a build that fails before its task graph is ready (a build script or
   settings file that does not compile, a plugin that fails, an unknown task), and a Gradle process that is killed
-  before the first task of a build from the configuration cache has ended. So a release must also compare `commitSha`,
-  `dirty`, and the seal of the receipt, and must not ignore the exit code of the gate.
+  before the first task of a build from the configuration cache has ended. A receipt and a plan of an earlier run of
+  the same commit survive such a call, and nothing in them tells them from new ones: `testGateCheckReceipt` accepts
+  them. So a release needs both, the success of the gate step in the same job and a fresh checkout without the build
+  directory of an earlier run. It also compares `commitSha`, `dirty`, and the seal of the receipt, which
+  `testGateCheckReceipt` does.
 - Every task that writes into a class or resource directory of the project must do its work. `testGateGraph` fails if a
   condition (`onlyIf`, `enabled = false`) skipped one, because old class files hide every change. Executed, up to date, from the
   build cache, and without source are fine. A condition that we add last tells the difference, also with the configuration
