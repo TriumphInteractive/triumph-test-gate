@@ -229,9 +229,14 @@ class RealEngineSetupTest {
         project.test("integrationTest", "IntegrationTest", "");
         RealEngineClassPathTest.commit(directory);
         project.run(MERGE, COLLECT);
-        project.run(VERIFY, "-Punits");
+        String lost = project.fail(VERIFY, "-Punits").getOutput();
         assertTrue(RealEngineSelectionTest.codes(project, SELECTION).contains("TEST_TASK_MISSING"));
         assertEquals("FULL", project.json(SELECTION).get("decision"));
+        assertTrue(lost.contains("FEWER_TESTS: demo.IntegrationTest"), lost);
+
+        // A green receipt for the unit tests alone requires a baseline with that same scope.
+        project.run(MERGE, COLLECT, "-Punits");
+        project.run(VERIFY, "-Punits");
         for (int run = 0; run < 2; run++) {
             String failure = project.fail("testGateCheckReceipt").getOutput();
             assertTrue(failure.contains("missing from the checked plan: [\":integrationTest\"]"), failure);

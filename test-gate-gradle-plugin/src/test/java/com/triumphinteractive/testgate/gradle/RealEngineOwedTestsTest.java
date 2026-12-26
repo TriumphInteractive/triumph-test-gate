@@ -264,7 +264,7 @@ class RealEngineOwedTestsTest {
         BuildResult lost = project.fail(VERIFY);
         assertTrue(lost.getOutput().contains("TEST_TASK_MISSING"), lost.getOutput());
         assertTrue(lost.getOutput().contains("FEWER_TESTS: demo.WordTest"), lost.getOutput());
-        project.append("build.gradle", "\ntestGate.policy.enforceAppendOnlyTestEdits = false\n");
+        project.append("build.gradle", "\ntestGate.policy.alwaysFullRun.enforceAppendOnlyTestEdits = false\n");
         BuildResult relaxed = project.fail(VERIFY);
         assertTrue(relaxed.getOutput().contains("FEWER_TESTS: demo.WordTest"), relaxed.getOutput());
         project.write("build.gradle", original);
