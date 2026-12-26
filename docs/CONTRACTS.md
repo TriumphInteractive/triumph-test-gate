@@ -1512,7 +1512,8 @@ running on its own have separate histories. A display name is evidence for recon
   method the plan can also name the changed source of the declaration directly, including a test fixture.
   Both graphs must support the deletion. A fixture outside the graph may require a reviewed new recording.
 - Removing a class from the explicit member list of an edited suite excuses the suite's results of that member,
-  with a notice. The top-level class represents its nested tests. For suites of suites, a named edit must
+  with a notice. A suite can select the reported class or any of its enclosing classes. The suite itself
+  may be nested. For suites of suites, a named edit must
   break every prior path to the member and no current path may remain. A tag filter leaves the membership
   intact. With append-only checking off, the loss of a runner or its link to a surviving member that it ran
   requires a full run (`TEST_DISCOVERY_CHANGED`) so that other runners can supply the evidence.
@@ -1521,7 +1522,9 @@ running on its own have separate histories. A display name is evidence for recon
   relationship ends that runner's obligation. A surviving
   method of a concrete test class must still execute somewhere. **Limit.** Deleting the last concrete subclass
   of an abstract test class can pass. So can severing the last inheritance link to its nested tests.
-  Review the removal notices.
+  Review the removal notices. **Limit.** Removing a package from `@SelectPackages` can fail because
+  the graph has no explicit member edge to remove. List the classes explicitly before recording, or
+  review the intended change and record a new baseline.
 - A named edit to the method's class family can explain fewer rows, with a notice. An inheriting class may also
   supply data to its nested tests. When the total drops, the method must still execute in at least as many
   distinct tasks as owed it in this plan. Two rows in one task never justify losing a second task under this
@@ -1633,13 +1636,15 @@ then count every result for the test class that ran it.
   method signatures including injected parameters, the template of parameterized and repeated invocations, the
   factory of dynamic tests, and the Spock feature above unrolled rows. Vintage supplies the plain method name.
   During verification a bracketed row such as `legacy[x]` belongs to `legacy` when the graph has that declaration.
-  To check for removal, resolve the name in the baseline and look for those exact method descriptors in
-  the current class and its supertypes. A bare name prefers a method without parameters, then methods with
+  To check for removal, resolve the name in the baseline and look for the same name and parameter types in
+  the current class and its supertypes. A changed return type alone leaves the signature intact. A bare name prefers a method without parameters, then methods with
   parameters, then a field. A field or a different overload cannot keep a deleted method alive.
   For counting results, a bare name and a name with empty parentheses are one
   identity if both graphs show a unique no-argument void method and no field of that name. Leave overloaded or
   unknown names distinct. Spock feature names are matched only against feature metadata. A missing opaque result
-  cannot be explained by a method deletion that the graph cannot confirm.
+  cannot be explained by a method deletion that the graph cannot confirm. **Limit.** JUnitParams names
+  such as `pairs(1, a) [0]` include argument values. Removing the method can fail. Use a runner reporting
+  stable method names, or review the removal and record a new baseline.
 - `executed`, `skipped`, and `failed` have the tests of the chain: the display name (`getDisplayName()`) and how many
   results have it. `executed` counts the results that were not skipped, a failed one included, and `failed` those of
   them that failed. Every number is an integer of at least 1, a name without such a result is left out, and each name in

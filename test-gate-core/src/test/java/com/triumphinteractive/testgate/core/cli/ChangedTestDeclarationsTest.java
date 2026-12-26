@@ -105,6 +105,26 @@ class ChangedTestDeclarationsTest {
     }
 
     @Test
+    void changingOnlyTheReturnTypeCanStopDiscoveryButDoesNotRemoveTheMethod() throws Exception {
+        RealRun run = new RealRun(temp, Tasks.ONE);
+        String source = """
+                package p;
+                import org.junit.jupiter.api.Test;
+                class LowerTest {
+                    @Test void check() { new Upper().of("x"); }
+                    @Test void other() { new Upper().of("y"); }
+                }
+                """;
+        run.write(LOWER_TEST, source);
+        run.record();
+        for (String replacement : List.of("String check() { return new Upper().of(\"x\"); }", "int check() { return 1; }")) {
+            run.write(LOWER_TEST, source.replace("void check() { new Upper().of(\"x\"); }", replacement));
+            run.commitPlanAndRun();
+            run.fails("FEWER_TESTS: p.LowerTest ran 'check()' 0 times in :test");
+        }
+    }
+
+    @Test
     void migratingJUnit4TestsToJupiterWithParameters() throws Exception {
         RealRun run = new RealRun(temp, Tasks.ONE);
         addSuiteEngines(run);

@@ -1,6 +1,5 @@
 package com.triumphinteractive.testgate.core.selection;
 
-import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
@@ -40,7 +39,7 @@ public final class TestFamily {
     /** A named edit broke every route to this class, through inheritance or explicit suite membership. */
     public boolean lostMember(String reported, Predicate<String> edited) {
         String name = reported.replace('.', '/');
-        String member = TestOwners.topLevel(reported);
+        String member = NodeIds.classNode(name);
         if (head.containsKey(name) || selects(current, member, edge -> true)) {
             return false;
         }
@@ -56,9 +55,11 @@ public final class TestFamily {
                 });
     }
 
-    private boolean selects(DependencyGraph graph, String member, Predicate<Edge> follow) {
-        String target = NodeIds.classNode(member.replace('.', '/'));
-        ArrayDeque<String> open = new ArrayDeque<>(List.of(NodeIds.classNode(test.replace('.', '/'))));
+    private boolean selects(DependencyGraph graph, String target, Predicate<Edge> follow) {
+        String runner = test.replace('.', '/');
+        ArrayDeque<String> open = new ArrayDeque<>(List.of(NodeIds.classNode(runner)));
+        // The report groups static nested suites under their enclosing class too.
+        graph.classes().subMap(runner + "$", runner + "%").keySet().forEach(name -> open.add(NodeIds.classNode(name)));
         Set<String> seen = new HashSet<>();
         while (!open.isEmpty()) {
             String node = open.remove();
@@ -70,7 +71,7 @@ public final class TestFamily {
                     break;
                 }
                 if (edge.kind().equals(EdgeKinds.SUITE_MEMBER) && follow.test(edge)) {
-                    if (edge.target().equals(target)) {
+                    if (edge.target().equals(target) || target.startsWith(edge.target() + "$")) {
                         return true;
                     }
                     open.add(edge.target());
