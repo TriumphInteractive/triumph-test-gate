@@ -5,6 +5,8 @@ public final class EdgeKinds {
 
     /** Class uses class. */
     public static final String TYPE = "type";
+    /** A JUnit suite explicitly selects a member class by annotation. */
+    public static final String SUITE_MEMBER = "suiteMember";
     /** Class to its direct superclass or interface. */
     public static final String SUPERTYPE = "supertype";
     /** Class to its nest host, its outer class, or a member class that it does not use otherwise. */

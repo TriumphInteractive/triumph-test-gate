@@ -189,6 +189,15 @@ class RealEngineSuitesTest {
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.WordSuite failed in :test."), red.getOutput());
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.WordTest failed in :test."), red.getOutput());
         assertFalse(project.passed());
+
+        // Only the explicit suite membership is gone. Both members still run on their own.
+        project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("word"));
+        project.write("src/test/java/demo/WordSuite.java", "package demo;\n"
+                + kind.suite.replace(", CountTest.class", "") + "public class WordSuite { }\n");
+        BuildResult changed = project.run(VERIFY);
+        assertTrue(changed.getOutput().contains("removed demo.CountTest from the member list of demo.WordSuite"),
+                changed.getOutput());
+        assertReceiptIsAccepted();
     }
 
     /** The task takes only suites, so whatever a member class does is a result of its suite. */

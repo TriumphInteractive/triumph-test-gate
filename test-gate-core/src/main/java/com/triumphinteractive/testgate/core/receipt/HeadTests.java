@@ -2,6 +2,10 @@ package com.triumphinteractive.testgate.core.receipt;
 
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import com.triumphinteractive.testgate.core.graph.TestDiscovery;
 import com.triumphinteractive.testgate.core.selection.TestFamily;
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -63,8 +67,33 @@ final class HeadTests {
 
     /** Jupiter names methods by simple parameter types. Vintage reports a plain method without parentheses. */
     boolean declares(String reportedClass, String name) {
-        return lineage(reportedClass).values().stream().anyMatch(type -> type.spockFeatures().contains(name)
-                || type.methodDigests().keySet().stream().anyMatch(method -> matches(method, name)));
+        var classes = lineage(reportedClass).values();
+        if (classes.stream().anyMatch(type -> !type.spockFeatures().isEmpty()
+                || type.annotations().contains("org/spockframework/runtime/model/SpecMetadata"))) {
+            return classes.stream().anyMatch(type -> type.spockFeatures().contains(name));
+        }
+        return classes.stream().anyMatch(type -> type.methodDigests().keySet().stream()
+                .anyMatch(method -> matches(method, name)));
+    }
+
+    boolean selects(String suite, String member) {
+        return graph.edges().contains(new Edge(NodeIds.classNode(internal(suite)), NodeIds.classNode(internal(member)),
+                EdgeKinds.SUITE_MEMBER));
+    }
+
+    boolean inheritsLibraryTests(String type) {
+        return lineage(type).values().stream().flatMap(info -> info.supertypes().stream())
+                .anyMatch(parent -> !graph.classes().containsKey(parent) && TestDiscovery.canDeclareTests(parent));
+    }
+
+    /** A nested test inherited inside another class has that outer class as owner in the inventory. */
+    String soleHeir(String owner, String parent) {
+        if (inherits(owner, parent)) {
+            return owner;
+        }
+        List<String> nested = family(owner).keySet().stream().map(type -> type.replace('/', '.'))
+                .filter(type -> type.startsWith(owner + "$") && !isAbstract(type) && inherits(type, parent)).toList();
+        return nested.size() == 1 ? nested.get(0) : null;
     }
 
     private static boolean matches(String method, String name) {

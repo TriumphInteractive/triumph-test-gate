@@ -292,14 +292,14 @@ final class BaselineAccount {
         List<TestCounts> before = recorded(test);
         for (Unit unit : executedUnits(before)) {
             int then = sum(before, unit::executed);
-            int now = ranByHeirs(test, unit);
-            if (now < then && !removed(test, unit)) {
+            Inherited now = ranByHeirs(test, unit);
+            if (!now.enough() && !removed(test, unit)) {
                 String tasks = inventory.entrySet().stream()
                         .filter(task -> unit.executed(task.getValue().get(test)) > 0).map(Map.Entry::getKey)
                         .collect(Collectors.joining(" and "));
                 problem("TEST_NOT_EXECUTED", test, named(test, unit) + " ran '" + unit.name() + "' " + then
                         + " times in " + tasks + " in the baseline. " + test + " does not run on its own any more, and "
-                        + "the classes that inherit its tests ran this one " + now + " times: "
+                        + "the classes that inherit its tests ran this one " + now.executions() + " times: "
                         + String.join(", ", head.heirs(test)) + ".");
                 return;
             }
@@ -310,21 +310,38 @@ final class BaselineAccount {
         return head.isAbstract(test) && base.hasClass(test) && !base.isAbstract(test) && editedClass(test);
     }
 
-    /** A single concrete subclass has to run the method often enough, over all its tasks together. */
-    private int ranByHeirs(String test, Unit unit) {
-        Map<String, Integer> runs = new TreeMap<>();
+    private record Inherited(int executions, boolean enough) {
+    }
+
+    /** Each subclass must stand on its own, also when an edit reduced the number of rows. */
+    private Inherited ranByHeirs(String test, Unit unit) {
+        Map<String, Map<String, Integer>> runs = new TreeMap<>();
         for (String owner : head.heirs(test)) {
-            for (TestCounts counts : current(owner)) {
+            sides(owner).now().forEach((task, counts) -> {
+                if (!isCurrent(task)) {
+                    return;
+                }
                 counts.methods().forEach((reported, methods) -> {
-                    String heir = reported.equals(unit.reportedClass()) ? owner : reported;
-                    if (!head.isAbstract(heir) && head.inherits(heir, test)
-                            && (reported.equals(unit.reportedClass()) || head.inherits(reported, unit.reportedClass()))) {
-                        runs.merge(heir, methods.getOrDefault(unit.name(), 0), Integer::sum);
+                    boolean same = reported.equals(unit.reportedClass());
+                    String heir = same ? head.soleHeir(owner, test) : reported;
+                    if (heir != null && !head.isAbstract(heir) && head.inherits(heir, test)
+                            && (same || head.inherits(reported, unit.reportedClass())) && methods.containsKey(unit.name())) {
+                        runs.computeIfAbsent(heir, key -> new TreeMap<>()).merge(task, methods.get(unit.name()), Integer::sum);
                     }
                 });
-            }
+            });
         }
-        return runs.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        List<TestCounts> before = recorded(test);
+        int then = sum(before, unit::executed);
+        int most = 0;
+        for (Map<String, Integer> tasks : runs.values()) {
+            int ran = tasks.values().stream().mapToInt(Integer::intValue).sum();
+            if (ran >= then || fewerRows(test, unit, before, tasks.size())) {
+                return new Inherited(ran, true);
+            }
+            most = Math.max(most, ran);
+        }
+        return new Inherited(most, false);
     }
 
     private boolean excused(String test, Unit unit) {
@@ -332,11 +349,19 @@ final class BaselineAccount {
             return true;
         }
         if (handedDown(test)) {
-            return ranByHeirs(test, unit) >= sum(sides(test).owed().values(), unit::executed);
+            return ranByHeirs(test, unit).enough();
         }
-        // A smaller table must still run in at least as many tasks as before.
-        if (missing(sides(test), counts -> unit.executed(counts) > 0 ? 1 : 0) == 0
-                && (editedFamily(unit.reportedClass()) || editedFamily(test))) {
+        return fewerRows(test, unit, sides(test).owed().values(), executingTasks(current(test), unit));
+    }
+
+    private static long executingTasks(Collection<TestCounts> counts, Unit unit) {
+        return counts.stream().filter(result -> unit.executed(result) > 0).count();
+    }
+
+    private boolean fewerRows(String test, Unit unit, Collection<TestCounts> before, long tasks) {
+        // An inheriting class can supply data to a nested test. A suite merely selecting a member cannot.
+        if (tasks > 0 && tasks >= executingTasks(before, unit) && (editedFamily(unit.reportedClass())
+                || editedFamily(test) && head.family(test).containsKey(unit.reportedClass().replace('.', '/')))) {
             notices.add(named(test, unit) + " ran '" + unit.name() + "' fewer times after an edit of its sources.");
             return true;
         }
@@ -346,8 +371,13 @@ final class BaselineAccount {
     /** A suite can change what it selects without removing a single method of the member. */
     private boolean removed(String test, Unit unit) {
         String type = unit.reportedClass();
+        if (head.hasClass(type) && editedClass(test) && base.selects(test, type) && !head.selects(test, type)) {
+            notices.add("An edit removed " + type + " from the member list of " + test + ".");
+            return true;
+        }
         boolean removed = !head.hasClass(type) ? editedClass(type)
-                : editedFamily(type) && base.declares(type, unit.name()) && !head.declares(type, unit.name());
+                : editedFamily(type) && !head.declares(type, unit.name()) && (base.declares(type, unit.name())
+                        || base.inheritsLibraryTests(type) && !head.inheritsLibraryTests(type));
         if (removed) {
             noticeRemoval(test, unit);
         }

@@ -239,6 +239,11 @@ public final class GraphBuilder {
         for (ScannedClass type : definitions) {
             String source = NodeIds.classNode(type.name);
             Set<String> supertypes = classes.get(type.name).supertypes();
+            for (String member : type.suiteMembers) {
+                if (isOther(type, member)) {
+                    edges.add(new Edge(source, NodeIds.classNode(member), EdgeKinds.SUITE_MEMBER));
+                }
+            }
             for (String used : type.uses) {
                 if (isOther(type, used)) {
                     edges.add(new Edge(source, NodeIds.classNode(used), EdgeKinds.TYPE));

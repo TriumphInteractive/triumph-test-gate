@@ -237,7 +237,7 @@ class RealEngineOwedTestsTest {
             assertTrue(skipped.getOutput().contains("skipped '" + method + "'"), skipped.getOutput());
         }
         project.write(WORD_TEST, java);
-        project.write(path, spec.replace("    def \"order\"() { expect: 1 + 1 == 2 }\n", ""));
+        project.write(path, spec.replace("    def \"order\"() { expect: 1 + 1 == 2 }\n", "    void order() {}\n"));
         BuildResult removed = project.run(VERIFY);
         assertTrue(removed.getOutput().contains("removed 'order' of demo.CashSpec"), removed.getOutput());
     }
