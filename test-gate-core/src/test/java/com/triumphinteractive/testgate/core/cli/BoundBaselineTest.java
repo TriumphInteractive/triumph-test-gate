@@ -67,8 +67,10 @@ class BoundBaselineTest {
         // A test that is missing without an edit of its source fails as well.
         project.report("UpperTest", "other()");
         project.expect(2, "verify", project.verifyRequest());
-        assertTrue(project.errors.startsWith("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in " + project.task
-                + ", and 1 times in the baseline."), project.errors);
+        assertTrue(project.errors.startsWith("FEWER_TESTS: p.UpperTest ran 'one()' 0 times in "
+                + (project.task.equals(":test") ? ":test, and 1 times in the baseline."
+                        : "the other tasks, and 1 times in the baseline of :test, which does not have the class any "
+                                + "more.")), project.errors);
         boolean compared = selection.get("baseCommit") != null;
         assertEquals(!compared, project.errors.contains("The plan could not compare the sources with the commit of "
                 + "the baseline, so an edit of the test cannot explain it"), project.errors);

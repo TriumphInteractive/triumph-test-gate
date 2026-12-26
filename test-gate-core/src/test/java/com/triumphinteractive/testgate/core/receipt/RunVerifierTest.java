@@ -188,23 +188,41 @@ class RunVerifierTest {
         markers.put(":it", "plan");
         reports.clear();
         report(":it", "p.ATest", counts(0, "one()", "two()"));
-        // No edit is known that could have moved it.
-        assertEquals("p.ATest was selected for :test but did not run.", verify().problems().getFirst().message());
+        // An edit of the build script can move it, and nothing is missing.
+        problems();
+        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
+                + "every test that the baseline has of it."), verify().notices());
+        report(":it", "p.ATest", counts(0, "one()", "three()"));
+        assertEquals(List.of("p.ATest was selected for :test but did not run. Other test tasks have results of it, but "
+                + "p.ATest ran 'two()' 0 times in the other tasks, and 1 times in the baseline."),
+                verify().problems().stream().map(Reason::message).toList());
+        report(":it", "p.ATest", counts(0, "one()", "two()"));
+
+        // The edit gave the class another tag, and its methods are all there.
+        graph.put("p/ATest", A_SOURCE, true, "one()V=1", "two()V=1", "three()V=1");
         escalations.add(new Reason("TEST_WEAKENED", "file:" + A_SOURCE, "", List.of()));
         problems();
-        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The plan names an edit of "
-                + "its sources, and the other test tasks ran every test that the baseline has of it."), verify().notices());
-
-        // What the other task ran of it in the baseline has to be there too. In that task alone the edit excuses it.
+        // What the other task ran of it in the baseline has to be there too, once for each task.
         inventory.put(":it", new TreeMap<>(Map.of("p.ATest", counts(0, "three()"))));
+        problems("FEWER_TESTS");
+        inventory.put(":it", new TreeMap<>(Map.of("p.ATest", counts(0, "one()"))));
         problems("TEST_NOT_EXECUTED");
+        report(":it", "p.ATest", counts(0, "one()", "one()", "two()"));
+        problems();
+        inventory.put(":it", new TreeMap<>(Map.of("p.ATest", counts(0, "three()"))));
         report(":it", "p.ATest", counts(0, "one()", "two()", "three()"));
         problems();
         report(":it", "p.ATest", counts(0, "one()", "three()", "four()"));
         assertEquals(List.of("p.ATest was selected for :test but did not run. The plan names an edit of its sources, "
                 + "which explains a class whose tests run in another test task now. But p.ATest ran 'two()' 0 times "
-                + "in the other tasks, and 1 times in the baseline."),
+                + "in the other tasks, and 1 times in the baseline. The method is still there, so the edit did not "
+                + "remove the test: a tag, a condition, or a filter keeps it from running."),
                 verify().problems().stream().map(Reason::message).toList());
+        // A method that the edit removed is not owed, in no task.
+        graph.put("p/ATest", A_SOURCE, true, "one()V=1", "three()V=1", "four()V=1");
+        problems();
+        assertEquals(List.of("p.ATest did not run in :test, where it ran in the baseline. The other test tasks ran "
+                + "every test that the baseline has of it and that its sources still have."), verify().notices());
         inventory.remove(":it");
         report(":it", "p.ATest", counts(0, "one()", "two()"));
         problems();
@@ -214,7 +232,8 @@ class RunVerifierTest {
         assertTrue(verify().problems().stream().anyMatch(problem -> problem.message().endsWith(
                 "But no other task has a result of it.")));
         markers.put(":it", "plan");
-        // Without a commit to compare with, the plan saw no edit.
+        // Without a commit to compare with, the plan saw no edit, so the missing test has no excuse.
+        report(":it", "p.ATest", counts(0, "one()"));
         base = null;
         assertTrue(verify().problems().stream().anyMatch(problem -> problem.code().equals("TEST_NOT_EXECUTED")
                 && problem.subject().equals("p.ATest")));

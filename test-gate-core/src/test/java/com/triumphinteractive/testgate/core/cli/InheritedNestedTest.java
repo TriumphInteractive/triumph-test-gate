@@ -320,7 +320,9 @@ class InheritedNestedTest {
         run.write(LOWER_TEST, outer.replace("@ParameterizedClass @V", off));
         run.commitPlanAndRun();
         run.fails("NEW_SKIP: p.UpperTest$Each skipped 'Each' 1 times in :test, and 0 times in the baseline.",
-                "NEW_SKIP: p.LowerTest skipped 'LowerTest' 1 times in :test, and 0 times in the baseline.");
+                "NEW_SKIP: p.LowerTest skipped 'LowerTest' 1 times in :test, and 0 times in the baseline.",
+                "FEWER_TESTS: p.UpperTest$Each ran 'each()' 0 times in :test, and 2 times in the baseline.",
+                "FEWER_TESTS: p.LowerTest ran 'each()' 0 times in :test, and 2 times in the baseline.");
 
         // A project that has such classes from the start is an ordinary one.
         run.record();
