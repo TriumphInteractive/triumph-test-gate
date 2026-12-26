@@ -5,8 +5,8 @@ import org.spockframework.runtime.model.SpecInfo;
 
 /**
  * Spock runs the initializers of {@code @Shared} fields before it reports the start of the specification. Without this
- * extension, those of the first specification in a JVM would belong to the boot set. Everything else comes from
- * {@link TestGateExecutionListener}.
+ * extension, those of the first specification in a JVM would belong to the boot set. In a suite of the JUnit Platform
+ * they belong to the suite. Everything else comes from {@link TestGateExecutionListener}.
  */
 public final class TestGateSpockExtension implements IGlobalExtension {
 
@@ -23,11 +23,11 @@ public final class TestGateSpockExtension implements IGlobalExtension {
         String testClass = topLevel.getName();
         for (SpecInfo part : spec.getSpecsBottomToTop()) {
             part.addSharedInitializerInterceptor(invocation -> {
-                recorder.testStarted(testClass);
+                String owner = recorder.initializerStarted(testClass);
                 try {
                     invocation.proceed();
                 } finally {
-                    recorder.testFinished(testClass);
+                    recorder.testFinished(owner);
                 }
             });
         }

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.gradle.testkit.runner.BuildResult;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -97,6 +98,49 @@ class RealEngineSuitesTest {
         assertSelected();
     }
 
+    /** Every specification reaches a class before the test platform reports its start, or before its first feature. */
+    private void recordSpecifications(String script) throws Exception {
+        project = RealEngineResultsTest.project(directory, "id 'groovy'", """
+                dependencies {
+                    testImplementation 'org.junit.platform:junit-platform-suite'
+                    testImplementation 'org.spockframework:spock-core:2.4-groovy-5.0'
+                }
+                """ + script);
+        project.write("src/test/groovy/demo/WordSpec.groovy", """
+                package demo
+                class WordSpec extends spock.lang.Specification {
+                    @spock.lang.Shared
+                    def said = Class.forName(['demo', 'Word'].join('.')).getConstructor().newInstance().say()
+                    def "says"() { expect: said.length() == 4 }
+                }
+                """);
+        project.write("src/test/groovy/demo/StepSpec.groovy", """
+                package demo
+                @spock.lang.Stepwise
+                class StepSpec extends spock.lang.Specification {
+                    @spock.lang.Shared
+                    def count
+                    def setupSpec() {
+                        count = Class.forName(['demo', 'Count'].join('.')).getConstructor().newInstance()
+                    }
+                    def "first"() { expect: count.of('a') == 1 }
+                    def "second"() { expect: count.of('ab') == 2 }
+                }
+                """);
+        project.write("src/test/groovy/demo/SpecSuite.groovy", """
+                package demo
+                import org.junit.platform.suite.api.*
+                @Suite
+                @SelectClasses([WordSpec, StepSpec, CountTest])
+                @IncludeClassNamePatterns('.*')
+                class SpecSuite { }
+                """);
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.run(VERIFY);
+        assertSelected();
+    }
+
     private void assertSelected(String... tests) {
         assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
         assertEquals(Map.of(":test", List.of(tests)), project.json(SELECTION).get("selectedTests"));
@@ -164,6 +208,48 @@ class RealEngineSuitesTest {
         BuildResult red = project.fail(VERIFY);
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.WordSuite failed in :test."), red.getOutput());
         assertFalse(red.getOutput().contains("TEST_FAILED: demo.WordTest"), red.getOutput());
+        assertFalse(project.passed());
+    }
+
+    /** Spock runs the initializers of shared fields before the platform reports the start of the specification. */
+    @Test
+    void specificationThatAlsoRunsOnItsOwnIsSelectedInBothWays() throws Exception {
+        recordSpecifications("test { useJUnitPlatform() }\n");
+        assertEquals(Set.of("demo.CountTest", "demo.SpecSuite", "demo.StepSpec", "demo.WordSpec"), recorded());
+
+        project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("ward"));
+        project.runTwice(VERIFY);
+        assertSelected("demo.SpecSuite", "demo.WordSpec");
+        assertEquals("DEPENDENCY_CHANGED", RealEngineResultsTest.reason(project, "demo.SpecSuite"));
+        assertEquals("DEPENDENCY_CHANGED", RealEngineResultsTest.reason(project, "demo.WordSpec"));
+        assertEquals(Set.of("demo.SpecSuite > demo.WordSpec | says 1/0/0",
+                "demo.SpecSuite > demo.StepSpec | first 1/0/0",
+                "demo.SpecSuite > demo.StepSpec | second 1/0/0", "demo.SpecSuite > demo.CountTest | counts() 1/0/0",
+                "demo.WordSpec | says 1/0/0"), rows());
+        assertReceiptIsAccepted();
+
+        project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("words"));
+        BuildResult red = project.fail(VERIFY);
+        assertSelected("demo.SpecSuite", "demo.WordSpec");
+        assertTrue(red.getOutput().contains("TEST_FAILED: demo.SpecSuite failed in :test."), red.getOutput());
+        assertTrue(red.getOutput().contains("TEST_FAILED: demo.WordSpec failed in :test."), red.getOutput());
+        assertFalse(project.passed());
+    }
+
+    @Test
+    void suiteRunsSpecificationsThatDoNotRunOnTheirOwn() throws Exception {
+        recordSpecifications("test { useJUnitPlatform(); include '**/*Suite.class' }\n");
+        assertEquals(Set.of("demo.SpecSuite"), recorded());
+
+        project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("ward"));
+        project.runTwice(VERIFY);
+        assertSelected("demo.SpecSuite");
+        assertReceiptIsAccepted();
+
+        project.write(RealEngineResultsTest.WORD, RealEngineResultsTest.word("words"));
+        BuildResult red = project.fail(VERIFY);
+        assertTrue(red.getOutput().contains("TEST_FAILED: demo.SpecSuite failed in :test."), red.getOutput());
+        assertFalse(red.getOutput().contains("TEST_FAILED: demo.WordSpec"), red.getOutput());
         assertFalse(project.passed());
     }
 }

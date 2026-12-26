@@ -21,6 +21,8 @@ import org.junit.platform.launcher.TestPlan;
  */
 public final class TestGateExecutionListener implements TestExecutionListener {
 
+    private static final String SUITE_ENGINE = "junit-platform-suite";
+
     private final TestGateRecorder recorder = TestGateRecorder.current();
     private final Map<UniqueId, Owner> running = new ConcurrentHashMap<>();
 
@@ -73,7 +75,11 @@ public final class TestGateExecutionListener implements TestExecutionListener {
         String testClass = testClass(identifier);
         if (testClass != null) {
             running.put(identifier.getUniqueIdObject(), new Owner(testClass, true));
-            recorder.testStarted(testClass);
+            if (identifier.getUniqueIdObject().getEngineId().filter(SUITE_ENGINE::equals).isPresent()) {
+                recorder.suiteStarted(testClass);
+            } else {
+                recorder.testStarted(testClass);
+            }
         } else if (identifier.isTest()) {
             recorder.uncertain("No test class is known for " + identifier.getUniqueId());
         }

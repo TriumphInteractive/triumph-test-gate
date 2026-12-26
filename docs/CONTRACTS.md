@@ -1219,7 +1219,9 @@ public final class TestGateRecorder {
     public static TestGateRecorder current();      // a no-op instance unless recording is enabled
     public boolean enabled();
     public void testStarted(String testClass);     // top-level class; nested calls for the same class are counted
-    public void testFinished(String testClass);
+    public void suiteStarted(String suiteClass);   // the same as testStarted, for a class that runs others as its members
+    public String initializerStarted(String testClass); // before the class starts; returns the owner for testFinished
+    public void testFinished(String testClass);    // also ends a suite, and an initializer with its owner
     public void bootStarted(String contextId);     // ends the running segment first
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
     public void containerStarted(String container);   // before its first keep window
@@ -1252,8 +1254,19 @@ the specification. Without the extension, those of the first specification in a 
 `initializersOfSharedFieldsBelongToTheSpecificationOnly` and `spockLifecycleBelongsToTheSpecification` of `EndToEndTest` fail
 without it. The extension does nothing else.
 
+While a suite of the JUnit Platform (`@Suite`) runs, the initializers belong to the suite, like all that its members do
+(**Changed**: they started the specification as a second test class, and no recording of such a suite was accepted). The
+listener marks only a class of the engine `junit-platform-suite` as a suite, and the engines of a test plan run one after
+the other, so a specification that starts during a suite is its member. That assumes that the recorder observes every
+test plan in the JVM: two plans that it observes at the same time are `uncertain`, and for a plan that it does not
+observe see the known limits at the end of this section. An initializer that runs during any other test class is still
+an overlap (`anInitializerBelongsToTheRunningSuiteOrToItsClass` and `anInitializerDoesNotHideAnOverlap` of
+`RecorderStateTest`; `whatASpecificationDoesInASuiteBelongsToTheSuite` and `aSpecificationRunsInASuiteAndOnItsOwn` of
+`EndToEndTest`, with `@Shared` fields, `setupSpec`, and a `@Stepwise` specification).
+
 Hits between two test classes go to both neighbors, or to the boot set if there is no preceding test. Overlapping test
-classes (parallel execution in one JVM) call `uncertain`.
+classes (parallel execution in one JVM) call `uncertain`. Members of a suite that run at the same time do not overlap:
+all of them are the suite's (`parallelSpecificationsAreUncertainUnlessASuiteRunsThem`).
 
 System properties set by the plugin: `testgate.record=true`, `testgate.shards=<dir>`, `testgate.task=<task path>`,
 `testgate.classes=<text file with one absolute project class directory per line>`, and, if the policy names any,
@@ -1304,7 +1317,12 @@ recording does. A test avoids both with a display name or a `toString()`.
 Invocations with equal names share a count, so between two rows of one class that differ only in their hash codes, a skip can move.
 
 Known limits, to be documented: work of one test that still runs in the background during a later test is credited to the
-later test, and mutable state that tests share within a JVM is visible only through the rules above.
+later test, and mutable state that tests share within a JVM is visible only through the rules above. The recorder does
+not observe the test plan of a second launcher that turns off the automatic registration of listeners
+(`enableTestExecutionListenerAutoRegistration(false)`). If such a launcher runs a specification of Spock while a suite is
+open, the specification is credited to the suite, and an overlap of the two stays hidden. While any other test class is
+open, its initializers of `@Shared` fields are reported as an overlap
+(`aSpecificationOfALauncherWithoutListenersIsNotNoticedInASuite` of `EndToEndTest`).
 
 ## 8. Selection
 
@@ -2141,7 +2159,11 @@ named as limits in this section.
   all three classes, an edit of a class that only the recording links to one member selects this member and the suite,
   the file of the task has the results of both ways, the receipt is accepted, and a failing member fails the run for
   the member and for the suite. If the task includes only the suite, the inventory, the plan, and the failure have the
-  suite alone.
+  suite alone. The same holds for a suite of the JUnit Platform with two specifications of Spock and a class of
+  Jupiter, where the only link to the edited class is the initializer of a `@Shared` field. A JUnit 4 suite cannot run a
+  specification of Spock 2: the specification has no runner of JUnit 4, and the suite leaves it out (tried by hand with
+  Spock 2.4 and JUnit 4.13.2, no test). A suite with nothing else is then a test of its own without a class, and
+  `testGateMergeCoverage` refuses the recording.
 - Retries (**New**, tests only: `RealEngineRetriesTest`, with the engine, the recorder, and the test retry plugin
   1.6.6). A test that fails and passes in its retry counts once in the baseline, a gate run without a failure passes,
   and a gate run with the same failure and retry is `TEST_FAILED`. A recording in which the retry repeats a
@@ -2154,7 +2176,8 @@ named as limits in this section.
   unchanged. The task prints one line about it. What decides in the end is what the test JVM does: code in that JVM
   that turns parallel execution on again (a launcher session listener that sets the system property, for example) is
   not prevented here, and the recorder then reports the overlap and the recording fails.
-  Other test engines (Spock with `runner.parallel`) are not changed: their recording fails, and the failure of
+  Other test engines (Spock with `runner.parallel`) are not changed: their recording fails if test classes overlap, and
+  the failure of
   `testGateMergeCoverage` says how to turn parallel execution off while `testgate.record` is set.
   Known limit: a test that runs only while parallel execution of Jupiter is on, for example with
   `@EnabledIfSystemProperty` on that property, is skipped in a recording. The baseline has no coverage of it, so a

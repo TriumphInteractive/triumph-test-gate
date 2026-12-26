@@ -135,3 +135,18 @@ final class InSecondSpec {
     static void hit() {
     }
 }
+
+final class InStepShared {
+    static void hit() {
+    }
+}
+
+final class InStepSetupSpec {
+    static void hit() {
+    }
+}
+
+final class InStep {
+    static void hit() {
+    }
+}

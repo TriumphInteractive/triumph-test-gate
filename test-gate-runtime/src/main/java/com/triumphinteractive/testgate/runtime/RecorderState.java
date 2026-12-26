@@ -39,6 +39,8 @@ final class RecorderState {
     /** The segments that can still get hits. Many windows of the same kind need only one of them. */
     private final Map<Credit, Segment> reusable = new HashMap<>();
     private final Map<String, Integer> openTests = new LinkedHashMap<>();
+    /** Those of the open test classes that are suites. */
+    private final Set<String> openSuites = new HashSet<>();
     private final Set<String> startedTests = new TreeSet<>();
     private final Set<String> contextTests = new TreeSet<>();
     private final List<String> openBoots = new ArrayList<>();
@@ -181,6 +183,24 @@ final class RecorderState {
         }
     }
 
+    /** The same for the class of a suite, which stays the test class for all that its members do. */
+    synchronized void suiteStarted(String suiteClass) {
+        openSuites.add(suiteClass);
+        testStarted(suiteClass);
+    }
+
+    /**
+     * An initializer of the test class runs, before the platform says that the class starts. If a suite is running,
+     * the class is a member of it: the engine of the suites and the others run one after the other.
+     *
+     * @return the test class that the initializer belongs to, for the call of {@link #testFinished}
+     */
+    synchronized String initializerStarted(String testClass) {
+        String owner = openSuites.size() == 1 ? openSuites.iterator().next() : testClass;
+        testStarted(owner);
+        return owner;
+    }
+
     synchronized void testStarted(String testClass) {
         if (openTests.merge(testClass, 1, Integer::sum) > 1) {
             return;
@@ -229,6 +249,7 @@ final class RecorderState {
                 uncertain("Test class " + testClass + " finished while a context booted");
             }
             openTests.remove(testClass);
+            openSuites.remove(testClass);
             // Whatever lives on now is there for the test classes that follow.
             int readByAll = keptForAll.size();
             List.copyOf(fresh.keySet()).forEach(container -> settle(container, true));
