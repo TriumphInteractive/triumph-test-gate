@@ -450,6 +450,29 @@ class OwedTestsModelTest {
                 Map.of("p.ATest", result("p.ATest", "keep()")));
     }
 
+    private static TestCounts specification(String spec, String... executed) {
+        return new TestCounts(executed.length + 1, 1, 0, result(spec, executed).methods(),
+                new TreeMap<>(Map.of(spec, new TreeMap<>(Map.of("ignored feature", 1)))));
+    }
+
+    @Test
+    void renamedSpecificationKeepsAnOldSkipAndAnAbstractOneCanDropAFeature() {
+        GraphFixture original = new GraphFixture().test(":test", "p/ATest")
+                .features("p/ATest", "kept feature", "removed feature", "ignored feature");
+        TestCounts recorded = specification("p.ATest", "kept feature", "removed feature");
+        GraphFixture renamed = new GraphFixture().test(":test", "p/BTest")
+                .features("p/BTest", "kept feature", "removed feature", "ignored feature");
+        assertAccount(true, original, renamed, recorded,
+                Map.of("p.BTest", specification("p.BTest", "kept feature", "removed feature")));
+
+        GraphFixture inherited = original.copy().makeAbstract("p/ATest").test(":test", "p/BTest")
+                .supertypes("p/BTest", "p/ATest");
+        inherited.tests.get(":test").remove("p.ATest");
+        Map<String, TestCounts> runs = Map.of("p.BTest", specification("p.BTest", "kept feature"));
+        assertAccount(false, original, inherited, recorded, runs);
+        assertAccount(true, original, inherited.features("p/ATest", "kept feature", "ignored feature"), recorded, runs);
+    }
+
     @Test
     void removingARunnerLeavesTheLastConcreteMemberDue() {
         GraphFixture base = new GraphFixture().test(":test", "p/ATest").test(":test", "p/BTest")

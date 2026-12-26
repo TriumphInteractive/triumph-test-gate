@@ -27,6 +27,13 @@ public final class GraphFixture {
                 null, set());
     }
 
+    public GraphFixture features(String name, String... features) {
+        ClassInfo old = classes.get(name);
+        return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
+                old.annotations(), old.interfaceType(), old.testClass(), old.abstractType(), set(features),
+                old.concreteShapeDigest(), old.fields()));
+    }
+
     public GraphFixture fields(String name, String... fields) {
         ClassInfo old = classes.get(name);
         return replace(new ClassInfo(name, old.sourceFile(), old.shapeDigest(), old.methodDigests(), old.supertypes(),
