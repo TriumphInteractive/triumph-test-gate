@@ -128,7 +128,6 @@ FULL: UNMAPPED_FILE: Nothing is known about what depends on src/test/resources/p
 
 > The test gate failed (verify):
   FEWER_TESTS: com.example.PriceListTest ran 'price(String, String, String)' 2 times in :test, and 3 times in the baseline. No test source edit explains the drop. Check the input data and filters. If you deliberately removed cases, review the change and record a new baseline.
-  FEWER_TESTS: com.example.PriceListTest ran 2 tests in :test, and 3 in the baseline.
 ----
 
 `@Disabled` on a test that the baseline ran:

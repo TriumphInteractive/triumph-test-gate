@@ -138,13 +138,45 @@ class RealEngineOwedTestsTest {
         project.append("build.gradle", "\nsourceSets.test.java.exclude '**/WordTest.java'\n");
         BuildResult excluded = project.fail(VERIFY);
         assertTrue(excluded.getOutput().contains("TEST_NOT_EXECUTED: demo.WordTest"), excluded.getOutput());
+        assertTrue(excluded.getOutput().contains("TEST_DISCOVERY_CHANGED: :test no longer has the compiled class "
+                + "demo.WordTest and no edit explains its removal. Check the test source sets and their exclusions."),
+                excluded.getOutput());
         project.write(WORD_TEST, renamed);
         BuildResult edited = project.fail(VERIFY);
         assertTrue(edited.getOutput().contains("TEST_DISCOVERY_CHANGED"), edited.getOutput());
         assertTrue(edited.getOutput().contains("demo.WordTest"), edited.getOutput());
+        assertTrue(project.read("build/test-gate/selection.json").contains(WORD_TEST + " still exists but produced no "
+                + "class. Check the test source sets and their exclusions."), edited.getOutput());
         Files.delete(directory.resolve(WORD_TEST));
         BuildResult deleted = project.run(VERIFY);
         assertTrue(deleted.getOutput().contains("removed 'refunds()' of demo.WordTest"), deleted.getOutput());
+    }
+
+    /** The guide on missing tests shows this output. */
+    @Test
+    void aRowRemovedFromADataFileFailsWithAdvice() throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "", "test { useJUnitPlatform() }\n");
+        project.write(WORD_TEST, """
+                package demo;
+                import org.junit.jupiter.params.ParameterizedTest;
+                import org.junit.jupiter.params.provider.CsvFileSource;
+                class WordTest {
+                    @ParameterizedTest @CsvFileSource(resources = "/prices.csv")
+                    void price(String item, String price, String currency) { new Word().say(); }
+                }
+                """);
+        String prices = "src/test/resources/prices.csv";
+        project.write(prices, "tea,3,EUR\nmilk,1,EUR\nhoney,5,EUR\n");
+        RealEngineClassPathTest.commit(directory);
+        project.run(MERGE, COLLECT);
+        project.write(prices, "tea,3,EUR\nmilk,1,EUR\n");
+
+        String output = project.fail(VERIFY).getOutput();
+        assertTrue(output.contains("FULL: UNMAPPED_FILE: Nothing is known about what depends on " + prices + "."), output);
+        assertEquals(List.of("FEWER_TESTS: demo.WordTest ran 'price(String, String, String)' 2 times in :test, and 3 "
+                + "times in the baseline. No test source edit explains the drop. Check the input data and filters. If "
+                + "you deliberately removed cases, review the change and record a new baseline."),
+                output.lines().map(String::strip).filter(line -> line.startsWith("FEWER_TESTS")).distinct().toList());
     }
 
     @Test
