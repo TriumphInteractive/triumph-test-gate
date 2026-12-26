@@ -159,12 +159,16 @@ class RealEngineSuitesTest {
     }
 
     private void assertReceiptIsAccepted() throws Exception {
+        assertReceiptIsAccepted("SCOPED");
+    }
+
+    private void assertReceiptIsAccepted(String decision) throws Exception {
         assertTrue(project.passed());
         RealEngineClassPathTest.commit(directory);
         project.run(VERIFY);
         BuildResult check = project.run("testGateCheckReceipt");
         assertTrue(check.getOutput().contains("Receipt accepted: PASSED, mode authoritative, commit "
-                + project.json(SELECTION).get("headCommit") + ", decision SCOPED"), check.getOutput());
+                + project.json(SELECTION).get("headCommit") + ", decision " + decision), check.getOutput());
     }
 
     /** Gradle finds the suite and its members, so each member runs on its own and in the suite. */
@@ -197,7 +201,7 @@ class RealEngineSuitesTest {
         BuildResult changed = project.run(VERIFY);
         assertTrue(changed.getOutput().contains("removed demo.CountTest from the member list of demo.WordSuite"),
                 changed.getOutput());
-        assertReceiptIsAccepted();
+        assertReceiptIsAccepted("FULL");
     }
 
     /** The task takes only suites, so whatever a member class does is a result of its suite. */
