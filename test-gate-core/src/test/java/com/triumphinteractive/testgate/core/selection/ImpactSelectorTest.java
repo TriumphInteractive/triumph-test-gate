@@ -326,7 +326,8 @@ class ImpactSelectorTest {
         Selection changed = full("UNMAPPED_FILE");
         assertEquals("Nothing is known about what depends on " + local + ". The checked-out commit does not contain "
                 + "this path. The gate compares it with the baseline inventory. If the build generates it, "
-                + "policy.ignored can name it.", changed.escalations().getFirst().message());
+                + "let it write the same content each time. policy.ignored may name it only if no production code "
+                + "depends on what changes in it.", changed.escalations().getFirst().message());
         assertEquals(List.of(local), changed.changedFiles());
         localFiles.clear();
         assertEquals("Nothing is known about what depends on " + local + ".",

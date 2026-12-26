@@ -288,8 +288,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
       `grails-plugin.xml` is written for a plugin; the fixtures are applications, so it was not seen here.
     - `git.properties` of the gradle-git-properties plugin: its commit and its time are new with every commit, and a
       test can read each entry, so no part of it can be left out safely. Where it is written is a setting of that
-      plugin. In a resource directory of the request it is a change with each commit, and `policy.ignored` can
-      name it. Not tested with that plugin.
+      plugin. In a resource directory of the request it is a change with each commit, so generate it only in
+      the release build. `policy.ignored` may name it only if no production code depends on what changes in it, and
+      Spring Boot reads this file for its info endpoint. Not tested with that plugin.
     - `spring-configuration-metadata.json` and other output of an annotation processor next to the classes: the
       class directories are not in the inventory. A source that a processor writes into a source directory counts
       by its classes: another time in a comment or in `@Generated(date = ...)`, which is not in the class, changes
@@ -311,10 +312,10 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
   - Such a change is a changed file like any other: it is in `changedFiles`, the policy rules, `policy.ignored`, and
     `sourceReadingTests` apply to it, and if nothing models it, it is an `UNMAPPED_FILE`. For a file that the
     checked-out commit does not contain, except a deletion reported by Git, the messages of `UNMAPPED_FILE` and
-    `POLICY_PATH` explain the comparison with the baseline inventory and when `policy.ignored` can name it. Such a
-    file has one reason (**Changed**: it had both): if a rule matches it, `POLICY_PATH` says what the file is and
-    what to do, and `UNMAPPED_FILE` is left out. A file of the commit that matches a rule and that nothing models
-    still has both.
+    `POLICY_PATH` explain the comparison with the baseline inventory, advise a reproducible output first, and say when
+    `policy.ignored` may name the file. Such a file has one reason (**Changed**: it had both): if a rule matches it,
+    `POLICY_PATH` says what the file is and what to do, and `UNMAPPED_FILE` is left out. A file of the commit that
+    matches a rule and that nothing models still has both.
   - *Test sources that Git does not track.* The append-only check needs the earlier text, and `B` does not have it.
     An existing test source of that kind that was deleted is `TEST_WEAKENED`, and so is one that changed, with one
     exception for generated sources, which is decided with the compiled classes: every class that differs between
@@ -375,10 +376,11 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
     name as deleted and added; this is not tested. The inventory is that of the source directories of
     the request: a build that adds or removes one adds or removes its files. A generated file in a source
     directory that is no source of a class, such as a resource with a time stamp, is a change each time it is
-    written with other bytes: name it in `policy.ignored`, which for a file that Git does not track also leaves out
-    the rules of the core and of the adapters (**Changed**: a file below `META-INF` stayed `POLICY_PATH`, so this
-    advice did not help for it). The time in `META-INF/build-info.properties` needs no setting ("Time of the
-    build"). A checkout whose directories are spelled in another case
+    written with other bytes. The first advice is a reproducible output: the same bytes in every build. Only if no
+    production code depends on what changes in the file, `policy.ignored` may name it: the gate then sees no change of
+    it at all. For a file that Git does not track the entry also leaves out the rules of the core and of the adapters
+    (**Changed**: a file below `META-INF` stayed `POLICY_PATH`). The time in `META-INF/build-info.properties` needs
+    no setting ("Time of the build"). A checkout whose directories are spelled in another case
     than in the commit (possible where the file system ignores case, after a rename that changed only the case)
     shows their files as deleted and added until the directory is renamed. The inventory is that of the checkout
     that recorded the baseline: with a baseline from another machine, a local file that Git ignores counts as added

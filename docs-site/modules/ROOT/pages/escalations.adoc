@@ -123,7 +123,7 @@ Some messages with this code say more:
 [cols="2,3",options="header"]
 |===
 |The message says |Meaning and remedy
-|`The checked-out commit does not contain this path. The gate compares it with the baseline inventory. If the build generates it, policy.ignored can name it.` |See <<generated>>. An entry in `policy.ignored` is the last way out there, not the first
+|`The checked-out commit does not contain this path. The gate compares it with the baseline inventory. If the build generates it, let it write the same content each time. policy.ignored may name it only if no production code depends on what changes in it.` |See <<generated>>. An entry in `policy.ignored` is the last way out there, not the first
 |`... changed. It decides which bytes a checkout writes for other files` |A `.gitattributes` file changed, in any directory. No option turns this off. Record a new baseline after the merge
 |`... was deleted, but compiled classes still come from it` |Old class files are left in the build directory. Build again
 |The path of a Git submodule |The submodule is not checked out, is at another commit than the one that is recorded, or has changed files. Check the submodules out for the recording and for every run

@@ -260,7 +260,8 @@ class GeneratedFilesTest {
         project.repo.write(STAMP, "build.time=2\n");
         isFull(STAMP, "core:meta-inf (**/META-INF/**): Services and frameworks are discovered from it. The checked-out "
                 + "commit does not contain this path. The gate compares it with the baseline inventory. "
-                + "If the build generates it, policy.ignored can name it.");
+                + "If the build generates it, let it write the same content each time. policy.ignored may name it only "
+                + "if no production code depends on what changes in it.");
 
         project.policy.put("ignored", List.of(STAMP));
         Map<String, Object> selection = plan();

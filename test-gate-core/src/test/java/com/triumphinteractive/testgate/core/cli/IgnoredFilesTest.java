@@ -62,7 +62,8 @@ class IgnoredFilesTest {
     private static String unmapped(String path) {
         return "FULL: UNMAPPED_FILE: Nothing is known about what depends on " + path
                 + ". The checked-out commit does not contain this path. The gate compares it with the baseline "
-                + "inventory. If the build generates it, policy.ignored can name it.";
+                + "inventory. If the build generates it, let it write the same content each time. policy.ignored may "
+                + "name it only if no production code depends on what changes in it.";
     }
 
     private void isFull(String failure) throws Exception {

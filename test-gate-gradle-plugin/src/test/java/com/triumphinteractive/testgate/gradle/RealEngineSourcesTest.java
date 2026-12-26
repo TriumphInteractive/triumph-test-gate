@@ -98,7 +98,7 @@ class RealEngineSourcesTest {
         assertEquals("FULL", decision(project), project.read(SELECTION));
         assertEquals(List.of("UNMAPPED_FILE"), RealEngineSelectionTest.codes(project, SELECTION));
         assertTrue(changed.getOutput().contains("Nothing is known about what depends on " + local), changed.getOutput());
-        assertTrue(changed.getOutput().contains("policy.ignored can name it"), changed.getOutput());
+        assertTrue(changed.getOutput().contains("policy.ignored may name it only if"), changed.getOutput());
         assertEquals(all, project.reports("test"));
         assertTrue(project.passed());
 

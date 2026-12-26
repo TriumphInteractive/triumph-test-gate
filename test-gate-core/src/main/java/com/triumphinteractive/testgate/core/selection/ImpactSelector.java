@@ -37,7 +37,8 @@ public final class ImpactSelector {
     private static final Glob GIT_ATTRIBUTES = Glob.of("**/.gitattributes");
     /** Such a file is in no listing of changes that Git prints, so the message says where it comes from. */
     private static final String LOCAL = " The checked-out commit does not contain this path. The gate compares it "
-            + "with the baseline inventory. If the build generates it, policy.ignored can name it.";
+            + "with the baseline inventory. If the build generates it, let it write the same content each time. "
+            + "policy.ignored may name it only if no production code depends on what changes in it.";
 
     private final SelectionInput input;
     private final DependencyGraph head;
