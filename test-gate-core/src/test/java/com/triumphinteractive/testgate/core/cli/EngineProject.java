@@ -140,7 +140,7 @@ final class EngineProject {
         Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", task, "complete", true,
                 "uncertain", List.of(), "classes", classes, "boot", Map.of(), "initialized", List.of(), "tests", tests));
         shard.put("contextTests", List.of());
-        shard.put("stats", Map.of("boots", 0, "evictions", 0, "reboots", 0, "gapFlushes", 0, "millis", 1));
+        shard.put("stats", Map.of("boots", 0, "evictions", 0, "gapFlushes", 0, "millis", 1));
         CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
         repo.write("build/recorded", "recording\n");
     }

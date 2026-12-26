@@ -50,9 +50,9 @@ import java.util.function.Function;
  * later, by code that the window does not see. So what a window returns goes through one place, {@link #returned}: for
  * callbacks, for objects, and for containers alike.
  *
- * <p><b>Concurrency.</b> The stack of open calls ({@link #open}) is thread-local. Shared tables ({@link #booted},
- * {@link #contexts}, {@link #unexplained}, {@link #containers}) are guarded by this instance's lock, which may be held
- * when calling {@link BootRecorder#containerStarted} and is never held during calls to Spring or to a future's
+ * <p><b>Concurrency.</b> The stack of open calls ({@link #open}) is thread-local. Shared tables ({@link #contexts},
+ * {@link #unexplained}, {@link #containers}) are guarded by this instance's lock, which may be held when calling
+ * {@link BootRecorder#containerStarted} and is never held during calls to Spring or to a future's
  * {@code whenComplete} action.
  */
 public final class ContextLoads {
@@ -159,8 +159,6 @@ public final class ContextLoads {
 
     /** Stays with its thread, so that a window in a loop creates no object. */
     private final ThreadLocal<Open> open = ThreadLocal.withInitial(Open::new);
-    /** The configurations that have booted a context. */
-    private final List<WeakReference<Object>> booted = new ArrayList<>();
     /** The loads that have missed the cache and have not finished, in all threads. */
     private int openMisses;
     private final List<WeakReference<Object>> contexts = new ArrayList<>();
@@ -838,9 +836,6 @@ public final class ContextLoads {
                 recorder.uncertain("A context was loaded although its delegate did not hear from the context cache");
             }
             recorder.contextBooted();
-            if (!firstBoot(call.key)) {
-                recorder.contextRebooted();
-            }
         }
     }
 
@@ -920,20 +915,6 @@ public final class ContextLoads {
             }
         }
         return found;
-    }
-
-    /**
-     * Only for the statistics: whether this configuration has not booted a context before. Two configurations that are
-     * equal are not told from two that differ, because only the classes of the application could say so; so this is
-     * the same test class once more, for example after {@code @DirtiesContext}.
-     */
-    private synchronized boolean firstBoot(Object key) {
-        booted.removeIf(known -> known.get() == null);
-        if (has(booted, key)) {
-            return false;
-        }
-        booted.add(new WeakReference<>(key));
-        return true;
     }
 
     /**

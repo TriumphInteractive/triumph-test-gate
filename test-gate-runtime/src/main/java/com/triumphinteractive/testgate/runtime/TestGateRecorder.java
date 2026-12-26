@@ -140,12 +140,6 @@ public final class TestGateRecorder implements BootRecorder {
         run(RecorderState::contextBooted);
     }
 
-    /** The boot reported by {@link #contextBooted} was not the first one of its configuration. Only for the statistics. */
-    @Override
-    public void contextRebooted() {
-        run(RecorderState::contextRebooted);
-    }
-
     /** The context cache closed a context because it was full. Only for the statistics. */
     @Override
     public void contextEvicted() {

@@ -629,10 +629,11 @@ loader. An exception that is not of the JDK is named by its class, without its t
   for the class `AotDetector`;
 - JUnit Platform and Spock, for the test class of what runs.
 
-A consequence for the statistics: `reboots` counts a boot for a configuration object that has booted before, which is
-the same test class once more, for example after `@DirtiesContext`. A context that the cache has evicted and that
-another test class boots again counts in `boots` and in `evictions`, because only the classes of the project could say
-that the two configurations are equal (`returningToAnEvictedContextIsABootAndAnEviction`).
+A consequence for the statistics (`stats` of a shard, which only the tests of the recorder read): a context that the
+cache has evicted and that another test class boots again counts in `boots` and in `evictions`, because only the
+classes of the project could say that the two configurations are equal
+(`returningToAnEvictedContextIsABootAndAnEviction`). The number `reboots` is gone (**Changed**): it counted another boot
+for the same configuration object, and no part of the gate used it.
 
 **What a framework keeps (Changed, replaces the keep windows of containers alone).** The principle: the result of project
 code that a framework may keep beyond the test class belongs to the boot set as well, with everything that this code
@@ -1285,7 +1286,7 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test 
   "initialized": ["com/example/A"],
   "tests":   {"com.example.ASpec": ["com/example/A"]},
   "contextTests": ["com.example.ASpec"],
-  "stats": {"boots": 1, "evictions": 0, "reboots": 0, "gapFlushes": 0, "millis": 1234}
+  "stats": {"boots": 1, "evictions": 0, "gapFlushes": 0, "millis": 1234}
 }
 ```
 

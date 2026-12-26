@@ -80,7 +80,6 @@ final class RecorderState {
     private String lastTest;
     private int runningPlans;
     private int boots;
-    private int reboots;
     private int evictions;
     private boolean contextUsedInGap;
     private boolean agentAttached;
@@ -368,10 +367,6 @@ final class RecorderState {
         boots++;
     }
 
-    synchronized void contextRebooted() {
-        reboots++;
-    }
-
     synchronized void contextEvicted() {
         evictions++;
     }
@@ -443,7 +438,6 @@ final class RecorderState {
                 Map.entry("stats", Map.of(
                         "boots", boots,
                         "evictions", evictions,
-                        "reboots", reboots,
                         "gapFlushes", gapFlushes,
                         "millis", (System.nanoTime() - startNanos) / 1_000_000)));
     }

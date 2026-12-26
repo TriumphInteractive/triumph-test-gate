@@ -111,11 +111,10 @@ class RecorderStateTest {
         recorder.contextBooted();
         recorder.contextBooted();
         recorder.contextBooted();
-        recorder.contextRebooted();
-        recorder.contextRebooted();
         recorder.contextEvicted();
 
-        assertEquals(List.of(3, 2, 1), List.of(stats().get("boots"), stats().get("reboots"), stats().get("evictions")));
+        assertEquals(List.of(3, 1), List.of(stats().get("boots"), stats().get("evictions")));
+        assertEquals(Set.of("boots", "evictions", "gapFlushes", "millis"), stats().keySet());
     }
 
     @Test

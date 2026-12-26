@@ -31,8 +31,6 @@ interface BootRecorder {
 
     void contextBooted();
 
-    void contextRebooted();
-
     void contextEvicted();
 
     void contextUsed();

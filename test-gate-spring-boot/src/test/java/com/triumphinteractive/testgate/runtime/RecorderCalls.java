@@ -75,11 +75,6 @@ public final class RecorderCalls {
         }
 
         @Override
-        public void contextRebooted() {
-            log.accept("rebooted");
-        }
-
-        @Override
         public void contextEvicted() {
             log.accept("evicted");
         }

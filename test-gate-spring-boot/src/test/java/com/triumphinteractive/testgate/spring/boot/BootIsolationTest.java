@@ -36,7 +36,7 @@ class BootIsolationTest {
                 [ UsesOne | context test UsesOne | UsesOne.a | ] UsesOne
                 [ NotSpring | NotSpring.a | ] NotSpring
                 """, "First", "UsesOne", "NotSpring");
-        assertEquals(List.of(1, 0, 0), spring.statistics());
+        assertEquals(List.of(1, 0), spring.statistics());
     }
 
     @Test
@@ -46,7 +46,7 @@ class BootIsolationTest {
                 +> container-2 | create late | <+ container-2 | LateUser.a | ] LateUser
                 [ LateUserAgain | context test LateUserAgain | LateUserAgain.a | ] LateUserAgain
                 """, "LateUser", "LateUserAgain");
-        assertEquals(List.of(1, 0, 0), spring.statistics());
+        assertEquals(List.of(1, 0), spring.statistics());
     }
 
     /** The window ends when Spring knows that it will not keep the object. The log leaves out a window with nothing in it. */
@@ -80,13 +80,12 @@ class BootIsolationTest {
                 [ AfterClassDirty | context test AfterClassDirty | AfterClassDirty.a | AfterClassDirty.afterEach | afterAll
                 destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "UsesTwo", "BeforeMethodDirty", "UsesThree", "AfterClassDirty");
-        // No reboot: another test class had booted that configuration, and the recorder compares no configurations.
-        assertEquals(List.of(4, 0, 1), spring.statistics());
+        assertEquals(List.of(4, 1), spring.statistics());
     }
 
     /**
-     * A reboot is a boot for a test class that has booted its context before. Whether the configuration of another test
-     * class is the same one, only the classes of the project could say, and the recorder does not ask them.
+     * The second boot of the evicted context counts like any other. Whether the configuration of another test class is
+     * the same one, only the classes of the project could say, and the recorder does not ask them.
      */
     @Test
     void returningToAnEvictedContextIsABootAndAnEviction() {
@@ -97,7 +96,7 @@ class BootIsolationTest {
                 [ AfterClassDirty | context test AfterClassDirty | -> context-1 | destroy 2 | create 1 | <- context-1
                 AfterClassDirty.a | AfterClassDirty.afterEach | afterAll | destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "UsesTwo", "AfterClassDirty");
-        assertEquals(List.of(3, 0, 2), spring.statistics());
+        assertEquals(List.of(3, 2), spring.statistics());
     }
 
     @Test
@@ -136,7 +135,7 @@ class BootIsolationTest {
                 -> context-1 | create 1 | <- context-1 | NAME.b | NAME.afterEach | destroy 1 | afterAll | ] NAME
                 [ UsesOne | context test UsesOne | -> context-1 | create 1 | <- context-1 | UsesOne.a | ] UsesOne
                 """.replace("NAME", name), name, "UsesOne");
-        assertEquals(List.of(3, 1, 0), spring.statistics());
+        assertEquals(List.of(3, 0), spring.statistics());
     }
 
     @ParameterizedTest
@@ -155,7 +154,7 @@ class BootIsolationTest {
                 <- context-1 | Child.a | ] Child
                 [ Sibling | context test Sibling | -> context-3 | create 3 | <- context-3 | Sibling.a | ] Sibling
                 """, "Child", "Sibling");
-        assertEquals(List.of(3, 0, 0), spring.statistics());
+        assertEquals(List.of(3, 0), spring.statistics());
     }
 
     @Test
@@ -168,7 +167,7 @@ class BootIsolationTest {
                 [ Sibling | context test Sibling | -> context-3 | -> context-2 | create 1 | <- context-2 | create 3
                 <- context-3 | Sibling.a | ] Sibling
                 """, "Child", "ChildDirtyExhaustive", "Sibling");
-        assertEquals(List.of(4, 0, 0), spring.statistics());
+        assertEquals(List.of(4, 0), spring.statistics());
     }
 
     @Test
@@ -193,7 +192,7 @@ class BootIsolationTest {
                 [ AfterClassDirty | context test AfterClassDirty | AfterClassDirty.a
                 AfterClassDirty.afterEach | afterAll | destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "StartFails", "AfterClassDirty");
-        assertEquals(List.of(1, 0, 0), spring.statistics());
+        assertEquals(List.of(1, 0), spring.statistics());
     }
 
     @Test
@@ -215,7 +214,7 @@ class BootIsolationTest {
                 -> context-1 | stop 2 | <- context-1 | -> context-1 | start 1 | <- context-1
                 AfterClassDirty.a | AfterClassDirty.afterEach | afterAll | stop 1 | destroy 1 | ] AfterClassDirty
                 """, "UsesOne", "UsesTwo", "AfterClassDirty");
-        assertEquals(List.of(2, 0, 0), spring.statistics());
+        assertEquals(List.of(2, 0), spring.statistics());
     }
 
     @Test
@@ -312,7 +311,7 @@ class BootIsolationTest {
                 -> context-1 | create 1 | <- context-1 | <- context-1 | SubclassedDelegate.a | ] SubclassedDelegate
                 [ UsesOne | context test UsesOne | UsesOne.a | ] UsesOne
                 """, "SubclassedDelegate", "UsesOne");
-        assertEquals(List.of(1, 0, 0), spring.statistics());
+        assertEquals(List.of(1, 0), spring.statistics());
     }
 
     @Test
@@ -321,7 +320,7 @@ class BootIsolationTest {
                 [ WrappedDelegate | context test WrappedDelegate | -> context-1 | -> context-1 | create 1
                 <- context-1 | <- context-1 | WrappedDelegate.a | ] WrappedDelegate
                 """, "WrappedDelegate");
-        assertEquals(List.of(1, 0, 0), spring.statistics());
+        assertEquals(List.of(1, 0), spring.statistics());
     }
 
     @ParameterizedTest

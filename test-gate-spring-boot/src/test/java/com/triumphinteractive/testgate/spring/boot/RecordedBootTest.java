@@ -46,17 +46,17 @@ class RecordedBootTest {
                 "FirstRecorded", List.of("FirstRecorded", "Orders"),
                 "SecondRecorded", List.of("Orders", "SecondRecorded"))), members(shard, "tests"));
         assertEquals(List.of("FirstRecorded", "SecondRecorded"), strings(shard.get("contextTests")));
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
-    /** The third class boots the context of the first one again. That is a boot and an eviction: see the reboots. */
+    /** The third class boots the context of the first one again. That is one more boot, and another eviction. */
     @Test
     void evictionsAreReported() throws Exception {
         Map<String, Object> shard = record(List.of("-Dspring.test.context.cache.maxSize=1"),
                 "FirstRecorded", "OtherContextRecorded", "SecondRecorded");
 
         assertEquals(List.of("Orders", "SecondRecorded"), members(shard, "tests").get("SecondRecorded"));
-        assertStatistics(shard, 3, 0, 2);
+        assertStatistics(shard, 3, 2);
     }
 
     /**
@@ -72,7 +72,7 @@ class RecordedBootTest {
         assertFalse(members(shard, "tests").get("WatchedSecondRecorded").contains("Asked"), shard::toString);
         // Spring has compared them: both test classes have the same context.
         assertTrue(members(shard, "tests").get("WatchedSecondRecorded").contains("WatchingCustomizer"), shard::toString);
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     /** The context stops and starts again. That needs a boot window, but it is no boot. */
@@ -81,7 +81,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of("-Dspring.test.context.cache.pause=always"),
                 "FirstRecorded", "SecondRecorded");
 
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     @Test
@@ -91,7 +91,7 @@ class RecordedBootTest {
         assertEquals(List.of("<init>()V", "load()V"), members(shard, "boot").get("Warmer"));
         assertEquals(List.of("<init>()V", "warmUp()V"), members(shard, "boot").get("Orders"));
         assertEquals(List.of("EarlyLoad", "Orders"), members(shard, "tests").get("EarlyLoad"));
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     @Test
@@ -106,19 +106,19 @@ class RecordedBootTest {
     void aHierarchyWithOwnListenersIsAContextTest() throws Exception {
         Map<String, Object> shard = record(List.of(), "Primed", "Hierarchy");
 
-        assertStatistics(shard, 2, 0, 0);
+        assertStatistics(shard, 2, 0);
         assertEquals(List.of("Hierarchy", "Orders"), members(shard, "tests").get("Hierarchy"));
         assertEquals(List.of("Hierarchy", "Primed"), strings(shard.get("contextTests")));
     }
 
-    /** The second boot is a reboot: the same test class boots its context again. */
+    /** The same test class boots its context again, which is a second boot. */
     @Test
     void closingADirtyContextBelongsToTheTest() throws Exception {
         Map<String, Object> shard = record(List.of(), "DirtyRecorded");
 
         assertEquals(List.of("<init>()V", "open()V"), members(shard, "boot").get("Connection"));
         assertEquals(List.of("Connection", "DirtyRecorded"), members(shard, "tests").get("DirtyRecorded"));
-        assertStatistics(shard, 2, 1, 0);
+        assertStatistics(shard, 2, 0);
     }
 
     @Test
@@ -150,7 +150,7 @@ class RecordedBootTest {
                 .filter(entry -> (entry.getKey() + entry.getValue()).contains("Asked")).toList(), shard::toString);
         assertMade(shard, "cached");
         assertUses(shard, "OwnCacheSecondRecorded", List.of(), List.of("OwnCacheConfiguration", "Made"));
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     /** That Spring's own delegate was seen says nothing about the one that this test uses. */
@@ -191,7 +191,7 @@ class RecordedBootTest {
         assertTrue(second.contains("LateSecondRecorded") && !second.contains("LateConfiguration")
                 && !second.contains("Words"), shard::toString);
         assertEquals(List.of("LateFirstRecorded", "LateSecondRecorded"), strings(shard.get("contextTests")));
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     @Test
@@ -210,7 +210,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(NEVER_PAUSE, "SlowFirstRecorded", "SlowSecondRecorded");
 
         assertMade(shard, "slow");
-        assertStatistics(shard, 2, 0, 0);
+        assertStatistics(shard, 2, 0);
     }
 
     /** Spring starts the creation on its executor during the boot and does not wait for it. */
@@ -219,7 +219,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of(), "BackgroundFirstRecorded", "BackgroundSecondRecorded");
 
         assertMade(shard, "background");
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     @Test
@@ -228,7 +228,7 @@ class RecordedBootTest {
                 "SlowBootRecorded", "EvictingRecorded");
 
         assertMade(shard, "slow");
-        assertStatistics(shard, 2, 0, 1);
+        assertStatistics(shard, 2, 1);
     }
 
     /** The recorder asks a factory bean nothing: the answer may be all the work. */
@@ -252,7 +252,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of(), "ChildFirstRecorded", "ChildSecondRecorded");
 
         assertMade(shard, "child");
-        assertStatistics(shard, 1, 0, 0);
+        assertStatistics(shard, 1, 0);
     }
 
     @Test
@@ -273,7 +273,7 @@ class RecordedBootTest {
                 + "BeanFactoryPostProcessor;", "shared()Ljava/lang/StringBuilder;"),
                 members(shard, "boot").get("SharedConfiguration"));
         assertEquals(List.of("SharedFirstRecorded", "SharedSecondRecorded"), strings(shard.get("contextTests")));
-        assertStatistics(shard, 0, 0, 0);
+        assertStatistics(shard, 0, 0);
     }
 
     /** Spring Boot runs more than the refresh: runners and listeners, before and after it. */
@@ -302,7 +302,7 @@ class RecordedBootTest {
                 "FirstRecorded", "PausedRecorded", "SecondRecorded");
 
         assertMade(shard, "paused");
-        assertStatistics(shard, 2, 0, 0);
+        assertStatistics(shard, 2, 0);
     }
 
     /** The next load counts the contexts that it closes. It asks only Spring for that. */
@@ -313,7 +313,7 @@ class RecordedBootTest {
         assertEquals(null, members(shard, "boot").get("Watched"), shard::toString);
         assertEquals(List.of(), members(shard, "tests").values().stream().filter(used -> used.contains("Watched")).toList(),
                 shard::toString);
-        assertStatistics(shard, 2, 0, 0);
+        assertStatistics(shard, 2, 0);
     }
 
     @Test
@@ -960,11 +960,10 @@ class RecordedBootTest {
         return shard;
     }
 
-    private static void assertStatistics(Map<String, Object> shard, int boots, int reboots, int evictions) {
+    private static void assertStatistics(Map<String, Object> shard, int boots, int evictions) {
         Map<?, ?> stats = (Map<?, ?>) shard.get("stats");
-        assertEquals(List.of(boots + " boots", reboots + " reboots", evictions + " evictions"),
-                List.of(stats.get("boots") + " boots", stats.get("reboots") + " reboots",
-                        stats.get("evictions") + " evictions"));
+        assertEquals(List.of(boots + " boots", evictions + " evictions"),
+                List.of(stats.get("boots") + " boots", stats.get("evictions") + " evictions"));
     }
 
     /** Without the main class, which runs outside of all test classes. */

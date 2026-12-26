@@ -73,10 +73,9 @@ final class SpringRun {
         return this;
     }
 
-    /** Boots, reboots, and evictions of the last run with recording. */
+    /** Boots and evictions of the last run with recording. */
     List<Integer> statistics() {
-        return List.of(statistics.getOrDefault("booted", 0), statistics.getOrDefault("rebooted", 0),
-                statistics.getOrDefault("evicted", 0));
+        return List.of(statistics.getOrDefault("booted", 0), statistics.getOrDefault("evicted", 0));
     }
 
     List<String> run(String... classes) {
@@ -120,7 +119,7 @@ final class SpringRun {
 
     private synchronized void log(String call) {
         switch (call) {
-            case "booted", "rebooted", "evicted" -> statistics.merge(call, 1, Integer::sum);
+            case "booted", "evicted" -> statistics.merge(call, 1, Integer::sum);
             case "context used" -> {
                 if (!running.equals(reported)) {
                     reported = running;
