@@ -100,6 +100,19 @@ plugins {
 
 The Grails adapter includes the Spring Boot adapter. It adds GSPs, layouts, tag libraries, and URL mappings. The gate controls both `test` and `integrationTest`.
 
+[#verification-metadata]
+=== With Dependency Verification
+
+Does your project have a `gradle/verification-metadata.xml`? Then Gradle refuses the plugin until the file has its checksums, and those of its engine, its adapters, its recorder, and their libraries. Apply the plugin first, and let Gradle add them:
+
+[source,bash]
+----
+./gradlew --write-verification-metadata sha256 testGatePlan
+git diff gradle/verification-metadata.xml
+----
+
+This one command covers a recording and a gate run. It trusts what the repositories deliver at that moment, so read the diff before you commit it. New should be only components of `com.triumphinteractive` and the libraries that they bring, and no old checksum should be gone. If your file turns on `verify-signatures`, write `pgp,sha256` in the place of `sha256`. Repeat this after every update of the plugin. Don't turn the verification off for the gate.
+
 === No Configuration Yet
 
 Every option has a default, so there is no `testGate` block to write. You only choose the xref:how-it-works.adoc#modes[mode], on the command line with `-PtestGateMode=...`. This page starts with `shadow`, in which all tests run and the gate only reports what it would have selected. Without the property the mode is `authoritative`, which selects tests.

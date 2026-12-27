@@ -42,6 +42,14 @@ plugins {
 - Don't change `forkEvery`. Shared Spring contexts are supported.
 - Add no `mode` line. The mode is the Gradle property `testGateMode`: `-PtestGateMode=shadow`, `preflight`, or `authoritative`, which is the default. A build file that sets another mode than the property fails the build.
 - Every edit of a build file means full runs until the next baseline, so make all build changes before the recording.
+- If the project has `gradle/verification-metadata.xml`, Gradle refuses the plugin until its checksums are there (`Dependency verification failed`). The plugin, its engine, its adapters, its recorder, and their libraries all need an entry. Once the plugin is in the build file, let Gradle add them:
+
+  ```bash
+  ./gradlew --write-verification-metadata sha256 testGatePlan
+  git diff gradle/verification-metadata.xml
+  ```
+
+  This trusts whatever the repositories deliver right now, so go through the diff with the user before the commit: only components of `com.triumphinteractive` and libraries that they bring should be new, each from a repository that the user trusts, and no old checksum should be gone. If the file has `<verify-signatures>true</verify-signatures>`, use `pgp,sha256` in the place of `sha256`. Do this again after an update of the plugin. Never turn verification off, not with `--dependency-verification off` or `lenient` and not in the file, and add no `trusted-artifacts` entry for the plugin.
 
 ## Step 2: Check the Build and the Tests
 
@@ -61,7 +69,9 @@ plugins {
    Tests that read compiled classes with ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, or a similar library need no entry.
 5. A file that the gate knows nothing about, for example test data, requires all tests when it changes. That is the safe result, so leave it. Suggest `policy.ignored` only for a single known file, only if no production code reads it and every test that reads it is declared, and let the user decide. Never ignore a whole directory such as `.github/**`.
 6. A file below a source or resource directory counts even if Git ignores it. If the build writes such a file with other bytes each time, every run is a full run, and the message has `The checked-out commit does not contain this path`. First make the content the same in every build, or write the part that changes only in the release build. An entry in `policy.ignored` makes the gate blind for the file and also turns off the built-in rules for it. Suggest one only for exactly that path, if no production code depends on what changes and every test that reads the file is in `sourceReadingTests`. Ask the user before you change `policy.ignored`. If you are not sure, keep the full run. The build time in Spring Boot's `build-info.properties` needs no entry. A local settings file belongs outside the source directories.
-7. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
+7. A change of a `*.md` or `*.adoc` file affects no test by default. Two exceptions: the file is below a source or resource directory, or a test class has its name in a string, which selects that test. If Markdown files of the project are normative, for example a specification that the tests have to follow, add them to `policy.alwaysFullRun`, so that a change of them runs everything: `testGate { policy { alwaysFullRun { paths 'docs/spec/**/*.md' } } }`.
+8. A test task with `testClassesDirs = files(...)` must say which task compiles the classes: use `sourceSets.<name>.output.classesDirs`, or `files(...).builtBy(<task>)`. The gate also finds a task of the same build that the test task depends on, if that task declares its outputs. `Note: :it has no class file, so it has no tests.` is right only for a task that is meant to be empty.
+9. Suggest a few fast end-to-end tests as `policy.canaries`, but let the user decide.
 
 ## Step 3: Record a Baseline
 
