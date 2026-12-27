@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.proof;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -28,6 +29,9 @@ import java.util.stream.Stream;
  * mutant passes only if the decision is FULL. A cross-check runs all tests without the
  * gate after that and requires that every test class that fails was selected. A generated mutant may have any decision,
  * but a SCOPED one gets the same cross-check.
+ *
+ * <p>With an archive, a complete run that an earlier proof made of the same mutant can stand in for a new one, see
+ * {@link CompleteRuns}.
  */
 public final class ProveMutations {
 
@@ -47,6 +51,11 @@ public final class ProveMutations {
     /** One try of a mutant. */
     interface Attempt {
         Result run() throws IOException, InterruptedException;
+    }
+
+    /** A run of all tests that takes place now. */
+    interface Live {
+        CompleteRuns.Run run() throws IOException, InterruptedException;
     }
 
     enum Outcome {
@@ -80,6 +89,12 @@ public final class ProveMutations {
     private final Path root;
     private final Path work;
     private final Path logs;
+    private Revision revision;
+    /** Null to run everything here and now. */
+    private CompleteRuns archive;
+    private SortedSet<String> controls = new TreeSet<>();
+    /** Of the complete runs. Null for the one of this process. */
+    private SortedMap<String, String> environment;
 
     private ProveMutations(Options options) {
         this.options = options;
@@ -95,7 +110,7 @@ public final class ProveMutations {
     private boolean run() throws Exception {
         String app = options.app();
         String lane = options.lane();
-        Revision revision = Revision.of(root);
+        revision = Revision.of(root);
         System.out.printf("Mutants of %s on %s at %s%n", app, lane, revision);
         Path fixture = root.resolve("test-gate-fixtures").resolve(app);
         Workspace.delete(work);
@@ -123,7 +138,11 @@ public final class ProveMutations {
             throw new IllegalStateException("The unchanged tree is not an empty SCOPED plan, see unchanged.log");
         }
 
-        List<Result> results = runAll(template, mutants, Math.min(options.workers(), mutants.size()));
+        if (options.archive() != null) {
+            useArchive(template, mutants);
+        }
+        int workers = Math.min(options.workers(), mutants.size());
+        List<Result> results = runAll(template, mutants, workers);
         long failed = results.stream().filter(result -> !result.passed()).count();
         SortedMap<String, Object> document = new TreeMap<>();
         document.put("schemaVersion", 1);
@@ -134,6 +153,8 @@ public final class ProveMutations {
         document.put("generated", options.generated());
         document.put("crossCheck", options.crossCheck());
         document.put("available", all.size());
+        document.put("workers", workers);
+        document.put("controls", controls);
         document.put("summary", summary(results));
         document.put("mutants", results.stream().map(Result::data).toList());
         CanonicalJson.writeFile(work.resolve("result.json"), document);
@@ -143,9 +164,26 @@ public final class ProveMutations {
         System.out.printf("Evidence for the selection: %s SCOPED mutants that broke a test. %s SCOPED mutants broke none, "
                 + "and for %s FULL mutants only the decision was checked.%n", summary.get("scopedThatBrokeATest"),
                 summary.get("scopedThatBrokeNoTest"), summary.get("full"));
+        System.out.printf("Complete runs: %s live, %s reused, by commit %s. %s archived ones were repeated as a "
+                + "control.%n", summary.get("completeRunsLive"), summary.get("completeRunsReused"),
+                summary.get("reusedFrom"), summary.get("controls"));
         System.out.printf("%d of %d mutants behaved as expected. Results: %s%n", results.size() - failed, results.size(),
                 work.resolve("result.json"));
         return failed == 0;
+    }
+
+    private void useArchive(Workspace template, List<Mutant> mutants) throws IOException {
+        if (revision.dirty()) {
+            // The commit would not say what an entry was made with.
+            throw new IllegalStateException("-PproofArchive needs a checkout without changes");
+        }
+        environment = Workspace.environment(System::getenv);
+        archive = new CompleteRuns(options.archive(),
+                Influences.of(root, template.file(""), options.version(), environment));
+        if (options.generated() || options.crossCheck()) {
+            controls = archive.controls(mutants, inventory(template).keySet(), revision.commit());
+        }
+        System.out.printf("Archive %s, live controls: %s%n", options.archive(), controls);
     }
 
     /**
@@ -183,10 +221,24 @@ public final class ProveMutations {
         summary.put("escaped", count(results, Outcome.ESCAPED));
         summary.put("failed", count(results, Outcome.FAILED));
         summary.put("notCompiling", count(results, Outcome.NOT_COMPILING));
-        summary.put("repeatedAfterALostDaemon", results.stream().filter(result -> result.data().containsKey("repeated"))
-                .map(result -> result.data().get("id")).toList());
+        summary.put("repeatedAfterALostDaemon", idsWith(results, "repeated"));
+        SortedMap<String, Integer> reused = new TreeMap<>();
+        results.forEach(result -> {
+            if (result.data().get("reusedFrom") instanceof String commit) {
+                reused.merge(commit, 1, Integer::sum);
+            }
+        });
+        summary.put("completeRunsLive", idsWith(results, "fullRunSeconds").size());
+        summary.put("completeRunsReused", reused.values().stream().mapToInt(Integer::intValue).sum());
+        summary.put("reusedFrom", reused);
+        summary.put("controls", idsWith(results, "control").size());
         summary.put("averageSelectedPercentOfScoped", scoped == 0 ? null : percent / scoped);
         return summary;
+    }
+
+    private static List<Object> idsWith(List<Result> results, String member) {
+        return results.stream().map(Result::data).filter(data -> data.containsKey(member)).map(data -> data.get("id"))
+                .toList();
     }
 
     private static int count(List<Result> results, Outcome outcome) {
@@ -246,7 +298,7 @@ public final class ProveMutations {
                 .toList();
         boolean lost = false;
         for (Path log : written) {
-            lost |= Files.readString(log).contains(LOST_DAEMON);
+            lost |= lostADaemon(log);
         }
         if (!lost) {
             return first;
@@ -261,6 +313,11 @@ public final class ProveMutations {
         second.data().put("repeated", new TreeMap<>(Map.of("reason", LOST_DAEMON, "firstProblem",
                 String.valueOf(first.problem()), "firstLogs", kept)));
         return second;
+    }
+
+    private static boolean lostADaemon(Path log) throws IOException {
+        // Any byte is a character here: a log has the encoding of the machine.
+        return Files.readString(log, StandardCharsets.ISO_8859_1).contains(LOST_DAEMON);
     }
 
     private static String logName(Mutant mutant) {
@@ -304,6 +361,10 @@ public final class ProveMutations {
         data.put("decision", decision);
         data.put("reasonCodes", codes);
         data.put("escalations", selection.get("escalations"));
+        // Everything that the plan chose, and why, so that the plans of two versions can be compared.
+        for (String member : List.of("selectedTests", "wouldSelect", "testReasons")) {
+            data.put(member, selection.get(member));
+        }
         data.put("selected", selected.size());
         data.put("total", total);
         data.put("failedTests", red);
@@ -323,8 +384,12 @@ public final class ProveMutations {
         } else {
             problem = gated ? notKilledBy(mutant.killedBy(), classes(would), classes(red)) : null;
         }
-        if (problem == null && decision.equals("SCOPED") && (generated || options.crossCheck())) {
-            return crossCheck(workspace, mutant, would, name + ".full.log", data);
+        // A control runs for a FULL decision, too. All tests are selected then, so only the archive can be wrong.
+        if (problem == null && (decision.equals("SCOPED") && (generated || options.crossCheck())
+                || controls.contains(mutant.id()))) {
+            Path full = logs.resolve(name + ".full.log");
+            return crossCheck(archive, controls.contains(mutant.id()), mutant, inventory(workspace), selected, full,
+                    data, () -> runAllTests(workspace, full, data));
         }
         return new Result(mutant, problem == null ? Outcome.PASSED : Outcome.FAILED, problem, data);
     }
@@ -372,34 +437,77 @@ public final class ProveMutations {
         return green.isEmpty() ? null : "these tests are selected and must fail with the mutant, but did not: " + green;
     }
 
-    /** Runs all tests without the gate, which acts only if its own tasks run, and compares the failures. */
-    private Result crossCheck(Workspace workspace, Mutant mutant, SortedSet<String> would, String log,
-            SortedMap<String, Object> data) throws IOException, InterruptedException {
+    /** Runs all tests without the gate, which acts only if its own tasks run. */
+    private CompleteRuns.Run runAllTests(Workspace workspace, Path log, SortedMap<String, Object> data)
+            throws IOException, InterruptedException {
         // The gated run may have failed in the same classes: only new reports count, and none from a cache.
         Workspace.delete(workspace.file("build/test-results"));
-        Map<String, Object> inventory = inventory(workspace);
-        List<String> arguments = new ArrayList<>(inventory.keySet());
+        List<String> arguments = new ArrayList<>(inventory(workspace).keySet());
         arguments.addAll(List.of("--continue", "--no-build-cache"));
         long start = System.nanoTime();
-        int exit = workspace.gradle(logs.resolve(log), arguments.toArray(String[]::new));
+        int exit = workspace.gradle(log, environment, arguments.toArray(String[]::new));
         Reports reports = reports(workspace);
         data.put("fullRunSeconds", seconds(start));
-        data.put("fullRunFailedTests", reports.red());
+        return new CompleteRuns.Run(reports.all(), reports.red(), exit, revision.commit());
+    }
 
+    /**
+     * Compares the selection with a complete run. An archived one can only confirm the selection: whatever else it
+     * would say is settled by a live one. For a control both run, and the two must agree. A live run that lost its
+     * daemon never confirms anything, even if every report was there by then.
+     *
+     * @param archive null to run live and keep nothing
+     */
+    static Result crossCheck(CompleteRuns archive, boolean control, Mutant mutant, Map<String, Object> inventory,
+            SortedSet<String> selected, Path log, SortedMap<String, Object> data, Live live)
+            throws IOException, InterruptedException {
         SortedSet<String> known = new TreeSet<>();
         inventory.forEach((task, tests) ->
                 CanonicalJson.object(tests, "inventory").keySet().forEach(test -> known.add(id(task, test))));
-        SortedSet<String> missing = without(known, reports.all());
-        SortedSet<String> escaped = without(reports.red(), would);
+        CompleteRuns.Run archived = archive == null ? null : archive.find(mutant, inventory.keySet());
+        if (archived != null && !control) {
+            Result result = compare(mutant, archived, known, selected, "the archive", data);
+            if (result.passed()) {
+                data.put("reusedFrom", archived.commit());
+                return result;
+            }
+        }
+        CompleteRuns.Run now = live.run();
+        Result result = compare(mutant, now, known, selected, log.getFileName().toString(), data);
+        if (lostADaemon(log)) {
+            return result.outcome() == Outcome.ESCAPED ? result : new Result(mutant, Outcome.FAILED,
+                    "the complete run lost its daemon, see " + log.getFileName(), data);
+        }
+        if (archived == null) {
+            if (archive != null && now.isComplete(known)) {
+                archive.store(mutant, inventory.keySet(), now);
+            }
+            return result;
+        }
+        if (control) {
+            data.put("control", now.sameAs(archived));
+        }
+        return now.sameAs(archived) || result.outcome() == Outcome.ESCAPED ? result
+                : new Result(mutant, Outcome.FAILED, "the archived run of " + archived.commit() + " "
+                        + archived.describe() + ", and this one " + now.describe()
+                        + ", so no reused run of this proof counts, see " + log.getFileName(), data);
+    }
+
+    /** @param log where the run is described */
+    static Result compare(Mutant mutant, CompleteRuns.Run run, SortedSet<String> known, SortedSet<String> selected,
+            String log, SortedMap<String, Object> data) {
+        SortedSet<String> escaped = without(run.red(), selected);
+        data.put("fullRunFailedTests", run.red());
         data.put("escapedTests", escaped);
         if (!escaped.isEmpty()) {
             return new Result(mutant, Outcome.ESCAPED,
                     "these tests fail in a complete run but are not selected: " + escaped + ", see " + log, data);
         }
+        SortedSet<String> missing = without(known, run.all());
         String problem = null;
         if (!missing.isEmpty()) {
             problem = "the complete run has no report of " + missing + ", see " + log;
-        } else if ((exit == 0) != reports.red().isEmpty()) {
+        } else if (!run.isComplete(known)) {
             problem = "the exit code of the complete run does not match its reports, see " + log;
         }
         return new Result(mutant, problem == null ? Outcome.PASSED : Outcome.FAILED, problem, data);
@@ -431,7 +539,8 @@ public final class ProveMutations {
 
     private static String line(Result result) {
         Map<String, Object> data = result.data();
-        String repeated = data.containsKey("repeated") ? ", repeated after a lost daemon" : "";
+        String repeated = (data.containsKey("repeated") ? ", repeated after a lost daemon" : "")
+                + (data.containsKey("reusedFrom") ? ", complete run of " + data.get("reusedFrom") : "");
         if (data.get("decision") == null) {
             return String.format("%-13s %-34s%s%s", result.outcome(), result.mutant().id(), repeated,
                     result.problem() == null ? "" : " <- " + result.problem());

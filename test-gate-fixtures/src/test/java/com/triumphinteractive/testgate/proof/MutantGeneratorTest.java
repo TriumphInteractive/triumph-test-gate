@@ -125,6 +125,7 @@ class MutantGeneratorTest {
     }
 
     private static Options options(String sample, String shard) {
-        return Options.parse(new String[] {".", "1", "app", "grails8", "1", "", "w", "false", "false", sample, shard});
+        return Options.parse(
+                new String[] {".", "1", "app", "grails8", "1", "", "w", "false", "false", sample, shard, ""});
     }
 }
