@@ -37,14 +37,15 @@ final class ProcessStarters {
     private static final Set<String> GROOVY_METHODS = Set.of("execute", "toProcessBuilder", "pipeline");
 
     /**
-     * Static types of a dynamic call that can be one of these: a receiver that is a command or a type that a command
-     * also has, or a closure, which passes the call on to its delegate, then no argument, a map of options, or the environment and the directory.
+     * Types of a dynamic call, as far as the code shows them, that can be one of these: a receiver that is a command or
+     * a type that a command also has, or a closure, which passes the call on to its delegate, then no argument, a map of
+     * options, or the environment and the directory. An array of objects is a list that the call spreads.
      */
     private static final Pattern GROOVY_CALL = Pattern.compile(
             "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
                     + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w*Collection|(concurrent/)?\\w*List|RandomAccess|Vector|Stack);"
                     + "|\\[+(L[^;]+;|[A-Z]))"
-                    + "(|Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
+                    + "(|\\[?Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
 
     /** Receivers of a dynamic call that can be the runtime. A closure passes the call on to its delegate. */
     private static final Pattern EXEC_CALL = Pattern.compile(

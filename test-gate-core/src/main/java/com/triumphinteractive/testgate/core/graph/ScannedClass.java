@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
@@ -158,7 +159,16 @@ final class ScannedClass {
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
         this.listingNames = references.listingNames;
-        this.startsProcess = references.startsProcess;
+        GroovyTables tables = new GroovyTables(node);
+        boolean startsProcess = references.startsProcess;
+        references.processNames.addAll(CallsByName.names(node, tables, ProcessStarters::mayBeStart));
+        if (tables.names().isEmpty()) {
+            // The table has an unknown form, if there is one.
+            references.processNames.addAll(references.callSiteNames);
+        } else {
+            startsProcess |= ClassicCalls.anyMatch(node, tables, ProcessStarters::isDynamicStart);
+        }
+        this.startsProcess = startsProcess;
         this.processNames = references.processNames;
         this.privateMember = LocalTestDouble.privateMember(node, self);
         this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);
@@ -255,6 +265,8 @@ final class ScannedClass {
         private final SortedSet<String> implemented = new TreeSet<>();
         private final SortedSet<String> listingNames = new TreeSet<>();
         private final SortedSet<String> processNames = new TreeSet<>();
+        /** The same names in the tables of the classic call sites of Groovy. */
+        private final Set<String> callSiteNames = new HashSet<>();
         private boolean listsClasses;
         private boolean startsProcess;
 
@@ -272,7 +284,9 @@ final class ScannedClass {
         public Object mapValue(Object value) {
             if (value instanceof String string) {
                 strings.add(string);
-                addCallName(string);
+                if (ClassReaders.mayBeListing(string)) {
+                    listingNames.add(string);
+                }
             }
             return super.mapValue(value);
         }
@@ -290,15 +304,15 @@ final class ScannedClass {
         }
 
         /**
-         * A string can be the name of a method that is called without a typed reference: by reflection, by a dynamic
-         * call of Groovy, or by a method pointer of Groovy.
+         * The name of a method that is called without a typed reference: by reflection, by a dynamic call of Groovy, or
+         * by a method pointer of Groovy.
          */
         void addCallName(String name) {
             if (ClassReaders.mayBeListing(name)) {
                 listingNames.add(name);
             }
             if (ProcessStarters.mayBeStart(name)) {
-                processNames.add(name);
+                callSiteNames.add(name);
             }
         }
 
