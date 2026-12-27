@@ -1,11 +1,14 @@
 package com.triumphinteractive.testgate.core.cli;
 
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.ImpactGraph;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -14,6 +17,8 @@ import java.util.SequencedMap;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 
 /** What a person reads after planning. */
@@ -21,14 +26,18 @@ final class Summary {
 
     private static final int TOP_REASONS = 5;
     private static final int TOP_FILES = 5;
+    private static final int LISTED_TESTS = 10;
 
     private Summary() {
     }
 
-    static void print(Selection selection, int knownTests, Consumer<String> out) {
-        String scoped = share(Commands.count(selection.wouldSelect()), knownTests);
+    /** @param plan the file with the plan */
+    static void print(Selection selection, SortedMap<String, SortedSet<String>> known, Path plan,
+            Consumer<String> out) {
+        String scoped = share(Commands.count(selection.wouldSelect()), Commands.count(known));
         if (selection.decision() == Decision.SCOPED) {
             out.accept("SCOPED: " + scoped);
+            printTests(selection, known, plan, out);
         } else {
             List<String> reasons = lines(selection.escalations());
             out.accept("FULL: " + reasons.getFirst());
@@ -38,6 +47,7 @@ final class Summary {
             }
             if (selection.naturalDecision() == Decision.SCOPED) {
                 out.accept("  The selector alone would have chosen " + scoped);
+                printTests(selection, known, plan, out);
             }
         }
         List<String> ignored = selection.ignoredChanges();
@@ -45,6 +55,50 @@ final class Summary {
             out.accept("  policy.ignored leaves out " + number(ignored.size(), "changed file") + ": "
                     + some(ignored));
         }
+    }
+
+    private static void printTests(Selection selection, SortedMap<String, SortedSet<String>> known, Path plan,
+            Consumer<String> out) {
+        List<String> tasks = new ArrayList<>();
+        SortedSet<String> tests = new TreeSet<>();
+        known.forEach((task, inTask) -> {
+            SortedSet<String> chosen = selection.wouldSelect().getOrDefault(task, new TreeSet<>());
+            tests.addAll(chosen);
+            if (!inTask.isEmpty()) {
+                tasks.add(task + " " + chosen.size() + " of " + inTask.size());
+            }
+        });
+        if (tests.isEmpty()) {
+            return;
+        }
+        if (tasks.size() > 1) {
+            out.accept("  " + String.join(", ", tasks));
+        }
+        if (tests.size() <= LISTED_TESTS) {
+            tests.forEach(test -> out.accept("  " + test));
+        }
+        out.accept("  Why each was chosen: testReasons in " + plan);
+    }
+
+    /**
+     * What a shadow run showed, in one line. Call it only if the run can be compared with the plan.
+     *
+     * @param failed test task path to the test classes that failed
+     */
+    static String shadow(Selection selection, SortedMap<String, SortedSet<String>> failed) {
+        int all = Commands.count(failed);
+        int missed = 0;
+        for (var entry : failed.entrySet()) {
+            SortedSet<String> chosen = selection.wouldSelect().getOrDefault(entry.getKey(), new TreeSet<>());
+            missed += (int) entry.getValue().stream().filter(test -> !chosen.contains(test)).count();
+        }
+        String scoped = share(Commands.count(selection.wouldSelect()), Commands.count(selection.selectedTests()));
+        return "Shadow check: the selector alone would have run " + scoped + ". " + (all == 0
+                ? "No test failed, so it would have missed nothing."
+                : missed == 0 ? "It would have missed nothing: the " + number(all, "test class") + " that failed "
+                        + (all == 1 ? "is" : "are") + " among them."
+                : "It would have MISSED " + (missed == all ? "" : missed + " of ") + "the " + number(all, "test class")
+                        + " that failed.");
     }
 
     /**
@@ -115,7 +169,24 @@ final class Summary {
         return count + " " + (count == 1 ? noun : noun + (noun.endsWith("s") ? "es" : "s"));
     }
 
-    static int known(SortedMap<String, SortedSet<String>> selected, SortedMap<String, SortedSet<String>> graph) {
-        return Math.max(Commands.count(selected), Commands.count(graph));
+    /**
+     * The test classes that a complete run has. Two tasks can share a directory and leave out what the other one runs, so
+     * a class of the graph without a result in the baseline does not count.
+     *
+     * @param coverage {@code null} if there is no baseline
+     */
+    static SortedMap<String, SortedSet<String>> known(Selection selection, DependencyGraph head,
+            CoverageBaseline coverage) {
+        if (coverage == null || selection.decision() == Decision.FULL) {
+            return selection.selectedTests();
+        }
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        selection.selectedTests().forEach((task, chosen) -> {
+            SortedSet<String> tests = new TreeSet<>(coverage.inventory().getOrDefault(task, new TreeMap<>()).keySet());
+            tests.removeIf(test -> !head.classes().containsKey(test.replace('.', '/')));
+            tests.addAll(chosen);
+            result.put(task, tests);
+        });
+        return result;
     }
 }

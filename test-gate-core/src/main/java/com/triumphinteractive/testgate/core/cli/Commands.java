@@ -24,6 +24,7 @@ import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.BodyChanges;
+import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.FileContent;
@@ -67,6 +68,8 @@ import java.util.function.UnaryOperator;
 /** The six commands. Each one reads its whole request before it does anything. */
 final class Commands {
 
+    /** Problems of a run that still shows whether the selection would have been right. */
+    private static final Set<String> ABOUT_FAILURES = Set.of("TEST_FAILED", "MISSED_FAILURE");
     private static final Set<String> MODES = Set.of("preflight", "shadow", "authoritative");
 
     private final Seal seal;
@@ -170,7 +173,7 @@ final class Commands {
                 baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, bodyChanges, toolchain,
                 tree.digests(), paths.project(), tree.sourceFilesDigest(seal::fileDigest),
                 tree.localFileDigests(seal::fileDigest), seal.policy()).write(output);
-        Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
+        Summary.print(selection, Summary.known(selection, head, baseline.recorded()), output, out);
     }
 
     private static SortedMap<String, String> withoutFiles(SortedMap<String, String> files, Predicate<String> left) {
@@ -435,13 +438,34 @@ final class Commands {
         }
         RunReceipt.write(output, seal, input, result, planFile.sha256());
         result.notices().forEach(notice -> out.accept("Note: " + notice));
+        // With any other problem the run says nothing about the selection.
+        boolean shadow = plan.mode().equals("shadow") && plan.selection().naturalDecision() == Decision.SCOPED
+                && result.problems().stream().allMatch(problem -> ABOUT_FAILURES.contains(problem.code()));
+        String check = shadow ? Summary.shadow(plan.selection(), failed(reports)) : null;
         if (!result.passed()) {
+            if (check != null) {
+                out.accept(check);
+            }
             throw new GateFailedException(result.problems().stream()
                     .map(problem -> problem.code() + ": " + problem.message()).toList());
         }
         int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
         out.accept("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
                 + plan.selection().decision() + ")");
+        if (check != null) {
+            out.accept(check);
+        }
+    }
+
+    private static SortedMap<String, SortedSet<String>> failed(
+            SortedMap<String, SortedMap<String, TestCounts>> reports) {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        reports.forEach((task, tests) -> tests.forEach((test, counts) -> {
+            if (counts.failed() > 0) {
+                result.computeIfAbsent(task, key -> new TreeSet<>()).add(test);
+            }
+        }));
+        return result;
     }
 
     void checkReceipt(StrictObject request) throws IOException {

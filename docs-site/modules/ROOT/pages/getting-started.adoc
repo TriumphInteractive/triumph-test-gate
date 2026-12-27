@@ -176,10 +176,15 @@ Everything runs, and the output shows what a selection would have chosen:
 > Task :testGatePlan
 FULL: SHADOW_MODE: Shadow mode runs everything and checks the selection.
   The selector alone would have chosen 1 of 2 test classes (50.0%)
+  com.example.PriceCalculatorTest
+  Why each was chosen: testReasons in <project>/build/test-gate/selection.json
 
 > Task :testGateVerify
 PASSED: 2 test classes ran as planned (FULL)
+Shadow check: the selector alone would have run 1 of 2 test classes (50.0%). No test failed, so it would have missed nothing.
 ----
+
+The plan names the chosen test classes if there are at most ten, and the number for each test task if there are several. The line `Shadow check` says whether the selection would have missed a test that failed. A shadow run is a complete run: add `--max-workers=4`, for example, to keep the machine usable meanwhile.
 
 `build/test-gate/selection.json` has the plan, and `build/test-gate/receipt.json` the result. xref:files.adoc[Files] describes both.
 
@@ -197,6 +202,8 @@ Run the same change in `preflight` mode:
 ----
 > Task :testGatePlan
 SCOPED: 1 of 2 test classes (50.0%)
+  com.example.PriceCalculatorTest
+  Why each was chosen: testReasons in <project>/build/test-gate/selection.json
 
 > Task :testGateVerify
 PASSED: 1 test class ran as planned (SCOPED)
@@ -206,7 +213,7 @@ Only `PriceCalculatorTest` ran. `testGateVerify` then xref:how-it-works.adoc#ver
 
 If the first line says `FULL` instead, a code and the reason follow it, for example `FULL: UNMAPPED_FILE: Nothing is known about what depends on notes.txt.` A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] has the remedy for every code. A change that requires all tests keeps doing so until a newer baseline contains it, so commit the change and record again (step 2) to continue.
 
-`./gradlew testGatePlan` alone is a preview: it prints the same decision and writes the plan, and it runs no test and deletes nothing.
+`./gradlew testGatePlan` alone is a preview: it prints the same decision and writes the plan, and it runs no test and deletes nothing. You don't need it before `testGateVerify`, which makes its own plan. The preview compiles the project and all tests first, so it can take minutes in a large project.
 
 [#why]
 == 5. Ask Why

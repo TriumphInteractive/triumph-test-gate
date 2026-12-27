@@ -81,7 +81,8 @@ class MainTest {
         changeAdder();
         project.repo.write("README.md", "# Changed\n");
         Map<String, Object> selection = project.plan();
-        assertEquals("SCOPED: 1 of 2 test classes (50.0%)", project.output.strip());
+        assertEquals(List.of("SCOPED: 1 of 2 test classes (50.0%)", "  p.AdderTest", "  Why each was chosen: testReasons "
+                + "in " + project.root.resolve("build/selection.json")), project.output.strip().lines().toList());
         assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("selectedTests"));
         assertEquals(true, selection.get("dirty"));
         String first = Files.readString(project.root.resolve("build/selection.json"));
@@ -707,6 +708,8 @@ class MainTest {
         project.report("AdderTest", "one()");
         project.report("UpperTest", "!one()");
         failsVerification("MISSED_FAILURE");
+        assertEquals("Shadow check: the selector alone would have run 1 of 2 test classes (50.0%). It would have MISSED "
+                + "the 1 test class that failed.", project.output.strip());
         Map<String, Object> tripped = project.json(".test-gate/killswitch.json");
         assertEquals(Map.of(":test", List.of("p.UpperTest")), tripped.get("missedFailures"));
 

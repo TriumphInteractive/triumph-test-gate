@@ -95,7 +95,8 @@ Decide with the user whether `.test-gate/baseline/` is committed or ignored by G
 
 The output has `SCOPED: <n> of <m> test classes`, or `FULL: <CODE>: <message>` with up to four `also:` lines. In shadow mode `SHADOW_MODE` is one of the reasons, but others can stand before it: check that `mode` is `shadow` in `build/test-gate/selection.json`. The line `The selector alone would have chosen ...` shows what a scoped run would do. It is there only if the change itself allows one. `selection.json` has everything: `mode`, `decision`, `naturalDecision`, `escalations`, `wouldSelect`, `testReasons`, `ignoredChanges`.
 
-- To see a scoped run, use `-PtestGateMode=preflight`. To see only the plan, without running tests, run `./gradlew testGatePlan` alone.
+- To see a scoped run, use `-PtestGateMode=preflight`. To see only the plan, without running tests, run `./gradlew testGatePlan` alone. It is not needed before `testGateVerify`, which makes its own plan.
+- After a shadow run, the line `Shadow check` says whether the selection would have missed a failed test.
 - Don't use `--tests` with the gate, and don't exclude a task that it needs with `-x`. The build fails then.
 - A plain `./gradlew test` is not gated.
 - For a release, don't read the receipt yourself. Run `./gradlew testGateCheckReceipt --commit <full commit id> --accept-mode authoritative`, and add `--require-hmac` if the job has `TEST_GATE_SEAL_KEY`. It fails unless `build/test-gate/receipt.json` is a passed run of that commit in that mode, with every test task of the build. It can't tell which job wrote the receipt, so run it only after the gate succeeded in the same job, on a fresh checkout, and never restore `build/test-gate` from a cache.

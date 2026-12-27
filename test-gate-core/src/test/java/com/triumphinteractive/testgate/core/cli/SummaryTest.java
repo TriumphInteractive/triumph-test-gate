@@ -2,12 +2,90 @@ package com.triumphinteractive.testgate.core.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.selection.Decision;
+import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.Selection;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class SummaryTest {
+
+    private static SortedMap<String, SortedSet<String>> tests(Map<String, List<String>> tests) {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        tests.forEach((task, names) -> result.put(task, new TreeSet<>(names)));
+        return result;
+    }
+
+    private static Selection selection(Decision decision, Map<String, List<String>> selected,
+            Map<String, List<String>> wouldSelect) {
+        return new Selection(decision, Decision.SCOPED, "b", "h", true, List.of(), decision == Decision.SCOPED ? List.of()
+                : List.of(new Reason("SHADOW_MODE", "", "Shadow.", List.of())), tests(selected), tests(wouldSelect),
+                new TreeMap<>(), new TreeMap<>(), List.of());
+    }
+
+    @Test
+    void planNamesTheTasksAndAFewTests() {
+        Path plan = Path.of("selection.json");
+        Map<String, List<String>> chosen = Map.of(":it", List.of(), ":test", List.of("p.A", "p.B"));
+        SortedMap<String, SortedSet<String>> known = tests(Map.of(":it", List.of("p.W"), ":test",
+                List.of("p.A", "p.B", "p.C"), ":none", List.of()));
+        List<String> lines = new ArrayList<>();
+        Summary.print(selection(Decision.SCOPED, chosen, chosen), known, plan, lines::add);
+        assertEquals(List.of("SCOPED: 2 of 4 test classes (50.0%)", "  :it 0 of 1, :test 2 of 3", "  p.A", "  p.B",
+                "  Why each was chosen: testReasons in selection.json"), lines);
+
+        List<String> many = IntStream.range(10, 21).mapToObj(i -> "p.T" + i).toList();
+        lines.clear();
+        Summary.print(selection(Decision.FULL, Map.of(":test", many), Map.of(":test", many)),
+                tests(Map.of(":test", many)), plan, lines::add);
+        assertEquals(List.of("FULL: SHADOW_MODE: Shadow.", "  The selector alone would have chosen 11 of 11 test classes "
+                + "(100.0%)", "  Why each was chosen: testReasons in selection.json"), lines);
+    }
+
+    /** Two tasks share a directory of classes, and :it leaves out what :test runs. */
+    @Test
+    void classThatATaskNeverRanDoesNotCount() {
+        GraphFixture graph = new GraphFixture().test(":test", "p/A").test(":it", "p/A").test(":it", "p/W");
+        TestCounts passed = new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>());
+        SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>(Map.of(":test",
+                new TreeMap<>(Map.of("p.A", passed, "p.Deleted", passed)), ":it", new TreeMap<>(Map.of("p.W", passed))));
+        CoverageBaseline coverage = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
+                new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
+        Map<String, List<String>> none = Map.of(":it", List.of(), ":test", List.of());
+        assertEquals(tests(Map.of(":it", List.of("p.W"), ":test", List.of("p.A"))),
+                Summary.known(selection(Decision.SCOPED, none, none), graph.data(null), coverage));
+        // A new test counts from its first plan on.
+        Map<String, List<String>> added = Map.of(":it", List.of("p.New"), ":test", List.of());
+        assertEquals(tests(Map.of(":it", List.of("p.New", "p.W"), ":test", List.of("p.A"))),
+                Summary.known(selection(Decision.SCOPED, added, added), graph.data(null), coverage));
+    }
+
+    @Test
+    void shadowCheckSaysWhatWouldHaveBeenMissed() {
+        Selection selection = selection(Decision.FULL, Map.of(":it", List.of("p.A"), ":test", List.of("p.A", "p.B", "p.C")),
+                Map.of(":it", List.of(), ":test", List.of("p.A", "p.B")));
+        String start = "Shadow check: the selector alone would have run 2 of 4 test classes (50.0%). ";
+        assertEquals(start + "No test failed, so it would have missed nothing.", Summary.shadow(selection, tests(Map.of())));
+        assertEquals(start + "It would have missed nothing: the 1 test class that failed is among them.",
+                Summary.shadow(selection, tests(Map.of(":test", List.of("p.A")))));
+        assertEquals(start + "It would have missed nothing: the 2 test classes that failed are among them.",
+                Summary.shadow(selection, tests(Map.of(":test", List.of("p.A", "p.B")))));
+        // The same class in a task for which it was not chosen.
+        assertEquals(start + "It would have MISSED 1 of the 2 test classes that failed.",
+                Summary.shadow(selection, tests(Map.of(":it", List.of("p.A"), ":test", List.of("p.A")))));
+    }
 
     @Test
     void shareIsRoundedToTheNearestTenth() {
