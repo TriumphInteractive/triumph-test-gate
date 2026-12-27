@@ -19,12 +19,15 @@ import org.objectweb.asm.tree.MethodNode;
  * Names of methods that a class calls without a typed reference to the method. Groovy looks for them when the call runs,
  * and also finds private methods of other classes.
  *
- * @param others called on another object, or on one that the code does not show
- * @param own    called on the object itself
+ * @param others  called on another object, or on one that the code does not show
+ * @param own     called on the object itself
+ * @param closure the object is a closure, which passes the calls on to its owner or to any delegate
  */
-record DynamicCalls(Set<String> others, Set<String> own) {
+record DynamicCalls(Set<String> others, Set<String> own, boolean closure) {
 
     private static final Pattern NAME = Pattern.compile("\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*");
+
+    private static final String SEPARATOR = "#";
 
     static DynamicCalls of(ClassNode node, GroovyTables tables) {
         Set<String> own = new HashSet<>();
@@ -47,12 +50,13 @@ record DynamicCalls(Set<String> others, Set<String> own) {
         if (!tables.names().isEmpty() && !ClassicCalls.addNames(node, tables, others, own)) {
             others.addAll(tables.names().values());
         }
-        return new DynamicCalls(others, own);
+        return new DynamicCalls(others, own, "groovy/lang/Closure".equals(node.superName));
     }
 
     /**
      * The names that can be of a method of a class that the caller does not show. A call on the object itself is one if
-     * no class of the same source declares the method: then a superclass has it, or the delegate of a closure.
+     * no class of the same source declares the method: then a superclass has it, or the delegate of a closure. If one
+     * does, a call of a closure can still get to a delegate. The name then follows the source, see {@link #isCalled}.
      */
     static SortedSet<String> names(Collection<ScannedClass> types) {
         Map<String, Set<String>> declared = new HashMap<>();
@@ -63,10 +67,22 @@ record DynamicCalls(Set<String> others, Set<String> own) {
         SortedSet<String> result = new TreeSet<>();
         for (ScannedClass type : types) {
             result.addAll(type.dynamicCalls.others());
-            Set<String> known = declared.get(unit(type.name));
-            type.dynamicCalls.own().stream().filter(name -> !known.contains(name)).forEach(result::add);
+            String unit = unit(type.name);
+            for (String name : type.dynamicCalls.own()) {
+                if (!declared.get(unit).contains(name)) {
+                    result.add(name);
+                } else if (type.dynamicCalls.closure()) {
+                    result.add(unit + SEPARATOR + name);
+                }
+            }
         }
         return result;
+    }
+
+    /** Whether code outside of the source of the type can call a method of the type by this name. */
+    static boolean isCalled(SortedSet<String> calledNames, String type, String method) {
+        return calledNames.contains(method) || calledNames.stream().anyMatch(called ->
+                called.endsWith(SEPARATOR + method) && !called.equals(unit(type) + SEPARATOR + method));
     }
 
     private static String unit(String type) {

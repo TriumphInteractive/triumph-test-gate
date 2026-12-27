@@ -16,15 +16,13 @@ import java.util.Set;
 final class Relatives {
 
     private final List<Map<String, ClassInfo>> graphs = new ArrayList<>();
-    private final Set<String> calledNames = new HashSet<>();
+    private final List<DependencyGraph> commits;
     /** From a type to its direct subtypes, made for the first question. */
     private Map<String, Set<String>> heirs;
 
     Relatives(DependencyGraph base, DependencyGraph head) {
-        for (DependencyGraph graph : List.of(base, head)) {
-            graphs.add(graph.classes());
-            calledNames.addAll(graph.calledNames());
-        }
+        commits = List.of(base, head);
+        commits.forEach(graph -> graphs.add(graph.classes()));
     }
 
     /**
@@ -43,7 +41,8 @@ final class Relatives {
         if (names.isEmpty()) {
             return false;
         }
-        if (names.stream().anyMatch(calledNames::contains)) {
+        if (names.stream().anyMatch(name -> commits.stream()
+                .anyMatch(graph -> graph.isCalledByName(before.name(), name)))) {
             return true;
         }
         Set<String> others = names(both);

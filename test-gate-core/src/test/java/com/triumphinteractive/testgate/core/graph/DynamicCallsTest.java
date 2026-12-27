@@ -1,6 +1,8 @@
 package com.triumphinteractive.testgate.core.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.Set;
@@ -43,13 +45,21 @@ class DynamicCallsTest {
                 }
                 class B { def run() { onlyOther() } }
                 """).write("src/main/java/p/J.java",
-                "package p; class J { void run() { compiled(); } private void compiled() { \"\".trim(); } }").compile();
-        Set<String> expected = new TreeSet<>(Set.of("delegated", "dynamic", "each", "inherited", "nested", "onlyOther", "pointer",
+                "package p; class J { void run() { compiled(); } private void compiled() { \"\".trim(); } }")
+                .write("src/main/resources/beans.xml", "<beans default-init-method=\"start, open\" default-destroy-method = 'stop'/>")
+                .compile();
+        Set<String> expected = new TreeSet<>(Set.of("p/A#helper", "start", "open", "stop", "delegated", "dynamic", "each", "inherited", "nested", "onlyOther", "pointer",
                 "safe", "spread", "typed"));
         if (!classicCallSites) {
             // The code shows only that the receiver is some class. Too many names are safe.
             expected.add("helped");
         }
-        assertEquals(expected, project.graph().calledNames());
+        DependencyGraph graph = project.graph();
+        assertEquals(expected, graph.calledNames());
+        assertTrue(graph.isCalledByName("p/B", "helper"), "the delegate of a closure in A can be a B");
+        assertFalse(graph.isCalledByName("p/A", "helper"));
+        assertFalse(graph.isCalledByName("p/A$Nested", "helper"));
+        assertTrue(graph.isCalledByName("p/A", "typed"));
+        assertFalse(graph.isCalledByName("p/B", "trim"));
     }
 }

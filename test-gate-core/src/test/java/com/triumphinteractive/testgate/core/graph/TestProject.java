@@ -69,7 +69,7 @@ final class TestProject {
                 List.of(classes("java", "main"), classes("groovy", "main")),
                 tests,
                 List.of(root.resolve("src/main/java"), root.resolve("src/main/groovy")),
-                testSources, List.of(), List.of(), adapters);
+                testSources, List.of(root.resolve("src/main/resources")), List.of(), adapters);
     }
 
     DependencyGraph graph(GraphContributor... contributors) throws IOException {

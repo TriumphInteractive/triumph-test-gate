@@ -24,6 +24,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.objectweb.asm.Opcodes;
@@ -36,6 +37,9 @@ public final class GraphBuilder {
     private static final List<String> DOCUMENT_SUFFIXES = List.of(".md", ".adoc");
     private static final Set<String> BUILD_FILES =
             Set.of("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts");
+
+    private static final Pattern LIFECYCLE =
+            Pattern.compile("default-(?:init|destroy)-method\\s*=\\s*[\"']([^\"']*)");
 
     private final ProjectLayout layout;
     private final Path repoRoot;
@@ -136,7 +140,24 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedSet(declared),
                 joined(unanalyzable),
                 joined(unknownUsers),
-                Collections.unmodifiableSortedSet(DynamicCalls.names(definitions())));
+                calledNames());
+    }
+
+    private SortedSet<String> calledNames() throws IOException {
+        SortedSet<String> names = DynamicCalls.names(definitions());
+        for (List<Path> dirs : List.of(layout.mainResourceDirs(), layout.testResourceDirs())) {
+            for (Path dir : dirs) {
+                if (Files.isDirectory(dir)) {
+                    for (Path file : FileTrees.regularFiles(dir, found -> found.toString().endsWith(".xml"))) {
+                        // Spring calls these methods of every bean that has them, also private ones.
+                        LIFECYCLE.matcher(Files.readString(file, StandardCharsets.ISO_8859_1)).results()
+                                .flatMap(found -> Arrays.stream(found.group(1).split("[,;\\s]+")))
+                                .filter(name -> !name.isEmpty()).forEach(names::add);
+                    }
+                }
+            }
+        }
+        return Collections.unmodifiableSortedSet(names);
     }
 
     private static SortedMap<String, String> joined(SortedMap<String, SortedSet<String>> reasons) {

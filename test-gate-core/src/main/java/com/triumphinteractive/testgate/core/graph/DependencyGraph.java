@@ -17,7 +17,9 @@ import java.util.SortedSet;
  * @param unknownUsers      repository-relative paths whose dependencies are known, but not everything that uses them,
  *                          with the reason
  * @param calledNames       names of methods that Groovy code of the project calls on an object of unknown type. Such a
- *                          call can get to any method with this name, also to a private one of another class
+ *                          call can get to any method with this name, also to a private one of another class.
+ *                          With the source type and a {@code #} before the name, if a closure of that type calls a
+ *                          method that the type has, but its delegate may have too
  */
 public record DependencyGraph(
         String commitSha,
@@ -37,6 +39,11 @@ public record DependencyGraph(
     public boolean movedFrom(String task, String test) {
         return !tests.getOrDefault(task, Collections.emptySortedSet()).contains(test)
                 && tests.values().stream().anyMatch(names -> names.contains(test));
+    }
+
+    /** Whether something outside of the source of the type may call a method of the type by its name alone. */
+    public boolean isCalledByName(String type, String method) {
+        return DynamicCalls.isCalled(calledNames, type, method);
     }
 
     /** A graph without undecided tests, contributor files, and names of calls. */

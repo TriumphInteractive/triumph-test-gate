@@ -136,7 +136,9 @@ unless the owner did more at boot than being created (section 6).
   the change counts as one of the shape if a method or field with that name is in the class on both sides or in a class of
   the project above or below it, or if `calledNames` of one of the two graphs has the name (`Relatives`). That list has
   every name that Groovy code of the project calls dynamically on an object other than itself, or on itself if no
-  class of the same source declares such a method (`DynamicCalls`). A name that only exists as a text while the code
+  class of the same source declares such a method (`DynamicCalls`). If one does, a closure may still pass the call on to
+  its delegate, so the name is there as `p/Source#name`, and counts for the classes of all other sources. The names in
+  `default-init-method` and `default-destroy-method` of XML files in the resources are there too. A name that only exists as a text while the code
   runs is not found. The rules for edits of tests also compare the names and descriptors of these methods
   (`TestFamily.sameShapes`).
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
