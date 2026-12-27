@@ -447,7 +447,9 @@ public final class ImpactSelector {
                 .filter(changed -> !pages.contains(changed.name())).toList();
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
-        changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
+        Set<String> classNodes = new TreeSet<>();
+        changedClasses.forEach(changed -> classNodes.add(NodeIds.classNode(changed.name())));
+        starts.addAll(classNodes);
         String seenByReaders = seenByClassReaders(changes, changedClasses);
         if (seenByReaders != null) {
             starts.add(NodeIds.PROJECT_CLASSES);
@@ -468,18 +470,56 @@ public final class ImpactSelector {
         ImpactGraph graph = new ImpactGraph(List.of(base, head), baseline);
         BootRules rules = new BootRules(baseline, base, head, input.libraries());
         List<Reason> boot = new ArrayList<>();
-        changedClasses.forEach(changed -> boot.addAll(rules.check(changed)));
+        SortedMap<String, List<ChangedClass>> changedTypes = new TreeMap<>();
+        Set<String> bootTypes = new HashSet<>();
+        for (ChangedClass changed : changedClasses) {
+            String type = ImpactGraph.topLevel(changed.name());
+            changedTypes.computeIfAbsent(type, key -> new ArrayList<>()).add(changed);
+            List<Reason> reasons = rules.check(changed);
+            if (!reasons.isEmpty()) {
+                bootTypes.add(type);
+            }
+            boot.addAll(reasons);
+        }
         boot.addAll(rules.checkClassReaders(seenByReaders));
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
-        ReverseClosure.Reached walk = graph.withOwners(starts);
-        Set<String> changedNames = new HashSet<>();
-        changedClasses.forEach(changed -> changedNames.add(ImpactGraph.topLevel(changed.name())));
+        // Everything that is connected with a change, and what is left of it if the recording decides about the classes
+        // of which only bodies changed.
+        ReverseClosure.Reached connected = graph.withOwners(starts);
+        ReverseClosure.Reached withoutBodies = connected;
+        SortedMap<String, String> decidedByRecording = new TreeMap<>();
+        SortedMap<String, String> whyConnected = new TreeMap<>();
+        RecordedUse recording = null;
+        if (input.policy().bodyChanges() == BodyChanges.RECORDED) {
+            recording = new RecordedUse(baseline, List.of(base, head));
+            for (var entry : changedTypes.entrySet()) {
+                String why = whyNotDecidedByRecording(entry.getKey(), entry.getValue(), bootTypes, recording);
+                if (why == null) {
+                    decidedByRecording.put(entry.getKey(), entry.getValue().getFirst().name());
+                }
+                for (ChangedClass changed : entry.getValue()) {
+                    String node = NodeIds.classNode(changed.name());
+                    if (why == null) {
+                        starts.remove(node);
+                    } else {
+                        whyConnected.put(node, " " + why);
+                    }
+                }
+            }
+            withoutBodies = graph.withOwners(starts);
+        }
+        Set<String> changedNames = changedTypes.keySet();
         for (SortedSet<String> tests : known.values()) {
             for (String test : tests) {
                 String node = NodeIds.testNode(test);
+                boolean allRan = recording == null || recording.complete(test);
+                ReverseClosure.Reached walk = allRan ? withoutBodies : connected;
+                Reason recorded = recording == null ? null : usedInRecording(test, decidedByRecording, recording);
                 if (changedNames.contains(test)) {
-                    choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(walk, node));
+                    choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(connected, node));
+                } else if (recorded != null) {
+                    choose(test, recorded.code(), recorded.message(), recorded.path());
                 } else if (walk.contains(node)) {
                     List<String> path = ImpactGraph.path(walk, node);
                     String start = path.getFirst();
@@ -488,8 +528,12 @@ public final class ImpactSelector {
                         choose(test, "DEPENDENCY_CHANGED", "It reads the classes of the project, and "
                                 + NodeIds.describe(seenByReaders) + " changed.", path);
                     } else {
-                        choose(test, "DEPENDENCY_CHANGED", "It depends on " + start
-                                + (opaque.contains(start) ? ", which cannot be analyzed." : ", which changed."), path);
+                        String why = whyConnected.getOrDefault(start, "");
+                        if (why.isEmpty() && !allRan && classNodes.contains(start)) {
+                            why = " The recording does not show what all of its tests run, so every connection counts.";
+                        }
+                        choose(test, "DEPENDENCY_CHANGED", "It depends on " + start + (opaque.contains(start)
+                                ? ", which cannot be analyzed." : ", which changed.") + why, path);
                     }
                 }
             }
@@ -513,6 +557,50 @@ public final class ImpactSelector {
                 }
             }
         }
+    }
+
+    /**
+     * The recording decides about a class, taken together with its nested classes, closures, and trait helpers, if it
+     * existed before and only method bodies differ, and if the recording has seen it at all.
+     *
+     * @param type    name of the top-level class
+     * @param changes the changed classes of it
+     * @param boot    names of the top-level classes to which a rule of {@link BootRules} applies
+     * @return a sentence that says why every connection with the class counts, or {@code null}
+     */
+    private static String whyNotDecidedByRecording(String type, List<ChangedClass> changes, Set<String> boot,
+            RecordedUse recording) {
+        if (!changes.stream().allMatch(ChangedClass::onlyBodiesChanged)) {
+            return "More than method bodies changed in it, so every connection counts.";
+        }
+        if (boot.contains(type)) {
+            return "It ran at a time that all tests share, so every connection counts.";
+        }
+        return recording.seen(type) ? null : "Nothing ran it in the recording, so every connection counts.";
+    }
+
+    /** @param types top-level classes that the recording decides about, each with a changed class of it */
+    private static Reason usedInRecording(String test, SortedMap<String, String> types, RecordedUse recording) {
+        String node = NodeIds.testNode(test);
+        for (var type : types.entrySet()) {
+            if (recording.ran(test, type.getKey())) {
+                List<String> path = new ArrayList<>(List.of(NodeIds.classNode(type.getValue())));
+                if (!NodeIds.classNode(type.getKey()).equals(path.getFirst())) {
+                    path.add(NodeIds.classNode(type.getKey()));
+                }
+                path.add(node);
+                return new Reason("DEPENDENCY_CHANGED", node, "It ran " + type.getKey() + " in the recording, and "
+                        + BootRules.dotted(type.getValue()) + " changed.", path);
+            }
+        }
+        for (var type : types.entrySet()) {
+            if (recording.refers(test, type.getKey())) {
+                return new Reason("DEPENDENCY_CHANGED", node, "It refers to " + type.getKey() + " itself, and "
+                        + BootRules.dotted(type.getValue()) + " changed. It did not run it in the recording.",
+                        List.of(NodeIds.classNode(type.getValue()), node));
+            }
+        }
+        return null;
     }
 
     /**

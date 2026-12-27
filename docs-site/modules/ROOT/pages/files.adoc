@@ -55,6 +55,7 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline files. `null` only if there is no baseline that can be read and comes from one commit with all tests green. A baseline that can be read, but whose receipt or commit is not usable, still has them, because the check compares the results with it
 |`headGraphSha256` |Digest of the graph of the current code. Always set
 |`appendOnlyEnforced` |The value of `enforceAppendOnlyTestEdits`
+|`bodyChanges` |The value of xref:configuration.adoc#body-changes[`bodyChanges`]
 |`toolchain` |See <<toolchain>>
 |`planId` |A random id that links the plan, the test tasks, and the receipt of one build
 |`seal` |`sha256`, or `hmac-sha256` with a fingerprint of the key if `TEST_GATE_SEAL_KEY` was set. The check fails with `SEAL_CHANGED` if it runs with another key or without it. With a key, `sourceFilesSha256` and the digests in `localFiles` are keyed too, and so are those in `sourceFiles` of `coverage.json`. `changedFileDigests` and the digests of the baseline and the graph are always plain SHA-256
@@ -68,7 +69,7 @@ A scoped plan says why each test is in it:
 "testReasons": {
   "com.example.PriceCalculatorTest": {
     "code": "DEPENDENCY_CHANGED",
-    "message": "It depends on class:com/example/PriceCalculator, which changed.",
+    "message": "It ran com.example.PriceCalculator in the recording, and com.example.PriceCalculator changed.",
     "path": [
       "class:com/example/PriceCalculator",
       "test:com.example.PriceCalculatorTest"

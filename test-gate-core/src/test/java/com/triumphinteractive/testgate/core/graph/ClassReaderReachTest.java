@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import com.triumphinteractive.testgate.core.selection.Decision;
@@ -90,7 +91,8 @@ class ClassReaderReachTest {
                 new TreeSet<>(), new TreeMap<>(Map.of(":test", ran)), new TreeMap<>());
         return ImpactSelector.select(new SelectionInput(baseline, base, project.graph(), List.of(), new TreeMap<>(),
                 "b", new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), new TreeMap<>(), true,
-                new SelectionPolicy(List.of(), List.of(), true, new TreeSet<>(), new TreeMap<>(), path -> false),
+                new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED, new TreeSet<>(),
+                        new TreeMap<>(), path -> false),
                 null, false, false, LibraryAnnotations.none()));
     }
 

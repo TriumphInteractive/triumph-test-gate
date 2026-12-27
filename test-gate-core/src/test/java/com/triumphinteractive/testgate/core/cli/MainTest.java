@@ -733,6 +733,62 @@ class MainTest {
         assertEquals(List.of("KILLSWITCH_ACTIVE"), EngineProject.codes(project.plan()));
     }
 
+    /** Upper can call Adder, and the recording shows that UpperTest did not get there. */
+    private void recordUpperThatCanCallAdder() throws Exception {
+        project.repo.write("src/main/java/p/Upper.java", "package p;\npublic class Upper { public String of(String s) { "
+                + "return s.isEmpty() ? \"\" + new Adder().add(1, 2) : s.toUpperCase(); } }\n");
+        project.recordUpperTest(EngineProject.test("Upper", "one", "new Upper().of(\"x\");"));
+    }
+
+    @Test
+    void changedBodySelectsWhatRanItAndExplainSaysWhyTheOtherTestIsLeftOut() throws Exception {
+        recordUpperThatCanCallAdder();
+        Map<String, Object> request = project.with("headGraph", project.path("build/graph.json"));
+        request.put("baseline", project.planRequest().get("baseline"));
+        request.put("file", ADDER);
+        request.put("test", "p.UpperTest");
+        project.expect(0, "explain", request);
+        assertEquals(List.of("class:p/Adder -> class:p/Upper -> test:p.UpperTest",
+                "p.UpperTest did not run p.Adder in the recording and does not refer to it itself. So a change of method "
+                        + "bodies alone does not select it by this path (with policy.bodyChanges = 'recorded')."),
+                project.output.lines().toList());
+        request.put("test", null);
+        project.expect(0, "explain", request);
+        assertEquals(List.of(ADDER + " can affect 2 test classes", "  class:p/Adder -> test:p.AdderTest",
+                "  class:p/Adder -> class:p/Upper -> test:p.UpperTest",
+                "A change of method bodies alone selects 1 of them (with policy.bodyChanges = 'recorded'):",
+                "  p.AdderTest ran p.Adder in the recording."), project.output.lines().toList());
+
+        changeAdder();
+        Map<String, Object> selection = project.plan();
+        assertEquals("recorded", selection.get("bodyChanges"));
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), selection.get("selectedTests"));
+        assertEquals("It ran p.Adder in the recording, and p.Adder changed.", CanonicalJson.object(CanonicalJson.object(
+                selection.get("testReasons"), "testReasons").get("p.AdderTest"), "reason").get("message"));
+
+        project.policy.put("bodyChanges", "graph");
+        selection = project.plan();
+        assertEquals("graph", selection.get("bodyChanges"));
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), selection.get("selectedTests"));
+    }
+
+    /** A complete run finds what the rule for changed bodies missed, and then every run is a complete one. */
+    @Test
+    void failureThatTheRecordingDidNotPredictTripsTheKillSwitch() throws Exception {
+        recordUpperThatCanCallAdder();
+        changeAdder();
+        Map<String, Object> shadow = project.planRequest();
+        shadow.put("mode", "shadow");
+        project.expect(0, "plan", shadow);
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "!one()");
+        failsVerification("MISSED_FAILURE");
+        assertEquals(Map.of(":test", List.of("p.UpperTest")),
+                project.json(".test-gate/killswitch.json").get("missedFailures"));
+        assertEquals(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")), project.plan().get("selectedTests"));
+    }
+
     @Test
     void baselineNeedsACleanGreenRecording() throws Exception {
         project.report("AdderTest", "!one()");
@@ -1334,6 +1390,7 @@ class MainTest {
         mistakes.put("ignored", List.of("docs/[a-z].md"));
         mistakes.put("alwaysFullRun", List.of("/absolute/**"));
         mistakes.put("disabledRules", List.of("core.typo"));
+        mistakes.put("bodyChanges", "static");
         for (var mistake : mistakes.entrySet()) {
             Object valid = project.policy.put(mistake.getKey(), mistake.getValue());
             project.expect(4, "plan", project.planRequest());

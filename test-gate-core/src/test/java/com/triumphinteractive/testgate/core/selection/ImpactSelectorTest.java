@@ -64,6 +64,7 @@ class ImpactSelectorTest {
     private Path libraries;
     private boolean escalateOnBoot = true;
     private boolean appendOnly = true;
+    private BodyChanges bodyChanges = BodyChanges.RECORDED;
     private boolean noBaseline;
     private String baseCommit = "b";
     private String killSwitch;
@@ -105,7 +106,7 @@ class ImpactSelectorTest {
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
                 new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
-                        canaries, readers, ".test-gate/baseline/graph.json"::equals),
+                        bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 
@@ -1310,5 +1311,214 @@ class ImpactSelectorTest {
         hidden.add("src/test/java/p/ATest.java");
         assertTrue(full("TEST_WEAKENED").escalations().getFirst().message()
                 .contains(" changed: test 'a' changed. Git reports src/test/java/p/ATest.java as unchanged, "));
+    }
+
+    /**
+     * A blob: each of 40 classes uses the next one and the last one uses the first, so the graph connects every test
+     * with every class. In the recording, test {@code i} ran the classes {@code i} and {@code i + 1}.
+     */
+    private void addBlob() {
+        for (int i = 0; i < 40; i++) {
+            base.production("q/C" + i, "run()V=1").uses("q/C" + i, "q/C" + (i + 1) % 40);
+            base.test(":test", "q/T" + i + "Test", "q/C" + i);
+            ran(":test", "q.T" + i + "Test");
+            coverage.put("q.T" + i + "Test", set("q/C" + i, "q/C" + (i + 1) % 40, "q/T" + i + "Test"));
+        }
+    }
+
+    @Test
+    void inAConnectedGraphOnlyTheRecordingNarrowsAChangeOfMethodBodies() {
+        addBlob();
+        head().body("q/C7", "run()V", "2");
+        changed("src/main/java/q/C7.java");
+        Selection selection = scoped("q.T6Test", "q.T7Test");
+        assertEquals(new Reason("DEPENDENCY_CHANGED", "test:q.T6Test",
+                "It ran q.C7 in the recording, and q.C7 changed.", List.of("class:q/C7", "test:q.T6Test")),
+                selection.testReasons().get("q.T6Test"));
+
+        bodyChanges = BodyChanges.GRAPH;
+        assertEquals(40, selected(select()).size());
+        assertEquals("It depends on class:q/C7, which changed.",
+                select().testReasons().get("q.T20Test").message());
+        bodyChanges = BodyChanges.RECORDED;
+        head().shape("q/C7", "2");
+        assertEquals(40, selected(select()).size());
+        assertEquals("It depends on class:q/C7, which changed. More than method bodies changed in it, so every "
+                + "connection counts.", select().testReasons().get("q.T20Test").message());
+    }
+
+    /** BTest uses A through B, and the recording shows that it did not run A. */
+    private void connectBTestWithA() {
+        base.uses("p/B", "p/A");
+    }
+
+    @Test
+    void everyChangeOfMoreThanABodyFollowsTheGraph() {
+        connectBTestWithA();
+        changed(A);
+        head().body("p/A", "run()V", "2");
+        scoped("p.ATest");
+        head = base.copy().shape("p/A", "2");
+        scoped("p.ATest", "p.BTest");
+        head = base.copy().annotate("p/A", "java/lang/Deprecated");
+        scoped("p.ATest", "p.BTest");
+        head = base.copy().supertypes("p/A", "p/Parent");
+        scoped("p.ATest", "p.BTest");
+        // One class of the file that is not a change of bodies is enough, for example a new closure.
+        head = base.copy().body("p/A", "run()V", "2").put("p/A$_run_closure1", A, false, "doCall()V=1")
+                .uses("p/A", "p/A$_run_closure1");
+        scoped("p.ATest", "p.BTest");
+        // The initializer did not run in the recording. If it had, every test would run.
+        base.body("p/A", "<clinit>()V", "1");
+        head = base.copy().body("p/A", "<clinit>()V", "2");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    /** The class that has a constant changes its shape, and each class that contains a copy changes a body. */
+    @Test
+    void inlinedConstantSelectsTheTestsThatRanACopyOfIt() {
+        base.production("p/Limits").test(":test", "p/OtherTest");
+        ran(":test", "p.OtherTest");
+        coverage.put("p.OtherTest", set("p/OtherTest"));
+        head().shape("p/Limits", "2").body("p/B", "run()V", "2");
+        changed("src/main/java/p/Limits.java");
+        assertEquals("It ran p.B in the recording, and p.B changed.",
+                scoped("p.BTest").testReasons().get("p.BTest").message());
+    }
+
+    /** A recording without a trace of the class cannot prove that no test needs it: a process of a test is not recorded. */
+    @Test
+    void classThatNothingRanFollowsTheGraph() {
+        base.production("p/Remote", "<init>()V=1", "run()V=1").uses("p/B", "p/Remote");
+        head().body("p/Remote", "run()V", "2");
+        changed("src/main/java/p/Remote.java");
+        assertEquals("It depends on class:p/Remote, which changed. Nothing ran it in the recording, so every connection "
+                + "counts.", scoped("p.BTest").testReasons().get("p.BTest").message());
+        // The start of a context is a trace too, and no test needs a method that neither the start nor a test ran.
+        boot.put("p/Remote", set("<init>()V"));
+        scoped();
+    }
+
+    @Test
+    void testThatRefersToTheClassItselfIsSelectedAlthoughItDidNotRunIt() {
+        coverage.put("p.ATest", set("p/ATest"));
+        coverage.put("p.WebTest", set("p/A"));
+        connectBTestWithA();
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        assertEquals("It refers to p.A itself, and p.A changed. It did not run it in the recording.",
+                scoped("p.ATest", "p.WebTest").testReasons().get("p.ATest").message());
+        // A nested class and a base class of a test are parts of it.
+        base.put("p/BTest$Inner", "src/test/java/p/BTest.java", true).put("p/Base", "src/test/java/p/Base.java", true)
+                .supertypes("p/BTest$Inner", "p/Base").uses("p/Base", "p/A");
+        head = base.copy().body("p/A", "run()V", "2");
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+    }
+
+    /** Closures and helpers of a trait are classes of their own, and an earlier test may have been the only one to run them. */
+    @Test
+    void nestedClassesCountTogetherWithTheirTopLevelClass() {
+        base.put("p/A$_closure1", A, false, "doCall()V=1").put("p/A$Trait$Helper", A, false, "help()V=1");
+        base.uses("p/A", "p/A$_closure1", "p/A$Trait$Helper");
+        coverage.put("p.WebTest", set("p/A"));
+        coverage.put("p.ATest", set("p/A$_closure1"));
+        for (String nested : List.of("p/A$_closure1", "p/A$Trait$Helper")) {
+            head = base.copy().body(nested, base.classes.get(nested).methodDigests().firstKey(), "2");
+            changes.clear();
+            changed(A);
+            Reason reason = scoped("p.ATest", "p.WebTest").testReasons().get("p.WebTest");
+            assertEquals("It ran p.A in the recording, and " + nested.replace('/', '.') + " changed.", reason.message());
+            assertEquals(List.of("class:" + nested, "class:p/A", "test:p.WebTest"), reason.path());
+        }
+    }
+
+    /** What a skipped test would run is not in the recording, and its condition can have another answer now. */
+    @Test
+    void testClassWithASkippedTestFollowsTheGraph() {
+        connectBTestWithA();
+        inventory.get(":test").put("p.BTest", new TestCounts(3, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        assertEquals("It depends on class:p/A, which changed. The recording does not show what all of its tests run, so "
+                + "every connection counts.", scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").message());
+        // Complete in one task and not in another one.
+        inventory.get(":test").put("p.BTest", new TestCounts(3, 0, 0, new TreeMap<>(), new TreeMap<>()));
+        scoped("p.ATest");
+        base.test(":it", "p/BTest", "p/B");
+        head = base.copy().body("p/A", "run()V", "2");
+        inventory.get(":it").put("p.BTest", new TestCounts(3, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        scoped("p.ATest", "p.BTest");
+    }
+
+    /** The recording is no evidence for what another change of the same change set does, so each one has its own rule. */
+    @Test
+    void severalChangesOfOneChangeSetAddUp() {
+        connectBTestWithA();
+        base.production("p/C", "run()V=1").uses("p/WebTest", "p/B");
+        coverage.put("p.OtherTest", set("p/C"));
+        base.test(":test", "p/OtherTest");
+        ran(":test", "p.OtherTest");
+        // The changed B can call A now. A test gets there only through B, which it ran before.
+        head().body("p/A", "run()V", "2").body("p/B", "run()V", "2");
+        changed(A);
+        changed("src/main/java/p/B.java");
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+        // A file that can send a test another way follows its own edges.
+        base.files.add("rules.txt");
+        base.edge("class:p/C", "file:rules.txt", "view");
+        head = base.copy().body("p/A", "run()V", "2");
+        changes.clear();
+        changed(A);
+        changed("rules.txt");
+        scoped("p.ATest", "p.OtherTest");
+    }
+
+    /** Without the full run, only tests that use a context run for code of the start, so the graph has to add the others. */
+    @Test
+    void codeThatRanAtBootFollowsTheGraphIfItDoesNotRunEverything() {
+        connectBTestWithA();
+        boot.put("p/A", set("boot()V"));
+        head().body("p/A", "boot()V", "2");
+        changed(A);
+        full("BOOT_METHOD_CHANGED");
+        escalateOnBoot = false;
+        assertTrue(scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.BTest").message()
+                .endsWith("It ran at a time that all tests share, so every connection counts."));
+    }
+
+    /**
+     * A known limit of 'recorded'. ATest ran the class that fills a static field of B, for example in the static
+     * initializer of B, and BTest got the value without running that class. Only the graph connects the two.
+     */
+    @Test
+    void stateThatAnotherTestLeftInTheJvmIsSeenByTheGraphOnly() {
+        base.body("p/B", "<clinit>()V", "1");
+        connectBTestWithA();
+        initialized.add("p/B");
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/B"));
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest");
+        bodyChanges = BodyChanges.GRAPH;
+        scoped("p.ATest", "p.BTest");
+    }
+
+    /** The shadow check compares the failures with {@code wouldSelect}, so a miss of this rule has to show there. */
+    @Test
+    void shadowRunAndKillSwitchShowWhatTheRuleWouldSelect() {
+        connectBTestWithA();
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        for (boolean active : List.of(false, true)) {
+            shadow = !active;
+            killSwitch = active ? "Tripped." : null;
+            bodyChanges = BodyChanges.RECORDED;
+            Selection selection = full(active ? "KILLSWITCH_ACTIVE" : "SHADOW_MODE");
+            assertEquals(Decision.SCOPED, selection.naturalDecision());
+            assertEquals(set("p.ATest", "p.BTest"), selection.selectedTests().get(":test"));
+            assertEquals(set("p.ATest"), selection.wouldSelect().get(":test"));
+            bodyChanges = BodyChanges.GRAPH;
+            assertEquals(set("p.ATest", "p.BTest"), select().wouldSelect().get(":test"));
+        }
     }
 }

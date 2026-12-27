@@ -103,6 +103,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         AlwaysFullRunSpec alwaysFullRun = extension.getPolicy().getAlwaysFullRun();
         alwaysFullRun.getEscalateOnBootSetTouch().convention(true);
         alwaysFullRun.getEnforceAppendOnlyTestEdits().convention(true);
+        // The only place with this default.
+        extension.getPolicy().getBodyChanges().convention("recorded");
 
         ShadowSpec shadow = extension.getShadow();
         shadow.getKillSwitchFile().convention(directory.file(".test-gate/killswitch.json"));
@@ -244,6 +246,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getEscalateOnBootSetTouch().set(policy.getAlwaysFullRun().getEscalateOnBootSetTouch());
                         task.getEnforceAppendOnlyTestEdits()
                                 .set(policy.getAlwaysFullRun().getEnforceAppendOnlyTestEdits());
+                        task.getBodyChanges().set(policy.getBodyChanges());
                         task.getCanaries().set(policy.getCanaries());
                         task.getSourceReadingTests().set(policy.getSourceReadingTests());
                         task.getKillSwitch().set(shadow.getKillSwitchFile());

@@ -19,6 +19,7 @@ import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.GraphBuilder;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
@@ -174,8 +175,8 @@ class TemplateSelectionTest {
                 new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("app.HomeTest", counts)))), new TreeMap<>());
         WorkingTree tree = new WorkingTree("b", true, List.of(new ChangedFile(changed, ChangedFile.Status.MODIFIED)),
                 new TreeMap<>(Map.of(changed, "changed")));
-        SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, new TreeSet<>(), new TreeMap<>(),
-                path -> false);
+        SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED,
+                new TreeSet<>(), new TreeMap<>(), path -> false);
         return ImpactSelector.select(new SelectionInput(baseline, base, head, List.of(), new TreeMap<>(), "b", tree,
                 new TreeMap<>(), true, policy, null, false, false, LibraryAnnotations.none()));
     }

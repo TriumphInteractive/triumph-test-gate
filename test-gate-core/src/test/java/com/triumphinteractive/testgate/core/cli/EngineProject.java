@@ -98,8 +98,8 @@ final class EngineProject {
             gateFiles.add(path(".test-gate/" + name));
         }
         policy.putAll(Map.of("alwaysFullRun", List.of(), "disabledRules", List.of(), "ignored", List.of(),
-                "escalateOnBootSetTouch", true, "enforceAppendOnlyTestEdits", true, "canaries", List.of(),
-                "sourceReadingTests", Map.of()));
+                "escalateOnBootSetTouch", true, "bodyChanges", "recorded", "enforceAppendOnlyTestEdits", true,
+                "canaries", List.of(), "sourceReadingTests", Map.of()));
     }
 
     /** A project in {@code root} with the files of {@code template}, which {@link #createWithBaseline} made. */

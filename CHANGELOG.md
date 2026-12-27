@@ -8,7 +8,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`,
 
 Nothing has been released yet. The first planned version is `0.1.0`:
 
-- Test selection from a static bytecode graph and method-entry recordings per test class.
+- Test selection from a static bytecode graph and method-entry recordings per test class. For changed method bodies, `policy.bodyChanges` chooses between the recording alone (`'recorded'`) and every connection of the graph (`'graph'`).
 - Spring Boot adapter: method-level boot isolation with shared contexts, observed by the recorder without a Spring test listener or context customizer, and view graphs.
 - Grails adapter: GSP, layout, tag library, and URL mapping graphs.
 - Fail-closed policy with reason codes, append-only test verification, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.

@@ -10,6 +10,7 @@ import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.Reason;
@@ -108,7 +109,7 @@ class RunVerifierTest {
         Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun, List.of());
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app",
+                appendOnly, BodyChanges.RECORDED, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app",
                 digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());

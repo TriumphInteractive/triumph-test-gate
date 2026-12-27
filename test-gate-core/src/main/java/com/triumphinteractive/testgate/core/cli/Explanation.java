@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.selection.ImpactGraph;
+import com.triumphinteractive.testgate.core.selection.RecordedUse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -17,9 +18,13 @@ final class Explanation {
 
     private static final String UNDECIDED = " depends on a library, so it may contain no test. It is selected like a test.";
 
+    private static final String SETTING = " (with policy.bodyChanges = 'recorded')";
+
     private final List<DependencyGraph> graphs = new ArrayList<>();
     private final ImpactGraph impact;
     private final Set<String> undecided;
+    /** {@code null} without a baseline. */
+    private final RecordedUse recording;
 
     Explanation(DependencyGraph head, BaselineFiles.Loaded baseline) {
         graphs.add(head);
@@ -32,6 +37,7 @@ final class Explanation {
             graphs.add(baseline.graph());
         }
         impact = new ImpactGraph(graphs, coverage);
+        recording = coverage == null ? null : new RecordedUse(coverage, graphs);
     }
 
     void print(String file, String test, Consumer<String> out) {
@@ -58,26 +64,73 @@ final class Explanation {
         String path = file.replace('\\', '/');
         String fileNode = NodeIds.fileNode(path);
         Set<String> starts = new TreeSet<>(Set.of(fileNode));
+        Set<String> types = new TreeSet<>();
         for (DependencyGraph graph : graphs) {
             graph.classes().values().stream().filter(info -> path.equals(info.sourceFile()))
-                    .map(ClassInfo::name).map(NodeIds::classNode).forEach(starts::add);
+                    .map(ClassInfo::name).forEach(name -> {
+                        starts.add(NodeIds.classNode(name));
+                        types.add(ImpactGraph.topLevel(name));
+                    });
         }
         // As the selector does it: a class that reads class files sees every change of a source file of a class.
         if (graphs.stream().anyMatch(graph -> ImpactGraph.sources(graph).contains(path))) {
             starts.add(NodeIds.PROJECT_CLASSES);
         }
         ReverseClosure.Reached walk = impact.withOwners(starts);
+        // What a change of method bodies alone reaches even if the recording decides about the classes.
+        starts.removeIf(start -> start.startsWith(NodeIds.CLASS));
+        ReverseClosure.Reached withoutBodies = impact.withOwners(starts);
+        boolean recordingDecides = !types.isEmpty() && recording != null && types.stream().allMatch(recording::seen);
         if (test != null) {
             String node = NodeIds.testNode(test);
             out.accept(walk.contains(node) ? pathFrom(fileNode, walk, node)
                     : "No path from " + path + " to " + test);
+            if (recordingDecides && walk.contains(node) && !withoutBodies.contains(node)
+                    && whySelected(test, types) == null) {
+                out.accept(test + " did not run " + String.join(" or ", types)
+                        + " in the recording and does not refer to it itself. So a change of method bodies alone does "
+                        + "not select it by this path" + SETTING + ".");
+            }
             return;
         }
         List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
         out.accept(path + " can affect " + Summary.number(tests.size(), "test class"));
         tests.forEach(node -> out.accept("  " + pathFrom(fileNode, walk, node)));
+        if (recordingDecides) {
+            List<String> chosen = new ArrayList<>();
+            for (String node : tests) {
+                String name = node.substring(NodeIds.TEST.length());
+                String why = withoutBodies.contains(node) ? name + " reaches the file itself." : whySelected(name, types);
+                if (why != null) {
+                    chosen.add(why);
+                }
+            }
+            if (chosen.size() < tests.size()) {
+                out.accept("A change of method bodies alone selects " + chosen.size() + " of them" + SETTING
+                        + (chosen.isEmpty() ? "." : ":"));
+                chosen.forEach(why -> out.accept("  " + why));
+            }
+        }
         tests.stream().map(node -> node.substring(NodeIds.TEST.length())).filter(undecided::contains)
                 .forEach(name -> out.accept(name + UNDECIDED));
+    }
+
+    /** Why a change of method bodies alone selects a test that is connected with the classes, or {@code null}. */
+    private String whySelected(String test, Set<String> types) {
+        for (String type : types) {
+            if (recording.ran(test, type)) {
+                return test + " ran " + type + " in the recording.";
+            }
+        }
+        if (!recording.complete(test)) {
+            return "The recording does not show what all tests of " + test + " run, so every connection counts.";
+        }
+        for (String type : types) {
+            if (test.equals(type) || recording.refers(test, type)) {
+                return test + " refers to " + type + " itself.";
+            }
+        }
+        return null;
     }
 
     /** A path that begins at the node of all classes says nothing about the file, so the file goes before it. */

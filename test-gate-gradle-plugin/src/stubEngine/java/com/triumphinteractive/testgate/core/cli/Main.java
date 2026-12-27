@@ -328,11 +328,12 @@ public final class Main {
             case "policy" -> {
                 Map<String, Object> policy = object(value);
                 keys(policy, Set.of("alwaysFullRun", "disabledRules", "ignored", "escalateOnBootSetTouch",
-                        "enforceAppendOnlyTestEdits", "canaries", "sourceReadingTests", "perCallCallbacks"));
+                        "bodyChanges", "enforceAppendOnlyTestEdits", "canaries", "sourceReadingTests", "perCallCallbacks"));
                 for (String list : List.of("alwaysFullRun", "disabledRules", "ignored", "canaries", "perCallCallbacks")) {
                     CanonicalJson.strings(policy.get(list), list);
                 }
                 CanonicalJson.bool(policy.get("escalateOnBootSetTouch"), name);
+                require(Set.of("recorded", "graph").contains(policy.get("bodyChanges")), "bodyChanges");
                 CanonicalJson.bool(policy.get("enforceAppendOnlyTestEdits"), name);
                 object(policy.get("sourceReadingTests")).forEach((test, globs) -> CanonicalJson.strings(globs, test));
             }

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.Reason;
 import com.triumphinteractive.testgate.core.selection.Selection;
@@ -56,7 +57,7 @@ class ReceiptCheckTest {
                 (boolean) content.get("dirty"), List.of(), List.of(), new TreeMap<>(), new TreeMap<>(),
                 new TreeMap<>(), new TreeMap<>(), List.of());
         new SelectionDocument(planned, (String) content.get("planId"), (String) content.get("mode"), null, "g", "c",
-                "bg", true, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), "s",
+                "bg", true, BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), (String) content.get("project"), "s",
                 localFiles, "sha256").write(selection);
         content.put("selectionSha256", Digests.sha256(selection));
         content.put("sourceFilesSha256", "s");

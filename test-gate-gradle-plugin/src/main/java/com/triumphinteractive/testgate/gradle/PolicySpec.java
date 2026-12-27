@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.gradle;
 import java.util.List;
 import org.gradle.api.Action;
 import org.gradle.api.provider.MapProperty;
+import org.gradle.api.provider.Property;
 import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Nested;
 
@@ -11,6 +12,13 @@ public abstract class PolicySpec {
 
     @Nested
     public abstract AlwaysFullRunSpec getAlwaysFullRun();
+
+    /**
+     * What selects tests for a class of which only method bodies changed. {@code recorded}: the tests that ran the class
+     * in the recording or refer to it themselves. {@code graph}: also every test that the static graph connects with it.
+     * Default: {@code recorded}.
+     */
+    public abstract Property<String> getBodyChanges();
 
     /** Test classes that are part of every selection. */
     public abstract SetProperty<String> getCanaries();

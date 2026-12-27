@@ -446,7 +446,7 @@ In a `SCOPED` run, `testReasons` in `selection.json` says for each test class wh
 |Code |Meaning
 |`TEST_CHANGED` |The test class itself changed
 |`NEW_TEST` |The baseline has no result of the test class
-|`DEPENDENCY_CHANGED` |The test class reaches something that changed, in the recording or in a graph. `path` is the chain
+|`DEPENDENCY_CHANGED` |The test class ran something that changed in the recording, refers to it, or reaches it in a graph. `message` says which, and why xref:configuration.adoc#body-changes[every connection counts] if the graph decided. `path` is the chain
 |`SOURCE_READING_TEST` |A changed file matches the test's entry in `sourceReadingTests`
 |`CANARY` |The test class is a configured canary
 |`NO_COVERAGE` |The baseline has a result of the test class, but does not say what it depends on. That includes a class whose tests were all skipped in the recording: it is selected whenever any file differs

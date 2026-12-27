@@ -85,6 +85,9 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     public abstract Property<Boolean> getEscalateOnBootSetTouch();
 
     @Input
+    public abstract Property<String> getBodyChanges();
+
+    @Input
     public abstract Property<Boolean> getEnforceAppendOnlyTestEdits();
 
     @Input
@@ -144,6 +147,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         policy.put("disabledRules", sorted(getDisabledRules()));
         policy.put("ignored", sorted(getIgnored()));
         policy.put("escalateOnBootSetTouch", getEscalateOnBootSetTouch().get());
+        policy.put("bodyChanges", getBodyChanges().get());
         policy.put("enforceAppendOnlyTestEdits", getEnforceAppendOnlyTestEdits().get());
         policy.put("canaries", sorted(getCanaries()));
         policy.put("sourceReadingTests", sourceReadingTests);

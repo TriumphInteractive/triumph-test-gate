@@ -1074,7 +1074,8 @@ Known limits:
   (`aCacheThatTheProjectWritesAroundAContractThatIsAskedEachTimeIsNotSeen`: the second test class does not use the
   class behind the cache). What is left is the static graph (section 4), which follows the types that the code of
   the project names: `dispatch:` has no edge for a type of a library, so a wrapper that knows what it wraps only as
-  the interface of the library does not lead there by itself. A cache through `@Cacheable` is seen, since
+  the interface of the library does not lead there by itself. With `policy.bodyChanges = 'recorded'` (section 8) the
+  graph does not decide about a changed method body, so for that change nothing is left. A cache through `@Cacheable` is seen, since
   `CACHED_METHOD` is a row of the table. Without the entry, the wrapper and what it wraps are callbacks, with the
   cost that is named above.
 - What a session keeps of a sign-in (**New**). With a `WebSessionServerSecurityContextRepository`, which form login
@@ -1113,7 +1114,9 @@ Known limits:
   that runs while it lives is a user.
 - Not tested: a Grails command object evaluates its `constraints` closure once and keeps the result in a static field.
   The closure is a class that the command class creates, so the graph leads from it to every test that uses the command
-  class; no fixture shows that yet.
+  class; no fixture shows that yet. With `policy.bodyChanges = 'recorded'` (section 8), a changed closure still selects
+  every test that ran the command class, because the two count together. A changed body of another class that the
+  closure calls does not.
 
 Examined without a row, for Spring Core, Beans, Context, Web, Web MVC, Cache, Data, Security, and Boot 4.1 and 4.2,
 Jackson, Hibernate Validator, and Grails 8.1.1 and 9.0.0-M1:
@@ -1354,10 +1357,72 @@ whose classes all have equal digests (comments, formatting) affects nothing but 
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+For a class of which only method bodies changed, `policy.bodyChanges` can replace the walk over the static edges (next
+paragraph).
+
+**Changed method bodies (New).** `policy.bodyChanges` is `recorded` or `graph`. With `graph`, a changed body starts the
+closure above like every other change. In a large application most classes are connected with most others, so nearly
+every change then selects most tests. With `recorded`, the recording decides about such a change: a test that did not
+run the class does the same as in the recording until it gets to changed code, and it never does. The default is set in
+one place, the conventions of the plugin (`TestGatePlugin.setConventions`); the engine has none and requires the
+member. The setting takes no part in the recording, so another value needs no new baseline. `selection.json` has it as
+`bodyChanges`, so its digest and the receipt cover it.
+
+A class counts together with its nested classes, closures, and trait helpers, by the name of the top-level class. The
+recording decides about it if all of this holds; otherwise its changed classes start the closure as before, and the
+message of a selected test says which condition failed:
+
+1. Every class of the unit that differs exists in base and head, with equal shape, supertypes, and annotations, in the
+   same kind of source set, and with an equal static initializer. An added closure or anonymous class is an added class.
+2. None of the rules of section 6 applies to a changed class of the unit. They escalate as before. This condition
+   matters with `escalateOnBootSetTouch = false`, where only the context tests are selected for such a class.
+3. The recording has a trace of the unit: a test ran it, or it has boot methods. Without a trace, no test should be able
+   to notice the change, but this is also where a gap of the recorder would show, for example code that only a process
+   started by a test runs. So the closure decides.
+
+Then these tests are selected, all with the code `DEPENDENCY_CHANGED`:
+
+- those whose recorded coverage has any class of the unit (`It ran a.B in the recording, and a.B changed.`);
+- those of which the test family (section 4) has a direct edge from a class to a class of the unit (`It refers to a.B
+  itself`). Reading a static field enters no method, so the recording does not show it;
+- those without complete recorded coverage, through the closure over everything: a test class with a skipped test in
+  any task. What a skipped test would run is not recorded, and its condition can have another answer now.
+
+Everything else starts the closure over all edges as before, in the same change set too: changes of shape, added and
+deleted classes, changed files and views, unanalyzable files, and `route:project-classes` for the class readers. A
+changed constant changes the shape of its class and the body of each class with a copy, so the tests that ran a copy are
+selected. A changed test source is `TEST_CHANGED` or `TEST_WEAKENED` as before. The kill-switch and shadow mode compare
+with `wouldSelect`, which follows this rule.
+
+What the rule assumes, and what it can miss while `graph` selects it:
+
+- **State in the JVM.** Test A runs a class that fills a static field, a cache that the project wrote by hand, or a
+  static initializer of another class, and test B reads the result without running that class. The recording credits the
+  class to A only. `INITIALIZER_CHANGED` covers the body of the initializer itself, and not what it calls. The recording
+  has neither the order of the tests nor what ran inside of an initializer, so nothing in it could select B
+  (`stateThatAnotherTestLeftInTheJvmIsSeenByTheGraphOnly`). A is selected. What a framework keeps is in the boot set
+  (section 6) and is not affected.
+- **Another path than in the recording**, without a change of the project: the clock, random values, the environment, a
+  data source outside of the repository, or another order of the tests, which decides who runs a lazy initialization.
+- **Work in the background** that the recorder credits to another test class (section 7), and code in a process that a
+  test starts, if another test ran the same class in its own JVM.
+
+`graph` finds these only if typed references lead from the test to the changed class, so it is no proof either.
+`testGateExplain` with a file and a test says when a change of bodies alone would not select a connected test, and with a
+file alone which tests such a change selects.
+
+Checked against recorded results: the changed classes of the 78 `SCOPED` mutants of the catalog that edit a class
+(revision `4e747ee`, two applications, two lanes) and of the 530 generated ones (revision `f8395c1`) were compared with
+the baselines of the proof by a script that repeats this rule. It takes every generated change for a change of bodies,
+which can only select less, and the users of the two classes with constants were named by hand. No test that failed in
+the complete run was missing. That is no run of the proof with this rule, and no mutant depends on state that a test
+leaves in the JVM.
+
 **Skipped classes (Changed).** A test class whose tests were all skipped in the baseline ran no code, so its coverage
 cannot tell which change lets the tests run. It is selected whenever any file differs from the baseline (reason
 `NO_COVERAGE`). If its tests are skipped again, that costs nothing. A class in which only some tests were skipped is
-selected through what the others and its conditions ran; what a skipped test alone would have run is not known.
+selected through what the others and its conditions ran; what a skipped test alone would have run is not known. So
+`policy.bodyChanges = 'recorded'` does not narrow the selection of such a class.
 
 **The summary (Changed).** `selection.json` has every reason, and the decision, `verify`, and the kill-switch use only
 that. The summary on stdout has one line for each reason that says something of its own, up to five, and then the
@@ -1440,7 +1505,7 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
