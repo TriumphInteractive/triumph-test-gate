@@ -1985,7 +1985,9 @@ named as limits in this section.
   (`... writes to the classes of :it, but testGateGraph does not wait for it.`). If no task is known to write to a
   class directory, `testGateGraph` fails if the task has no class file at all, and prints a note if it has some; and
   the test task fails if a class file is there that was not there when the run started, because it can be a test that
-  the plan does not know. A task without class files whose writers are all known works, with a note. With isolated
+  the plan does not know. Each directory counts on its own, and a task without outputs, such as `testClasses`, stands
+  for the tasks that it depends on. A task without class files whose writers are all known works, with a note, and so
+  does a task whose include and exclude patterns leave out every class file that it has. With isolated
   projects the gate cannot ask for the writers of other projects, so a task without class files gets only the note.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
@@ -2010,6 +2012,9 @@ named as limits in this section.
   depend on it). A file is looked for when the reader starts and when the run is planned, so the outputs of a task are
   never resolved before the tasks that it depends on have ended. `-x` on such a task and a compiler there with
   `failOnError = false` fail the build.
+  An included build that has plugins of this build runs their tasks before the task graph is ready, and the same tasks
+  can build a library of the test class path (**Changed**: this failed with `Cannot call Task.usesService`). Their
+  outcome is known then, and one that a condition skipped fails the run, whether or not something uses what it left.
   Use `files(data).builtBy(stage)` to declare a class path producer. With plain `dependsOn`, the gate also
   checks scheduled dependencies of the plan, recording preparation and participating tests for outputs on
   the resolved class path (**Changed**). It checks each after its dependencies have had their turn. A task

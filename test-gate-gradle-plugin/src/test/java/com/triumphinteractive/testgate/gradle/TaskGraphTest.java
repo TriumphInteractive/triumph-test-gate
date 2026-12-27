@@ -101,4 +101,45 @@ class TaskGraphTest {
         }
         assertTrue(project.passed());
     }
+
+    /** The jar on the class path of the tests has been built for the plugins, before the gate could observe it. */
+    @Test
+    void acceptsALibraryOfTheBuildThatHasThePluginsOfThisOne() {
+        TestProject project = TestProject.java(directory, "dependencies { implementation 'com.example:logic:1.0' }\n");
+        project.write("build.gradle",
+                project.read("build.gradle").replaceFirst("plugins \\{", "plugins {\nid 'conventions'"));
+        project.write("settings.gradle", """
+                pluginManagement { includeBuild 'logic' }
+                rootProject.name = 'sample'
+                includeBuild 'logic'
+                """);
+        project.write("logic/settings.gradle", "rootProject.name = 'logic'\n");
+        project.write("logic/build.gradle", """
+                plugins { id 'groovy-gradle-plugin' }
+                group = 'com.example'
+                version = '1.0'
+                """);
+        project.write("logic/src/main/groovy/conventions.gradle", "");
+        String word = "package logic;\npublic class Word { public static String text() { return \"%s\"; } }\n";
+        project.write("logic/src/main/java/logic/Word.java", word.formatted("one"));
+        project.test("test", "WordTest",
+                "org.junit.jupiter.api.Assertions.assertEquals(\"one\", logic.Word.text());");
+        for (String[] arguments : new String[][] {{MERGE, COLLECT}, {VERIFY}}) {
+            assertEquals(SUCCESS, project.runTwice(arguments).task(":test").getOutcome());
+        }
+        assertTrue(project.passed());
+
+        project.write("logic/src/main/java/logic/Word.java", word.formatted("two"));
+        BuildResult red = project.fail(VERIFY);
+        assertTrue(red.getOutput().contains("failed: demo.WordTest"), red.getOutput());
+        // The old class is in the jar, and the source has the third word.
+        project.write("logic/src/main/java/logic/Word.java", word.formatted("three"));
+        project.append("logic/build.gradle", "compileJava.onlyIf { false }\n");
+        for (List<String> run : List.of(List.of(VERIFY), List.of(MERGE, COLLECT))) {
+            BuildResult skipped = project.fail(run.toArray(String[]::new));
+            assertTrue(skipped.getOutput().contains("A condition skipped :logic:compileJava (of another build), which "
+                    + "ran for the plugins of this build"), skipped.getOutput());
+            assertFalse(project.passed());
+        }
+    }
 }

@@ -52,14 +52,16 @@ public abstract class TestGateGraph extends ProjectEngineTask {
             throw new GradleException(test + " has no class file, and the test gate knows no task that writes to "
                     + directories + ". Its tests may not be compiled yet, and the gate would not miss them. "
                     + "Let the class directories of the task say which task builds them: use the classesDirs of a "
-                    + "source set, or testClassesDirs = files(<directory>).builtBy(<task>). If the task has no tests, "
+                    + "source set, or testClassesDirs = files(<directory>).builtBy(<task>), where the task, or one that "
+                    + "it depends on, declares the directory as its output. If the task has no tests, "
                     + "leave it out of testGate.testTasks.");
         }
         if (empty) {
             getLogger().lifecycle("Note: {} has no class file, so it has no tests.", test);
         } else if (!unknown.isEmpty() && !getOtherProjectsUnknown().get()) {
             getLogger().lifecycle("Note: the test gate knows no task that writes to {}, where {} has its tests. "
-                    + "Classes there can be older than their sources, or missing. Declare the task with builtBy.",
+                    + "Classes there can be older than their sources, or missing. Declare the task with builtBy, "
+                    + "and its outputs.",
                     directories, test);
         }
     }

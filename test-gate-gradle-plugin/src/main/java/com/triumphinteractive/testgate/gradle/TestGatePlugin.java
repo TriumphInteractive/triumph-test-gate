@@ -47,6 +47,7 @@ import org.gradle.api.file.RegularFile;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.api.tasks.TaskState;
 import org.gradle.api.tasks.bundling.AbstractArchiveTask;
 import org.gradle.api.tasks.compile.GroovyCompile;
 import org.gradle.api.tasks.compile.JavaCompile;
@@ -182,8 +183,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private final Map<String, List<String>> producerOutputs = new TreeMap<>();
         private final Map<String, List<String>> producerDependencies = new TreeMap<>();
-        /** What the class directories and the class path of a test task say about the tasks that build them. */
-        private final Map<Test, Set<Task>> classesBuilders = new HashMap<>();
+        /** What the class path of a test task says about the tasks that build it. */
         private final Map<Test, Set<Task>> classPathBuilders = new HashMap<>();
         private Set<Task> declaredWriters = Set.of();
         /** Test task path to its class directories that no known task writes. */
@@ -440,10 +440,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
             for (Test test : testTasks()) {
                 Set<Task> builders = builders(test, test.getTestClassesDirs());
-                classesBuilders.put(test, builders);
                 Set<File> plain = new HashSet<>(test.getTestClassesDirs().getFiles());
                 plain.removeAll(known);
-                plain.removeIf(directory -> builders.stream().anyMatch(task -> writes(task, Set.of(directory))));
+                plain.removeIf(directory -> builders.stream()
+                        .anyMatch(task -> declaresOutputIn(task, Set.of(directory))));
                 if (!plain.isEmpty()) {
                     result.addAll(writersBefore(test, plain));
                 }
@@ -814,6 +814,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             for (Task task : writers) {
                 if (isScheduled(task)) {
                     requireErrors(task);
+                    if (hasRun(task)) {
+                        continue;
+                    }
                     String name = taskName(task);
                     names.add(name);
                     CurrentBuild.observe(task, name, current);
@@ -840,15 +843,15 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
         }
 
+        /**
+         * Each directory on its own: what is known about one says nothing about another. A builder without outputs, such
+         * as testClasses, stands for the tasks that it depends on, which are among the writers.
+         */
         private void findUnknownProducers(Set<Task> writers) {
             for (Test test : testTasks()) {
-                // Who declares a builder without outputs has said who writes there.
-                if (classesBuilders.getOrDefault(test, Set.of()).stream()
-                        .anyMatch(task -> !task.getOutputs().getHasOutput())) {
-                    continue;
-                }
                 List<String> unknown = test.getTestClassesDirs().getFiles().stream()
-                        .filter(directory -> writers.stream().noneMatch(task -> writes(task, Set.of(directory))))
+                        .filter(directory -> writers.stream()
+                                .noneMatch(task -> declaresOutputIn(task, Set.of(directory))))
                         .map(File::getAbsolutePath).sorted().toList();
                 if (!unknown.isEmpty()) {
                     unknownProducers.put(test.getPath(), unknown);
@@ -883,6 +886,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 if (classPath) {
                     requireErrors(task);
                 }
+                if (hasRun(task)) {
+                    continue;
+                }
                 String name = taskName(task);
                 candidates.add(name);
                 if (!producerOutputs.containsKey(name)) {
@@ -893,6 +899,24 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 }
             }
             return candidates;
+        }
+
+        /**
+         * A build that has plugins of this one runs the tasks for them before the task graph is ready. They take no
+         * condition of ours any more, but what they did is known. If a condition skipped one, nobody can tell any more
+         * whether a later one read what it had left, so that is an error.
+         */
+        private boolean hasRun(Task task) {
+            TaskState state = task.getState();
+            if (!state.getExecuted()) {
+                return false;
+            }
+            if (state.getSkipped() && !state.getUpToDate() && !state.getNoSource()) {
+                throw new GradleException("A condition skipped " + taskName(task) + ", which ran for the plugins of "
+                        + "this build before the test gate could observe it. What it left from an earlier build may be "
+                        + "tested in the place of the code that is there now. Let the task run.");
+            }
+            return true;
         }
 
         private boolean isParticipating(Test test) {

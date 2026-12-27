@@ -134,4 +134,25 @@ class UnknownClassWritersTest {
         assertEquals(SUCCESS, old.task(":it").getOutcome());
     }
 
+    /** A builder without outputs stands for what it depends on, and not for the other directories of the task. */
+    @Test
+    void knownWriterOfOneDirectoryDoesNotHideAnother() {
+        TestProject project = withShared("testClassesDirs = files('build/classes/java/test').builtBy('testClasses')"
+                + " + files('shared/build/classes/java/test')");
+        for (boolean old : new boolean[] {false, true}) {
+            if (old) {
+                project.run(":shared:testClasses");
+            }
+            for (String[] arguments : new String[][] {{"testGatePlan"}, {VERIFY}, {MERGE, COLLECT}}) {
+                assertEquals(List.of(project.directory.resolve("shared/build/classes/java/test").toString()),
+                        project.run(arguments).getOutput().lines()
+                                .filter(line -> line.contains("knows no task that writes to "))
+                                .map(line -> line.replaceAll(".* writes to |, where :it has its tests.*", "")).toList());
+            }
+        }
+        project.write("build.gradle", project.read("build.gradle").replace(
+                "+ files('shared/build/classes/java/test')",
+                "+ files('shared/build/classes/java/test').builtBy(':shared:testClasses')"));
+        assertFalse(project.run(VERIFY).getOutput().contains("Note: "));
+    }
 }
