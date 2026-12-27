@@ -26,10 +26,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.Banner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
 import org.springframework.cache.interceptor.KeyGenerator;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.codec.AbstractDecoder;
@@ -597,6 +604,97 @@ class LeftFactoryRecorded {
         factory = new DefaultListableBeanFactory();
         factory.registerSingleton("value", "ok");
         assertEquals(true, factory.isSingleton("value"));
+    }
+}
+
+/** A bean that others configure after its creation. */
+class Setting {
+
+    String value = "";
+}
+
+final class Settled {
+
+    private Settled() {
+    }
+
+    static String refreshed() {
+        return "refreshed";
+    }
+
+    static String ran() {
+        return "ran";
+    }
+}
+
+class SettingListener implements ApplicationListener<ContextRefreshedEvent> {
+
+    private final Setting setting;
+
+    SettingListener(Setting setting) {
+        this.setting = setting;
+    }
+
+    @Override
+    public void onApplicationEvent(ContextRefreshedEvent event) {
+        setting.value += Settled.refreshed();
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class SettingConfiguration {
+
+    @Bean
+    Setting setting() {
+        return new Setting();
+    }
+
+    @Bean
+    SettingListener settingListener(Setting setting) {
+        return new SettingListener(setting);
+    }
+
+    @Bean
+    ApplicationRunner settingRunner(Setting setting) {
+        return arguments -> setting.value += Settled.ran();
+    }
+}
+
+/** Leaves a context that nothing reaches, and a bean of it in a static field. */
+class LeftSettingRecorded {
+
+    static Setting setting;
+
+    @Test
+    void test() {
+        setting = new AnnotationConfigApplicationContext(SettingConfiguration.class).getBean(Setting.class);
+        assertEquals("refreshed", setting.value);
+    }
+}
+
+class LeftApplicationSettingRecorded {
+
+    static Setting setting;
+
+    @Test
+    void test() {
+        SpringApplication application = new SpringApplication(SettingConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        application.setBannerMode(Banner.Mode.OFF);
+        application.setLogStartupInfo(false);
+        // The hook would reach the context.
+        application.setRegisterShutdownHook(false);
+        setting = application.run().getBean(Setting.class);
+        assertEquals("refreshedran", setting.value);
+    }
+}
+
+class DroppedSettingRecorded {
+
+    @Test
+    void test() {
+        assertEquals("refreshed", new AnnotationConfigApplicationContext(SettingConfiguration.class)
+                .getBean(Setting.class).value);
     }
 }
 

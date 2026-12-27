@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +106,21 @@ class RecordingTest {
         List<String> listed = project.read("build/test-gate/recording/integrationTest-classes.txt").lines()
                 .map(line -> line.replace('\\', '/').replaceAll(".*/classes/", "")).toList();
         assertEquals(List.of("java/main", "java/integrationTest", "java/test"), listed);
+    }
+
+    /** The test JVMs share a file beside the list. A directory in its place shows that the build takes the old one away. */
+    @Test
+    void whatTheTestJvmsOfAnEarlierRecordingSharedIsGone() throws Exception {
+        TestProject project = TestProject.java(directory, "");
+        Path shared = directory.resolve("build/test-gate/recording/test-classes.txt.supertypes");
+        Files.createDirectories(shared);
+        Path temporary = Files.writeString(shared.resolveSibling("test-classes.txt.supertypes.tmp"), "old");
+
+        project.run("testGateMergeCoverage", "-PtestGateCollect=true");
+
+        // The recorder may have written a new file.
+        assertFalse(Files.isDirectory(shared));
+        assertFalse(Files.exists(temporary));
     }
 
     @Test

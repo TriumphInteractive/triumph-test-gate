@@ -407,6 +407,195 @@ class RecorderStateTest {
     }
 
     /**
+     * A context and its bean factory are two containers. The refresh configures a bean that the bean factory made, or
+     * changes the definition of one that it makes later. Whoever has the bean has what the refresh did to it.
+     */
+    @Test
+    void aContextIsKeptWhileSomethingReachesABeanOfItsBeanFactory() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            leaveContext(new Object(), new Object(), held = new StringBuilder(), null);
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            leaveContext(new Object(), new Object(), new StringBuilder(), held = new StringBuilder());
+            recorder.testFinished("a.Two");
+            recorder.testStarted("a.Three");
+            recorder.testFinished("a.Three");
+        });
+
+        assertEquals(Set.of("a/Created", "a/Refresh", "a/Lazy"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two", "a.Three"), shard().get("contextTests"));
+    }
+
+    /** With nothing left of either of them, both are gone. */
+    @Test
+    void aContextAndItsBeanFactoryAreGoneTogether() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            leaveContext(new Object(), new Object(), new StringBuilder(), new StringBuilder());
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            recorder.testFinished("a.Two");
+        });
+
+        assertEquals(Map.of(), boot());
+        assertEquals(Map.of("a.One", Set.of("a/Created", "a/Refresh", "a/Lazy"), "a.Two", Set.of()),
+                shard().get("tests"));
+        assertEquals(Set.of(), shard().get("contextTests"));
+    }
+
+    /** What a Spring Boot application does after the refresh of its context, such as a runner, is in its own window. */
+    @Test
+    void anApplicationIsKeptWhileSomethingReachesABeanOfItsContext() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            runApplication(new Object(), new Object(), new Object(), held = new StringBuilder());
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            recorder.testFinished("a.Two");
+        });
+
+        assertEquals(Set.of("a/Created", "a/Refresh", "a/Runner"), boot().keySet());
+    }
+
+    /** Whichever container is decided first: a bean of one stays in sight when the other one is settled. */
+    @Test
+    void theDecisionAboutOneContainerForgetsNothingOfAnother() {
+        for (boolean outer : new boolean[] {true, false}) {
+            RecorderState recording = new RecorderState(":test", null);
+            TestGateRecorder calls = new TestGateRecorder(recording);
+            ContextLoads before = ContextLoads.current;
+            ContextLoads.current = new ContextLoads(calls);
+            try {
+                calls.testStarted("a.One");
+                Object[] context = {new Object()};
+                Object[] bean = {new StringBuilder()};
+                nested(recording, outer ? context[0] : new Object(), outer ? new Object() : context[0], bean[0]);
+                calls.testFinished("a.One");
+                calls.testStarted("a.Two");
+                leaveIn(recording, new Object());
+                calls.testFinished("a.Two");
+                context[0] = null;
+                calls.testStarted("a.Three");
+                calls.testFinished("a.Three");
+                assertTrue(((Set<?>) recording.toShard(true).get("contextTests")).contains("a.Three"),
+                        outer + " " + bean[0].getClass());
+            } finally {
+                ContextLoads.current = before;
+            }
+        }
+    }
+
+    private static void nested(RecorderState recording, Object outer, Object inner, Object bean) {
+        ContextLoads.keepStarted(outer, "REFRESH a.Context.refresh");
+        ContextLoads.singletonStarted(inner, "bean", "SINGLETON a.Factory.getSingleton");
+        run(recording, "a/Created");
+        ContextLoads.keepFinished(bean, "SINGLETON a.Factory.getSingleton");
+        ContextLoads.keepFinished("REFRESH a.Context.refresh");
+    }
+
+    private static void leaveIn(RecorderState recording, Object container) {
+        ContextLoads.keepStarted(container, "REFRESH a.Context.refresh");
+        run(recording, "a/Own");
+        ContextLoads.keepFinished("REFRESH a.Context.refresh");
+    }
+
+    /**
+     * Spock runs the initializers of shared fields before the class starts, as a start and an end of their own. The
+     * test instance has what they made, and the class closes it.
+     */
+    @Test
+    void whatASharedInitializerMadeIsDecidedAfterItsOwnTestClass() {
+        String notes = notesOf(() -> withWindows(() -> {
+            String owner = recorder.initializerStarted("a.One");
+            leave(held = new Object(), "a/Made");
+            recorder.testFinished(owner);
+            recorder.testStarted("a.One");
+            callback("a/Asked");
+            ContextLoads.destroyed(held, "DESTROY a.Context.destroyBeans");
+            recorder.testFinished("a.One");
+            owner = recorder.initializerStarted("a.Two");
+            leave(held = new Object(), "a/Made");
+            recorder.testFinished(owner);
+            recorder.testStarted("a.Two");
+            recorder.testFinished("a.Two");
+            recorder.testStarted("a.Three");
+            recorder.testFinished("a.Three");
+        }));
+
+        assertEquals(Set.of("a/Made"), boot().keySet());
+        assertEquals(Set.of("a.Two", "a.Three"), shard().get("contextTests"));
+        assertTrue(notes.contains("during test class a.Two was not destroyed"), notes);
+        assertEquals(1, notes.lines().count(), notes);
+    }
+
+    /** With {@code -XX:+DisableExplicitGC}, nobody knows what is reached. The note must not say that something is. */
+    @Test
+    void aJvmThatDoesNotCollectOnRequestKeepsEverything() {
+        state.collector = () -> { };
+        String notes = notesOf(() -> withWindows(() -> {
+            recorder.testStarted("a.One");
+            leave(new Object(), "a/Made");
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            recorder.testFinished("a.Two");
+        }));
+
+        assertEquals(Set.of("a/Made"), boot().keySet());
+        assertTrue(notes.contains("did not collect its garbage"), notes);
+        assertFalse(notes.contains("Something still reaches"), notes);
+    }
+
+    /** Few collections are not worth a word. */
+    @Test
+    void theEndOfTheTestPlanNamesTheCostOfManyCollections() {
+        for (int left : new int[] {10, 11}) {
+            RecorderState recording = new RecorderState(":test", new ShardFile(directory, left));
+            recording.agentAttached();
+            TestGateRecorder calls = new TestGateRecorder(recording);
+            ContextLoads before = ContextLoads.current;
+            ContextLoads.current = new ContextLoads(calls);
+            try {
+                String notes = notesOf(() -> {
+                    recording.planStarted();
+                    for (int i = 0; i < left; i++) {
+                        calls.testStarted("a.Test" + i);
+                        leaveIn(recording, new Object());
+                        calls.testFinished("a.Test" + i);
+                    }
+                    recording.planFinished();
+                });
+                assertTrue(left == 10 ? notes.isEmpty()
+                        : notes.startsWith("Test Gate: in this JVM of :test, 11 garbage collections in "), notes);
+            } finally {
+                ContextLoads.current = before;
+            }
+        }
+    }
+
+    /** As Spring does it: the bean factory makes a bean in the refresh, and perhaps one more afterwards. */
+    private void leaveContext(Object context, Object factory, Object bean, Object later) {
+        ContextLoads.keepStarted(context, "REFRESH a.Context.refresh");
+        ContextLoads.singletonStarted(factory, "bean", "SINGLETON a.Factory.getSingleton");
+        run("a/Created");
+        ContextLoads.keepFinished(bean, "SINGLETON a.Factory.getSingleton");
+        run("a/Refresh");
+        ContextLoads.keepFinished("REFRESH a.Context.refresh");
+        if (later != null) {
+            ContextLoads.singletonStarted(factory, "later", "SINGLETON a.Factory.getSingleton");
+            run("a/Lazy");
+            ContextLoads.keepFinished(later, "SINGLETON a.Factory.getSingleton");
+        }
+    }
+
+    private void runApplication(Object application, Object context, Object factory, Object bean) {
+        ContextLoads.keepStarted(application, "RUN a.Application.run");
+        leaveContext(context, factory, bean, null);
+        run("a/Runner");
+        ContextLoads.runFinished(context, "RUN a.Application.run");
+    }
+
+    /**
      * A library reads its own data with a bean factory and keeps the data. No code of the project ran for it, so nobody
      * can miss such code. The bean factory itself still counts: it can make more.
      */

@@ -94,8 +94,13 @@ class ProjectClassTransformerTest {
     void aPrecompiledPageThatMayBelongToTheProjectIsRecorded() throws Exception {
         Path own = jar("own.jar", "p/Small.class", "gsp_shop_a_gsp.class");
         Path broken = Files.writeString(jars.resolve("broken.jar"), "no archive");
+        // Nothing of a plugin, or an application that was packaged as a whole.
+        Path empty = jar("pages.jar", "gsp_shop_a_gsp.class", "Other.class", "META-INF/versions/21/q/Other.class");
+        Path boot = jar("boot.jar", "org/library/Launcher.class", "BOOT-INF/classes/gsp_shop_a_gsp.class");
+        Path web = jar("app.war", "org/library/Launcher.class", "WEB-INF/classes/gsp_shop_a_gsp.class");
         List<ProtectionDomain> domains = new ArrayList<>();
-        for (String location : List.of(own.toUri().toString(), broken.toUri().toString(), jars.toUri().toString(),
+        for (String location : List.of(own.toUri().toString(), empty.toUri().toString(), boot.toUri().toString(),
+                web.toUri().toString(), broken.toUri().toString(), jars.toUri().toString(),
                 jars.resolve("missing.jar").toUri().toString(), "http://example.com/library.jar")) {
             domains.add(domain(location));
         }

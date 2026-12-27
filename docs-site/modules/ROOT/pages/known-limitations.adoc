@@ -37,7 +37,7 @@ Untyped Groovy calls, reflection, and names that are computed at run time have n
 *What to do:* add the path of such code to xref:configuration.adoc#policy[`alwaysFullRun`], or replace the call with a typed one.
 
 Results that a library keeps::
-The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; the cache of an actuator operation; the second-level and query caches of Hibernate; and a `Scope` object that several application contexts share, because each context counts on its own. +
+The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; an object in a static field that a test took out of a bean, such as `context.getBean(Bar.class).getFoo()`, when nothing holds the context or its beans any more; the cache of an actuator operation; the second-level and query caches of Hibernate; and a `Scope` object that several application contexts share, because each context counts on its own. +
 *What to do:* add the path of such code to `alwaysFullRun`.
 
 A cache that you write yourself::

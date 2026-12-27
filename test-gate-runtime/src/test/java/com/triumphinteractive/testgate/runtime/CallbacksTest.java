@@ -288,6 +288,16 @@ class CallbacksTest {
         assertFalse(Files.exists(shared));
     }
 
+    /** On Windows, a file that another JVM reads cannot be replaced. Here a directory with content is in the way. */
+    @Test
+    void aSharedFileThatCannotBeReplacedLeavesNoOtherFile(@TempDir Path directory) throws Exception {
+        Path list = projectWithLoader(directory);
+        Files.createDirectories(directory.resolve("classes.txt.supertypes/content"));
+
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+        assertFalse(Files.exists(directory.resolve("classes.txt.supertypes.tmp")));
+    }
+
     /** The recording of each JVM says it, so none of them gets the rest from another one. */
     @Test
     void aClassFileThatCannotBeReadIsReportedByEachJvm(@TempDir Path directory) throws Exception {

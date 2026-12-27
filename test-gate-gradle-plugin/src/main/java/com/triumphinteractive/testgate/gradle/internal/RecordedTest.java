@@ -132,6 +132,10 @@ public final class RecordedTest {
                 lines.append(directory.getAbsolutePath()).append('\n');
             }
             Path file = recorder.classesList.toPath();
+            // What the test JVMs of an earlier recording shared, and what one that was killed left of it.
+            for (String suffix : List.of(".supertypes", ".supertypes.tmp")) {
+                RunFiles.delete(new File(recorder.classesList + suffix));
+            }
             try {
                 Files.createDirectories(file.getParent());
                 Files.createDirectories(recorder.shards.toPath());
