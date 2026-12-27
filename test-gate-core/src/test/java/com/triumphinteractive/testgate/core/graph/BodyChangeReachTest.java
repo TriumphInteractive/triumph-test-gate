@@ -434,6 +434,29 @@ class BodyChangeReachTest {
                 "@Deprecated(since = \"2\") public class Outer { public " + inner + " }"));
     }
 
+    /** The bean method calls the new method instead of the inherited one, whatever else changed in its class. */
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "b"})
+    void newStaticMethodReachesContextsThatStartedANestedConfiguration(String unused) throws Exception {
+        String config = "public static class Inner { static Policy policy() { return new Policy(Outer.code()); } "
+                + "static String unused() { return \"a\"; } }";
+        project("Defaults", "public class Defaults { public static String code() { return \"1\"; } }",
+                "Policy", "public class Policy { Marker marker; public Policy(String code) { } }",
+                "Marker", "public class Marker { Outer outer; }",
+                "Outer", "public class Outer extends Defaults { " + config + " }");
+        tests("""
+                class UseTest { @Test void test() { new Marker(); } }
+                class ContextTest { Policy policy; @Test void test() { } }""");
+        ran("p.UseTest", "p/UseTest", "p/Marker");
+        ran("p.ContextTest", "p/ContextTest");
+        bootMethods.put("p/Outer$Inner", new TreeSet<>(Set.of("policy()Lp/Policy;")));
+        bootMethods.put("p/Defaults", new TreeSet<>(Set.of("code()Ljava/lang/String;")));
+        bootMethods.put("p/Policy", new TreeSet<>(Set.of("<init>(Ljava/lang/String;)V")));
+        contextTests.add("p.ContextTest");
+        assertEquals(coverage.keySet(), afterEdit("Outer", "public class Outer extends Defaults { "
+                + "public static String code() { return \"2\"; } " + config.replace("\"a\"", '"' + unused + '"') + " }"));
+    }
+
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */
     @Test
     void changedSubtypeReachesTestsThatInspectTheSealedType() throws Exception {

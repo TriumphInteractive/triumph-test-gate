@@ -1656,6 +1656,9 @@ What this can miss, in addition to the list for changed bodies:
 - **Reflection over several ordinary classes** that rule 7 does not recognize: inside of a library that is not in the list,
   such as a mapper that describes types, through the meta class of Groovy, or with a name that is put together. A changed member of a class that only the
   field of another class with a trace connects with the test is then not seen.
+- **An inherited static method at the start of a context.** If a bean method calls `Outer.code()`, which `Outer` inherits,
+  and `Outer` gets a method of its own with that name, nothing in the bean method changes. A test that uses the bean without
+  any connection to its factory is then missed, with `graph` too.
 - **Objects without a constructor call**, for example from Java serialization, if only bodies changed and the test runs nothing
   else of the class.
 

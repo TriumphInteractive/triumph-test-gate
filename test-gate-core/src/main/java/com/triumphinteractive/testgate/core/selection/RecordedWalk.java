@@ -151,8 +151,10 @@ public final class RecordedWalk {
         } else if (unit != null) {
             takeTestsThatRan(unit, node);
         }
-        if (steps.get(node) != null && !(isClass && changedUnits.contains(unitOf(node)))) {
-            // The boot rules check what changed itself, and the classes that hold or read a changed file.
+        // The boot rules check changed bodies and files, and the classes that hold or read a changed file. Of a unit with
+        // another shape they check each class for itself, but the change can matter to a class around or in it.
+        if (isClass ? !changedUnits.contains(unitOf(node)) && (structural || steps.get(node) != null)
+                : steps.get(node) != null) {
             takeContextTestsIfAtBoot(node);
         }
         if (unit != null && !isChanged(node)) {
