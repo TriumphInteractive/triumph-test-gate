@@ -37,12 +37,18 @@ final class ProcessStarters {
     private static final Set<String> GROOVY_METHODS = Set.of("execute", "toProcessBuilder", "pipeline");
 
     /**
-     * Static types of a dynamic call that can be one of these: a receiver that is a command or of an unknown type, then
-     * no argument, a map of options, or the environment and the directory.
+     * Static types of a dynamic call that can be one of these: a receiver that is a command or a type that a command
+     * also has, then no argument, a map of options, or the environment and the directory.
      */
     private static final Pattern GROOVY_CALL = Pattern.compile(
-            "\\((Ljava/lang/(Object|String);|Lgroovy/lang/GString;|Ljava/util/\\w*List;|\\[+(L[^;]+;|[A-Z]))"
+            "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
+                    + "|Lgroovy/lang/GString;|Ljava/util/(\\w*Collection|(concurrent/)?\\w*List|RandomAccess|Vector|Stack);"
+                    + "|\\[+(L[^;]+;|[A-Z]))"
                     + "(|Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
+
+    /** Receivers of a dynamic call that can be the runtime. A closure passes the call on to its delegate. */
+    private static final Pattern EXEC_CALL = Pattern.compile(
+            "\\((Ljava/lang/(Object|Runtime);|Lgroovy/lang/Closure;|L[^;]+[$]_[^;]*closure\\d+;).*");
 
     private ProcessStarters() {
     }
@@ -51,7 +57,7 @@ final class ProcessStarters {
     static boolean usedBy(ScannedClass type, Set<String> named) {
         return type.startsProcess || named.stream().anyMatch(ProcessStarters::isLauncher)
                 || type.processNames.contains(EXEC) && named.contains(RUNTIME)
-                || type.processNames.stream().anyMatch(GROOVY_METHODS::contains) && named.stream()
+                || !type.processNames.isEmpty() && named.stream()
                         .anyMatch(name -> name.startsWith("groovy/") || name.startsWith("org/codehaus/groovy/"));
     }
 
@@ -62,7 +68,8 @@ final class ProcessStarters {
 
     /** A dynamic call of Groovy that has the types of its operands. */
     static boolean isDynamicStart(String method, String descriptor) {
-        return GROOVY_METHODS.contains(method) && GROOVY_CALL.matcher(descriptor).matches();
+        return GROOVY_METHODS.contains(method) && GROOVY_CALL.matcher(descriptor).matches()
+                || method.equals(EXEC) && EXEC_CALL.matcher(descriptor).matches();
     }
 
     /** A name without the receiver: a string, or an entry of a call site table of Groovy. */

@@ -444,15 +444,29 @@ class GraphBuilderTest {
                         class Several { def run() { ['ls', 'wc'].pipeline() } }
                         class ByBuilder { def run() { 'ls'.toProcessBuilder() } }
                         class DynamicExec { def run() { Runtime.runtime.exec('ls') } }
+                        class UntypedExec { def runtime; def run(args) { runtime.exec(args) } }
+                        class ParameterExec { def run(helper) { helper.exec('x') } }
+                        class ExecPointer { def run(runtime) { runtime.&exec } }
+                        class ManyWords { def run(Collection<String> words) { words.execute() } }
+                        class AnyWords { def run(Iterable<String> words) { words.execute() } }
+                        class Characters { def run(CharSequence command) { command.execute() } }
+                        class Value { def run(Serializable command) { command.execute() } }
+                        class Order { def run(Comparable command) { command.execute() } }
                         @groovy.transform.CompileStatic class Typed { def run() { 'ls'.execute() } }""")
                 .write("src/main/groovy/no/Groovy.groovy", """
                         package no
-                        class Plain { def run(list) { list.collect { it.name } } }
-                        class OtherExec { def run(helper) { helper.exec('x') } }""")
+                        class Plain { def run(list) { list.collect { it.name } } }""")
+                .write("src/main/java/no/Jobs.java",
+                        "package no; public class Jobs { public Object exec(Object job) { return job; } }")
                 .write("src/main/groovy/typed/Groovy.groovy", """
                         package typed
                         class Statement { def sql; def run() { sql.execute('select 1') } }
                         class Tasks { def run(java.util.concurrent.Executor pool) { pool.execute { 1 } } }
+                        class OtherExec { def run(no.Jobs jobs) { jobs.exec('x') } }
+                        class DelegateExec { def run(runtime) { runtime.with { exec('ls') } } }
+                        class OwnExec { def run() { exec('x') }; def exec(job) { job } }
+                        class Database { def run(Query query) { query.execute('select 1') } }
+                        class Query { def execute(String text) { text } }
                         class Own { def execute() { 1 } }
                         class Self { def run() { execute() }; def execute() { 1 } }""")
                 .compile();
@@ -460,9 +474,12 @@ class GraphBuilderTest {
                 .collect(Collectors.toCollection(TreeSet::new));
         Set<String> expected = project.graph().classes().keySet().stream().filter(name -> name.startsWith("yes/"))
                 .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
+        // The closure hands the call on. Its class has the mark, not the class around it.
+        expected.add("class:typed/DelegateExec$_run_closure1");
         if (classicCallSites) {
             // These call sites have names only, so any call of this name counts.
-            expected.addAll(Set.of("class:typed/Statement", "class:typed/Tasks", "class:typed/Self"));
+            expected.addAll(Set.of("class:typed/Statement", "class:typed/Tasks", "class:typed/Self",
+                    "class:typed/OtherExec", "class:typed/OwnExec", "class:typed/Database"));
         }
         assertEquals(expected, marked);
         assertEquals(Set.of(NodeIds.PROCESSES), ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::target)

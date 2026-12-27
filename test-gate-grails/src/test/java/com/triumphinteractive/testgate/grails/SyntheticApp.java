@@ -138,6 +138,10 @@ final class SyntheticApp {
         unit.compile();
     }
 
+    DependencyGraph graph() {
+        return graph;
+    }
+
     Set<String> unanalyzable() {
         return graph.unanalyzableFiles().keySet();
     }

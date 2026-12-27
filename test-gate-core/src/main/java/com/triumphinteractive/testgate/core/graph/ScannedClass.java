@@ -304,7 +304,7 @@ final class ScannedClass {
 
         /** The descriptor of a call through {@code invokedynamic} has the static types of the receiver and arguments. */
         void addDynamicCall(String name, String descriptor) {
-            if (!ProcessStarters.mayBeStart(name) || name.equals("exec")) {
+            if (!ProcessStarters.mayBeStart(name)) {
                 addCallName(name);
             } else {
                 startsProcess |= ProcessStarters.isDynamicStart(name, descriptor);

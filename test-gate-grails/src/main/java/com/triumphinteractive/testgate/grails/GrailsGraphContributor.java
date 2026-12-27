@@ -87,6 +87,7 @@ public final class GrailsGraphContributor implements GraphContributor {
             findArtefacts();
             linkControllers();
             linkClasses();
+            linkReadPages();
             linkTagsInClasses();
             linkMappings();
             linkPages();
@@ -275,7 +276,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                 String topLevel = GrailsNames.topLevel(entry.getKey());
                 ClassStrings owner = classes.get(topLevel);
                 String artefact = owner == null ? null : owner.artefact();
-                if ("Controller".equals(artefact) || "UrlMappings".equals(artefact)) {
+                if (hasRoutes(topLevel)) {
                     continue;
                 }
                 boolean interceptor = "Interceptor".equals(artefact);
@@ -316,6 +317,56 @@ public final class GrailsGraphContributor implements GraphContributor {
                     render(node, found, pageContext);
                 }
             }
+        }
+
+        /**
+         * Controllers and URL mappings find the pages that they render through routes, but the route of a controller does
+         * not say whether it also reads the text of a page. A name such as {@code index} in the same class says nothing
+         * about that, so only constants count that name the source of a page. If one of them is just a part of the name,
+         * for example {@code .gsp}, each constant with a slash may be the rest.
+         */
+        private void linkReadPages() {
+            Map<String, Boolean> onlyParts = new HashMap<>();
+            for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
+                String topLevel = GrailsNames.topLevel(entry.getKey());
+                if (!hasRoutes(topLevel)) {
+                    continue;
+                }
+                Controller controller = controllers.get(topLevel);
+                String viewContext = controller == null ? "" : controller.name();
+                boolean parts = onlyParts.computeIfAbsent(topLevel, name -> unit(name).stream().map(classes::get)
+                        .anyMatch(member -> member.strings.stream().filter(Run::namesPageSource)
+                                .anyMatch(string -> read(string, member, viewContext).isEmpty())));
+                Set<String> found = new TreeSet<>();
+                for (String string : entry.getValue().strings) {
+                    if (namesPageSource(string) || parts && string.indexOf('/') >= 0) {
+                        found.addAll(read(string, entry.getValue(), viewContext));
+                    }
+                }
+                found.forEach(view ->
+                        sink.edge(NodeIds.classNode(entry.getKey()), viewFiles.get(view), EdgeKinds.READS));
+            }
+        }
+
+        private Set<String> read(String string, ClassStrings owner, String viewContext) {
+            Set<String> found = new TreeSet<>(named(string, false, viewContext, viewContext));
+            if (found.isEmpty() || owner.joinsTexts() || isStart(string, owner)) {
+                found.addAll(named(string, true, viewContext, viewContext));
+            }
+            return found;
+        }
+
+        private boolean hasRoutes(String topLevel) {
+            ClassStrings owner = classes.get(topLevel);
+            String artefact = owner == null ? null : owner.artefact();
+            return "Controller".equals(artefact) || "UrlMappings".equals(artefact);
+        }
+
+        /** The class and the classes nested in it. */
+        private Set<String> unit(String topLevel) {
+            Set<String> names = new TreeSet<>(classes.subMap(topLevel + "$", topLevel + "%").keySet());
+            names.add(topLevel);
+            return names;
         }
 
         /** Rendering needs neither suffix nor directory. A class with one of them may read the text of the page. */
