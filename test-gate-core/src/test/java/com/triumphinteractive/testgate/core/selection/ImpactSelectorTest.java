@@ -36,7 +36,7 @@ class ImpactSelectorTest {
     private static final String SHOW = "grails-app/views/order/show.gsp";
     private static final String ROW = "grails-app/views/order/_row.gsp";
 
-    private final GraphFixture base = new GraphFixture()
+    private GraphFixture base = new GraphFixture()
             .production("p/A", "<init>()V=1", "run()V=1", "boot()V=1")
             .production("p/B", "run()V=1")
             .test(":test", "p/ATest", "p/A")
@@ -1137,9 +1137,95 @@ class ImpactSelectorTest {
         coverage.put("p.BTest", set("gsp_order_row"));
         coverage.put("p.ATest", set("gsp_order_show"));
         changed(ROW);
+        bodyChanges = BodyChanges.GRAPH;
         Selection selection = scoped("p.ATest", "p.BTest", "p.WebTest");
         assertEquals(List.of("file:" + ROW, "class:gsp_order_row", "test:p.BTest"),
                 selection.testReasons().get("p.BTest").path());
+    }
+
+    /** Each rendering runs the page, so a test without it in the recording does not get to the changed text. */
+    @Test
+    void renderedPageSelectsTheTestsThatRanIt() {
+        addViews();
+        // With a controller that did something at boot, a deleted page or a template without a page class escalates.
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_show$_run_closure1"));
+        coverage.put("p.ATest", set("gsp_order_row"));
+        changed(SHOW);
+        assertEquals(new Reason("DEPENDENCY_CHANGED", "test:p.BTest", "It rendered " + SHOW
+                + " in the recording, which changed.", List.of("file:" + SHOW, "class:gsp_order_show", "test:p.BTest")),
+                scoped("p.BTest").testReasons().get("p.BTest"));
+        // The test names the page, for example to compare it with the view that a controller chose.
+        base.edge("class:p/ATest", "file:" + SHOW, "renders");
+        assertEquals("It refers to " + SHOW + " itself, which changed. It did not render it in the recording.",
+                scoped("p.ATest", "p.BTest").testReasons().get("p.ATest").message());
+        // It may put the name together, but the recording knows which tests rendered a page that was there.
+        base.edge("class:p/WebTest", "file:" + SHOW, EdgeKinds.MAY_RENDER);
+        scoped("p.ATest", "p.BTest");
+        // Several changes add up.
+        changed(ROW);
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest", "p.BTest");
+        changed("templates/order.html");
+        base.files.add("templates/order.html");
+        base.edge("route:controller-views/order", "file:templates/order.html", "view");
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+    }
+
+    @Test
+    void pageWithoutCompleteEvidenceFollowsTheGraph() {
+        addViews();
+        // With a controller that did something at boot, a deleted page or a template without a page class escalates.
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        changed(ROW);
+        scoped("p.BTest");
+        GraphFixture plain = base;
+
+        // The page includes something that it did not include before, or no longer does.
+        base.files.add("views/new.gsp");
+        head = base.copy().edge("file:" + ROW, "file:views/new.gsp", "renders");
+        assertEquals("It depends on file:" + ROW + ", which changed. It refers to other pages, tags, or controllers "
+                + "than before, so every connection counts.",
+                scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
+        base = head;
+        head = plain;
+        scoped("p.BTest", "p.WebTest");
+
+        // Something can read its text.
+        base = plain.copy().edge("class:p/A", "file:" + ROW, "reads");
+        head = base;
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+
+        // Nothing rendered it, only its deleted or added class says something, or it ran at boot.
+        base = plain.copy();
+        head = base;
+        coverage.put("p.BTest", set("p/BTest"));
+        scoped("p.WebTest");
+        coverage.put("p.BTest", set("gsp_order_row"));
+        head = base.copy().remove("gsp_order_row");
+        scoped("p.BTest", "p.WebTest");
+        base = head;
+        head = plain;
+        scoped("p.BTest", "p.WebTest");
+        base = plain;
+        boot.put("gsp_order_row", set("run()V"));
+        full("BOOT_VIEW_CHANGED");
+        escalateOnBoot = false;
+        scoped("p.BTest", "p.WebTest");
+    }
+
+    /** What a skipped test or another process renders is not in the recording. */
+    @Test
+    void testWithAnIncompleteRecordingFollowsTheGraphForPagesToo() {
+        addViews();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        changed(ROW);
+        base.edge("class:" + CONTROLLER, "route:processes", EdgeKinds.STARTS);
+        assertEquals("It depends on file:" + ROW + ", which changed. It uses p.OrderController, which can start "
+                + "another process, and the recording does not show what runs there, so every connection counts.",
+                scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
     }
 
     /** The class may only put the name of the page together. The recording shows who used a page that was there. */
@@ -1427,13 +1513,82 @@ class ImpactSelectorTest {
         scoped("p.ATest", "p.BTest");
         head = base.copy().supertypes("p/A", "p/Parent");
         scoped("p.ATest", "p.BTest");
-        // One class of the file that is not a change of bodies is enough, for example a new closure.
-        head = base.copy().body("p/A", "run()V", "2").put("p/A$_run_closure1", A, false, "doCall()V=1")
-                .uses("p/A", "p/A$_run_closure1");
+        // One class of the file that is not a change of bodies is enough, for example a new nested class.
+        head = base.copy().body("p/A", "run()V", "2").put("p/A$Line", A, false, "text()V=1").uses("p/A", "p/A$Line");
         scoped("p.ATest", "p.BTest");
         // The initializer did not run in the recording. If it had, every test would run.
         base.body("p/A", "<clinit>()V", "1");
         head = base.copy().body("p/A", "<clinit>()V", "2");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    /** The compiler makes these classes for an expression in a body, and only that body can create them. */
+    @Test
+    void closuresAndAnonymousClassesBelongToTheBody() {
+        connectBTestWithA();
+        changed(A);
+        for (String name : List.of("p/A$_run_closure1", "p/A$1$_run_closure2", "p/A$1")) {
+            String supertype = name.endsWith("A$1") ? "java/lang/Object" : "groovy/lang/Closure";
+            GraphFixture with = base.copy().body("p/A", "run()V", "2").put(name, A, false, "doCall()V=1")
+                    .supertypes(name, supertype).uses("p/A", name);
+            head = with;
+            scoped("p.ATest");
+            // Gone.
+            GraphFixture without = base;
+            base = with;
+            head = without;
+            scoped("p.ATest");
+            // Another one has the name now. An anonymous class can have got a method that replaces an inherited one, and
+            // a test that has the object from a static field ran only the inherited method.
+            head = with.copy().shape(name, "2");
+            if (name.endsWith("A$1")) {
+                scoped("p.ATest", "p.BTest");
+            } else {
+                scoped("p.ATest");
+            }
+            // Something else knows the class.
+            head = with.copy().shape(name, "2").uses("p/B", name);
+            scoped("p.ATest", "p.BTest");
+            base = without;
+        }
+        // Only the name looks like a closure.
+        head = base.copy().body("p/A", "run()V", "2").put("p/A$_closure1", A, false, "x()V=1").uses("p/A", "p/A$_closure1");
+        scoped("p.ATest", "p.BTest");
+        // The code around it is more than a body: it is in the static initializer.
+        base.body("p/A", "<clinit>()V", "1");
+        head = base.copy().body("p/A", "<clinit>()V", "2").put("p/A$1", A, false, "x()V=1").uses("p/A", "p/A$1");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void deletedClosureWithNumbersOnlyIsNoInitializer() {
+        base.put("p/A$_run_closure1", A, false, "doCall()V=1", "<clinit>()V=" + ClassInfo.GENERATED_BODY)
+                .supertypes("p/A$_run_closure1", "groovy/lang/Closure").uses("p/A", "p/A$_run_closure1");
+        initialized.add("p/A$_run_closure1");
+        head().body("p/A", "run()V", "2").remove("p/A$_run_closure1");
+        changed(A);
+        scoped("p.ATest");
+        base.body("p/A$_run_closure1", "<clinit>()V", "real");
+        full("INITIALIZER_CHANGED");
+    }
+
+    /** What a test runs in another process is not in the recording. Being connected with such a class is not enough. */
+    @Test
+    void testThatCanStartAProcessFollowsTheGraph() {
+        connectBTestWithA();
+        base.production("p/Starter").edge("class:p/Starter", "route:processes", EdgeKinds.STARTS).uses("p/B", "p/Starter");
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest");
+        coverage.put("p.BTest", set("p/B", "p/BTest", "p/Starter"));
+        assertEquals("It depends on class:p/A, which changed. It uses p.Starter, which can start another process, and the "
+                + "recording does not show what runs there, so every connection counts.",
+                scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").message());
+        // A class of the test itself counts even if the recording does not have it.
+        coverage.put("p.BTest", set("p/B", "p/BTest"));
+        base.put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/BTest", "p/Base")
+                .edge("class:p/Base", "route:processes", EdgeKinds.STARTS);
+        head = base.copy().body("p/A", "run()V", "2");
         scoped("p.ATest", "p.BTest");
     }
 

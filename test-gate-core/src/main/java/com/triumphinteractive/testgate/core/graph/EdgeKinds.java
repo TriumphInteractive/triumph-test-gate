@@ -21,6 +21,8 @@ public final class EdgeKinds {
     public static final String READS = "reads";
     /** Class to {@link NodeIds#PROJECT_CLASSES}: it uses a library that reads class files or lists the classes of a package. */
     public static final String SCANS = "scans";
+    /** Class to {@link NodeIds#PROCESSES}: it can start another process, which the recorder does not see. */
+    public static final String STARTS = "starts";
     /** Class to {@code dispatch:} node of a type that it uses. */
     public static final String DISPATCH = "dispatch";
     /** {@code dispatch:} node to a direct subtype, and to the {@code dispatch:} node of that subtype. */

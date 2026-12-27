@@ -1405,8 +1405,8 @@ whose classes all have equal digests (comments, formatting) affects nothing but 
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
-For a class of which only method bodies changed, `policy.bodyChanges` can replace the walk over the static edges (next
-paragraph).
+For a class of which only method bodies changed, and for a changed GSP file, `policy.bodyChanges` can replace the walk
+over the static edges (next paragraphs).
 
 **Changed method bodies (New).** `policy.bodyChanges` is `recorded` or `graph`. With `graph`, a changed body starts the
 closure above like every other change. In a large application most classes are connected with most others, so nearly
@@ -1421,7 +1421,14 @@ recording decides about it if all of this holds; otherwise its changed classes s
 message of a selected test says which condition failed:
 
 1. Every class of the unit that differs exists in base and head, with equal shape, supertypes, and annotations, in the
-   same kind of source set, and with an equal static initializer. An added closure or anonymous class is an added class.
+   same kind of source set, and with an equal static initializer. Classes that the compiler makes for an expression in a
+   body belong to that body (**New**): a Groovy closure (by name and superclass) that differs in any way, was added, or
+   was deleted, and an anonymous class (a number as the last part of the name) that was added or deleted. No class
+   outside of the unit may refer to it, in either graph. Closures may differ in shape because Groovy numbers them through
+   the class: a new one gives its name to the next one, with other parameters and captured variables. Whoever calls a
+   closure runs code of the closure, so the recording has it. An anonymous class with another shape counts as more than a
+   body: it can override a method that it inherited before, and a test that got the object from a static field or an enum
+   constant has only the inherited method in its recording. The rules of section 6 apply to these classes as before.
 2. None of the rules of section 6 applies to a changed class of the unit. They escalate as before. This condition
    matters with `escalateOnBootSetTouch = false`, where only the context tests are selected for such a class.
 3. The recording has a trace of the unit: a test ran it, or it has boot methods. Without a trace, no test should be able
@@ -1434,7 +1441,10 @@ Then these tests are selected, all with the code `DEPENDENCY_CHANGED`:
 - those of which the test family (section 4) has a direct edge from a class to a class of the unit (`It refers to a.B
   itself`). Reading a static field enters no method, so the recording does not show it;
 - those without complete recorded coverage, through the closure over everything: a test class with a skipped test in
-  any task. What a skipped test would run is not recorded, and its condition can have another answer now.
+  any task. What a skipped test would run is not recorded, and its condition can have another answer now;
+- those that can start another process, through the closure over everything (**New**): a class of the recorded coverage
+  or of the test family has the edge `class:X -> route:processes` of kind `starts` (below). It is not enough that the
+  graph connects the test with such a class, because in a large application it connects nearly every test with one.
 
 Everything else starts the closure over all edges as before, in the same change set too: changes of shape, added and
 deleted classes, changed files and views, unanalyzable files, and `route:project-classes` for the class readers. A
@@ -1452,10 +1462,53 @@ What the rule assumes, and what it can miss while `graph` selects it:
   (section 6) and is not affected.
 - **Another path than in the recording**, without a change of the project: the clock, random values, the environment, a
   data source outside of the repository, or another order of the tests, which decides who runs a lazy initialization.
-- **Work in the background** that the recorder credits to another test class (section 7), and code in a process that a
-  test starts, if another test ran the same class in its own JVM.
+- **Work in the background** that the recorder credits to another test class (section 7).
+- **Code in another process**, if another test ran the same class in the JVM of the tests, and the start of the process is
+  not recognized or belongs to no test: another launcher, a container, a process that a shared context starts or that an
+  earlier test left running. Such tests belong into `policy.canaries`, or the project needs `graph`.
 
-`graph` finds these only if typed references lead from the test to the changed class, so it is no proof either.
+**Changed pages (New).** `recorded` also decides about a changed GSP file (`RecordedUse.pageOf`) if all of this holds;
+otherwise the file starts the closure as before:
+
+1. The file has the same precompiled page class in base and head (kind `gsp-class`) and is analyzable in both. So an
+   added, deleted, or renamed page and every template of another engine keep the closure.
+2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method. The rules for
+   boot views and the policy rule for layouts escalate as before.
+3. No edge of kind `reads` leads to the file.
+4. The other edges of the file node are equal in base and head: pages, layouts, tag libraries, and controllers.
+   Strictly, only a test that ran the page could get to a new one. The condition is a margin, not a proven need.
+
+Then the tests that ran the page are selected (`It rendered <file> in the recording, which changed.`), those of which the
+test family has a direct edge to the file (`It refers to <file> itself`; an edge of kind `may-render` does not count), and, through the closure, those with an incomplete
+recording or with the start of another process, as for classes.
+
+Why the recording can decide: in Grails 8.0.2, 8.1.1, and 9.0.0-M1, `GroovyPageWritable.doWriteTo` has the only call of
+`GroovyPage.run()` in the page libraries of Grails (read from their bytecode), and each rendering goes through it. What Grails
+caches is the class of a page, so a later test enters `run()` again. Templates and layouts have page classes of their own,
+and closures of the body are nested classes. Static text is not in the class, but only `run()` writes it, so the file counts and not
+the digest of the class. What it can miss is the list above: output that a cache keeps (a cache tag of a plugin, a hand-written
+cache), a page that a server in another process renders without a recognized start, and requests that end after their test.
+
+Checked against recorded results in the same way as the classes: of the `SCOPED` mutants that edit a page, the 30 generated ones
+(revision `f8395c1`, two lanes) and the 10 of the catalog (revision `4e747ee`, two lanes) lose no test that failed in the
+complete run. That is no run of the proof with this rule. No mutant has a test that gets a page from a cache.
+
+**Starts of processes (New).** The edge of kind `starts` comes from a class that names one of these types in the way that
+section 4 describes for class readers (a typed reference, or a string that is as a whole its name): `ProcessBuilder`,
+`Process`, `ProcessGroovyMethods` of Groovy, the packages `org/apache/commons/exec/`, `org/zeroturnaround/exec/`,
+`com/zaxxer/nuprocess/`, `com/pty4j/`, `org/codehaus/plexus/util/cli/`, `org/apache/maven/shared/invoker/`,
+`org/apache/maven/shared/verifier/`, `org/gradle/testkit/runner/`, and `org/gradle/tooling/`, `org/apache/maven/it/Verifier`,
+and `Java`, `ExecTask`, and `Execute` of `org/apache/tools/ant/taskdefs/`; or that calls `Runtime.exec`, also by name.
+Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the descriptor of the call decides: the name is
+`execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, or of unknown type, and there is no
+argument, one that can be a map, or two. The table of classic call sites has only names, so there every call of
+such a name counts, also `sql.execute(...)`. So does a string with such a name in a Groovy class, which is how method
+pointers and the spread operator call. Such a wrong mark only costs precision. The node `route:processes` never counts
+as changed, so the edges do not affect any walk. They are ordinary edges, so the format of the graph is the same. A graph
+that was recorded before this change has none, and then those of the head graph count. Tested with the real JDK and Groovy classes and with stand-ins of the
+library types, not with the real libraries.
+
+`graph` finds the cases of the list above only if typed references lead from the test to the changed class, so it is no proof either.
 `testGateExplain` with a file and a test says when a change of bodies alone would not select a connected test, and with a
 file alone which tests such a change selects.
 

@@ -7,11 +7,15 @@ import java.util.List;
 import java.util.Objects;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** A class that differs between base and head. {@code base} is {@code null} if added, {@code head} if deleted. */
 record ChangedClass(String name, ClassInfo base, ClassInfo head) {
 
     static final String STATIC_INITIALIZER = "<clinit>()V";
+
+    private static final Pattern ANONYMOUS = Pattern.compile(".+[$]\\d+");
+    private static final Pattern CLOSURE = Pattern.compile(".+[$]_(.*_)?closure\\d+");
 
     static List<ChangedClass> between(DependencyGraph base, DependencyGraph head) {
         SortedSet<String> names = new TreeSet<>(base.classes().keySet());
@@ -46,6 +50,30 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
                 || head != null && head.methodDigests().containsKey(STATIC_INITIALIZER);
         return !shapeChanged() && base.testClass() == head.testClass()
                 && (!initializer || sameBody(STATIC_INITIALIZER));
+    }
+
+    /**
+     * A class that the compiler made for an expression in a body: a Groovy closure, or an added or deleted anonymous
+     * class. Only the code around it can create it, and that code is part of the unit. Closures have numbers through the
+     * whole class, so a new one gives its name to another one, with other parameters and variables.
+     *
+     * <p>An anonymous class that exists on both sides is judged by its shape: it can have a new method that replaces an
+     * inherited one, and a test that got the object from a static field has only the inherited one in its recording.
+     * A closure always runs its own code.
+     */
+    boolean partOfABody() {
+        return addedOrDeleted() && ANONYMOUS.matcher(name).matches()
+                || CLOSURE.matcher(name).matches() && isClosure(base) && isClosure(head);
+    }
+
+    private static boolean isClosure(ClassInfo info) {
+        return info == null || info.supertypes().contains("groovy/lang/Closure");
+    }
+
+    /** Whether a class with this static initializer, which only holds number literals, is gone. Nothing else saw them. */
+    boolean lostOnlyLiterals() {
+        return head == null && base != null
+                && ClassInfo.GENERATED_BODY.equals(base.methodDigests().get(STATIC_INITIALIZER));
     }
 
     /** False also for a body that neither side knows. A missing body equals a generated one. */

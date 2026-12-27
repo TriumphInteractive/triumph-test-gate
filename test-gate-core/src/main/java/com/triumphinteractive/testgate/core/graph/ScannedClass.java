@@ -77,6 +77,10 @@ final class ScannedClass {
     final boolean listsClasses;
     /** Names by which the class may call such a method without a typed reference to it. */
     final SortedSet<String> listingNames;
+    /** A call or a method reference starts another process, see {@link ProcessStarters}. */
+    final boolean startsProcess;
+    /** Names by which the class may do so without a known receiver. */
+    final SortedSet<String> processNames;
 
     private ScannedClass(Path file, ClassNode node, References references, byte[] bytes, Budget budget) {
         this.file = file;
@@ -154,6 +158,8 @@ final class ScannedClass {
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
         this.listingNames = references.listingNames;
+        this.startsProcess = references.startsProcess;
+        this.processNames = references.processNames;
         this.privateMember = LocalTestDouble.privateMember(node, self);
         this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);
         this.localCalls = LocalTestDouble.calls(node, this);
@@ -248,7 +254,9 @@ final class ScannedClass {
         private final SortedSet<String> strings = new TreeSet<>();
         private final SortedSet<String> implemented = new TreeSet<>();
         private final SortedSet<String> listingNames = new TreeSet<>();
+        private final SortedSet<String> processNames = new TreeSet<>();
         private boolean listsClasses;
+        private boolean startsProcess;
 
         References() {
             super(API);
@@ -277,6 +285,7 @@ final class ScannedClass {
         @Override
         public String mapMethodName(String owner, String name, String descriptor) {
             listsClasses |= owner != null && ClassReaders.isListing(owner, name);
+            startsProcess |= owner != null && ProcessStarters.isStart(owner, name);
             return name;
         }
 
@@ -287,6 +296,18 @@ final class ScannedClass {
         void addCallName(String name) {
             if (ClassReaders.mayBeListing(name)) {
                 listingNames.add(name);
+            }
+            if (ProcessStarters.mayBeStart(name)) {
+                processNames.add(name);
+            }
+        }
+
+        /** The descriptor of a call through {@code invokedynamic} has the static types of the receiver and arguments. */
+        void addDynamicCall(String name, String descriptor) {
+            if (!ProcessStarters.mayBeStart(name) || name.equals("exec")) {
+                addCallName(name);
+            } else {
+                startsProcess |= ProcessStarters.isDynamicStart(name, descriptor);
             }
         }
     }
@@ -428,7 +449,7 @@ final class ScannedClass {
                 for (Object argument : arguments) {
                     // A string is the name of the call, never a class name.
                     if (argument instanceof String call) {
-                        references.addCallName(call);
+                        references.addDynamicCall(call, descriptor);
                     } else {
                         references.mapValue(argument);
                     }

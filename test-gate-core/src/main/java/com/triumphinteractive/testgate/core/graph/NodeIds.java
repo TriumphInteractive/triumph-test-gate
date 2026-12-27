@@ -18,6 +18,9 @@ public final class NodeIds {
      */
     public static final String PROJECT_CLASSES = ROUTE + "project-classes";
 
+    /** Stands for other processes that code of the project can start. Never counts as changed. */
+    public static final String PROCESSES = ROUTE + "processes";
+
     private NodeIds() {
     }
 
