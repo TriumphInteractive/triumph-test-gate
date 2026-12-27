@@ -502,12 +502,17 @@ public final class ImpactSelector {
         ReverseClosure.Reached inspected = graph.withOwners(Set.of());
         SortedMap<String, String> decidedByRecording = new TreeMap<>();
         SortedMap<String, String> decidedPages = new TreeMap<>();
+        // Changed classes and pages for which the connections count too. What ran them needs no connection.
+        SortedMap<String, String> otherTypes = new TreeMap<>();
+        SortedMap<String, String> otherPages = new TreeMap<>();
         SortedMap<String, String> whyConnected = new TreeMap<>();
         if (recording != null) {
             for (var entry : changedTypes.entrySet()) {
                 String why = whyNotDecidedByRecording(entry.getKey(), entry.getValue(), bootTypes, recording);
                 if (why == null) {
                     decidedByRecording.put(entry.getKey(), entry.getValue().getFirst().name());
+                } else {
+                    otherTypes.put(entry.getKey(), entry.getValue().getFirst().name());
                 }
                 for (ChangedClass changed : entry.getValue()) {
                     String node = NodeIds.classNode(changed.name());
@@ -520,6 +525,10 @@ public final class ImpactSelector {
             }
             for (String node : fileNodes) {
                 String page = recording.pageOf(node);
+                String rendered = recording.renderedPage(node);
+                if (rendered != null) {
+                    otherPages.put(node, rendered);
+                }
                 if (page != null && recording.sameReferences(node)) {
                     decidedPages.put(node, page);
                     starts.remove(node);
@@ -590,6 +599,11 @@ public final class ImpactSelector {
                     choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst() + ", which changed. It uses "
                             + recording.inspector(test) + ", which can look at the members of types without running "
                             + "them, so every connection counts.", path);
+                } else if (recording != null) {
+                    Reason ran = usedInRecording(test, otherTypes, otherPages, recording);
+                    if (ran != null) {
+                        choose(test, ran.code(), ran.message(), ran.path());
+                    }
                 }
             }
         }

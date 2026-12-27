@@ -457,6 +457,20 @@ class BodyChangeReachTest {
                 + "public static String code() { return \"2\"; } " + config.replace("\"a\"", '"' + unused + '"') + " }"));
     }
 
+    /** No edge leads from Base to the subclass in it. A second edit must not remove a test that the first one selects. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "(since = \"2\")"})
+    void furtherChangeOfANestedSubclassKeepsTheTestsOfTheUnit(String annotation) throws Exception {
+        String source = "public class Base { @Deprecated%s public static class Mid extends Base { static int f() { return %d; } } }";
+        project("Base", source.formatted("", 1), "Other", "public class Other extends Base { }");
+        tests("""
+                class OtherTest { @Test void test() { new Other(); } }
+                class MidTest { @Test void test() { Base.Mid.f(); } }""");
+        ran("p.OtherTest", "p/OtherTest", "p/Other", "p/Base");
+        ran("p.MidTest", "p/MidTest", "p/Base$Mid");
+        assertEquals(coverage.keySet(), afterEdit("Base", source.formatted(annotation, 2)));
+    }
+
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */
     @Test
     void changedSubtypeReachesTestsThatInspectTheSealedType() throws Exception {

@@ -1598,8 +1598,8 @@ complete run. That is no run of the proof with this rule. No mutant has a test t
 decide, for the tests with a complete recording that start no process (`RecordedWalk`). A test does the same as in the
 recording until it runs something that touches the change: the changed code itself, or something with an edge to it. If the
 recorder saw that run at all, each test that gets there has it in its recording. So the walk against the edges goes no
-further from there and takes the tests that ran it. The other tests keep the closure over everything, and the result is
-always a part of that closure. The rules for full runs do not depend on this walk, with one exception (rule 9).
+further from there and takes the tests that ran it. The other tests keep the closure over everything, and what the
+walk finds is always a part of that closure. The rules for full runs do not depend on this walk, with one exception (rule 9).
 
 The argument holds for what runs. Code can also see a class without running it: through a member that another class
 inherits, or by reflection. So there are two walks. The one for **bodies** starts at a unit of which only method bodies
@@ -1617,7 +1617,9 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    abstract methods, constants, and annotations leave no trace. Records and enums do not end the walk for structure, because
    they are often read by reflection. For a page, a test must have rendered it, or it did more at a start than
    `<clinit>()V`. A walk goes through everything else: dispatch nodes, routes, bean names, tags, and classes without a trace.
-3. Selected are the tests that ran a class of the unit, those with an edge of kind `test` to the class where the walk ended,
+3. The tests that ran a class of a changed unit, rendered a changed page, or refer to such a unit directly are always
+   selected, also if the closure over everything does not have them: no edge leads from a class to a subclass in it, for
+   example. Where the walk ends, selected are the tests that ran a class of the unit, those with an edge of kind `test` to the class where the walk ended,
    and those of which the test family refers to the unit directly. A mock, a class literal, and the read of a field run
    nothing of the class.
 4. If the unit has boot methods, the context tests are selected too, as far as the closure over everything has them. This
