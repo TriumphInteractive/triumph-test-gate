@@ -56,6 +56,9 @@ final class ScannedClass {
     final boolean localOrAnonymous;
     /** Meaningful for member classes only. */
     final boolean staticMember;
+    final boolean privateMember;
+    final boolean plainConstructor;
+    final Set<String> localCalls;
     final List<String> memberClasses = new ArrayList<>();
 
     final String shapeDigest;
@@ -151,6 +154,9 @@ final class ScannedClass {
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
         this.listingNames = references.listingNames;
+        this.privateMember = LocalTestDouble.privateMember(node, self);
+        this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);
+        this.localCalls = LocalTestDouble.calls(node, this);
     }
 
     /** One byte budget shared by all parallel readers and all class directories of a build. */

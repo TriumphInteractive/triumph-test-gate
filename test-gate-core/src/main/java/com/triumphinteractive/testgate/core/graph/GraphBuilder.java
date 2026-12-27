@@ -103,6 +103,10 @@ public final class GraphBuilder {
         for (GraphContributor contributor : contributors) {
             contributor.contribute(context, sink);
         }
+        Set<String> confirmed = new HashSet<>();
+        tests.values().forEach(names -> names.stream().filter(name -> !undecidedTests.contains(name))
+                .forEach(name -> confirmed.add(name.replace('.', '/'))));
+        LocalTestDouble.narrow(scanned, classes, confirmed, edges);
         return new DependencyGraph(
                 commitSha,
                 sourcesDigest,

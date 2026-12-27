@@ -51,6 +51,14 @@ unless the owner did more at boot than being created (section 6).
   its own supertype), add `A -> class:T` and `A -> dispatch:T`; add `dispatch:T -> class:S` for each direct project
   subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
   dragging in sibling implementations. A `super` call is not a use.
+  **Changed.** The impact walk omits a caller's edge to a dispatch node with no outgoing edge in either graph.
+  Both graphs count because a caller can disappear in the same edit that adds an implementation.
+  A private, final, non-static member of a confirmed final Jupiter test can omit the subtype edge from dispatch
+  to the member itself. The scanner requires a plain unannotated subclass with a plain constructor chain to Object,
+  no other users or names, and direct construction followed immediately by a call in a test method. The method
+  must be defined on the member and cannot use its receiver. The test still reaches its member and the member
+  still depends on its superclass. Static helpers, configurations, interface implementations, lambdas, factories
+  and uncertain cases keep their edges. This rule does not establish confinement for arbitrary reflective code.
 - `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
 - **Class readers (Changed).** A class that uses a library whose purpose is to read class files, or to list the classes of a
   package, has the edge `class:X -> route:project-classes` of kind `scans`. The node counts as changed whenever a class

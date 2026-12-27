@@ -29,8 +29,14 @@ public final class ImpactGraph {
     /** @param coverage may be {@code null} */
     public ImpactGraph(List<DependencyGraph> graphs, CoverageBaseline coverage) {
         Set<String> tests = new TreeSet<>();
+        Set<String> dispatch = new HashSet<>();
         for (DependencyGraph graph : graphs) {
             graph.tests().values().forEach(tests::addAll);
+            for (Edge edge : graph.edges()) {
+                if (edge.source().startsWith(NodeIds.DISPATCH)) {
+                    dispatch.add(edge.source());
+                }
+            }
         }
         if (coverage != null) {
             coverage.inventory().values().forEach(classes -> tests.addAll(classes.keySet()));
@@ -39,6 +45,11 @@ public final class ImpactGraph {
         }
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
+                // A caller in one graph may need an implementation that exists only in the other.
+                if (edge.kind().equals(EdgeKinds.DISPATCH) && edge.target().startsWith(NodeIds.DISPATCH)
+                        && !dispatch.contains(edge.target())) {
+                    continue;
+                }
                 // Views do not depend on their controller, but the tests of the controller see the views. For this
                 // walk, the controller depends on its views.
                 edges.add(edge.kind().equals(EdgeKinds.ROUTE_OWNER)
