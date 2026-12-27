@@ -28,6 +28,12 @@ final class ClassStrings extends ClassVisitor {
             "org/springframework/web/servlet/ModelAndView", "org/springframework/web/servlet/View", "groovy/text/");
     /** The names by which a call hands a page to one of them. */
     private static final Set<String> PAGE_ARGUMENTS = Set.of("view", "template", "tmpl", "modelAndView");
+    private static final Set<String> TEXT_TYPES = Set.of("java/lang/String", "java/lang/StringBuilder",
+            "java/lang/StringBuffer", "java/lang/Appendable", "java/io/StringWriter", "java/text/MessageFormat",
+            "java/util/Formatter", "java/util/stream/Collectors");
+    /** Methods that put texts together. */
+    private static final Set<String> JOINING = Set.of("plus", "concat", "leftShift", "append", "insert", "join",
+            "joining", "format", "formatted", "sprintf");
 
     /** String constants, and the names in Groovy call sites, which are strings as well. */
     final Set<String> strings = new TreeSet<>();
@@ -44,6 +50,7 @@ final class ClassStrings extends ClassVisitor {
     private final Map<String, String> staticStrings = new HashMap<>();
     private boolean setsView;
     private boolean usesPageTypes;
+    private boolean joins;
 
     private ClassStrings() {
         super(Opcodes.ASM9);
@@ -60,6 +67,8 @@ final class ClassStrings extends ClassVisitor {
         ClassStrings merged = new ClassStrings();
         for (ClassStrings part : parts) {
             merged.strings.addAll(part.strings);
+            merged.starts.addAll(part.starts);
+            merged.joins = merged.joins || part.joinsTexts();
             merged.properties.addAll(part.properties);
             merged.tags.addAll(part.tags);
             merged.staticFields.addAll(part.staticFields);
@@ -90,6 +99,14 @@ final class ClassStrings extends ClassVisitor {
      */
     boolean usesPageTypes() {
         return usesPageTypes;
+    }
+
+    /**
+     * Whether the class puts texts together, so that any of its strings may be continued. A dynamic call of Groovy has
+     * the name of the method as a string, with or without a call site table. Some of the names also mean numbers.
+     */
+    boolean joinsTexts() {
+        return joins || JOINING.stream().anyMatch(strings::contains);
     }
 
     private void addConstant(Object value) {
@@ -222,11 +239,13 @@ final class ClassStrings extends ClassVisitor {
                     called.add(method);
                 }
             }
-            if (bootstrap.getOwner().equals("java/lang/invoke/StringConcatFactory") && arguments.length > 0
-                    && arguments[0] instanceof String recipe) {
-                for (String part : recipe.split("[\u0001\u0002]")) {
-                    addConstant(part);
-                    starts.add(part);
+            if (bootstrap.getOwner().equals("java/lang/invoke/StringConcatFactory")) {
+                joins = true;
+                if (arguments.length > 0 && arguments[0] instanceof String recipe) {
+                    for (String part : recipe.split("[\u0001\u0002]")) {
+                        addConstant(part);
+                        starts.add(part);
+                    }
                 }
             }
         }
@@ -244,11 +263,28 @@ final class ClassStrings extends ClassVisitor {
             addType(owner);
             if (owner.equals("org/codehaus/groovy/runtime/GStringImpl") && name.equals("<init>")) {
                 starts.addAll(parts);
+                joins = joins || continuesAValue();
+            }
+            if (JOINING.contains(name) && (TEXT_TYPES.contains(owner) || owner.endsWith("GroovyMethods"))
+                    || owner.equals("java/util/StringJoiner")) {
+                joins = true;
             }
             // Statically compiled code calls the setter. What the trait adds to every interceptor does not count.
             if ((name.equals("setView") || name.equals("setModelAndView")) && !owner.endsWith("$Trait$Helper")) {
                 setsView = true;
             }
+        }
+
+        /** Whether a value in the GString begins the text or follows a slash, and something comes after it. */
+        private boolean continuesAValue() {
+            boolean mayBeName = false;
+            for (int i = 0; i < parts.size(); i++) {
+                if (mayBeName && (i + 1 < parts.size() || !parts.get(i).isEmpty())) {
+                    return true;
+                }
+                mayBeName = mayBeName || i == 0 && parts.get(i).isEmpty() || parts.get(i).indexOf('/') >= 0;
+            }
+            return false;
         }
 
         @Override

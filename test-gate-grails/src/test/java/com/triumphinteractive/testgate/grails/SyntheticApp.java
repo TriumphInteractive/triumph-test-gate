@@ -18,6 +18,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import javax.tools.ToolProvider;
 import org.codehaus.groovy.control.CompilationUnit;
 import org.codehaus.groovy.control.CompilerConfiguration;
 
@@ -31,6 +32,7 @@ final class SyntheticApp {
     private final List<Path> librarySources = new ArrayList<>();
     private final List<Path> mainSources = new ArrayList<>();
     private final List<Path> testSources = new ArrayList<>();
+    private final List<Path> javaSources = new ArrayList<>();
     private final Map<String, String> pages = new TreeMap<>();
     private DependencyGraph graph;
 
@@ -47,6 +49,12 @@ final class SyntheticApp {
 
     SyntheticApp type(String name, String body) throws IOException {
         return main("src/main/groovy", name, "class " + name + " {\n" + body + "\n}\n");
+    }
+
+    SyntheticApp java(String name, String body) throws IOException {
+        javaSources.add(write("src/main/java/app/" + name + ".java",
+                "package app;\n\nclass " + name + " {\n" + body + "\n}\n"));
+        return this;
     }
 
     private SyntheticApp main(String directory, String name, String source) throws IOException {
@@ -95,6 +103,13 @@ final class SyntheticApp {
         library("package grails.artefact\n\n@interface Artefact {\nString value()\n}\n");
         compile(librarySources, stubs, List.of());
         compile(mainSources, main, List.of(stubs));
+        for (Path source : javaSources) {
+            int result = ToolProvider.getSystemJavaCompiler()
+                    .run(null, null, null, "-d", main.toString(), source.toString());
+            if (result != 0) {
+                throw new IllegalArgumentException("Does not compile: " + source);
+            }
+        }
         compile(testSources, test, List.of(stubs, main));
         StringBuilder manifest = new StringBuilder();
         pages.forEach((view, name) -> manifest.append("/WEB-INF/grails-app/views/").append(view).append(".gsp=")
@@ -103,7 +118,8 @@ final class SyntheticApp {
         SortedMap<String, List<Path>> tests = new TreeMap<>(Map.of(":test", List.of(test)));
         ProjectLayout layout = new ProjectLayout(root, root, List.of(main), tests,
                 List.of(root.resolve("grails-app/controllers"), root.resolve("grails-app/services"),
-                        root.resolve("grails-app/taglib"), root.resolve("src/main/groovy")),
+                        root.resolve("grails-app/taglib"), root.resolve("src/main/groovy"),
+                        root.resolve("src/main/java")),
                 List.of(root.resolve("src/test/groovy")), List.of(), List.of(), new TreeSet<>(List.of("grails")));
         graph = GraphBuilder.build(layout, null, List.of(new GrailsGraphContributor()));
         return this;

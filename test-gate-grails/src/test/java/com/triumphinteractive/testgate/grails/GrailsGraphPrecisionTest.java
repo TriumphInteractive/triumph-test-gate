@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -140,6 +142,68 @@ class GrailsGraphPrecisionTest {
         assertEquals(all, app.pagesOfClass("Typed"));
         assertEquals(all, app.pagesOf("class:app/Reader", "reads"));
         assertEquals(all, app.pagesOfClass("RenderingTest"));
+    }
+
+    /** An exact name does not hide the other pages that a continued constant can mean. */
+    @Test
+    void aContinuedConstantMeansThePageOfThatNameAndLongerOnes() throws IOException {
+        SyntheticApp app = new SyntheticApp(directory)
+                .page("mail", "x").page("mail/receipt", "x").page("mail/receiptPdf", "x").page("mail/_receiptLine", "x")
+                .java("JavaReader",
+                        "String path(String v) { return \"grails-app/views/mail/receipt\" + v + \".gsp\"; }")
+                .java("JavaFormat", "String path(String v) { return "
+                        + "String.format(\"grails-app/views/mail/receipt%s.gsp\", v); }")
+                .java("JavaFolder", "java.io.File file(String v) { "
+                        + "return new java.io.File(\"grails-app/views/mail\", v + \".gsp\"); }")
+                .type("GroovyReader", "def path(v) { \"grails-app/views/mail/receipt${v}.gsp\" }")
+                .type("PlusReader", "def path(v) { 'grails-app/views/mail/receipt' + v + '.gsp' }")
+                .type("ValueReader", "static P = 'grails-app/views/mail/receipt'\ndef path(v) { \"${P}${v}.gsp\" }")
+                .type("Renderer", "def send(v) { render(template: \"/mail/receipt$v\") }")
+                .type("PlusRenderer", "def send(v) { render(view: '/mail/receipt' + v) }")
+                .artefact("Controller", "HomeController", "def index() { render(view: '/mail/receipt' + params.v) }")
+                .type("Exact", "def send() { render(view: '/mail/receipt') }")
+                .build();
+        Set<String> receipts = Set.of("mail/receipt", "mail/receiptPdf", "mail/_receiptLine");
+        for (String reader : List.of("JavaReader", "JavaFormat", "GroovyReader", "PlusReader", "ValueReader")) {
+            assertEquals(receipts, app.pagesOf("class:app/" + reader, "reads"), reader);
+        }
+        assertTrue(app.pagesOf("class:app/JavaFolder", "reads").containsAll(receipts));
+        assertEquals(receipts, app.pagesOfClass("Renderer"));
+        assertEquals(receipts, app.pagesOfClass("PlusRenderer"));
+        assertEquals(receipts, app.pagesOf("route:controller-views/home", "renders"));
+        assertEquals(Set.of("mail/receipt"), app.pagesOfClass("Exact"));
+    }
+
+    /** The service that looks a page up does not name it, and the helper that names it does not render. */
+    @Test
+    void anAddedPageReachesTheTestOfALookupThroughAHelper() throws IOException {
+        Map<String, String> helpers = new TreeMap<>(Map.of(
+                "Plus", "static String page(v) { '/mail/rec' + v }",
+                "StaticPlus", "@groovy.transform.CompileStatic\nstatic String page(v) { '/mail/rec' + v }",
+                "Concat", "static String page(v) { '/mail/rec'.concat(v) }",
+                "Shift", "static String page(v) { ('/mail/rec' << v).toString() }",
+                "Builder", "static String page(v) { new StringBuilder('/mail/rec').append(v).toString() }",
+                "Format", "static String page(v) { String.format('/mail/rec%s', v) }",
+                "Join", "static String page(v) { ['/mail/rec', v].join('') }",
+                "Field", "static final String START = '/mail/rec'\nstatic String page(v) { START + v }",
+                "Value", "static String page(v) { def start = '/mail/rec'; \"$start$v\" }"));
+        helpers.put("Closure", "static page = { v -> def start = '/mail/rec'; [v].collect { start + it }[0] }");
+        SyntheticApp app = new SyntheticApp(directory).page("mail/receipt", "x").page("mail/other", "x");
+        for (Map.Entry<String, String> helper : helpers.entrySet()) {
+            String name = helper.getKey();
+            app.type(name + "Pages", helper.getValue());
+            app.type(name + "Mailer", "def pages\ndef send(v) { pages.find(" + name + "Pages.page(v)) }");
+            app.test(name + "MailerTest", "assert !new " + name + "Mailer().send('eipt')");
+        }
+        app.type("Addresses", "def all(url) { url == '/mail/rec' || ['/mail/rec', \"${url}\", \"a ${url} b\"] }");
+        app.build();
+        for (String name : helpers.keySet()) {
+            assertTrue(app.testsOfPage("mail/receipt").contains(name + "MailerTest"), name);
+            assertFalse(app.testsOfPage("mail/other").contains(name + "MailerTest"), name);
+        }
+        assertEquals(Set.of("mail/receipt"), app.pagesOf("class:app/PlusPages", "may-render"));
+        assertEquals(Set.of(), app.pagesOf("class:app/Addresses", "may-render"));
+        assertEquals(Set.of(), app.pagesOfClass("Addresses"));
     }
 
     /** Which directory a relative name means depends on the request, not on the page. */
