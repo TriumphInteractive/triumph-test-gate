@@ -36,6 +36,8 @@ final class RecorderState {
     private static final String CALLBACKS = "callbacks in test classes that use something that is kept";
     private static final String BEFORE = "what ran before the first test class";
     private static final int CAUSES = 5;
+    /** The table that a project can add to the one of Spring. */
+    private static final String OWN_ERROR_CODES = "sql-error-codes.xml";
     /** A row of the table of SQL error codes. */
     private static final String ERROR_CODES = "org.springframework.jdbc.support.SQLErrorCodes";
     /** A context that a whole test run uses can make any number of objects. */
@@ -529,34 +531,21 @@ final class RecorderState {
         // The context cache reaches what it hands out, and it says when that ends.
         if (!handedOut) {
             objects.put(container, new ArrayList<>(List.of(object)));
-            if (isReadingErrorCodes()) {
+            if (known != null && isReadingErrorCodes(known.getClass().getClassLoader())) {
                 ofErrorCodes.add(container);
             }
         }
     }
 
     /**
-     * Whether Spring reads its table of SQL error codes on this thread. It does so once in a JVM, with a bean factory of
-     * its own, and keeps the codes in a static field.
+     * Whether Spring reads its own table of SQL error codes on this thread. It does so once in a JVM, with a bean factory
+     * for it, and keeps the codes in a static field. They are data of Spring, whatever code of the project runs at the
+     * same time, for example a filter of the log. With a table of the project, that code may have made them.
      */
-    private static boolean isReadingErrorCodes() {
+    private static boolean isReadingErrorCodes(ClassLoader spring) {
         return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
-                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")));
-    }
-
-    /**
-     * A row of that table is data of Spring, whatever code of the project ran at the same time, for example a filter of
-     * the log. It is more only if a table of the project names a translator class.
-     */
-    private boolean isErrorCodes(String container, Object object) {
-        if (!ofErrorCodes.contains(container) || !object.getClass().getName().equals(ERROR_CODES)) {
-            return false;
-        }
-        try {
-            return object.getClass().getMethod("getCustomSqlExceptionTranslator").invoke(object) == null;
-        } catch (ReflectiveOperationException e) {
-            return false;
-        }
+                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")))
+                && spring != null && spring.getResource(OWN_ERROR_CODES) == null;
     }
 
     synchronized void containerMade(String container, Object object) {
@@ -564,7 +553,8 @@ final class RecorderState {
         // The JVM keeps such an object for itself, and it leads to nothing of the project.
         if (known != null && !(object instanceof String || object instanceof Number || object instanceof Boolean
                 || object instanceof Character || object instanceof Enum || object instanceof Class
-                || object instanceof ClassLoader || isErrorCodes(container, object))) {
+                || object instanceof ClassLoader
+                || ofErrorCodes.contains(container) && object.getClass().getName().equals(ERROR_CODES))) {
             known.add(new WeakReference<>(object));
             if (known.size() > OBJECTS_OF_A_CONTAINER) {
                 neverGone(container);

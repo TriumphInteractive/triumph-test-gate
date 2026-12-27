@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.core.coverage;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -174,7 +175,9 @@ public final class CoverageMerger {
             files = new HashMap<>();
             for (Path dir : classDirs) {
                 Path file = dir.resolve(className + ".class");
-                if (Files.isRegularFile(file)) {
+                // Without a difference between large and small letters, this can be the file of another class.
+                if (Files.isRegularFile(file) && file.toRealPath(LinkOption.NOFOLLOW_LINKS).toString()
+                        .replace('\\', '/').endsWith("/" + className + ".class")) {
                     files.put(dir, Digests.sha256(file));
                 }
             }

@@ -143,6 +143,14 @@ class CoverageMergerTest {
     }
 
     @Test
+    void aClassWithOtherLettersInItsNameIsAnotherClass() throws IOException {
+        Files.move(directory.resolve("main/p/A.class"), directory.resolve("main/p/moved"));
+        Files.move(directory.resolve("main/p/moved"), directory.resolve("main/p/a.class"));
+        write(1, shard());
+        assertEquals(List.of("Class p/A has no class file"), problems());
+    }
+
+    @Test
     void pagesCompiledAtRunTimeGetTheNameOfTheirPrecompiledClass() throws IOException {
         graph = RuntimePagesTest.graph(List.of(), "a.gsp", "gsp_a_gsp");
         String page = RuntimePages.className(directory.resolve("shop/grails-app/views/a.gsp"));

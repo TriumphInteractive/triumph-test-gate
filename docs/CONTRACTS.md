@@ -719,9 +719,9 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    in the windows of the container: Spring reads its SQL error codes with a bean factory of its own and keeps them in a
    static field, which concerns no project (`whatAContainerMadeWithoutCodeOfTheProjectDoesNotKeepIt`,
    `theErrorCodesOfSpringJdbcMakeNoUsers`). These codes do not count either if project code ran meanwhile, for example a
-   filter of the log, unless a table of the project names a translator class (**Changed**: one database error made
+   filter of the log, unless the class path has a table of the project, `sql-error-codes.xml` (**Changed**: one database error made
    hundreds of later unit tests context users, `theErrorCodesMakeNoUsersIfCodeOfTheProjectRunsMeanwhile`,
-   `errorCodesThatTheProjectMakesBelongToTheBootSet`). If one of these is still reached, through a static field, a thread, a cache,
+   `errorCodesFromATableOfTheProjectBelongToTheBootSet`, `errorCodesThatTheProjectMakesBelongToTheBootSet`). If one of these is still reached, through a static field, a thread, a cache,
    or a shutdown hook, the container is kept as before, and so is one with an open window, one with more than 10,000
    such objects, and every one in a JVM that does not collect on request (`-XX:+DisableExplicitGC`,
    `aJvmThatDoesNotCollectOnRequestKeepsEverything`). What ran for it is in the coverage of its test class in each case.
@@ -1247,7 +1247,7 @@ by `_`; the code source is `file:/groovy/script`.
 
 - Recorder: instruments these classes (`*_gsp` and `gsp_*` with that code source, and their nested classes). A precompiled
   `gsp_*` class that is in no class directory of the project is one of a library if it comes from an archive that can be
-  read, that has classes in packages that the project does not have, none with the very bytes of a class file of the
+  read, that has classes in packages, at least one of which is no class of the project, none with the very bytes of a class file of the
   project, and that is no packaged application (`BOOT-INF/classes`, `WEB-INF/classes`). An application may so replace a
   class of a plugin (`aLibraryStaysOneIfTheProjectReplacesAClassOfIt`) (**Changed**: Grails loads all pages of a plugin, and each of them
   failed the merge). It never changes with the project, so it is not recorded
@@ -1672,16 +1672,23 @@ section 4 describes for class readers (a typed reference, or a string that is as
 `org/apache/maven/shared/verifier/`, `org/gradle/testkit/runner/`, and `org/gradle/tooling/`, `org/apache/maven/it/Verifier`,
 and `Java`, `ExecTask`, and `Execute` of `org/apache/tools/ant/taskdefs/`; or that calls `Runtime.exec`, also by name.
 Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the descriptor of the call decides: the name is
-`execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, of unknown type, or of a type that
-these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, `Collection`, `RandomAccess`), and there is no
-argument, one that can be a map, or two. For `exec` the receiver is `Runtime`, a closure, which passes the call on, or of
-unknown type. A receiver with any other static type, such as a typed `Sql`, does not count. An untyped `js.exec(...)` of Geb
-does. Of 6,172 Groovy classes in the libraries of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. The table of classic call sites has only names, so there every call of
-such a name counts, also `sql.execute(...)` and `jobs.exec(...)`. So does a string with such a name in a Groovy class, which is how method
-pointers and the spread operator call. Such a wrong mark only costs precision. The node `route:processes` never counts
-as changed, so the edges do not affect any walk. They are ordinary edges, so the format of the graph is the same. A graph
-that was recorded before this change has none, and then those of the head graph count. Tested with the real JDK and Groovy classes and with stand-ins of the
-library types, not with the real libraries.
+`execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, of unknown type, or of a type
+that these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, any type of `java.util`,
+because a `LinkedList` is a `Deque` too), and there is no argument, one that can be a map, or two. For `exec` the
+receiver is `Runtime`, a closure, which passes the call on, or of unknown type. A receiver with any other static type,
+such as a typed `Sql`, does not count. An untyped `js.exec(...)` of Geb does. Of 6,172 Groovy classes in the libraries
+of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. Classic call sites, which Grails
+uses by default, show less, and the same rule applies to what they show (**Changed**: every call of such a name counted,
+also `service.execute(a, b, c)`): the number of arguments, the declared type of a field that is the receiver, and an
+argument that is a text or a closure. A call of the object's own method counts only in a closure. A method whose call
+sites do not nest as the compiler writes them counts. So does a string with such a name in a method of a Groovy class
+that also calls or finds something by its name (`invokeMethod`, a method pointer, the spread operator, reflection). A
+string alone does not count, and neither does an element of an array, a list, or a map (**Changed**: the action
+`execute` of a URL mapping marked the mapping, and every test that ran it kept the complete closure). A name that comes
+from a constant of the class or that the code puts together is not seen. A wrong mark only costs precision. The node
+`route:processes` never counts as changed, so the edges do not affect any walk. They are ordinary edges, so the format
+of the graph is the same. A graph that was recorded before this change has none, and then those of the head graph count.
+Tested with the real JDK and Groovy classes and with stand-ins of the library types, not with the real libraries.
 
 `graph` finds the cases of the list above only if typed references lead from the test to the changed class, so it is no proof either.
 `testGateExplain` with a file and a test says when a change of bodies alone, or any change, would not select a

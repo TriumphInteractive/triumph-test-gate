@@ -418,7 +418,15 @@ class GraphBuilderTest {
                         class Reflective {
                             Object run() throws Exception { return Runtime.class.getMethod("exec", String.class); }
                         }
-                        class Named { String name = "java.lang.ProcessBuilder"; }""")
+                        class Named { String name = "java.lang.ProcessBuilder"; }
+                        class Stored {
+                            String[] names = {"exec"};
+                            Object run() throws Exception { return Runtime.class.getMethod(names[0], String.class); }
+                        }
+                        class Elsewhere {
+                            String name() { return "exec"; }
+                            Object run() throws Exception { return Runtime.class.getMethod(name(), String.class); }
+                        }""")
                 .write("src/main/java/no/Java.java", """
                         package no;
                         class Processors { int count = Runtime.getRuntime().availableProcessors(); }
@@ -446,6 +454,14 @@ class GraphBuilderTest {
                         class DynamicExec { def run() { Runtime.runtime.exec('ls') } }
                         class UntypedExec { def runtime; def run(args) { runtime.exec(args) } }
                         class ParameterExec { def run(helper) { helper.exec('x') } }
+                        class Second { def run(service, a, b) { service.execute(a, b, 1) + service.name(a).execute(a) } }
+                        class Inner { def run(service, a) { service.handle(a.execute(), 'x', 1) } }
+                        class Choice { def run(a, b) { a.execute(b ? [dir: 'x'] : 'y') + a.execute(b ?: 'y') } }
+                        class Spreads { def run(a, List b) { a.execute(*b) } }
+                        class FieldOfString { String command; def run() { command.execute() } }
+                        class FieldOfDeque { Deque<String> command; def run() { command.execute() } }
+                        class PartOfField { def holder; def run() { this.holder.command.execute() } }
+                        class ByString { def run(command) { command.invokeMethod('execute', null) } }
                         class ExecPointer { def run(runtime) { runtime.&exec } }
                         class ManyWords { def run(Collection<String> words) { words.execute() } }
                         class AnyWords { def run(Iterable<String> words) { words.execute() } }
@@ -455,7 +471,13 @@ class GraphBuilderTest {
                         @groovy.transform.CompileStatic class Typed { def run() { 'ls'.execute() } }""")
                 .write("src/main/groovy/no/Groovy.groovy", """
                         package no
-                        class Plain { def run(list) { list.collect { it.name } } }""")
+                        class Plain { def run(list) { list.collect { it.name } } }
+                        class Word { def run(action) { action == 'execute' ? [action: 'execute'] : [all: 'index execute'] } }
+                        class Constant { static final String ACTION = 'execute'; def run(x) { x.show(ACTION) } }
+                        class Mappings { static routes = {
+                            "/a"(controller: 'jobs', action: 'execute'); group('/b') { "/c"(action: 'execute') } } }
+                        class Mapping { static routes = { '/run'(controller: 'jobs', action: 'execute') } }
+                        class Named { def execute() { log('execute') }; def log(text) { text } }""")
                 .write("src/main/java/no/Jobs.java",
                         "package no; public class Jobs { public Object exec(Object job) { return job; } }")
                 .write("src/main/groovy/typed/Groovy.groovy", """
@@ -467,6 +489,14 @@ class GraphBuilderTest {
                         class DelegateWords { def run(command) { command.with { execute() } } }
                         class OwnExec { def run() { exec('x') }; def exec(job) { job } }
                         class Database { def run(Query query) { query.execute('select 1') } }
+                        class Fields {
+                            Query query
+                            def run(a, b) { query.execute(a) + query.execute(a, b) + query.execute() + query.execute(a, 'x') }
+                        }
+                        class ManyArguments {
+                            def run(service, a, b) { service.execute(a, b, 1) + service.execute(a, b, 1, 2, 3, 4, 5, 6) }
+                        }
+                        class Texts { def run(sql, b) { sql.execute("select ${b}") + sql.execute { b } } }
                         class Query { def execute(String text) { text } }
                         class Own { def execute() { 1 } }
                         class Self { def run() { execute() }; def execute() { 1 } }""")
@@ -478,9 +508,8 @@ class GraphBuilderTest {
         // The closure hands the call on. Its class has the mark, not the class around it.
         expected.addAll(Set.of("class:typed/DelegateExec$_run_closure1", "class:typed/DelegateWords$_run_closure1"));
         if (classicCallSites) {
-            // These call sites have names only, so any call of this name counts.
-            expected.addAll(Set.of("class:typed/Statement", "class:typed/Tasks", "class:typed/Self",
-                    "class:typed/OtherExec", "class:typed/OwnExec", "class:typed/Database"));
+            // These call sites have the type of a field only, so the type of a parameter is unknown.
+            expected.add("class:typed/OtherExec");
         }
         assertEquals(expected, marked);
         assertEquals(Set.of(NodeIds.PROCESSES), ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::target)

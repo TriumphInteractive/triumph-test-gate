@@ -925,6 +925,24 @@ class RecordedBootTest {
         assertUses(shard, "ErrorCodesWithOwnCodeRecorded", List.of("CountedLog"), List.of());
     }
 
+    @Test
+    void errorCodesFromATableOfTheProjectBelongToTheBootSet() throws Exception {
+        Path resources = Files.createDirectories(directory.resolve("resources"));
+        Files.writeString(resources.resolve("sql-error-codes.xml"), """
+                <beans xmlns="http://www.springframework.org/schema/beans"
+                       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                       xsi:schemaLocation="http://www.springframework.org/schema/beans
+                               https://www.springframework.org/schema/beans/spring-beans.xsd">
+                    <bean id="Own" class="%s.ErrorCodesOfTheProjectRecorded" factory-method="create"/>
+                </beans>
+                """.formatted(RunRecorded.class.getPackageName()));
+        Map<String, Object> shard = record(List.of("-Xbootclasspath/a:" + resources), "ErrorCodesOfTheProjectRecorded",
+                "AfterFactoryRecorded");
+
+        assertTrue(strings(shard.get("contextTests")).contains("AfterFactoryRecorded"), shard::toString);
+        assertNotNull(members(shard, "boot").get("LeftBean"), shard::toString);
+    }
+
     /** Only the table that Spring reads for itself is data of Spring. */
     @Test
     void errorCodesThatTheProjectMakesBelongToTheBootSet() throws Exception {
