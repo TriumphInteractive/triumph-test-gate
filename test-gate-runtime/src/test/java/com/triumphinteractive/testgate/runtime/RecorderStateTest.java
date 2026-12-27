@@ -327,6 +327,248 @@ class RecorderStateTest {
         assertEquals(Set.of(), uncertain());
     }
 
+    /**
+     * A test class leaves a context without closing it. The engine still holds the test instance when it reports the
+     * end of the class, and lets go of it before the next class starts. What nothing reaches then, no later test class
+     * can use, so it is as good as destroyed. What ran for it stays in the coverage of the class that made it.
+     */
+    @Test
+    void aContainerThatNothingReachesWhenTheNextTestClassStartsBelongsToItsTestClass() {
+        String notes = notesOf(() -> withWindows(() -> {
+            recorder.testStarted("a.One");
+            leave(held = new Object(), "a/Made");
+            callback("a/Asked");
+            recorder.testFinished("a.One");
+            run("a/Between");
+            held = null;
+            recorder.testStarted("a.Two");
+            callback("a/Later");
+            recorder.testFinished("a.Two");
+        }));
+
+        assertEquals(Map.of(), boot());
+        assertEquals(Map.of("a.One", Set.of("a/Made", "a/Asked", "a/Between"), "a.Two",
+                Set.of("a/Between", "a/Later")), shard().get("tests"));
+        assertEquals(Set.of(), shard().get("contextTests"));
+        assertEquals(Set.of(), uncertain());
+        assertEquals("", notes);
+    }
+
+    /** Whoever still reaches it may hand it to a later test class. Once it is gone, the classes after that are free. */
+    @Test
+    void aContainerThatIsStillReachedWhenTheNextTestClassStartsIsKept() {
+        String notes = notesOf(() -> withWindows(() -> {
+            recorder.testStarted("a.One");
+            leave(held = new StringBuilder(), "a/Made");
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            callback("a/Asked");
+            leave(new Object(), "a/Own");
+            recorder.testFinished("a.Two");
+            recorder.testStarted("a.Three");
+            callback("a/AlsoAsked");
+            leave(new Object(), "a/Own");
+            recorder.testFinished("a.Three");
+            held = null;
+            recorder.testStarted("a.Four");
+            callback("a/Free");
+            recorder.testFinished("a.Four");
+        }));
+
+        assertEquals(Set.of("a/Made", "a/Asked", "a/AlsoAsked"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two", "a.Three"), shard().get("contextTests"));
+        assertEquals(Map.of("a.One", Set.of("a/Made"), "a.Two", Set.of("a/Asked", "a/Own"), "a.Three",
+                Set.of("a/AlsoAsked", "a/Own"), "a.Four", Set.of("a/Free")), shard().get("tests"));
+        assertTrue(notes.startsWith("Test Gate: a bean factory or an application context that was made during test "
+                + "class a.One was not destroyed when the class ended."), notes);
+        assertTrue(notes.contains("java.lang.StringBuilder"), notes);
+        assertEquals(1, notes.lines().count(), notes);
+    }
+
+    /** A bean in a static field outlives the context that made it, and a later test class gets it without making it. */
+    @Test
+    void aContainerIsKeptWhileSomethingReachesWhatItMade() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            leave(new Object(), "a/Made", held = new StringBuilder());
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            callback("a/Asked");
+            leave(new Object(), "a/Own", "a constant is always reached, and leads to nothing");
+            recorder.testFinished("a.Two");
+            held = null;
+            recorder.testStarted("a.Three");
+            callback("a/Free");
+            recorder.testFinished("a.Three");
+        });
+
+        assertEquals(Set.of("a/Made", "a/Asked"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
+    }
+
+    /**
+     * A library reads its own data with a bean factory and keeps the data. No code of the project ran for it, so nobody
+     * can miss such code. The bean factory itself still counts: it can make more.
+     */
+    @Test
+    void whatAContainerMadeWithoutCodeOfTheProjectDoesNotKeepIt() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            ContextLoads.keepStarted(new Object(), "REFRESH a.Context.refresh");
+            ContextLoads.keepFinished(held = new StringBuilder(), "REFRESH a.Context.refresh");
+            run("a/Test");
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            callback("a/Free");
+            recorder.testFinished("a.Two");
+            recorder.testStarted("a.Three");
+            ContextLoads.keepStarted(held = new Object(), "REFRESH a.Context.refresh");
+            ContextLoads.keepFinished("REFRESH a.Context.refresh");
+            recorder.testFinished("a.Three");
+            recorder.testStarted("a.Four");
+            callback("a/Asked");
+            recorder.testFinished("a.Four");
+        });
+
+        assertEquals(Set.of("a/Asked"), boot().keySet());
+        assertEquals(Set.of("a.Three", "a.Four"), shard().get("contextTests"));
+    }
+
+    /** No test class follows the last one, so the end of the test plan decides. Until then nobody knows. */
+    @Test
+    void theEndOfTheTestPlanDecidesAboutWhatTheLastTestClassLeft() {
+        state.agentAttached();
+        withWindows(() -> {
+            state.planStarted();
+            recorder.testStarted("a.One");
+            leave(held = new Object(), "a/Made");
+            recorder.testFinished("a.One");
+            assertEquals(Set.of("a/Made"), boot().keySet());
+            assertEquals(Set.of("a.One"), shard().get("contextTests"));
+            held = null;
+            state.planFinished();
+        });
+
+        assertEquals(Map.of(), boot());
+        assertEquals(Map.of("a.One", Set.of("a/Made")), shard().get("tests"));
+        assertEquals(Set.of(), shard().get("contextTests"));
+    }
+
+    /** The value of a future is still made for it, so somebody has something of the container that is gone. */
+    @Test
+    void aWindowThatIsStillOpenKeepsAContainerThatNothingReaches() {
+        java.util.concurrent.CompletableFuture<Object> pending = new java.util.concurrent.CompletableFuture<>();
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            leave(new Object(), "a/Made", pending);
+            recorder.testFinished("a.One");
+            recorder.testStarted("a.Two");
+            run("a/Completing");
+            pending.complete("done");
+            recorder.testFinished("a.Two");
+        });
+
+        assertEquals(Set.of("a/Made", "a/Completing"), boot().keySet());
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("contextTests"));
+    }
+
+    /** What is made between two test classes may be for the later one, so the start of that one decides nothing. */
+    @Test
+    void aContainerThatIsMadeBetweenTwoTestClassesIsDecidedAfterTheLaterOne() {
+        withWindows(() -> {
+            recorder.testStarted("a.One");
+            recorder.testFinished("a.One");
+            leave(held = new Object(), "a/Made");
+            recorder.testStarted("a.Two");
+            ContextLoads.destroyed(held, "DESTROY a.Context.destroyBeans");
+            recorder.testFinished("a.Two");
+        });
+
+        assertEquals(Map.of(), boot());
+        assertEquals(Map.of("a.One", Set.of("a/Made"), "a.Two", Set.of("a/Made")), shard().get("tests"));
+    }
+
+    /** One line at the end says what put classes into the boot set. Without a boot set there is no line. */
+    @Test
+    void theEndOfTheTestPlanNamesWhatPutClassesIntoTheBootSet() {
+        RecorderState recording = new RecorderState(":test", new ShardFile(directory, 7));
+        recording.agentAttached();
+        TestGateRecorder calls = new TestGateRecorder(recording);
+        ContextLoads before = ContextLoads.current;
+        ContextLoads.current = new ContextLoads(calls);
+        try {
+            assertEquals("", notesOf(() -> {
+                recording.planStarted();
+                calls.testStarted("a.Zero");
+                run(recording, "a/Free");
+                calls.testFinished("a.Zero");
+                recording.planFinished();
+            }));
+            String notes = notesOf(() -> {
+                recording.planStarted();
+                calls.testStarted("a.One");
+                ContextLoads.keepStarted(held = new StringBuilder(), "REFRESH a.Context.refresh");
+                run(recording, "a/Made");
+                ContextLoads.keepFinished("REFRESH a.Context.refresh");
+                calls.testFinished("a.One");
+                for (String test : List.of("a.Two", "a.Three")) {
+                    calls.testStarted(test);
+                    ContextLoads.callbackStarted();
+                    run(recording, "a/Asked");
+                    run(recording, test.replace('.', '/'));
+                    ContextLoads.callbackFinished();
+                    calls.testFinished(test);
+                }
+                recording.planFinished();
+            });
+
+            String origin = "the java.lang.StringBuilder made during test class a.One";
+            assertEquals("Test Gate: the boot set of this JVM of :test has methods of 4 class(es), and an edit of one of "
+                    + "them is a full run: 3 by callbacks in test classes that use something that is kept; 1 by "
+                    + origin + "; 2 test class(es) count as users of something that is kept because they started after "
+                    + origin + " was left", notes.lines().toList().getLast());
+            assertEquals(2, notes.lines().count(), notes);
+        } finally {
+            ContextLoads.current = before;
+        }
+    }
+
+    private static void run(RecorderState recording, String className) {
+        MethodEntry.hit(recording.store().register(className, "digest", List.of("run()V"), false).get("run()V"));
+    }
+
+    /** Stands for the test instance, or for a static field. */
+    private Object held;
+
+    /** The object is a parameter only, so that no variable of a test reaches it. */
+    private void leave(Object container, String made) {
+        leave(container, made, null);
+    }
+
+    private void leave(Object container, String made, Object result) {
+        ContextLoads.keepStarted(container, "REFRESH a.Context.refresh");
+        run(made);
+        ContextLoads.keepFinished(result, "REFRESH a.Context.refresh");
+    }
+
+    private void callback(String called) {
+        ContextLoads.callbackStarted();
+        run(called);
+        ContextLoads.callbackFinished();
+    }
+
+    private static String notesOf(Runnable work) {
+        java.io.PrintStream before = System.err;
+        java.io.ByteArrayOutputStream notes = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(notes, true));
+        try {
+            work.run();
+        } finally {
+            System.setErr(before);
+        }
+        return notes.toString();
+    }
+
     @Test
     void aBootDuringAKeepWindowBelongsToTheBootSetOnly() {
         recorder.testStarted("a.One");

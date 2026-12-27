@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.runtime;
 
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -7,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,11 +24,20 @@ import java.util.concurrent.ConcurrentSkipListSet;
  * held while the lock of {@link HitStore} is taken, never the other way round; {@link ContextLoads} may call this class
  * while holding its own lock (in {@code startKeep}), never the reverse. {@link #uncertain} takes no lock because class
  * loading calls it. Completion actions registered on a {@code CompletableFuture} call only {@link #keepFinished} on
- * whichever thread completes the future, without holding any lock of {@link ContextLoads}.
+ * whichever thread completes the future, without holding any lock of {@link ContextLoads}. The garbage collector is
+ * asked without a lock too, by the thread that starts a test class or ends the test plan.
  */
 final class RecorderState {
 
     private static final String INITIALIZER = "<clinit>()V";
+    /** What puts methods into the boot set, for {@link #summary}. A container has a text of its own. */
+    private static final String BOOTS = "boots of contexts";
+    private static final String OBJECTS = "objects of frameworks that nothing sees end";
+    private static final String CALLBACKS = "callbacks in test classes that use something that is kept";
+    private static final String BEFORE = "what ran before the first test class";
+    private static final int CAUSES = 5;
+    /** A context that a whole test run uses can make any number of objects. */
+    private static final int OBJECTS_OF_A_CONTAINER = 10_000;
 
     private final HitStore store = new HitStore();
     private final String task;
@@ -72,7 +83,18 @@ final class RecorderState {
     /** The containers that nothing hands out, so that any test class may read them: of these, the fresh ones. */
     private final Set<String> freshForAll = new HashSet<>();
     /** Of these, the ones that are kept and have not been destroyed. While there is one, every test class is a user. */
-    private final Set<String> keptForAll = new HashSet<>();
+    private final Set<String> keptForAll = new LinkedHashSet<>();
+    /** The class and the origin of each container that has not been destroyed, for the notes. */
+    private final Map<String, String> made = new HashMap<>();
+    /** How many test classes started while such a container was the first of {@link #keptForAll}. */
+    private final Map<String, Integer> usersByOrigin = new TreeMap<>();
+    /**
+     * The containers that nothing hands out and that have not been destroyed, each followed by what it made: whether
+     * something still reaches one of these objects says whether a later test class can.
+     */
+    private final Map<String, List<WeakReference<Object>>> objects = new HashMap<>();
+    /** The fresh containers that were there when a test class ended. The next one to start decides about them. */
+    private final Set<String> left = new HashSet<>();
     /** Segments that get no more hits, until the store is told after the next switch. */
     private final List<Segment> closing = new ArrayList<>();
     /** The segment that gets the hits now. */
@@ -87,7 +109,7 @@ final class RecorderState {
     private boolean finished;
 
     /** What a segment is credited to, apart from the test class that ends a gap. */
-    private record Credit(boolean boot, boolean gap, Set<String> tests, Set<String> fresh, boolean callbacks,
+    private record Credit(boolean boot, String cause, boolean gap, Set<String> tests, Set<String> fresh, boolean callbacks,
             Set<String> callbackOpeners, boolean usedIfEntered) {
     }
 
@@ -152,13 +174,35 @@ final class RecorderState {
     }
 
     void planFinished() {
+        decideLeft();
         String note;
+        String summary;
         synchronized (this) {
             runningPlans--;
             finished = isIdle();
-            note = write(finished);
+            Map<String, Set<String>> causes = new TreeMap<>();
+            note = write(finished, causes);
+            summary = finished ? summary(causes) : null;
         }
         print(note);
+        print(summary);
+    }
+
+    /** What put the most classes into the boot set. Only for the reader of the log: no shard has it. */
+    private String summary(Map<String, Set<String>> causes) {
+        if (causes.isEmpty()) {
+            return null;
+        }
+        Set<String> classes = new HashSet<>();
+        causes.values().forEach(classes::addAll);
+        List<String> parts = new ArrayList<>();
+        causes.entrySet().stream().sorted((a, b) -> b.getValue().size() - a.getValue().size()).limit(CAUSES)
+                .forEach(cause -> parts.add(cause.getValue().size() + " by " + cause.getKey()));
+        usersByOrigin.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(CAUSES)
+                .forEach(origin -> parts.add(origin.getValue() + " test class(es) count as users of something "
+                        + "that is kept because they started after " + origin.getKey() + " was left"));
+        return "Test Gate: the boot set of this JVM of " + task + " has methods of " + classes.size()
+                + " class(es), and an edit of one of them is a full run: " + String.join("; ", parts);
     }
 
     /**
@@ -183,9 +227,12 @@ final class RecorderState {
     }
 
     /** The same for the class of a suite, which stays the test class for all that its members do. */
-    synchronized void suiteStarted(String suiteClass) {
-        openSuites.add(suiteClass);
-        testStarted(suiteClass);
+    void suiteStarted(String suiteClass) {
+        decideLeft();
+        synchronized (this) {
+            openSuites.add(suiteClass);
+            started(suiteClass);
+        }
     }
 
     /**
@@ -194,13 +241,95 @@ final class RecorderState {
      *
      * @return the test class that the initializer belongs to, for the call of {@link #testFinished}
      */
-    synchronized String initializerStarted(String testClass) {
-        String owner = openSuites.size() == 1 ? openSuites.iterator().next() : testClass;
-        testStarted(owner);
-        return owner;
+    String initializerStarted(String testClass) {
+        decideLeft();
+        synchronized (this) {
+            String owner = openSuites.size() == 1 ? openSuites.iterator().next() : testClass;
+            started(owner);
+            return owner;
+        }
     }
 
-    synchronized void testStarted(String testClass) {
+    void testStarted(String testClass) {
+        decideLeft();
+        started(testClass);
+    }
+
+    /**
+     * Decides about the containers that the last test class left. The engine lets go of the test instance only after it
+     * has reported the end of the class, so this is the first moment that can tell. The collector says what is still
+     * reached. It is asked only if something was left, and here, so that no result depends on when it runs by itself. A
+     * JVM that ignores the question keeps everything.
+     */
+    private void decideLeft() {
+        synchronized (this) {
+            if (left.isEmpty() || !openTests.isEmpty()) {
+                return;
+            }
+        }
+        System.gc();
+        List<String> notes = new ArrayList<>();
+        synchronized (this) {
+            store.collect();
+            for (String container : List.copyOf(left)) {
+                forgetIfNotOfTheProject(container);
+                Object reached = reached(container);
+                if (isGone(container)) {
+                    settle(container, false);
+                } else {
+                    keep(container, reached == null ? null : reached.getClass().getName(), lastTest, notes);
+                }
+            }
+            // One that was kept before ends in the same way: from now on nobody can read it.
+            keptForAll.removeIf(this::isGone);
+            objects.keySet().removeIf(container -> !fresh.containsKey(container) && !keptForAll.contains(container));
+            begin();
+        }
+        notes.forEach(RecorderState::print);
+    }
+
+    /**
+     * What a container made counts only if code of the project ran in its windows. Otherwise nobody can miss such code,
+     * and a library may keep what it read with a container of its own, as Spring does with the SQL error codes.
+     */
+    private void forgetIfNotOfTheProject(String container) {
+        List<WeakReference<Object>> known = objects.get(container);
+        if (known != null && fresh.get(container).stream().allMatch(segment -> segment.entered.isEmpty())) {
+            known.subList(1, known.size()).clear();
+        }
+    }
+
+    /** In an open window something is still made for the container, for example the value of a future. */
+    private boolean isGone(String container) {
+        return objects.containsKey(container) && reached(container) == null && !openKeeps.contains(container);
+    }
+
+    /** The container or something that it made, if somebody still has it. */
+    private Object reached(String container) {
+        for (WeakReference<Object> object : objects.getOrDefault(container, List.of())) {
+            Object reached = object.get();
+            if (reached != null) {
+                return reached;
+            }
+        }
+        return null;
+    }
+
+    /** The container is kept, and if it costs the later test classes their precision, a note says so. */
+    private void keep(String container, String type, String testClass, List<String> notes) {
+        boolean readByAll = freshForAll.contains(container);
+        settle(container, true);
+        // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set. One note is enough.
+        if (readByAll && notes.isEmpty()) {
+            notes.add("Test Gate: a bean factory or an application context that was made during test class "
+                    + testClass + " was not destroyed when the class ended. Nothing says who reads it, so every "
+                    + "test class after it counts as a user of what is kept"
+                    + (type == null ? "" : ". Something still reaches it, or what it made: an object of the class "
+                            + type));
+        }
+    }
+
+    private synchronized void started(String testClass) {
         if (openTests.merge(testClass, 1, Integer::sum) > 1) {
             return;
         }
@@ -215,6 +344,9 @@ final class RecorderState {
         }
         openGaps.clear();
         forget(Credit::gap);
+        if (!keptForAll.isEmpty()) {
+            usersByOrigin.merge(origin(keptForAll.iterator().next()), 1, Integer::sum);
+        }
         if (contextUsedInGap || !keptForAll.isEmpty()) {
             contextUsedInGap = false;
             contextTests.add(testClass);
@@ -232,12 +364,12 @@ final class RecorderState {
     }
 
     void testFinished(String testClass) {
-        print(finished(testClass));
+        finished(testClass).forEach(RecorderState::print);
     }
 
-    /** @return a note for the build, or null */
-    private synchronized String finished(String testClass) {
-        String note = null;
+    /** @return notes for the build */
+    private synchronized List<String> finished(String testClass) {
+        List<String> notes = new ArrayList<>();
         Integer depth = openTests.get(testClass);
         if (depth == null) {
             uncertain("Test class " + testClass + " finished but never started");
@@ -249,20 +381,19 @@ final class RecorderState {
             }
             openTests.remove(testClass);
             openSuites.remove(testClass);
-            // Whatever lives on now is there for the test classes that follow.
-            int readByAll = keptForAll.size();
-            List.copyOf(fresh.keySet()).forEach(container -> settle(container, true));
-            if (keptForAll.size() > readByAll) {
-                // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set.
-                note = "Test Gate: a bean factory or an application context that was made during test class "
-                        + testClass + " was not destroyed when the class ended. Nothing says who reads it, so every "
-                        + "test class after it counts as a user of what is kept";
+            // Whatever lives on now is there for the test classes that follow, unless nothing reaches it by then.
+            for (String container : List.copyOf(fresh.keySet())) {
+                if (objects.containsKey(container)) {
+                    left.add(container);
+                } else {
+                    keep(container, null, testClass, notes);
+                }
             }
             forget(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
             begin();
         }
-        return note;
+        return notes;
     }
 
     synchronized void bootStarted(String contextId) {
@@ -286,12 +417,45 @@ final class RecorderState {
         }
     }
 
+    /** @param object the container, for {@link #decideLeft} */
+    synchronized void containerStarted(String container, boolean handedOut, WeakReference<Object> object) {
+        containerStarted(container, handedOut);
+        Object known = object.get();
+        made.put(container, (known == null ? "a container" : "the " + known.getClass().getName()) + " made "
+                + (!openTests.isEmpty() ? "during test class " + openTests.keySet().iterator().next()
+                        : lastTest != null ? "after test class " + lastTest : "before the first test class"));
+        // The context cache reaches what it hands out, and it says when that ends.
+        if (!handedOut) {
+            objects.put(container, new ArrayList<>(List.of(object)));
+        }
+    }
+
+    synchronized void containerMade(String container, Object object) {
+        List<WeakReference<Object>> known = objects.get(container);
+        // The JVM keeps such an object for itself, and it leads to nothing of the project.
+        if (known != null && !(object instanceof String || object instanceof Number || object instanceof Boolean
+                || object instanceof Character || object instanceof Enum || object instanceof Class
+                || object instanceof ClassLoader)) {
+            known.add(new WeakReference<>(object));
+            if (known.size() > OBJECTS_OF_A_CONTAINER) {
+                // Without them it stays kept.
+                objects.remove(container);
+            }
+        }
+    }
+
+    private String origin(String container) {
+        return made.getOrDefault(container, "a container");
+    }
+
     synchronized void containerDestroyed(String container) {
-        keptForAll.remove(container);
+        objects.remove(container);
         if (fresh.containsKey(container)) {
-            settle(container, false);
+            // Its test class has ended already if it was left, so it lived on.
+            settle(container, left.contains(container));
             begin();
         }
+        keptForAll.remove(container);
     }
 
     /**
@@ -314,6 +478,8 @@ final class RecorderState {
             freshForAll.add(other);
         }
         Arrays.fill(known, null);
+        objects.remove(container);
+        left.remove(container);
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
             if (segment.fresh.add(other)) {
@@ -382,6 +548,11 @@ final class RecorderState {
     }
 
     synchronized Map<String, Object> toShard(boolean complete) {
+        return toShard(complete, new TreeMap<>());
+    }
+
+    /** @param causes gets what put classes into the boot set, with these classes */
+    private Map<String, Object> toShard(boolean complete, Map<String, Set<String>> causes) {
         store.collect();
         Map<String, Set<String>> boot = new TreeMap<>();
         Map<String, Set<String>> tests = new TreeMap<>();
@@ -416,6 +587,9 @@ final class RecorderState {
                 boolean ownOfNext = segment.next != null && isOwn(className, segment.next);
                 if (inBoot || (segment.first && !ownOfNext)) {
                     boot.computeIfAbsent(className, key -> new TreeSet<>()).add(method.signature());
+                    causes.computeIfAbsent(!inBoot ? BEFORE : segment.boot ? segment.cause
+                            : !segment.fresh.isEmpty() ? origin(segment.fresh.iterator().next()) : CALLBACKS,
+                            key -> new HashSet<>()).add(className);
                 }
                 if (segment.next != null) {
                     tests.get(segment.next).add(className);
@@ -473,6 +647,8 @@ final class RecorderState {
         boolean boot = !credited || kept || object || (callbacks && callbackFromTheStart);
         Set<String> waiting = boot ? Set.of() : Set.copyOf(containers);
         boolean callbackCredit = !boot && callbacks;
+        String cause = !boot ? null : !credited ? BOOTS : object ? OBJECTS : !kept ? CALLBACKS
+                : origin(openKeeps.stream().filter(container -> !fresh.containsKey(container)).findFirst().orElseThrow());
         Set<String> openers = callbackCredit && !carriedCallbackOpeners.isEmpty()
                 ? Set.copyOf(carriedCallbackOpeners) : Set.of();
         // Nothing says who else uses what an object keeps, so only what ran in the window tells that it was used.
@@ -484,10 +660,11 @@ final class RecorderState {
             // Also a test class that starts while the window is open.
             contextUsed();
         }
-        Segment current = reusable.computeIfAbsent(new Credit(boot, gap, tests, waiting, callbackCredit, openers,
-                usedIfEntered), credit -> {
+        Segment current = reusable.computeIfAbsent(new Credit(boot, cause, gap, tests, waiting, callbackCredit,
+                openers, usedIfEntered), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
+            segment.cause = cause;
             segment.callbacks = credit.callbacks;
             segment.callbackOpeners.addAll(credit.callbackOpeners);
             segment.usedIfEntered = usedIfEntered;
@@ -518,14 +695,20 @@ final class RecorderState {
     /** The fate of a container is known, and with it what its segments are. {@link #begin} must follow. */
     private void settle(String container, boolean kept) {
         Arrays.fill(known, null);
+        left.remove(container);
         if (freshForAll.remove(container) && kept) {
             keptForAll.add(container);
             contextTests.addAll(openTests.keySet());
+        }
+        String origin = origin(container);
+        if (!kept) {
+            made.remove(container);
         }
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
             if (kept) {
                 segment.boot = true;
+                segment.cause = origin;
                 segment.fresh.forEach(other -> fresh.get(other).remove(segment));
                 segment.fresh.clear();
                 contextTests.addAll(users(segment));
@@ -542,8 +725,8 @@ final class RecorderState {
         reusable.values().remove(segment);
         boolean callbackCredit = !segment.boot && segment.callbacks;
         Segment same = segment.gap ? null
-                : reusable.putIfAbsent(new Credit(segment.boot, false, Set.copyOf(segment.tests), Set.of(),
-                        callbackCredit, callbackCredit ? Set.copyOf(segment.callbackOpeners) : Set.of(), false),
+                : reusable.putIfAbsent(new Credit(segment.boot, segment.cause, false, Set.copyOf(segment.tests),
+                        Set.of(), callbackCredit, callbackCredit ? Set.copyOf(segment.callbackOpeners) : Set.of(), false),
                         segment);
         if (same != null) {
             store.merge(segment, same);
@@ -569,11 +752,15 @@ final class RecorderState {
 
     /** @return a note for the build, or null */
     private String write(boolean complete) {
+        return write(complete, new TreeMap<>());
+    }
+
+    private String write(boolean complete, Map<String, Set<String>> causes) {
         if (shard == null) {
             return null;
         }
         try {
-            shard.write(ShardJson.write(toShard(complete)));
+            shard.write(ShardJson.write(toShard(complete, causes)));
             return null;
         } catch (Throwable e) {
             uncertain("The shard could not be written: " + Failures.text(e));

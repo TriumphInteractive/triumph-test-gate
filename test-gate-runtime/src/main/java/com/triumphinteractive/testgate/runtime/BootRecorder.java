@@ -1,5 +1,7 @@
 package com.triumphinteractive.testgate.runtime;
 
+import java.lang.ref.WeakReference;
+
 /** The part of {@link TestGateRecorder} that {@link ContextLoads} reports to. */
 interface BootRecorder {
 
@@ -20,6 +22,15 @@ interface BootRecorder {
 
     /** @param handedOut the TestContext framework hands the container to the test classes, so it is known who uses it */
     void containerStarted(String container, boolean handedOut);
+
+    /** @param object the container, so that its end shows without {@link #containerDestroyed} once nothing reaches it */
+    default void containerStarted(String container, boolean handedOut, WeakReference<Object> object) {
+        containerStarted(container, handedOut);
+    }
+
+    /** The container made an object that it keeps, and that may outlive it: somebody can have put it elsewhere. */
+    default void containerMade(String container, Object object) {
+    }
 
     void containerDestroyed(String container);
 

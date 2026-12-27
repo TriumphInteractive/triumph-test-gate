@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.runtime;
 
+import java.lang.ref.WeakReference;
 import java.util.function.Consumer;
 
 /**
@@ -89,6 +90,21 @@ public final class TestGateRecorder implements BootRecorder {
     @Override
     public void containerStarted(String container, boolean handedOut) {
         run(recorder -> recorder.containerStarted(container, handedOut));
+    }
+
+    /**
+     * The same with the container itself. If it is left at the end of the test class and nothing reaches it or what it
+     * made when the next one starts, or when the test plan ends, no later test class can read it: it counts as
+     * destroyed in time.
+     */
+    @Override
+    public void containerStarted(String container, boolean handedOut, WeakReference<Object> object) {
+        run(recorder -> recorder.containerStarted(container, handedOut, object));
+    }
+
+    @Override
+    public void containerMade(String container, Object object) {
+        run(recorder -> recorder.containerMade(container, object));
     }
 
     /** A container that nothing hands out. */

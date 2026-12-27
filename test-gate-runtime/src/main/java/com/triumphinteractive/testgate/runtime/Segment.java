@@ -23,6 +23,8 @@ final class Segment {
     final Set<String> tests = new TreeSet<>();
     /** The hits also belong to the boot set. */
     boolean boot;
+    /** What did that, for the note at the end of the recording, or null while they do not. */
+    String cause;
     /** Containers that have not outlived a test class yet. If one of them does, the hits also belong to the boot set. */
     final Set<String> fresh = new HashSet<>();
     /** A callback ran. The hits also belong to the boot set if a test class of the segment uses something that is kept. */

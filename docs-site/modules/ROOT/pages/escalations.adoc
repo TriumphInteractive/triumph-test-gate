@@ -330,7 +330,7 @@ For libraries that this table does not know, the gate looks at _callbacks_: meth
 
 Three setups make this much wider:
 
-* *A context that a test makes and does not close*, in a static field or in a local variable, or an application that a test starts and leaves running. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. The recording writes a line that begins with `Test Gate: a bean factory or an application context` and names the test class to the error output of the tests, which is in the test report. Close what a test opens, for example with try-with-resources.
+* *A context that a test makes and does not close*, or an application that a test starts and leaves running, if anything still reaches it or one of its beans when the next test class starts: a static field, a thread, or a shutdown hook. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. The recording writes a line that begins with `Test Gate: a bean factory or an application context` and names the test class to the error output of the tests, which is in the test report. Close what a test opens, for example with try-with-resources.
 * *Results that arrive later.* See <<late-results>>.
 * *Slow lazy beans on background threads.* While such a bean is created, code that other threads run counts as startup too.
 

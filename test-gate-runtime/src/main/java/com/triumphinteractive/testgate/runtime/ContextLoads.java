@@ -608,6 +608,9 @@ public final class ContextLoads {
         if (!call.keeps() && call.kind != Kind.NESTED) {
             return;
         }
+        if (call.kind == Kind.KEEP || call.kind == Kind.OBJECT) {
+            recorder.containerMade(call.window, result);
+        }
         if (result.getClass() == CompletableFuture.class) {
             CompletableFuture<?> future = (CompletableFuture<?>) result;
             if (!future.isDone()) {
@@ -754,11 +757,12 @@ public final class ContextLoads {
             }
         }
         String id = "container-" + ++containerCount;
-        containers.add(new Container(new WeakReference<>(container), id));
+        Container added = new Container(new WeakReference<>(container), id);
+        containers.add(added);
         // What a load of the TestContext framework makes is part of the context that it hands out.
         boolean handedOut = open.get().calls.stream().anyMatch(call -> call.kind == Kind.MISS);
         // Here, so that no other thread opens a window of this container first.
-        recorder.containerStarted(id, handedOut);
+        recorder.containerStarted(id, handedOut, added.object);
         return new Call(kind, name, id, null);
     }
 
