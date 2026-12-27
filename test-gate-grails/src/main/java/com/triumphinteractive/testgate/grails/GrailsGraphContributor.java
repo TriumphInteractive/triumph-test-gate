@@ -16,20 +16,25 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /** Links GSP files, layouts, tag libraries, URL mappings, and beans that are injected by name. */
 public final class GrailsGraphContributor implements GraphContributor {
 
     static final String ADAPTER = "grails";
+    private static final Pattern NO_NAME = Pattern.compile("[/.\\s]*");
 
     @Override
     public String adapter() {
@@ -60,8 +65,7 @@ public final class GrailsGraphContributor implements GraphContributor {
         private final Map<String, GspPage> pages = new TreeMap<>();
         private final Map<String, Controller> controllers = new TreeMap<>();
         private final List<TagLib> tagLibs = new ArrayList<>();
-        private final Deque<Rendering> pending = new ArrayDeque<>();
-        private final Set<Rendering> seen = new HashSet<>();
+        private final Map<Rendering, Set<String>> references = new HashMap<>();
         private CompiledViews compiled;
         private Views views;
 
@@ -175,8 +179,12 @@ public final class GrailsGraphContributor implements GraphContributor {
             }
         }
 
-        /** The class with its closures, project base classes, and project traits. */
         private ClassStrings withInherited(String name) {
+            return ClassStrings.merge(family(name).stream().map(classes::get).filter(Objects::nonNull).toList());
+        }
+
+        /** The class with its closures, project base classes, and project traits. */
+        private Set<String> family(String name) {
             Set<String> names = new LinkedHashSet<>();
             Deque<String> open = new ArrayDeque<>(List.of(name));
             while (!open.isEmpty()) {
@@ -193,7 +201,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                     names.add(nested);
                 }
             }
-            return ClassStrings.merge(names.stream().map(classes::get).filter(strings -> strings != null).toList());
+            return names;
         }
 
         private void linkControllers() {
@@ -205,27 +213,29 @@ public final class GrailsGraphContributor implements GraphContributor {
                     found.addAll(views.below(directory));
                 }
                 for (String string : controller.strings().strings) {
-                    found.addAll(named(string, controller.name()));
+                    found.addAll(named(string, true, controller.name(), controller.name()));
                     found.addAll(views.layouts(Name.literal(string)));
                     linkInlinePage(route, string, controller.name());
                 }
-                for (String view : found) {
-                    sink.edge(route, viewFiles.get(view), "renders");
-                    pending.add(new Rendering(view, controller.name()));
-                }
+                render(route, found, controller.name());
             }
         }
 
-        /** Pages that a string constant can mean. A constant that ends in the middle is the start of a GString. */
-        private Set<String> named(String string, String viewContext) {
-            if (string.isBlank() || string.equals("/") || string.indexOf('\n') >= 0) {
+        /**
+         * Pages that a string constant can mean.
+         *
+         * @param start a constant that is no page itself can be the start of the name of one. One without any letter, such
+         *              as {@code //} or {@code ../}, does not say of which
+         */
+        private Set<String> named(String string, boolean start, String viewContext, String templateContext) {
+            if (NO_NAME.matcher(string).matches() || string.indexOf('\n') >= 0) {
                 return Set.of();
             }
             Set<String> found = new TreeSet<>(views.views(Name.literal(string), viewContext));
-            found.addAll(views.templates(Name.literal(string), viewContext));
-            if (found.isEmpty() && string.indexOf('/') >= 0 && string.length() > 1) {
+            found.addAll(views.templates(Name.literal(string), templateContext));
+            if (found.isEmpty() && start && string.indexOf('/') >= 0) {
                 found.addAll(views.views(new Name(string, true), viewContext));
-                found.addAll(views.templates(new Name(string, true), viewContext));
+                found.addAll(views.templates(new Name(string, true), templateContext));
             }
             return found;
         }
@@ -233,6 +243,9 @@ public final class GrailsGraphContributor implements GraphContributor {
         /**
          * Services, jobs, tests, and other classes can render a page without a controller. They get a direct edge.
          * URL mappings are linked through routes, because their closures always run at boot.
+         *
+         * <p>Most strings with a slash are addresses. In a class that neither renders nor reads pages itself, one that
+         * is no page counts as the start of a name only if the code continues it or if it ends with a slash.
          */
         private void linkClasses() {
             Set<String> readers = new HashSet<>();
@@ -241,24 +254,39 @@ public final class GrailsGraphContributor implements GraphContributor {
                     readers.add(GrailsNames.topLevel(name));
                 }
             });
+            Map<String, Boolean> renderers = new HashMap<>();
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
-                ClassStrings owner = classes.get(GrailsNames.topLevel(entry.getKey()));
+                String topLevel = GrailsNames.topLevel(entry.getKey());
+                ClassStrings owner = classes.get(topLevel);
                 String artefact = owner == null ? null : owner.artefact();
                 if ("Controller".equals(artefact) || "UrlMappings".equals(artefact)) {
                     continue;
                 }
-                boolean inRequest = "TagLib".equals(artefact) || "Interceptor".equals(artefact);
+                boolean interceptor = "Interceptor".equals(artefact);
+                boolean inRequest = interceptor || "TagLib".equals(artefact);
+                boolean reads = readers.contains(topLevel);
+                boolean renders = renderers.computeIfAbsent(topLevel, name -> reads || family(name).stream()
+                        .map(classes::get).anyMatch(member -> member != null
+                                && (member.namesPageArgument() || !inRequest && member.usesPageTypes())));
                 String pageContext = inRequest ? Views.ANY_CONTEXT : Views.DETACHED_CONTEXT;
+                // Only templates are relative to the controller in a tag library: it includes a view by its address.
+                String viewContext = interceptor && renders ? Views.ANY_CONTEXT : "";
+                String templateContext = inRequest && renders ? Views.ANY_CONTEXT : "";
                 String node = NodeIds.classNode(entry.getKey());
+                Set<String> found = new TreeSet<>();
                 for (String string : entry.getValue().strings) {
-                    for (String view : named(string, inRequest ? Views.ANY_CONTEXT : "")) {
-                        sink.edge(node, viewFiles.get(view), "renders");
-                        if (readers.contains(GrailsNames.topLevel(entry.getKey()))) {
-                            sink.edge(node, viewFiles.get(view), EdgeKinds.READS);
-                        }
-                        pending.add(new Rendering(view, pageContext));
-                    }
+                    boolean start = renders || string.endsWith("/") || entry.getValue().starts.contains(string);
+                    found.addAll(named(string, start, viewContext, templateContext));
                     linkInlinePage(node, string, pageContext);
+                }
+                for (String view : found) {
+                    linkPage(node, view);
+                    if (reads) {
+                        sink.edge(node, viewFiles.get(view), EdgeKinds.READS);
+                    }
+                }
+                if (renders) {
+                    render(node, found, pageContext);
                 }
             }
         }
@@ -274,7 +302,9 @@ public final class GrailsGraphContributor implements GraphContributor {
                 return;
             }
             try {
-                linkReferences(node, GspPage.parse(string), viewContext);
+                GspPage page = GspPage.parse(string);
+                linkTags(node, page);
+                render(node, references(page, viewContext), viewContext);
             } catch (IllegalArgumentException notAPage) {
                 for (TagLib tagLib : tagLibs) {
                     if (string.contains("<" + tagLib.namespace() + ":")) {
@@ -304,25 +334,79 @@ public final class GrailsGraphContributor implements GraphContributor {
             }
         }
 
-        /** Relative names depend on the controller of the request, so a page is linked once for each context. */
+        /**
+         * Edges of the page itself, with relative names as in the directory of the page. What another request finds for
+         * them belongs to whoever renders the page there, see {@link #render}. An edge of the page would lead from
+         * each user of a shared page to the pages of all controllers.
+         */
         private void linkPages() {
-            for (String view : viewFiles.keySet()) {
-                int slash = view.lastIndexOf('/');
-                pending.add(new Rendering(view, slash < 0 ? "" : view.substring(0, slash)));
+            for (Map.Entry<String, String> entry : viewFiles.entrySet()) {
+                String view = entry.getKey();
+                linkTags(entry.getValue(), pages.get(view));
+                references(view, directory(view)).forEach(target -> linkPage(entry.getValue(), target));
+                render(entry.getValue(), Set.of(view), directory(view));
             }
-            while (!pending.isEmpty()) {
-                Rendering next = pending.remove();
-                GspPage page = pages.get(next.page());
-                if (page != null && seen.add(next)) {
-                    String node = viewFiles.get(next.page());
-                    linkReferences(node, page, next.context());
-                    if (!page.namesLayout && !Views.isTemplate(next.page()) && !next.page().startsWith("layouts/")
-                            && isRequestContext(next.context())) {
-                        // The layout comes from a naming convention, a static property, or the configuration.
-                        link(node, views.layouts(Name.ANY), next.context());
+        }
+
+        /** Links a class, route, or page to what it renders, and to what these pages refer to only in this context. */
+        private void render(String node, Collection<String> starts, String viewContext) {
+            starts.forEach(view -> linkPage(node, view));
+            Set<String> seen = new HashSet<>(starts);
+            Deque<String> open = new ArrayDeque<>(seen);
+            while (!open.isEmpty()) {
+                String view = open.remove();
+                Set<String> linked = references(view, directory(view));
+                for (String target : references(view, viewContext)) {
+                    if (!linked.contains(target)) {
+                        linkPage(node, target);
+                    }
+                    if (seen.add(target)) {
+                        open.add(target);
                     }
                 }
             }
+        }
+
+        private void linkPage(String node, String view) {
+            if (!viewFiles.get(view).equals(node)) {
+                sink.edge(node, viewFiles.get(view), "renders");
+            }
+        }
+
+        private static String directory(String view) {
+            int slash = view.lastIndexOf('/');
+            return slash < 0 ? "" : view.substring(0, slash);
+        }
+
+        /** Pages that a page refers to. Relative names depend on the controller of the request. */
+        private Set<String> references(String view, String viewContext) {
+            Rendering rendering = new Rendering(view, viewContext);
+            Set<String> found = references.get(rendering);
+            if (found == null) {
+                GspPage page = pages.get(view);
+                found = references(page, viewContext);
+                if (!page.namesLayout && !Views.isTemplate(view) && !view.startsWith("layouts/")
+                        && isRequestContext(viewContext)) {
+                    // The layout comes from a naming convention, a static property, or the configuration.
+                    found.addAll(views.layouts(Name.ANY));
+                }
+                references.put(rendering, found);
+            }
+            return found;
+        }
+
+        private Set<String> references(GspPage page, String viewContext) {
+            Set<String> found = new TreeSet<>();
+            if (page.unknown) {
+                found.addAll(viewFiles.keySet());
+            }
+            page.templates.forEach(name -> found.addAll(views.templates(name.lookedUp(), viewContext)));
+            page.views.forEach(name -> found.addAll(views.views(name.lookedUp(), viewContext)));
+            page.layouts.forEach(name -> found.addAll(views.layouts(name.lookedUp())));
+            if (page.tags.stream().anyMatch(tag -> tag.namespace().equals("f"))) {
+                found.addAll(views.fieldTemplates(viewContext));
+            }
+            return found;
         }
 
         /** Whether a controller, a URL mapping, or a tag renders the page, so that Grails may choose a layout. */
@@ -331,57 +415,20 @@ public final class GrailsGraphContributor implements GraphContributor {
                     || controllers.values().stream().anyMatch(controller -> controller.name().equals(viewContext));
         }
 
-        private void linkReferences(String node, GspPage page, String viewContext) {
-            if (page.unknown) {
-                link(node, viewFiles.keySet(), viewContext);
-                tagLibs.forEach(tagLib -> sink.edge(node, NodeIds.classNode(tagLib.className()), "tag"));
-                controllers.values().forEach(controller -> {
+        /** Tag libraries that a page uses, and controllers that it includes. A link runs nothing. */
+        private void linkTags(String node, GspPage page) {
+            for (Controller controller : controllers.values()) {
+                if (page.unknown || page.controllers.stream().anyMatch(name -> matches(name, controller.name()))) {
                     sink.edge(node, NodeIds.classNode(controller.className()), "include");
                     sink.edge(node, NodeIds.controllerViews(controller.name()), "include");
-                });
-                return;
-            }
-            page.templates.forEach(name -> link(node, views.templates(name.lookedUp(), viewContext), viewContext));
-            page.views.forEach(name -> link(node, views.views(name.lookedUp(), viewContext), viewContext));
-            page.layouts.forEach(name -> link(node, views.layouts(name.lookedUp()), viewContext));
-            for (Name name : page.controllers) {
-                for (Controller controller : controllers.values()) {
-                    if (matches(name, controller.name())) {
-                        sink.edge(node, NodeIds.classNode(controller.className()), "include");
-                        sink.edge(node, NodeIds.controllerViews(controller.name()), "include");
-                    }
                 }
             }
-            for (GspPage.Tag tag : page.tags) {
-                if (tag.namespace().equals("f")) {
-                    linkFieldTemplates(node, viewContext);
+            for (TagLib tagLib : tagLibs) {
+                if (page.unknown || page.tags.stream().anyMatch(tag ->
+                        (tagLib.unknownNamespace() || tagLib.namespace().equals(tag.namespace()))
+                                && (tag.name().dynamic() || tagLib.tags().contains(tag.name().text())))) {
+                    sink.edge(node, NodeIds.classNode(tagLib.className()), "tag");
                 }
-                for (TagLib tagLib : tagLibs) {
-                    if ((tagLib.unknownNamespace() || tagLib.namespace().equals(tag.namespace()))
-                            && (tag.name().dynamic() || tagLib.tags().contains(tag.name().text()))) {
-                        sink.edge(node, NodeIds.classNode(tagLib.className()), "tag");
-                    }
-                }
-            }
-        }
-
-        /** The fields plugin chooses templates by controller, property, and type. */
-        private void linkFieldTemplates(String node, String viewContext) {
-            Set<String> candidates = new TreeSet<>(views.below("_fields"));
-            for (String view : views.paths()) {
-                if (Views.isTemplate(view) && view.indexOf('/') != view.lastIndexOf('/')) {
-                    candidates.add(view);
-                }
-            }
-            link(node, candidates, viewContext);
-        }
-
-        private void link(String node, Collection<String> targets, String viewContext) {
-            for (String target : targets) {
-                if (!viewFiles.get(target).equals(node)) {
-                    sink.edge(node, viewFiles.get(target), "renders");
-                }
-                pending.add(new Rendering(target, viewContext));
             }
         }
 
@@ -390,6 +437,17 @@ public final class GrailsGraphContributor implements GraphContributor {
         }
 
         private void linkMappings() throws IOException {
+            Map<String, Set<String>> testAddresses = new TreeMap<>();
+            classes.forEach((name, strings) -> {
+                if (context.classes().get(name).testClass()) {
+                    for (String string : strings.strings) {
+                        String address = UrlMapping.address(string);
+                        if (address != null) {
+                            testAddresses.computeIfAbsent(address, key -> new TreeSet<>()).add(name);
+                        }
+                    }
+                }
+            });
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
                 String source = context.classes().get(entry.getKey()).sourceFile();
                 if (!"UrlMappings".equals(entry.getValue().artefact())) {
@@ -410,9 +468,9 @@ public final class GrailsGraphContributor implements GraphContributor {
                 for (UrlMapping mapping : mappings) {
                     if (mapping.hasControllerVariable()) {
                         controllers.values().forEach(controller ->
-                                linkMapping(entry.getKey(), mapping.forController(controller.name())));
+                                linkMapping(entry.getKey(), mapping.forController(controller.name()), testAddresses));
                     } else {
-                        linkMapping(entry.getKey(), mapping);
+                        linkMapping(entry.getKey(), mapping, testAddresses);
                     }
                 }
             }
@@ -422,7 +480,7 @@ public final class GrailsGraphContributor implements GraphContributor {
         private void linkUnknownMappings(String mappingsClass) {
             String route = NodeIds.httpRoute("*", "/**");
             sink.edge(route, NodeIds.classNode(mappingsClass), "mapping");
-            link(route, viewFiles.keySet(), "");
+            render(route, viewFiles.keySet(), "");
             for (Controller controller : controllers.values()) {
                 sink.edge(route, NodeIds.classNode(controller.className()), "mapping");
                 sink.edge(route, NodeIds.controllerViews(controller.name()), "mapping");
@@ -435,7 +493,8 @@ public final class GrailsGraphContributor implements GraphContributor {
             }
         }
 
-        private void linkMapping(String mappingsClass, UrlMapping mapping) {
+        /** @param testAddresses addresses in the strings of test classes, with these classes */
+        private void linkMapping(String mappingsClass, UrlMapping mapping, Map<String, Set<String>> testAddresses) {
             String route = NodeIds.httpRoute(mapping.method(), mapping.pattern());
             sink.edge(route, NodeIds.classNode(mappingsClass), "mapping");
             if (mapping.controller() != null) {
@@ -447,14 +506,14 @@ public final class GrailsGraphContributor implements GraphContributor {
                 }
             }
             if (mapping.view() != null) {
-                link(route, views.views(mapping.view(), ""), "");
+                render(route, views.views(mapping.view(), ""), "");
             }
-            for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
-                if (context.classes().get(entry.getKey()).testClass()
-                        && entry.getValue().strings.stream().anyMatch(mapping::matches)) {
-                    sink.edge(NodeIds.classNode(entry.getKey()), route, "http");
+            Predicate<String> matches = mapping.addresses();
+            testAddresses.forEach((address, tests) -> {
+                if (matches.test(address)) {
+                    tests.forEach(test -> sink.edge(NodeIds.classNode(test), route, "http"));
                 }
-            }
+            });
         }
 
         private void linkBeans() throws IOException {
@@ -479,6 +538,9 @@ public final class GrailsGraphContributor implements GraphContributor {
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
                 Set<String> names = new TreeSet<>(entry.getValue().properties);
                 names.addAll(entry.getValue().strings);
+                // A container gives a bean to its caller by a string or as a property, never as the name of a method.
+                entry.getValue().called.stream().filter(name -> !entry.getValue().properties.contains(name))
+                        .forEach(names::remove);
                 names.retainAll(beans.keySet());
                 for (String bean : names) {
                     for (String type : beans.get(bean)) {

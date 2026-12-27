@@ -1182,6 +1182,29 @@ by `_`; the code source is `file:/groovy/script`.
   section 6 do not apply to it, nor do its digests. The boot view rule needs a boot method of the page itself (section 6). The walk crosses `gsp-class` edges in both directions.
 - `route:grails-artefacts -> class:X`, kind `name`, marks artefacts that Grails finds by convention: an added or deleted `X` is
   `DISCOVERABLE_CLASS` even if other classes refer to it.
+- Links between classes and pages (**Changed**, a page or service of a large application reached nearly every test):
+  - A string constant of a class names a page if a page has exactly this name. Otherwise it counts as the start of a name
+    if it has a slash and the class is a controller, renders or reads pages itself (an argument `view` or `template`, a
+    bean `groovyPage*`, a type of the page libraries, a string with `.gsp` or `grails-app/views`), or if the code
+    continues the constant (a part of a GString or of a concatenation in Java), or if it ends with a slash. `/contact` in
+    any other class is an address. A constant of only slashes, dots, and spaces names nothing. `grails-app/views/` still
+    stands for every page in every class, because a class can get the rest of the path from another one.
+  - An interceptor that has such an argument renders views and templates relative to any controller, a tag library only
+    templates: Grails 8.0.2 and 9.0.0-M1 include a view of a tag library by its address.
+  - A relative name in a page means another file for each controller. The edge of the page is the one for its own
+    directory. What it means in another request is an edge of whoever renders the page there: the route
+    `controller-views`, the route of a mapping, or the class. An edge of the page would join all controllers.
+  - Only code of a page calls tags: tags with their attributes, `${}`, `<% %>`, and the other forms of the page compiler.
+    `grid.render(data)` in a script is text. A link to a controller is no edge, `include` is one.
+  - A tag of the fields plugin leads to the templates below a directory `_fields` and below that of the controller, with or
+    without its namespace, which are the places that the plugin of both versions looks in.
+  - A name that Groovy only calls as a method (`invokedynamic`) is no lookup of a bean.
+
+  Why no recorded test is missed: a test that rendered a page has its class in the recording, so a changed or deleted page
+  selects it without these edges. They matter for an added page, for a class that reads the text of a page, and for a
+  class with new code, which is changed itself. Known limit: an added page whose name is put together only from parts
+  that the rules above do not see, for example `"/${directory}/${name}"`, or passed as `'/mail/rec' + kind` by a class
+  that does not render itself, selects only the tests of the controller of its directory.
 - Digests: drop the field `SOURCE_CHECKSUM` of pages. Classic Groovy call sites (Grails 8.x application classes): ignore
   `$createCallSiteArray*`, `$getCallSiteArray`, and `$callSiteArray`, and digest the name of a call site instead of its index, so
   that one added call does not change every method.

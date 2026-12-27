@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.grails;
 import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
@@ -44,6 +45,20 @@ final class Views {
 
     Set<String> below(String directory) {
         return matching(path -> path.startsWith(directory + "/"));
+    }
+
+    /**
+     * Templates that the fields plugin can choose: below a directory {@code _fields}, and below the directory of the
+     * controller, which can be in one of its namespace.
+     */
+    Set<String> fieldTemplates(String context) {
+        boolean any = context.equals(ANY_CONTEXT) || context.equals(DETACHED_CONTEXT);
+        List<String> owners = List.of(context.split("/"));
+        return matching(path -> {
+            String[] segments = path.split("/");
+            return isTemplate(path) && segments.length > 1 && (("/" + path).contains("/_fields/")
+                    || (any ? segments.length > 2 : owners.contains(segments[0]) || owners.contains(segments[1])));
+        });
     }
 
     static boolean isTemplate(String path) {

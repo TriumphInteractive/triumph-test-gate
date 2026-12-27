@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.grails;
 
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -13,6 +14,8 @@ import java.util.regex.Pattern;
 record UrlMapping(String method, String pattern, Name controller, Name view) {
 
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{?\\w+}?");
+    private static final Pattern HOST = Pattern.compile("^https?://[^/]+");
+    private static final Pattern QUERY = Pattern.compile("[?#].*$");
 
     boolean hasControllerVariable() {
         return controller == null && pattern.contains("$controller");
@@ -25,12 +28,25 @@ record UrlMapping(String method, String pattern, Name controller, Name view) {
 
     /** Whether a test that mentions this path, or a path that starts with it if it ends with a slash, can get here. */
     boolean matches(String path) {
-        String address = path.replaceFirst("^https?://[^/]+", "").replaceFirst("[?#].*$", "");
-        if (!address.startsWith("/")) {
-            return false;
+        String address = address(path);
+        return address != null && addresses().test(address);
+    }
+
+    /** The part of a string that a mapping matches, or {@code null} if the string is no address. */
+    static String address(String text) {
+        if (text.indexOf('/') < 0) {
+            return null;
         }
-        return regex().matcher(address).matches()
-                || address.endsWith("/") && regex().matcher(address + "x").matches();
+        String address = HOST.matcher(text).replaceFirst("");
+        address = QUERY.matcher(address).replaceFirst("");
+        return address.startsWith("/") ? address : null;
+    }
+
+    /** Like {@link #matches} for many results of {@link #address}. */
+    Predicate<String> addresses() {
+        Pattern regex = regex();
+        return address -> regex.matcher(address).matches()
+                || address.endsWith("/") && regex.matcher(address + "x").matches();
     }
 
     private Pattern regex() {

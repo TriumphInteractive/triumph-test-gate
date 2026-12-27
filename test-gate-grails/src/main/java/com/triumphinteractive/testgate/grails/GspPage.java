@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.grails;
 
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -18,6 +19,7 @@ final class GspPage {
 
     private static final Pattern COMMENT = Pattern.compile("<%--.*?--%>|%\\{--.*?--}%", Pattern.DOTALL);
     private static final Pattern TAG = Pattern.compile("<([A-Za-z_]\\w*):([/\\w.-]+)|<(meta)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CODE = Pattern.compile("<%|[$%!@]\\{");
     private static final Pattern ATTRIBUTE_NAME = Pattern.compile("\\s*([\\w:.@-]+)\\s*(=\\s*)?");
     private static final Pattern MEMBER = Pattern.compile("\\b([A-Za-z_]\\w*)\\s*\\??\\.\\s*(?:([A-Za-z_]\\w*)|[\"'])");
     private static final Pattern CALL = Pattern.compile("\\b([A-Za-z_]\\w*)\\s*[({]");
@@ -48,8 +50,10 @@ final class GspPage {
     static GspPage parse(String source) {
         GspPage page = new GspPage();
         String text = COMMENT.matcher(source).replaceAll(" ");
-        page.readTags(text);
-        page.readCalls(text);
+        BitSet code = new BitSet(text.length());
+        page.readTags(text, code);
+        markExpressions(text, code);
+        page.readCalls(only(text, code));
         return page;
     }
 
@@ -59,11 +63,12 @@ final class GspPage {
         return page;
     }
 
-    private void readTags(String text) {
+    private void readTags(String text, BitSet code) {
         Matcher matcher = TAG.matcher(text);
         while (matcher.find()) {
+            Map<String, String> attributes = new HashMap<>();
             if (matcher.group(3) != null) {
-                Map<String, String> attributes = attributes(text, matcher.end());
+                code.set(matcher.start(), readAttributes(text, matcher.end(), attributes));
                 if ("layout".equalsIgnoreCase(attributes.get("name"))) {
                     namesLayout = true;
                     layouts.add(Name.of(attributes.getOrDefault("content", "$")));
@@ -77,7 +82,8 @@ final class GspPage {
                 name = name.substring(0, name.length() - 1);
                 end--;
             }
-            readTag(namespace, name, attributes(text, end));
+            code.set(matcher.start(), readAttributes(text, end, attributes));
+            readTag(namespace, name, attributes);
         }
     }
 
@@ -115,6 +121,46 @@ final class GspPage {
         if (name != null) {
             names.add(name);
         }
+    }
+
+    /**
+     * Marks what the page compiler takes for code outside of tags. The rest is text for the browser, for example a
+     * script, and {@code grid.render(data)} in it calls no tag. Code without a clear end counts to the end of the page.
+     */
+    private static void markExpressions(String text, BitSet code) {
+        Matcher opening = CODE.matcher(text);
+        while (opening.find()) {
+            int end = expressionEnd(text, opening.start());
+            code.set(opening.start(), end);
+            if (end == text.length()) {
+                return;
+            }
+        }
+    }
+
+    private static int expressionEnd(String text, int start) {
+        if (text.charAt(start) == '<') {
+            int end = text.indexOf("%>", start);
+            return end < 0 ? text.length() : end + 2;
+        }
+        if (text.charAt(start) != '$') {
+            return text.length();
+        }
+        try {
+            return closing(text, start + 1, '{', '}');
+        } catch (IllegalArgumentException unclear) {
+            return text.length();
+        }
+    }
+
+    private static String only(String text, BitSet code) {
+        StringBuilder result = new StringBuilder();
+        for (int start = code.nextSetBit(0); start >= 0; ) {
+            int end = code.nextClearBit(start);
+            result.append(text, start, end).append("\n;\n");
+            start = code.nextSetBit(end);
+        }
+        return result.toString();
     }
 
     /** Tags can be called as methods wherever Groovy code is allowed, attribute values included. */
@@ -195,8 +241,8 @@ final class GspPage {
         throw new IllegalArgumentException("Unbalanced '" + open + "' at offset " + start);
     }
 
-    private static Map<String, String> attributes(String text, int start) {
-        Map<String, String> attributes = new HashMap<>();
+    /** @return the offset of the end of the tag */
+    private static int readAttributes(String text, int start, Map<String, String> attributes) {
         int position = start;
         while (true) {
             while (position < text.length() && Character.isWhitespace(text.charAt(position))) {
@@ -207,7 +253,7 @@ final class GspPage {
             }
             char c = text.charAt(position);
             if (c == '>') {
-                return attributes;
+                return position;
             }
             if (c == '/') {
                 position++;
