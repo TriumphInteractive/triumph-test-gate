@@ -203,6 +203,11 @@ public abstract class ProjectEngineTask extends EngineTask {
             SortedSet<String> all = classFiles.get(path);
             SortedSet<String> looked = TestSetup.candidates(directories, test.getCandidates().getFiles());
             candidates.put(path, looked);
+            if (looked.isEmpty() && !all.isEmpty()) {
+                getLogger().lifecycle("Note: the include and exclude patterns of {} leave out every class file in its "
+                        + "class directories ({}), so it runs no test. Is there a typing error in a pattern?", path,
+                        all.size());
+            }
             // Now and not when the build was configured: a task that this one depends on may have written a file.
             List<String> junitOptions = JunitOptions.read(path, test.getJunitSystemProperties().get(),
                     test.getJunitArguments().get(), test.getWorkingDirectory().get().getAsFile(),

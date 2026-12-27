@@ -32,9 +32,9 @@ class EmptyTestTaskTest {
         return fixture.fixture(script);
     }
 
-    /** The compiler of a source set without sources has had its turn, so the task is known to have no tests. */
+    /** A source set without sources, whose compiler has had its turn, and a pattern that matches no class. */
     @Test
-    void emptyTaskWithAKnownCompilerWorksWithANote() throws Exception {
+    void tasksWithoutTestsWorkWithANote() throws Exception {
         TestProject project = fixture("""
                 sourceSets { spare }
                 tasks.register('spareTest', Test) {
@@ -42,12 +42,20 @@ class EmptyTestTaskTest {
                     classpath = sourceSets.spare.runtimeClasspath
                     useJUnitPlatform()
                 }
+                tasks.register('misspelled', Test) {
+                    testClassesDirs = sourceSets.test.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath
+                    include '**/*IntegrationTests.class'
+                    useJUnitPlatform()
+                }
                 """);
         for (String[] arguments : new String[][] {{MERGE, COLLECT}, {VERIFY}}) {
             BuildResult result = project.runTwice(arguments);
             assertTrue(result.getOutput().contains("Note: :spareTest has no class file, so it has no tests."),
                     result.getOutput());
-            assertFalse(result.getOutput().contains("Note: :test "), result.getOutput());
+            assertTrue(result.getOutput().contains("Note: the include and exclude patterns of :misspelled leave out "
+                    + "every class file in its class directories ("), result.getOutput());
+            assertEquals(2, result.getOutput().split("Note: ", -1).length - 1, result.getOutput());
         }
         assertTrue(project.passed());
         assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
