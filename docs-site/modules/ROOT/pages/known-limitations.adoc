@@ -12,8 +12,8 @@ A change that requires all tests is called an _escalation_. xref:escalations.ado
 In these cases a scoped run can pass although a test that did not run would fail.
 
 State that tests share::
-Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
-*What to do:* let each test set up what it needs. A full run in random order shows which tests depend on others.
+Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. With `bodyChanges = 'recorded'` that includes a value that one test class computes and another one only reads from a static field, a cache of your own, or a static initializer: an edit of the methods that compute it selects the first test class and not the second. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
+*What to do:* let each test set up what it needs. For such state in production code, xref:configuration.adoc#body-changes[`bodyChanges = 'graph'`] also follows the references in the code. A full run in random order shows which tests depend on others.
 
 [#outside]
 Things outside the repository::

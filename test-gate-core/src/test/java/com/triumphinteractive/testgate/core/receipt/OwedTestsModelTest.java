@@ -8,6 +8,7 @@ import com.triumphinteractive.testgate.core.coverage.Ledger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
@@ -277,7 +278,7 @@ class OwedTestsModelTest {
                 new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg", true,
-                new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+                BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), counts(project, before, "p.ATest"), new TreeMap<>());
         SortedMap<String, String> markers = new TreeMap<>();
@@ -581,7 +582,8 @@ class OwedTestsModelTest {
                 selected, selected, new TreeMap<>(), new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
         SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                true, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+                true, BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(),
+                "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("p.ATest", recorded)))), new TreeMap<>());
@@ -639,7 +641,7 @@ class OwedTestsModelTest {
                     new TreeSet<>(), inventory, new TreeMap<>());
             WorkingTree tree = new WorkingTree("h", false, edit
                     ? List.of(new ChangedFile(FIRST_SOURCE, ChangedFile.Status.MODIFIED)) : List.of(), new TreeMap<>());
-            SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true,
+            SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED,
                     layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);
             Selection selection = ImpactSelector.select(new SelectionInput(baseline, base.data("b"), head.data(null),
                     List.of(), new TreeMap<>(), "b", tree, edits, true, policy, null, false, false,
@@ -651,7 +653,8 @@ class OwedTestsModelTest {
             }
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                    true, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+                    true, BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(),
+                    "sha256");
             SortedMap<String, String> markers = new TreeMap<>();
             head.tests.keySet().forEach(task -> markers.put(task, "plan"));
             for (Calls first : changed) {

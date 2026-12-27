@@ -26,7 +26,6 @@ final class BootRules {
     static final String MODULE_CHANGED = "MODULE_CHANGED";
     private static final String SHARED = "ran while a shared context booted or helped compute a result that a "
             + "framework keeps";
-    private static final String STATIC_INITIALIZER = "<clinit>()V";
     private static final String JUNIT_NESTED = "org/junit/jupiter/api/Nested";
 
     /**
@@ -304,8 +303,8 @@ final class BootRules {
 
     private void initializerChanged(ChangedClass changed, List<Reason> reasons) {
         String name = changed.name();
-        boolean ran = baseline.initialized().contains(name) && !changed.sameBody(STATIC_INITIALIZER);
-        boolean isNew = ranDuringRecording.contains(name) && changed.gained(STATIC_INITIALIZER);
+        boolean ran = baseline.initialized().contains(name) && !changed.sameBody(ChangedClass.STATIC_INITIALIZER);
+        boolean isNew = ranDuringRecording.contains(name) && changed.gained(ChangedClass.STATIC_INITIALIZER);
         if (ran || isNew) {
             reasons.add(reason(INITIALIZER_CHANGED, changed, "The static initializer of " + dotted(name)
                     + " changed. It runs once per JVM, so any test can depend on it.", null));

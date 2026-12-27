@@ -11,6 +11,8 @@ import java.util.TreeSet;
 /** A class that differs between base and head. {@code base} is {@code null} if added, {@code head} if deleted. */
 record ChangedClass(String name, ClassInfo base, ClassInfo head) {
 
+    static final String STATIC_INITIALIZER = "<clinit>()V";
+
     static List<ChangedClass> between(DependencyGraph base, DependencyGraph head) {
         SortedSet<String> names = new TreeSet<>(base.classes().keySet());
         names.addAll(head.classes().keySet());
@@ -36,6 +38,14 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
     boolean shapeChanged() {
         return addedOrDeleted() || !base.shapeDigest().equals(head.shapeDigest())
                 || !base.supertypes().equals(head.supertypes()) || !base.annotations().equals(head.annotations());
+    }
+
+    /** Neither the shape nor the static initializer differs, and the class exists on both sides. */
+    boolean onlyBodiesChanged() {
+        boolean initializer = base != null && base.methodDigests().containsKey(STATIC_INITIALIZER)
+                || head != null && head.methodDigests().containsKey(STATIC_INITIALIZER);
+        return !shapeChanged() && base.testClass() == head.testClass()
+                && (!initializer || sameBody(STATIC_INITIALIZER));
     }
 
     /** False also for a body that neither side knows. A missing body equals a generated one. */

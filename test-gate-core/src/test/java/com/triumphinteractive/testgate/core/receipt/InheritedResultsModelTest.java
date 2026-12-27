@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.Reason;
@@ -99,8 +100,8 @@ class InheritedResultsModelTest {
                     expected, expected, new TreeMap<>(), new TreeMap<>(), List.of());
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                    true, new TreeMap<>(Map.of("java", "21")), new TreeMap<>(), "app", sources, new TreeMap<>(),
-                    "sha256");
+                    true, BodyChanges.RECORDED, new TreeMap<>(Map.of("java", "21")), new TreeMap<>(), "app", sources,
+                    new TreeMap<>(), "sha256");
             CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                     new TreeMap<>(), new TreeSet<>(), counts(before, nested), new TreeMap<>());
             SortedMap<String, String> markers = new TreeMap<>();

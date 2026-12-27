@@ -41,6 +41,7 @@ testGate {
             escalateOnBootSetTouch = true
             enforceAppendOnlyTestEdits = true
         }
+        bodyChanges = 'recorded'
         // canaries = ['com.example.LoginFlowSpec']
         // sourceReadingTests = [
         //     'com.example.LicenseHeaderSpec': ['src/main/java/**']
@@ -104,12 +105,36 @@ Leave `mode` out of the build file. An edit of a build file requires all tests u
 |`alwaysFullRun.paths` |None |<<globs,Globs>> of files whose change always means a full run, in addition to the <<rules,built-in rules>>. Call `paths` with one or more globs
 |`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of everything. A test class that only reads something that xref:escalations.adoc#kept[a framework kept], and runs no project code while it is made, can then be missed
 |`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not require all tests. A weakened test can then pass a scoped run
+|`bodyChanges` |`'recorded'` |What selects tests for a class of which only method bodies changed: `'recorded'` or `'graph'`. See <<body-changes>>
 |`canaries` |None |Test classes that are part of every selection, even if nothing changed. Use it for a test that depends on something the gate doesn't compare. A name that does not exist is an error
 |`sourceReadingTests` |None |Tests that read files of the repository. See <<source-reading-tests>>
 |`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>. A wrong entry causes missed tests, so read the conditions there first
 |`disabledRules` |None |Ids of <<rules,built-in rules>> to turn off, for every file that they match. A mistake in such a file is missed if no selected test shows it. An unknown id is an error that lists all ids
 |`perCallCallbacks` |None |Methods of libraries that are asked each time and whose result the library never keeps. A wrong entry causes missed tests. See <<per-call-callbacks>>
 |===
+
+[#body-changes]
+=== Changed Method Bodies
+
+Most edits change the code inside of methods and nothing else. `bodyChanges` decides which tests they select:
+
+[cols="1,3",options="header"]
+|===
+|Value |Selected tests
+|`'recorded'` |Test classes that ran the class in the recording, and test classes that refer to it in their own code. A class counts together with its nested classes and closures
+|`'graph'` |Also every test class that is connected with the class through references in the code, however long the chain is
+|===
+
+In a large application nearly everything is connected, so `'graph'` can select most tests for every edit. `'recorded'` relies on the recording: a test that did not run the class does not get to the changed code. It can miss a test that only reads something that another test left in the JVM, for example a value in a static field. See xref:known-limitations.adoc#missed[state that tests share].
+
+With `'recorded'`, the references still decide in these cases:
+
+* anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class or closure is new or gone
+* a file that is not a class changed, for example a view
+* nothing ran the class in the recording
+* the recording skipped a test of the test class
+
+The full runs for xref:escalations.adoc[escalations] are the same with both values. The setting does not need a new baseline, but an edit of the build file requires all tests until the next one.
 
 [#globs]
 === Globs

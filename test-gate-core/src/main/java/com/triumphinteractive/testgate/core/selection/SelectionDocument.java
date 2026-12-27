@@ -19,6 +19,7 @@ import java.util.TreeMap;
  *                               run; {@code null} if there is no baseline that can be read
  * @param baselineGraphSha256    {@code null} together with {@code baselineCoverageSha256}
  * @param appendOnlyEnforced     edits of existing tests are listed as escalations
+ * @param bodyChanges            the rule that selected the tests for changed method bodies
  * @param fileDigests            each file that Git reports as changed to the SHA-256 of its content, {@code null} if
  *                               deleted
  * @param project                repository-relative directory of the project that the tests were selected for; empty
@@ -41,6 +42,7 @@ public record SelectionDocument(
         String baselineCoverageSha256,
         String baselineGraphSha256,
         boolean appendOnlyEnforced,
+        BodyChanges bodyChanges,
         SortedMap<String, String> toolchain,
         SortedMap<String, String> fileDigests,
         String project,
@@ -86,7 +88,7 @@ public record SelectionDocument(
         SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
                 in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
-                in.bool("appendOnlyEnforced"), in.stringMap("toolchain"),
+                in.bool("appendOnlyEnforced"), bodyChanges(in.string("bodyChanges")), in.stringMap("toolchain"),
                 in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
                 in.string("project"), in.string("sourceFilesSha256"), in.stringMap("localFiles"), in.string("seal"));
         in.end();
@@ -117,6 +119,7 @@ public record SelectionDocument(
         json.put("baselineCoverageSha256", baselineCoverageSha256);
         json.put("baselineGraphSha256", baselineGraphSha256);
         json.put("appendOnlyEnforced", appendOnlyEnforced);
+        json.put("bodyChanges", bodyChanges.value());
         json.put("toolchain", toolchain);
         json.put("changedFileDigests", fileDigests);
         json.put("project", project);
@@ -142,6 +145,14 @@ public record SelectionDocument(
                 in.strings("path"));
         in.end();
         return reason;
+    }
+
+    private static BodyChanges bodyChanges(String value) {
+        try {
+            return BodyChanges.of(value);
+        } catch (IllegalArgumentException e) {
+            throw new JsonException("Unknown value '" + value + "' of bodyChanges");
+        }
     }
 
     private static Decision decision(String name) {

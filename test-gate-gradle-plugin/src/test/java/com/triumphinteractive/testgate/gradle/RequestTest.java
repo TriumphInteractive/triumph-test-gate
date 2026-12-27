@@ -40,6 +40,7 @@ class RequestTest {
                             escalateOnBootSetTouch = false
                             enforceAppendOnlyTestEdits = false
                         }
+                        bodyChanges = 'graph'
                         canaries = ["demo.Beta${suffix}", 'demo.AlphaTest']
                         disabledRules = ['core.locks']
                         ignored = ['notes/**']
@@ -65,7 +66,7 @@ class RequestTest {
         assertEquals(null, baseline.get("graph"));
         assertEquals(false, baseline.get("requireSealed"));
         assertEquals(Map.of("alwaysFullRun", List.of("**/a/**", "**/b/**"), "escalateOnBootSetTouch", false,
-                "enforceAppendOnlyTestEdits", false, "canaries", List.of("demo.AlphaTest", "demo.BetaTest"),
+                "bodyChanges", "graph", "enforceAppendOnlyTestEdits", false, "canaries", List.of("demo.AlphaTest", "demo.BetaTest"),
                 "disabledRules", List.of("core.locks"), "ignored", List.of("notes/**"),
                 "sourceReadingTests", Map.of("demo.AlphaTest", List.of("src/Test/*.sql"))), plan.get("policy"));
 
@@ -100,6 +101,7 @@ class RequestTest {
         assertEquals(true, ((Map<?, ?>) plan.get("baseline")).get("requireSealed"));
         Map<?, ?> policy = (Map<?, ?>) plan.get("policy");
         assertEquals(true, policy.get("escalateOnBootSetTouch"));
+        assertEquals("recorded", policy.get("bodyChanges"));
         assertEquals(true, policy.get("enforceAppendOnlyTestEdits"));
         assertEquals(true, project.request("verify").get("tripOnMissedFailure"));
         assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));

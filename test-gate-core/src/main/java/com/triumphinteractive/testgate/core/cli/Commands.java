@@ -23,6 +23,7 @@ import com.triumphinteractive.testgate.core.receipt.RunInput;
 import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.FileContent;
@@ -115,6 +116,7 @@ final class Commands {
         List<String> disabledRules = policy.strings("disabledRules");
         List<String> ignored = policy.strings("ignored");
         boolean escalateOnBoot = policy.bool("escalateOnBootSetTouch");
+        BodyChanges bodyChanges = BodyChanges.of(policy.string("bodyChanges"));
         boolean enforceAppendOnly = policy.bool("enforceAppendOnlyTestEdits");
         SortedSet<String> canaries = policy.set("canaries");
         SortedMap<String, List<String>> sourceReadingTests = new TreeMap<>();
@@ -161,13 +163,13 @@ final class Commands {
                     baseline.problems(), testTasks, baseline.commit(), tree, weakened, enforceAppendOnly,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
-                            escalateOnBoot, canaries, sourceReadingTests, gateFiles),
+                            escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles),
                     killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow"), libraries));
         }
         new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
-                baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, toolchain, tree.digests(),
-                paths.project(), tree.sourceFilesDigest(seal::fileDigest), tree.localFileDigests(seal::fileDigest),
-                seal.policy()).write(output);
+                baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, bodyChanges, toolchain,
+                tree.digests(), paths.project(), tree.sourceFilesDigest(seal::fileDigest),
+                tree.localFileDigests(seal::fileDigest), seal.policy()).write(output);
         Summary.print(selection, Summary.known(selection.selectedTests(), head.tests()), out);
     }
 
