@@ -79,7 +79,7 @@ A file can't be read, its content doesn't match the seal, the files come from di
 
 [source,text]
 ----
-FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported schemaVersion 1 of the coverage, this version of the gate reads 2. Record a new one with testGateMergeCoverage -PtestGateCollect=true.
+FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported schemaVersion 1 of the coverage, this version of the gate reads 3. Record a new one with testGateMergeCoverage -PtestGateCollect=true.
 ----
 
 *What to do:* restore the files or record again. After an update of the gate, record again. If nobody can explain it, find out who can write to the storage.
@@ -285,9 +285,11 @@ The baseline has results of a test that is not a compiled class of the project, 
 
 The first five codes are about frameworks such as Spring. The others apply to every project.
 
-A changed method body normally stays a local change. What requires all tests is a change to code that ran while a context started, to code whose result a framework keeps, and to what a framework can see without running it: a new, removed, or renamed method, field, or annotation of a bean.
+A changed method body normally stays a local change. Startup code is different. If code ran while a context started in one test task, for example `integrationTest`, a change of it runs all tests of that task. The tests of other tasks, for example the unit tests, are selected as for any other change. Added to them are tests that use a shared context, if anything connected with the change ran when it started, and tests that use a class whose static initializer worked with the changed code (xref:known-limitations.adoc#missed[with limits]). If every test task with tests ran it, or if the recording has nothing about a task, all tests run.
 
-With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first six codes select all tests that use a Spring context instead of everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always require all tests.
+This per-task rule holds for <<BOOT_METHOD_CHANGED>>, <<BOOT_SHAPE_CHANGED>>, <<BOOT_VIEW_CHANGED>>, and <<BOOT_READS_CLASSES>>. The other four codes always require all tests: a framework can see a changed bean class (<<FRAMEWORK_CLASS_CHANGED>>) or a discoverable class (<<DISCOVERABLE_CLASS>>) without running it, and a static initializer (<<INITIALIZER_CHANGED>>) or `module-info` (<<MODULE_CHANGED>>) affects every JVM.
+
+With xref:configuration.adoc#policy[`escalateOnBootSetTouch = false`], the first six codes select all tests that use a Spring context instead of whole tasks or everything. `INITIALIZER_CHANGED` and `MODULE_CHANGED` always require all tests.
 
 [#BOOT_METHOD_CHANGED]
 === `BOOT_METHOD_CHANGED`
@@ -301,7 +303,7 @@ The same holds for <<kept,code whose result a framework keeps>>. The method can 
 [#kept]
 === What a Framework Keeps
 
-Tests share a context, and a framework keeps some results of your code as long as the context lives. A later test class then gets the result without running the code, so its recording shows no connection. The gate therefore treats such code like startup code: an edit of it, or of anything that it calls, requires all tests.
+Tests share a context, and a framework keeps some results of your code as long as the context lives. A later test class then gets the result without running the code, so its recording shows no connection. The gate therefore treats such code like <<startup-code,startup code>>: an edit of it, or of anything that it calls, runs all tests of the test tasks that ran it at startup.
 
 [cols="2,3",options="header"]
 |===
@@ -315,14 +317,14 @@ Tests share a context, and a framework keeps some results of your code as long a
 |Which Grails URL mapping matches an address |The constraints that the match asks
 |===
 
-For libraries that this table does not know, the gate looks at _callbacks_: methods of your classes that override a method of a library and return a value. If test classes share a context, an edit of such a method, or of what it calls, requires all tests, because the library may keep the result. The gate knows some methods that a library asks each time. The table has examples, by method: another method of the same type can still require all tests.
+For libraries that this table does not know, the gate looks at _callbacks_: methods of your classes that override a method of a library and return a value. If test classes share a context, an edit of such a method, or of what it calls, runs all tests of the test tasks that ran it at startup, because the library may keep the result. The gate knows some methods that a library asks each time. The table has examples, by method: another method of the same type can still count as <<startup-code,startup code>>.
 
 [cols="1,3",options="header"]
 |===
 |Stays scoped |Callbacks that a library asks each time and whose result it does not keep. The common ones: `RowMapper.mapRow`, `ResultSetExtractor.extractData`, the statement callbacks of `JdbcTemplate`, `TransactionCallback.doInTransaction`, `Converter.convert`, `HandlerMethodArgumentResolver.resolveArgument`, `canRead`, `canWrite`, and `read` of an HTTP message converter, `deserialize` of Jackson, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`, `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and GSP pages
 |Stays scoped, WebFlux |`WebFilter.filter`, `WebHandler.handle`, `WebExceptionHandler.handle`, `HandlerFunction.handle`, `HandlerFilterFunction.filter`, `ExchangeFilterFunction.filter`, `WebSocketHandler.handle` (not `getSubProtocols`), `resolveArgument` of an argument resolver, `Decoder.decode` and `decodeToMono` (not `canDecode`), `Encoder.encode` (not `encodeValue`), `read`, `readMono`, and `write` of an HTTP message, and `ReactiveAuditorAware.getCurrentAuditor` of Spring Data
 |Stays scoped, reactive Spring Security |`ReactiveUserDetailsService.findByUsername`, `ReactiveAuthenticationManager.authenticate`, `authorize` and `verify` of `ReactiveAuthorizationManager`, `load` and `save` of `ServerSecurityContextRepository`, `ServerAuthenticationConverter.convert`, `ServerAuthenticationEntryPoint.commence`, `ServerAccessDeniedHandler.handle`, `ServerWebExchangeMatcher.matches`, the success and failure handlers of a sign-in, and the logout and logout success handlers of a sign-out
-|Requires all tests |Every callback that the gate doesn't know. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
+|Counts as startup |Every callback that the gate doesn't know. Examples: `UserDetailsService.loadUserByUsername` and a JPA `AttributeConverter`, because caches around both are common, and a `HandlerFunction` of Spring MVC that is written as a class. For a library whose contract you know, xref:configuration.adoc#per-call-callbacks[`perCallCallbacks`] adds methods to the first row
 |Not a callback |The gate looks at none of these: lambdas, method references, and Groovy closures, methods without a result, and methods that only an interface of the JDK declares, such as `Supplier.get`
 |===
 
@@ -342,7 +344,7 @@ A method can return before its result exists: it returns a future or a publisher
 [cols="2,3",options="header"]
 |===
 |The method returns |What the gate does
-|A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more full runs
+|A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more tests of that task (or more full runs)
 |A `Future` of the JDK that is already done |Nothing. The result exists
 |Another asynchronous result: `Mono`, `Flux`, and every other Reactive Streams publisher, `Flow` and `Deferred` of Kotlin, the types of RxJava and Mutiny, a `Future` of Guava, Netty, or Scala, or a Grails `Promise` |It can't follow the result. If a framework may keep it, xref:troubleshooting.adoc#uncertain-async[the recording fails as uncertain], so there is no baseline, and every run is a full run
 |===
@@ -356,7 +358,7 @@ xref:known-limitations.adoc#late[Known limitations] names the late results that 
 
 The members, hierarchy, or annotations changed in a class that took part in the startup, in one of its supertypes, or in an interface or annotation that startup code uses. Spring sees that by reflection, without running a changed method. A new method or field in a service or controller is the usual case. A new lambda inside a method body is not a change of the shape.
 
-*What to do:* nothing. Collect such changes, so that one full run covers several.
+*What to do:* nothing. Collect such changes, so that one wider run covers several.
 
 [#FRAMEWORK_CLASS_CHANGED]
 === `FRAMEWORK_CLASS_CHANGED`
@@ -391,7 +393,7 @@ The views of a controller count if a method of the controller other than constru
 [#BOOT_READS_CLASSES]
 === `BOOT_READS_CLASSES`
 
-A class that reads the compiled classes of the project ran while a shared context started, even if only its constructor did. It may have read every class, so any changed class requires all tests. The gate knows such classes by the library that they use: ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, and xref:configuration.adoc#class-readers[others].
+A class that reads the compiled classes of the project ran while a shared context started, even if only its constructor did. It may have read every class, so any changed class runs <<startup-code,all tests of the test tasks that ran it at startup>>. The gate knows such classes by the library that they use: ArchUnit, ClassGraph, Reflections, Spring's class path scanner, ASM, and xref:configuration.adoc#class-readers[others].
 
 *What to do:* if a bean of your application scans the classes of the project, there is no way around this. If the class is a test helper, keep it out of the context.
 
@@ -450,7 +452,7 @@ In a `SCOPED` run, `testReasons` in `selection.json` says for each test class wh
 |`SOURCE_READING_TEST` |A changed file matches the test's entry in `sourceReadingTests`
 |`CANARY` |The test class is a configured canary
 |`NO_COVERAGE` |The baseline has a result of the test class, but does not say what it depends on. That includes a class whose tests were all skipped in the recording: it is selected whenever any file differs
-|A startup code |`escalateOnBootSetTouch` is off, and the test class uses a shared context
+|A <<startup-code,startup code>> |All tests of the test task run because its startup code changed, or `escalateOnBootSetTouch` is off and the test class uses a shared context
 |===
 
 To see the connection between one file and one test, use xref:troubleshooting.adoc#explain[`testGateExplain`].

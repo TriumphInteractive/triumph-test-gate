@@ -46,11 +46,15 @@ public final class RecordedWalk {
 
     // One walk.
     private final Map<String, Edge> steps = new HashMap<>();
+    private final Set<String> queued = new HashSet<>();
     private final SortedMap<String, Found> found = new TreeMap<>();
     private final Set<String> changed = new HashSet<>();
     private final Set<String> changedUnits = new HashSet<>();
     private boolean structural;
     private SortedSet<String> following = new TreeSet<>();
+
+    private Set<String> stateOf = Set.of();
+    private Set<String> witnesses = Set.of();
 
     /**
      * How the walk got to a test.
@@ -79,6 +83,20 @@ public final class RecordedWalk {
         }
     }
 
+    /**
+     * Makes the walk also look for static state that a changed class went into over any number of steps. A test can use
+     * such a value without running any of the code that made it. Without this, the walk sees only a class with a static
+     * initializer that refers to the change itself or gets there without a trace.
+     *
+     * @param types     names of the changed top-level classes for which that counts
+     * @param witnesses tests that show which initializers can have used a change: one that ran the change, the class with
+     *                  the initializer, and everything between them
+     */
+    void followState(Set<String> types, Set<String> witnesses) {
+        stateOf = types;
+        this.witnesses = witnesses;
+    }
+
     /** The tests that changed method bodies or the changed text of a file can reach. */
     public SortedMap<String, Found> fromBodies(Collection<String> starts) {
         return from(starts, false);
@@ -97,6 +115,7 @@ public final class RecordedWalk {
     private SortedMap<String, Found> from(Collection<String> starts, boolean structural) {
         this.structural = structural;
         steps.clear();
+        queued.clear();
         found.clear();
         changed.clear();
         changedUnits.clear();
@@ -110,13 +129,80 @@ public final class RecordedWalk {
             }
             steps.put(start, null);
         }
-        SortedSet<String> level = new TreeSet<>(starts);
+        queued.addAll(starts);
+        walk(starts);
+        following = new TreeSet<>();
+        for (String node : withStateOf(starts)) {
+            String unit = unitOf(node);
+            takeTestsThatRan(unit, node);
+            takeContextTestsIfAtBoot(node);
+            followUsersOfState(node, unit);
+        }
+        walk(following);
+        return new TreeMap<>(found);
+    }
+
+    private void walk(Collection<String> first) {
+        SortedSet<String> level = new TreeSet<>(first);
         while (!level.isEmpty()) {
             following = new TreeSet<>();
             level.forEach(this::visit);
             level = following;
         }
-        return new TreeMap<>(found);
+    }
+
+    /** The classes with a static initializer that can have used one of the changed classes, see {@link #followState}. */
+    private SortedSet<String> withStateOf(Collection<String> starts) {
+        List<String> roots = starts.stream().filter(node -> node.startsWith(NodeIds.CLASS)
+                && stateOf.contains(unitOf(node))).toList();
+        SortedSet<String> result = new TreeSet<>();
+        for (String test : roots.isEmpty() ? Set.<String>of() : witnesses) {
+            SortedSet<String> ran = baseline.testCoverage().getOrDefault(test, new TreeSet<>());
+            Map<String, Edge> trail = new HashMap<>();
+            Deque<String> open = new ArrayDeque<>();
+            for (String root : roots) {
+                if (canHaveCarried(root, null, ran)) {
+                    trail.put(root, null);
+                    open.add(root);
+                }
+            }
+            while (!open.isEmpty()) {
+                String node = open.remove();
+                if (trail.get(node) != null && keepsState(node)) {
+                    result.add(node);
+                    addSteps(node, trail);
+                }
+                for (Edge edge : graph.dependents(node)) {
+                    if (!trail.containsKey(edge.source()) && canHaveCarried(edge.source(), node, ran)) {
+                        trail.put(edge.source(), edge);
+                        open.add(edge.source());
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private void addSteps(String node, Map<String, Edge> trail) {
+        for (String at = node; !steps.containsKey(at); at = trail.get(at).target()) {
+            steps.put(at, trail.get(at));
+        }
+    }
+
+    /**
+     * An interface leaves no trace, so it is always a possible step. So is a class after one that it inherits from: a
+     * static method can be called through it, which runs nothing of it.
+     *
+     * @param from the step before, or {@code null}
+     */
+    private boolean canHaveCarried(String node, String from, Set<String> ran) {
+        if (!node.startsWith(NodeIds.CLASS)) {
+            return !node.startsWith(NodeIds.TEST);
+        }
+        String name = node.substring(NodeIds.CLASS.length());
+        return ran.contains(name) || infos(name).stream().anyMatch(info -> info.interfaceType()
+                || from != null && from.startsWith(NodeIds.CLASS)
+                        && info.supertypes().contains(from.substring(NodeIds.CLASS.length())));
     }
 
     /**
@@ -169,8 +255,10 @@ public final class RecordedWalk {
     }
 
     private void follow(Edge edge) {
-        if (!steps.containsKey(edge.source())) {
-            steps.put(edge.source(), edge);
+        if (queued.add(edge.source())) {
+            if (!steps.containsKey(edge.source())) {
+                steps.put(edge.source(), edge);
+            }
             following.add(edge.source());
         }
     }
@@ -220,11 +308,14 @@ public final class RecordedWalk {
         for (String test : recording.testsReferringTo(unit)) {
             take(test, node, "It refers to " + name + " itself, which depends on ", false);
         }
-        if (!keepsState(node)) {
-            return;
+        if (keepsState(node)) {
+            followUsersOfState(node, name);
         }
-        // Another test may have run the initializer, and the read of a static field leaves no trace.
-        for (Edge edge : dependents) {
+    }
+
+    /** Another test may have run the initializer, and the read of a static field leaves no trace. */
+    private void followUsersOfState(String node, String name) {
+        for (Edge edge : graph.dependents(node)) {
             String user = edge.source();
             if (!user.startsWith(NodeIds.CLASS) && !user.startsWith(NodeIds.FILE)) {
                 continue;

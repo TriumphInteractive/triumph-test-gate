@@ -51,6 +51,7 @@ public final class ImpactSelector {
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
+    private final SortedMap<String, SortedSet<String>> provenNonTests = new TreeMap<>();
     private final List<Glob> userIgnored;
     private final SortedSet<String> ignoredChanges = new TreeSet<>();
     /** Whether the baseline may narrow the run. One that can only be read still says which tests there are. */
@@ -270,6 +271,7 @@ public final class ImpactSelector {
                 return false;
             }
             if (comparable && family.sameBodies()) {
+                provenNonTests.computeIfAbsent(task, key -> new TreeSet<>()).add(test);
                 return true;
             }
             undecided.add(test);
@@ -493,6 +495,13 @@ public final class ImpactSelector {
         boot.addAll(rules.checkClassReaders(seenByReaders));
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
+        SortedMap<String, Reason> bootTasks = input.policy().escalateOnBootSetTouch()
+                ? tasksWithBoot(rules, changedClasses, seenByReaders, fileNodes, graph) : new TreeMap<>();
+
+        // A class that reads all classes at boot is a reason for its task whatever changed. So every change could have
+        // been startup code there, and counts as such for the other tasks.
+        boolean readAtBoot = !bootTasks.isEmpty() && !rules.checkClassReaders(seenByReaders).isEmpty();
+
         // Everything that is connected with a change. For a test with a complete recording, the recording decides about
         // the classes of which only bodies changed and about pages, and it ends the walk from most other changes. What
         // is left of the complete walk is a change that no recording can answer for.
@@ -509,6 +518,9 @@ public final class ImpactSelector {
         if (recording != null) {
             for (var entry : changedTypes.entrySet()) {
                 String why = whyNotDecidedByRecording(entry.getKey(), entry.getValue(), bootTypes, recording);
+                if (why == null && readAtBoot) {
+                    why = "Startup code reads all classes";
+                }
                 if (why == null) {
                     decidedByRecording.put(entry.getKey(), entry.getValue().getFirst().name());
                 } else {
@@ -552,6 +564,12 @@ public final class ImpactSelector {
             bodies.retainAll(starts);
             starts.removeAll(bodies);
             RecordedWalk recorded = new RecordedWalk(graph, recording, baseline, List.of(base, head));
+            if (!bootTasks.isEmpty()) {
+                // The tasks that did not run the change at boot still have it in what else their tests share.
+                Set<String> others = new TreeSet<>();
+                known.forEach((task, tests) -> others.addAll(bootTasks.containsKey(task) ? Set.of() : tests));
+                recorded.followState(readAtBoot ? changedTypes.keySet() : bootTypes, others);
+            }
             reached.putAll(recorded.fromBodies(bodies));
             recorded.fromStructure(starts).forEach(reached::putIfAbsent);
             // Whoever lists the members of types also sees what the compiler makes for a body: the methods of lambdas with
@@ -613,10 +631,12 @@ public final class ImpactSelector {
                     .ifPresent(change -> choose(test, "SOURCE_READING_TEST", "It reads " + change.path() + ".",
                             List.of(NodeIds.fileNode(change.path()), NodeIds.testNode(test))));
         });
-        boolean everyTask = !input.policy().escalateOnBootSetTouch() || chooseTasksWithBoot(rules, changedClasses,
-                seenByReaders, fileNodes, graph);
+        bootTasks.forEach(this::chooseTask);
+        if (!bootTasks.isEmpty()) {
+            chooseContextTests(rules, bootTasks.keySet(), connected);
+        }
         for (Reason reason : boot) {
-            if (!everyTask && BootRules.OF_A_TASK.contains(reason.code())) {
+            if (!bootTasks.isEmpty() && BootRules.OF_A_TASK.contains(reason.code())) {
                 continue;
             }
             // A module and the state of a static initializer matter to all tests, not only to those with a context.
@@ -634,13 +654,13 @@ public final class ImpactSelector {
     }
 
     /**
-     * Chooses all tests of each task in which a context can start in another way than before. The tests of the other
-     * tasks are chosen as for any other change.
+     * The tasks in which a context can start in another way than before, each with the reason. All tests of these run,
+     * and the tests of the other tasks are chosen as for any other change.
      *
-     * @return whether that would be every task. Then the reasons are ones for a complete run, and nothing is chosen here.
-     *         Also if it is none, because then the start of a context is not one of a task that takes part
+     * @return nothing if that would be every task: then the reasons are ones for a complete run. Also if it is none,
+     *         because then the start of a context is not one of a task that takes part
      */
-    private boolean chooseTasksWithBoot(BootRules rules, List<ChangedClass> changedClasses, String seenByReaders,
+    private SortedMap<String, Reason> tasksWithBoot(BootRules rules, List<ChangedClass> changedClasses, String seenByReaders,
             Set<String> fileNodes, ImpactGraph graph) {
         SortedMap<String, Reason> affected = new TreeMap<>();
         int tasks = 0;
@@ -651,7 +671,7 @@ public final class ImpactSelector {
             tasks++;
             BootRules ofTask = rules.inTask(entry.getKey());
             if (ofTask == null) {
-                return true;
+                return new TreeMap<>();
             }
             List<Reason> reasons = new ArrayList<>();
             changedClasses.forEach(changed -> reasons.addAll(ofTask.checkBoot(changed)));
@@ -661,15 +681,45 @@ public final class ImpactSelector {
                 affected.put(entry.getKey(), reasons.getFirst());
             }
         }
-        if (affected.isEmpty() || affected.size() == tasks) {
-            return true;
+        return affected.size() == tasks ? new TreeMap<>() : affected;
+    }
+
+    private void chooseTask(String task, Reason reason) {
+        // A condition can have disabled a class with what the context gave it at its start.
+        SortedSet<String> nonTests = provenNonTests.getOrDefault(task, new TreeSet<>());
+        known.get(task).addAll(nonTests);
+        if (!nonTests.isEmpty()) {
+            mayNotRun.computeIfAbsent(task, key -> new TreeSet<>()).addAll(nonTests);
         }
-        affected.forEach((task, reason) -> known.get(task).forEach(test -> {
+        for (String test : known.get(task)) {
             List<String> path = new ArrayList<>(reason.path());
             path.add(NodeIds.testNode(test));
             choose(test, reason.code(), "All tests of " + task + " run. " + reason.message(), List.copyOf(path));
-        }));
-        return false;
+        }
+    }
+
+    /**
+     * The start of a context can use a class without running it: it reads its members, or a static field with a value
+     * that an earlier test made. What it found can get to a test that has no connection with the class. So in the tasks
+     * that do not run completely, the tests with a context count if anything that is connected with a change ran at boot.
+     */
+    private void chooseContextTests(BootRules rules, Set<String> done, ReverseClosure.Reached connected) {
+        known.forEach((task, tests) -> {
+            String atBoot = done.contains(task) || tests.isEmpty() ? null : rules.inTask(task).firstAtBoot(connected.nodes());
+            if (atBoot == null) {
+                return;
+            }
+            List<String> path = ImpactGraph.path(connected, atBoot);
+            for (String test : input.baseline().contextTests()) {
+                if (tests.contains(test)) {
+                    List<String> toTest = new ArrayList<>(path);
+                    toTest.add(NodeIds.testNode(test));
+                    choose(test, "DEPENDENCY_CHANGED", "It uses a shared context. " + NodeIds.describe(atBoot)
+                            + " ran at the start of one and depends on " + NodeIds.describe(path.getFirst())
+                            + ", which changed.", List.copyOf(toTest));
+                }
+            }
+        });
     }
 
     /**
@@ -688,7 +738,7 @@ public final class ImpactSelector {
             return "More than method bodies changed in it";
         }
         if (boot.contains(type)) {
-            return "It ran at a time that all tests share";
+            return "It ran at the start of a shared context";
         }
         return recording.seen(type) ? null : "Nothing ran it in the recording";
     }

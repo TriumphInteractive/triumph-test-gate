@@ -9,7 +9,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 [cols="2,3,1",options="header"]
 |===
 |File |Content |Keep it?
-|`.test-gate/baseline/coverage.json` |The recording: which project classes each test class entered, the startup methods, and the tests of each task |Yes, with the other two
+|`.test-gate/baseline/coverage.json` |The recording: which project classes each test class entered, the startup methods per test task, and the tests of each task |Yes, with the other two
 |`.test-gate/baseline/graph.json` |The static graph at the baseline commit |Yes
 |`.test-gate/baseline/receipt.json` |The <<baseline-receipt,receipt of the baseline>>, which seals the other two |Yes
 |`.test-gate/killswitch.json` |The <<kill-switch,kill-switch>>. It exists only while the switch is active |Yes, xref:ci-setup.adoc#kill-switch[it must reach later runs]
@@ -22,7 +22,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-`graph.json` has `schemaVersion` 4, `coverage.json` and the results in `executions/` have 2, the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name.
+`graph.json` has `schemaVersion` 4, `coverage.json` has 3, the results in `executions/` have 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
 
 WARNING: `coverage.json`, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 

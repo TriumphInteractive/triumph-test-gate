@@ -409,7 +409,7 @@ The recorder refuses a recording if it could not see everything. These messages 
 |`Calls of ... of the application context class ... cannot be observed`, `Beans that the bean factory of the application context class ... creates after the start of the context cannot be observed`, `Class ... has no method ... as the supported versions have it`, `The method ... of class ... does not call ... as the supported versions do` |The Spring, Grails, or library version is not one that the recorder knows, or the application has its own context class. Check xref:compatibility.adoc[the targets], and report it
 |`Class ... was loaded by a class loader that cannot see the recorder`, `Class ... could not be observed`, `Class ... could not be instrumented`, `The supertypes of the class file ... could not be read` |A test or a library loads classes in a way that the recorder can't follow, or a class file is damaged. Build again. If it stays, run the test in a task that is not recorded, or report it
 |`Internal error in the recorder`, `Internal error in the listener`, `Internal error at ...`, `Internal error inside of an observed call`, `The operation ... finished but never started`, `A window of container ... finished but never started` |A bug of the recorder. Report the complete line, with the stack trace if there is one
-|`Test Gate: a bean factory or an application context that was made during test class ... was not destroyed when the class ended` |Not a failure, but it makes more runs full. See xref:escalations.adoc#kept[a context that a test does not close]
+|`Test Gate: a bean factory or an application context that was made during test class ... was not destroyed when the class ended` |Not a failure, but it makes more runs execute xref:escalations.adoc#startup-code[all tests of that task] (or all tests of the project). See xref:escalations.adoc#kept[a context that a test does not close]
 |===
 
 [#build]
@@ -517,7 +517,7 @@ class:com/example/Tax -> class:com/example/Invoice -> test:com.example.InvoiceTe
 com.example.InvoiceTest did not run com.example.Tax in the recording and does not refer to it itself. So a change of method bodies alone does not select it by this path (with policy.bodyChanges = 'recorded').
 ----
 
-A second line says `ran nothing in the recording that depends on ...` if other edits do not select the test either, unless a rule asks for all tests. With a file alone, the list of connected tests ends with those that such edits select.
+A second line says `ran nothing in the recording that depends on ...` if other edits do not select the test either, unless a rule asks for all tests of its task. With a file alone, the list of connected tests ends with those that such edits select.
 
 A source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...`. See xref:configuration.adoc#class-readers[tests that read classes].
 

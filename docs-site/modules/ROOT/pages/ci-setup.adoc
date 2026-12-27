@@ -52,7 +52,7 @@ jobs:
 [#refresh]
 == Refresh the Baseline Often
 
-The diff of every plan starts at the commit of the baseline, not at the main branch. A migration, a configuration change, an edited build file, or a changed startup method that was merged after the baseline requires all tests in *every* later run on *every* branch, until a newer baseline contains it.
+The diff of every plan starts at the commit of the baseline, not at the main branch. A migration, a configuration change, or an edited build file that was merged after the baseline requires all tests in *every* later run on *every* branch, until a newer baseline contains it. A changed startup method runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] until then.
 
 An old baseline costs time, not safety. Record every night, and additionally after a merge that required all tests if the suite is short enough.
 

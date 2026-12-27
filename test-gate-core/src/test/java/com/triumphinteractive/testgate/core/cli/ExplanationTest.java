@@ -93,7 +93,7 @@ class ExplanationTest {
         graph.production("p/Rules", "run()V=1").production("p/Outer", "run()V=1").uses("p/OrderController", "p/Rules")
                 .uses("p/Outer", "p/OrderController");
         coverage.put("p.NameTest", set("p/NameTest", "p/Outer"));
-        String limit = "Unless a rule asks for all tests, ";
+        String limit = "Unless a rule asks for all tests of a task, ";
         assertEquals(List.of(limit + "any change selects at most 2 of them (with policy.bodyChanges = "
                 + "'recorded'):",
                 "  p.ModelTest: It ran p.OrderController in the recording, which depends on p.Rules, and p.Rules changed.",
@@ -101,8 +101,8 @@ class ExplanationTest {
                 explain(file, null).subList(4, 7));
         assertEquals(7, explain(file, null).size());
         assertEquals(List.of("class:p/Rules -> class:p/OrderController -> class:p/Outer -> test:p.NameTest",
-                "p.NameTest ran nothing in the recording that depends on " + file + ". So unless a rule asks for all tests, "
-                        + "no change of it selects it by this path (with policy.bodyChanges = 'recorded')."),
+                "p.NameTest ran nothing in the recording that depends on " + file + ". So unless a rule asks for all "
+                        + "tests of its task, no change of it selects it by this path (with policy.bodyChanges = 'recorded')."),
                 explain(file, "p.NameTest"));
         assertEquals(1, explain(file, "p.ModelTest").size());
     }

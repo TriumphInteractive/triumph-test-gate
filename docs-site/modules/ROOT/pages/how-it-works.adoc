@@ -37,15 +37,15 @@ The first test of a JVM starts the application context, and later tests reuse it
 
 The agent observes the method through which Spring loads contexts for tests, and a listener of the JUnit Platform tells it which test class runs. The gate adds no listener and no context customizer to Spring, and it never starts a context itself, so contexts start at the same time and in the same number as without it.
 
-The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method xref:escalations.adoc#BOOT_METHOD_CHANGED[requires all tests].
+The boot set contains methods, not classes. Spring creates every service and controller at startup, but usually runs only their constructors. A changed body of a request method therefore stays a local change, while a changed `@PostConstruct` method runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_METHOD_CHANGED[`BOOT_METHOD_CHANGED`]).
 
-Spring also looks at beans by reflection. A method, field, or annotation that is added to a bean or removed from it can change the startup without running, so it xref:escalations.adoc#BOOT_SHAPE_CHANGED[requires all tests].
+Spring also looks at beans by reflection. A method, field, or annotation that is added to a bean or removed from it can change the startup without running, so it runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_SHAPE_CHANGED[`BOOT_SHAPE_CHANGED`]) or all tests (xref:escalations.adoc#FRAMEWORK_CLASS_CHANGED[`FRAMEWORK_CLASS_CHANGED`]).
 
 A context also keeps results of your code as long as it lives: the entries of a cache, a bean that is created late, the choice of a converter. A later test class gets the result without running the code, so its recording would show no connection. The recorder therefore puts such code into the boot set too. xref:escalations.adoc#kept[What a framework keeps] has the list.
 
 == Views
 
-A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup requires all tests. One case of that is xref:known-limitations.adoc#startup-views[not noticed]: a constructor or setter that renders a view itself.
+A controller has no edge to its views, because it is a bean and part of every startup. Views belong to a node for the controller's views instead. If a view changes, the tests that ran the controller are selected. A view that was rendered during startup runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup]. One case of that is xref:known-limitations.adoc#startup-views[not noticed]: a constructor or setter that renders a view itself.
 
 The Spring Boot adapter reads Thymeleaf, FreeMarker, and Mustache templates. The Grails adapter adds GSPs, layouts, tag libraries, and URL mappings.
 
@@ -57,6 +57,7 @@ The diff starts at the commit of the baseline and includes uncommitted and untra
 * tests that ran something which refers to any other change, directly or through code that never ran in the recording. If the recording of a test is not complete, every connection in the recording or in either graph counts
 * changed and new tests, and tests that the baseline does not know. A test class also counts as changed if a class changed from which it inherits tests, including an inherited `@Nested` class
 * tests that read class files, if a class or its source file changed
+* all tests of the test tasks that ran changed xref:escalations.adoc#startup-code[startup code] or a changed startup view, when other tasks are not affected
 * configured canaries, and xref:configuration.adoc#source-reading-tests[tests that are declared to read a changed file]
 
 If the change xref:escalations.adoc[requires all tests], everything runs instead. Such a change keeps doing so until a baseline contains it, so xref:ci-setup.adoc#refresh[refresh the baseline often].

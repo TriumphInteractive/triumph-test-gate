@@ -99,7 +99,7 @@ Nothing of the gate is visible to Spring: no listener, no customizer, no change 
 
 ### 5.3 Method-Level Boot Set
 
-Spring creates every bean at startup. A boot set of classes would turn each edit of a service or controller into a full run. The boot set therefore stores methods. A changed class escalates if a method that ran at boot changed, if its shape changed and startup code or component scanning can see that, or if it can only be discovered by name. The exact rules are in section 6 of the contracts.
+Spring creates every bean at startup. A boot set of classes would turn each edit of a service or controller into a full run. The boot set therefore stores methods, per test task. A changed class runs all tests of the test tasks that ran it at startup if a boot method changed or its shape changed and startup code can see that, and escalates to a full run if every task is affected, if component scanning can see it, or if it can only be discovered by name. The exact rules are in section 6 of the contracts.
 
 A static initializer runs once per JVM, and all later tests depend on it without a trace. A changed initializer that ran during the recording therefore escalates too.
 
@@ -118,7 +118,7 @@ The Grails adapter builds on the Spring Boot adapter and adds:
 
 ### 6.1 Views Without Their Controller
 
-Controllers never get an edge to their views. A controller is a bean, so an edge would drag the boot set into every view edit. Instead, views belong to a virtual node `route:controller-views/<controller>`. A test whose recording contains the controller is selected if that node is affected, without a boot check of the controller. A view that did run at boot, for example because startup code warms it, still escalates.
+Controllers never get an edge to their views. A controller is a bean, so an edge would drag the boot set into every view edit. Instead, views belong to a virtual node `route:controller-views/<controller>`. A test whose recording contains the controller is selected if that node is affected, without a boot check of the controller. A view that did run at boot, for example because startup code warms it, runs all tests of the test tasks that ran it at startup.
 
 ## 7. Selection and Gate
 

@@ -49,7 +49,7 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 - [ ] Default rules
 - [ ] Fixture `grails-app`
 
-**Exit gate:** on Grails 8 and 9, a changed partial selects only the tests of its views; a changed layout or a view that ran at boot escalates; a changed tag library selects the tests of every GSP that uses it.
+**Exit gate:** on Grails 8 and 9, a changed partial selects only the tests of its views; a changed layout escalates; a view that ran at boot runs all tests of the test tasks that ran it at startup; a changed tag library selects the tests of every GSP that uses it.
 
 ## Milestone 5: Gradle Plugins
 
@@ -65,7 +65,7 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 
 - [ ] `:test-gate-fixtures:proveMutations -Plane=grails8|grails9 -Papp=spring-boot-app|grails-app`
   - Scoped mutants in at least 8 categories: service, controller, template, tag library, helper, constant, deleted method, async endpoint. The decision is `SCOPED`, and the selected tests fail
-  - Boundary mutants in at least 8 categories: application configuration, migration, security, layout, boot method, build script, weakened test, unknown file. The decision is `FULL`
+  - Boundary mutants in at least 8 categories: application configuration, migration, security, layout, boot method (when every test task is affected), build script, weakened test, unknown file. The decision is `FULL`
   - Shadow drill: a deliberately missing edge trips the kill-switch and forces full runs until it is cleared
 - [ ] Results and measurements with commit, machine, and command: recording cost against `forkEvery = 1`, selected share, size of the boot set
 

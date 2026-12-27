@@ -488,6 +488,9 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
 
+- `coverage.json` (`schemaVersion` 3, **Changed**) stores `bootMethods` per test task: test task path to class internal
+  name to sorted method list (`name + descriptor`, or `*` if unknown), for every task that ran a test JVM in the
+  recording. A task in which no code ran at startup has an empty object (`{}`).
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
   framework, `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, `defaultCharacterEncoding`,
@@ -521,11 +524,26 @@ Never call the plain seal a signature.
 ## 6. Boot isolation (**Changed**: method level)
 
 Spring creates every bean at boot, so a class-level boot set would turn each service or controller edit into a full run.
-The boot set therefore stores the **methods** that were entered in a boot window. It can also contain code that
-computes a result a framework keeps for later callers, for example through `@Cacheable`. The engine cannot tell
-which of the two put a method in the set.
+The boot set therefore stores the **methods** that were entered in a boot window, recorded **per test task** (**Changed**,
+`coverage.json` `schemaVersion` 3). In `coverage.json`, `bootMethods` maps each test task path to class internal name to
+sorted method names (`name + descriptor`, or `*`), with an empty object for a task in which no code ran at startup. Each
+test task runs in JVMs of its own, so what ran at boot in one task has no effect on the tests of another. The boot set
+can also contain code that computes a result a framework keeps for later callers, for example through `@Cacheable`. The
+engine cannot tell which of the two put a method in the set.
 
-Escalate a changed class `C` when one of these holds:
+Four rules are evaluated **per test task**: `BOOT_METHOD_CHANGED` (rule 1), `BOOT_SHAPE_CHANGED` (rules 2 and 4),
+`BOOT_READS_CLASSES` (rule 7), and `BOOT_VIEW_CHANGED` (views and templates below). If a task's boot set triggers one of
+them, all tests of that task are selected (with that code in `testReasons`), while tests of unaffected tasks are selected
+as for any other change. The plan escalates to `FULL` only if every participating task with tests is affected, if a
+participating task has no entry in `bootMethods`, or if no participating task is affected while the union across tasks
+matched. The start of a context can use a class without running it: it reads its members,
+or a static field with a value that an earlier test made. So if some tasks run completely, the context tests of every
+other task are selected too if any class that is connected with a change, over any number of edges, has boot methods in
+that task (`ImpactSelector.chooseContextTests`). A class of an affected task without tests in the recording is selected too, because a condition can have disabled
+it with something that the context made at its start; it is in `mayNotRun`. The other four rules always escalate to `FULL`: `FRAMEWORK_CLASS_CHANGED` (rule 3), `DISCOVERABLE_CLASS`
+(rule 5), `INITIALIZER_CHANGED` (rule 6), and `MODULE_CHANGED`.
+
+Apply the rules to a changed class `C` when one of these holds:
 
 1. `C` has boot methods, and one of them has a changed or missing body, or they are unknown (`*`).
 2. The shape of `C` changed, and `C` or a project subtype of `C` has boot methods.
@@ -599,7 +617,9 @@ Escalate a changed class `C` when one of these holds:
    **Not modeled:** what one test leaves behind for another in the same JVM or outside of it: rows in a shared
    database or container, static fields, system properties, a broker, a context that two tests share through the
    context cache, or a context that a new test adds to the cache and that evicts or blocks the port of another. Such
-   tests depend on their order already in a full run, and a scoped run shows only what its tests do together.
+   tests depend on their order already in a full run, and a scoped run shows only what its tests do together. Also not
+   modeled: a test task that reads what another test task wrote (a generated file, a shared database). A startup
+   change that alters it runs only the tasks that ran the startup code.
 4. The shape of an interface or annotation type changed, and a class with boot methods depends on it directly.
 5. `C` was added or deleted and some class names it in a string constant (edge kind `name`, for example
    `@ConditionalOnClass(name = "p.Feature")`). This includes classes from test sources. For production code only,
@@ -618,12 +638,14 @@ name that these rules connect with a boot. That is what the rules cover, not a p
 boot of the changed code can take another path than the recorded one for reasons that no rule sees, for example a
 class that a library finds in a way that is not listed in section 4, a name that is put together at run time, or a
 value that the recording did not read because a condition was different. With `escalateOnBootSetTouch = false`, select
-all `contextTests` instead.
+all `contextTests` instead of running whole tasks or escalating to `FULL` (except for `INITIALIZER_CHANGED` and
+`MODULE_CHANGED`).
 
 For changed non-class nodes (templates), walk backwards; reaching a class with boot methods other than constructors and
-static initializers escalates. Plain setters and compiler-generated Groovy methods (`$...`, meta class access, accessors of trait
+static initializers triggers `BOOT_VIEW_CHANGED` for each affected task (and escalates to `FULL` when every task is
+affected). Plain setters and compiler-generated Groovy methods (`$...`, meta class access, accessors of trait
 fields, `__$swapInit`) do not count as boot methods for this walk: injection runs them on every bean. A precompiled view class
-with any boot method escalates.
+with any boot method triggers `BOOT_VIEW_CHANGED` in the same way.
 
 **Views of controllers (Changed): evidence.** The walk goes from `route:controller-views/X` to `X` only if `X` or a nested class
 of it has another boot method than those above, or an unknown one. All views of `X` then count as boot views, because which of them
@@ -1117,14 +1139,15 @@ No callbacks are:
 
 Cost, which is precision only:
 
-- An edit of code that makes something that is kept, including a constructor, is a full run, as for every bean of a boot.
+- An edit of code that makes something that is kept, including a constructor, runs all tests of the test tasks that ran
+  it at startup, as for every bean of a boot.
 - A test that makes a context and leaves it open when its class ends puts the making of it into the boot set if anything
   still reaches the context or what it made (rule 3), a shutdown hook for example. Close it.
 - While a window of something that is kept is open, code that tests run on other threads is in the boot set too. A slow
   lazy bean that a background thread creates can therefore add methods that have nothing to do with it, and two
   recordings of such a suite may differ. That can only escalate more.
-- An edit of a callback that is not on the list, or of anything that it calls, is a full run in a project whose test
-  classes share a context. A callback that wraps much code puts all of it into the boot set: a `UserDetailsService`,
+- An edit of a callback that is not on the list, or of anything that it calls, runs all tests of the test tasks whose
+  test classes share a context and ran it. A callback that wraps much code puts all of it into the boot set: a `UserDetailsService`,
   an `AttributeConverter`.
 - A callback that is not on the list and returns a publisher or a future that cannot be followed makes the recording
   of a project with a shared context uncertain, which is a full run each time (rule 6): a
@@ -1221,6 +1244,8 @@ Known limits:
   its windows in which project code ran. A test class that reads such an object without a window is missing there. For
   a container that no load of the TestContext framework hands out, this limit is gone (**Changed**): every test class
   that runs while it lives is a user.
+- A test task that reads what another test task wrote (a generated file, a shared database) is not modeled: a startup
+  change that alters that state runs only the task that ran the startup code.
 - Not tested: a Grails command object evaluates its `constraints` closure once and keeps the result in a static field.
   The closure is a class that the command class creates, so the graph leads from it to every test that uses the command
   class; no fixture shows that yet. With `policy.bodyChanges = 'recorded'` (section 8), a changed closure still selects
@@ -1468,7 +1493,8 @@ and a weakened assertion.
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
 XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
-class of a shard has a result. The graph uses version 3, coverage and test owners use version 2. A baseline of another version cannot be
+class of a shard has a result. The graph uses version 4, coverage uses version 3 (with `bootMethods` keyed by task path,
+and an empty object for a task with none), and test owners use version 2. A baseline of another version cannot be
 read: `BASELINE_INVALID`, with a message that names both versions and the command that records a new one
 (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
 
@@ -1499,7 +1525,8 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it; or a `.gitattributes` file in any directory, which no option ignores (section 5) |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
-| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `FRAMEWORK_CLASS_CHANGED`, `BOOT_VIEW_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `BOOT_READS_CLASSES` | section 6 |
+| `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `BOOT_VIEW_CHANGED`, `BOOT_READS_CLASSES` | section 6 (per test task: escalates to `FULL` only when every non-empty task is affected, a task lacks a `bootMethods` entry, or no participating task matches; otherwise selects all tests of the affected tasks) |
+| `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
 | `NEW_TEST_TASK` | a test task has no inventory in the baseline |
 | `TEST_TASK_MISSING` | the baseline has results of a test task that does not take part any more |
@@ -1510,8 +1537,8 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 
 Changed classes are those whose digest differs between base and head, plus added and deleted ones. A changed source file
 whose classes all have equal digests (comments, formatting) affects nothing but the classes that read class files
-(section 4). A changed GSP file escalates as
-`BOOT_VIEW_CHANGED` only if its page ran at boot, or if there is no evidence about that (section 6); its tests are selected as usual. Selected tests: backwards closure over base
+(section 4). A changed GSP file triggers `BOOT_VIEW_CHANGED` for each task where its page ran at boot, and escalates to
+`FULL` if every task is affected; without evidence about the page, its references decide (section 6). Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
@@ -1539,8 +1566,9 @@ recording decides about it if all of this holds; otherwise its changed classes s
    closure runs code of the closure, so the recording has it. An anonymous class with another shape counts as more than a
    body: it can override a method that it inherited before, and a test that got the object from a static field or an enum
    constant has only the inherited method in its recording. The rules of section 6 apply to these classes as before.
-2. None of the rules of section 6 applies to a changed class of the unit. They escalate as before. This condition
-   matters with `escalateOnBootSetTouch = false`, where only the context tests are selected for such a class.
+2. None of the rules of section 6 applies to a changed class of the unit. This condition matters when per-task boot
+   rules keep unaffected tasks scoped, and with `escalateOnBootSetTouch = false`, where only the context tests are
+   selected for such a class.
 3. The recording has a trace of the unit: a test ran it, or it has boot methods. Without a trace, no test should be able
    to notice the change, but this is also where a gap of the recorder would show, for example code that only a process
    started by a test runs. So the walk decides.
@@ -1584,8 +1612,8 @@ otherwise the file starts the walk that ends at what ran (below):
 1. The file has the same precompiled page class in base and head (kind `gsp-class`) and is analyzable in both. So an
    added, deleted, or renamed page and every template of another engine follow the edges.
 2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method, except that
-   `<clinit>()V` as the only one of the page class does not count (section 6, GSP files). The rules for boot views and the
-   policy rule for layouts escalate as before.
+   `<clinit>()V` as the only one of the page class does not count (section 6, GSP files). The policy rule for layouts
+   escalates as before, and the rule for boot views applies per task (section 6).
 3. The recording can show who read the file as text (`PageReaders`). Each class with an edge of kind `reads` to the file is
    a test class or was run by a test, and neither these classes, nor those that inherit from them, nor those that refer to
    one of these directly, have a boot method. They count together with their nested classes.
@@ -1670,13 +1698,21 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    edge from `dispatch:S` to a class of a test source set if nothing of its unit ran at boot and either the class has a trace,
    or its test is not in the base graph and the class is the test itself, a `@Nested` class, or an anonymous or local class
    of these. No shared context can have such an object. A class of the application keeps the edge.
+10. If only some test tasks run completely because of their startup code (section 6), the tests of the other tasks get more
+   than for an ordinary change, because without the difference between tasks all of them would run. Static state is
+   followed over any number of steps (`RecordedWalk.followState`): a class with a static initializer counts as in rule 5
+   if a test of the other tasks ran the changed class, that class, and every class of a path between them. Interfaces
+   and nodes that are no class are always possible steps, and so is a class that inherits from the step before, and artefacts are left out as in
+   rule 5. This holds for the changed classes to which a rule for startup code applies, and for every changed class if
+   `BOOT_READS_CLASSES` applies. Not covered: a value that one test made with the change, and that the initializer of a second class read
+   in another test, and a path through a class that ran nowhere and that code only looks at by reflection.
 
 The message says what the test did, for example `It ran a.X in the recording, which depends on a.Y, and a.Y changed. More
 than method bodies changed in it.`, and `path` leads from the change to the class where the walk ended, and to the test.
 
 What this can miss, in addition to the list for changed bodies:
 
-- **State in the JVM.** Rule 5 follows one step from a static initializer, and none for an artefact
+- **State in the JVM.** Rule 5 follows one step from a static initializer (rule 10: any number for startup code), and none for an artefact
   (`staticStateOfAGrailsArtefactIsSeenByTheGraphOnly`), a static field that a method fills, or an object that is passed on.
 - **Reflection over several ordinary classes** that rule 7 does not recognize: inside of a library that is not in the list,
   such as a mapper that describes types, through the meta class of Groovy, or with a name that is put together. A changed member of a class that only the

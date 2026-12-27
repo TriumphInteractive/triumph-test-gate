@@ -114,7 +114,8 @@ final class Explanation {
             if (reached != null && walk.contains(node) && !readsClasses.contains(node)
                     && whyReached(test, reached) == null) {
                 out.accept(test + " ran nothing in the recording that depends on " + path + ". So unless a "
-                        + "rule asks for all tests, no change of it selects it by this path" + SETTING + ".");
+                        + "rule asks for all tests of its task, no change of it selects it by this path" + SETTING
+                        + ".");
             }
             return;
         }
@@ -148,8 +149,8 @@ final class Explanation {
                 }
             }
             if (chosen.size() < tests.size()) {
-                out.accept("Unless a rule asks for all tests, any change selects at most " + chosen.size() + " of them" + SETTING
-                        + (chosen.isEmpty() ? "." : ":"));
+                out.accept("Unless a rule asks for all tests of a task, any change selects at most " + chosen.size()
+                        + " of them" + SETTING + (chosen.isEmpty() ? "." : ":"));
                 chosen.forEach(why -> out.accept("  " + why));
             }
         }

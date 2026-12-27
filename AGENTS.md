@@ -30,11 +30,11 @@ Instructions and invariants for agents implementing **Triumph Test Gate**.
    - Never join untyped Groovy call names against all class member names (`calls × members`); rely on typed ASM references, `dispatch` edges, recorded method entries, and explicit adapter edges.
    - Never assume `forkEvery = 1` to achieve Spring Boot coverage precision; keep shared contexts and separate boot windows from tests. Spring's own context cache is the authority: the recorder agent observes the calls to `loadContext` that Spring makes and does not mirror the cache.
    - Never use a class-level boot set. Spring creates every bean at boot, so each service edit would become a full run. The boot set stores methods.
-   - Never let the edit of a view reach the boot set through its controller; use `route:controller-views/<controller>`. Views that did run at boot still escalate.
+   - Never let the edit of a view reach the boot set through its controller; use `route:controller-views/<controller>`. Views that did run at boot still run all tests of the test tasks that ran them at boot.
    - Never use JaCoCo for recording. It misses methods left by an exception before their first probe, and its reset can lose hits of other threads.
 6. **Prove safety with automated tests & mutation kills.** Every safety claim must be backed by automated Gradle TestKit tests on real sample Java/Spring Boot/Grails apps AND a mutation-testing proof suite verifying that:
    - Scoped production mutants are caught red by the selected subset (`0` escaped mutants).
-   - Boundary mutants (configuration, SQL and migrations, security, layouts, changed boot methods, weakened tests) escalate cleanly to `FULL`.
+   - Boundary mutants (configuration, SQL and migrations, security, layouts, weakened tests, and changed boot methods that ran in every test task) escalate cleanly to `FULL`.
 
 ---
 

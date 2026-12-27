@@ -228,6 +228,12 @@ final class BootRules {
         return !boot.subMap(name + "$", name + "%").isEmpty();
     }
 
+    /** The first of these classes that ran at boot, or {@code null}. */
+    String firstAtBoot(Set<String> nodes) {
+        return nodes.stream().filter(node -> node.startsWith(NodeIds.CLASS)
+                && isBoot(node.substring(NodeIds.CLASS.length()))).findFirst().orElse(null);
+    }
+
     /** Views and other files that are not classes. */
     List<Reason> check(ReverseClosure.Reached fromFiles) {
         SortedMap<String, Reason> reasons = new TreeMap<>();

@@ -713,7 +713,7 @@ class RecorderStateTest {
 
             String origin = "the java.lang.StringBuilder made during test class a.One";
             assertEquals("Test Gate: the boot set of this JVM of :test has methods of 4 class(es), and an edit of one of "
-                    + "them is a full run: 3 by callbacks in test classes that use something that is kept; 1 by "
+                    + "them runs all tests of the task: 3 by callbacks in test classes that use something that is kept; 1 by "
                     + origin + "; 2 test class(es) count as users of something that is kept because they started after "
                     + origin + " was left", notes.lines().toList().getLast());
             assertEquals(2, notes.lines().count(), notes);

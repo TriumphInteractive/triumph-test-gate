@@ -225,7 +225,7 @@ final class RecorderState {
             parts.add(cost);
         }
         return "Test Gate: the boot set of this JVM of " + task + " has methods of " + classes.size()
-                + " class(es), and an edit of one of them is a full run: " + String.join("; ", parts);
+                + " class(es), and an edit of one of them runs all tests of the task: " + String.join("; ", parts);
     }
 
     /**

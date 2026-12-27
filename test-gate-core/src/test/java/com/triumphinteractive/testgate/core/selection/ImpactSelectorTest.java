@@ -828,6 +828,156 @@ class ImpactSelectorTest {
         assertEquals("BOOT_READS_CLASSES", selection.testReasons().get("p.WebTest").code());
     }
 
+    /**
+     * ATest ran the initializer of Tax, which gets its value from Parser over Tables. The other tests use the value and
+     * ran neither of them. Parser is startup code of the other task, so without the tasks all tests would run.
+     */
+    @Test
+    void startupCodeOfOneTaskSelectsWhoeverUsesStaticStateMadeWithItInOthers() {
+        base.production("p/Parser", "run()V=1").production("p/Tables", "run()V=1")
+                .production("p/Tax", "run()V=1", "<clinit>()V=1").production("p/Format", "run()V=1")
+                .production("p/Rates").uses("p/Tables", "p/Parser").uses("p/Tax", "p/Tables").uses("p/Format", "p/Tax")
+                .uses("p/A", "p/Tax").uses("p/B", "p/Rates").uses("p/Rates", "p/Tax")
+                .test(":test", "p/TaxTest", "p/Tax").test(":test", "p/FormatTest", "p/Format").test(":test", "p/FarTest");
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/Parser", "p/Tables", "p/Tax"));
+        coverage.put("p.TaxTest", set("p/TaxTest", "p/Tax"));
+        coverage.put("p.FormatTest", set("p/FormatTest", "p/Format"));
+        coverage.put("p.FarTest", set("p/FarTest"));
+        List.of("p.TaxTest", "p.FormatTest", "p.FarTest").forEach(test -> ran(":test", test));
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/Parser", "run()V");
+        head().body("p/Parser", "run()V", "2");
+        Selection selection = scoped("p.ATest", "p.BTest", "p.FormatTest", "p.TaxTest", "p.WebTest");
+        assertEquals(List.of("class:p/Parser", "class:p/Tables", "class:p/Tax", "test:p.FormatTest"),
+                selection.testReasons().get("p.FormatTest").path());
+
+        // Tax calls Tables through an interface.
+        head = null;
+        base.production("p/Lookup").supertypes("p/Tables", "p/Lookup").production("p/Tax", "run()V=1", "<clinit>()V=1")
+                .uses("p/Tax", "p/Lookup");
+        head().body("p/Parser", "run()V", "2");
+        scoped("p.ATest", "p.BTest", "p.FormatTest", "p.TaxTest", "p.WebTest");
+
+        // Tax calls Tables.load(), which Tables inherits, so nothing of Tables itself runs.
+        head = null;
+        base.production("p/BaseTables", "run()V=1").supertypes("p/Tables", "p/BaseTables").uses("p/Tables", "p/BaseTables")
+                .uses("p/BaseTables", "p/Parser");
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/BaseTables", "p/Parser", "p/Tax"));
+        head().body("p/Parser", "run()V", "2");
+        scoped("p.ATest", "p.BTest", "p.FormatTest", "p.TaxTest", "p.WebTest");
+
+        // Another test made an object of Tables, and that does not change it.
+        coverage.put("p.OtherTest", set("p/OtherTest", "p/Tables"));
+        base.test(":test", "p/OtherTest");
+        ran(":test", "p.OtherTest");
+        head = null;
+        head().body("p/Parser", "run()V", "2");
+        scoped("p.ATest", "p.BTest", "p.FormatTest", "p.OtherTest", "p.TaxTest", "p.WebTest");
+        coverage.put("p.OtherTest", set("p/OtherTest"));
+
+        // The context of the other task ran nothing of it, but reads all classes.
+        var boots = new TreeMap<>(boot);
+        boot.clear();
+        taskBoot.get(":it").clear();
+        base.production("p/Reader", "<init>()V=1").edge("class:p/Reader", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        bootIn(":it", "p/Reader", "<init>()V");
+        head = null;
+        head().body("p/Parser", "run()V", "2");
+        scoped("p.ATest", "p.BTest", "p.FormatTest", "p.TaxTest", "p.WebTest");
+        boot.clear();
+        taskBoot.get(":it").clear();
+        boots.forEach((type, methods) -> bootIn(":it", type, methods.toArray(String[]::new)));
+
+        // No test shows that the value came from there: the one that ran the initializer did not run Tables.
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/Parser", "p/Tax"));
+        coverage.put("p.FarTest", set("p/FarTest", "p/Tables"));
+        scoped("p.ATest", "p.FarTest", "p.WebTest");
+    }
+
+    /** Only the other task made an Envelope at boot, so nothing shows that Csv of this one can see Row through it. */
+    @Test
+    void whatRanAtTheBootOfAnyTaskSelectsAllContextTestsThatAreConnected() {
+        base.production("p/Row").production("p/Envelope", "<init>()V=1").production("p/Csv", "<init>()V=1")
+                .uses("p/Envelope", "p/Row").uses("p/Csv", "p/Envelope").test(":test", "p/CsvTest", "p/Csv");
+        ran(":test", "p.CsvTest");
+        coverage.put("p.CsvTest", set("p/CsvTest"));
+        contextTests.add("p.CsvTest");
+        bootIn(":it", "p/Envelope", "<init>()V");
+        bootIn(":test", "p/Csv", "<init>()V");
+        head().shape("p/Row", "2");
+        scoped("p.CsvTest");
+    }
+
+    /** The bean Header lists the members of Row when a context of :test starts, and that runs nothing of Row. */
+    @Test
+    void startupCodeOfOneTaskSelectsTheContextTestsOfAnotherWhoseStartRefersToIt() {
+        base.production("p/Row", "<init>()V=1").production("p/Header", "<init>()V=1").uses("p/Header", "p/Row")
+                .test(":test", "p/CsvTest");
+        ran(":test", "p.CsvTest");
+        coverage.put("p.CsvTest", set("p/CsvTest"));
+        contextTests.add("p.CsvTest");
+        bootIn(":it", "p/Row", "<init>()V");
+        bootIn(":test", "p/Header", "<init>()V");
+        head().shape("p/Row", "2");
+        Reason reason = scoped("p.CsvTest", "p.WebTest").testReasons().get("p.CsvTest");
+        assertEquals("It uses a shared context. p.Header ran at the start of one and depends on p.Row, which "
+                + "changed.", reason.message());
+        assertEquals(List.of("class:p/Row", "class:p/Header", "test:p.CsvTest"), reason.path());
+        bodyChanges = BodyChanges.GRAPH;
+        scoped("p.CsvTest", "p.WebTest");
+        bodyChanges = BodyChanges.RECORDED;
+
+        // Another change that also gets to Header, from a class that no context ran.
+        head = null;
+        base.production("p/Address").uses("p/Header", "p/Address");
+        head().shape("p/Row", "2").shape("p/Address", "2");
+        scoped("p.CsvTest", "p.WebTest");
+
+        // An earlier test of :test can have made a static value with it that Header reads.
+        head = null;
+        head().body("p/Row", "<init>()V", "2");
+        scoped("p.CsvTest", "p.WebTest");
+
+        // No context ran Row, and only the one of :it reads all classes.
+        head = null;
+        boot.clear();
+        taskBoot.clear();
+        base.production("p/Reader", "<init>()V=1").edge("class:p/Reader", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        bootIn(":it", "p/Reader", "<init>()V");
+        bootIn(":test", "p/Header", "<init>()V");
+        head().shape("p/Row", "2");
+        scoped("p.CsvTest", "p.WebTest");
+
+        // Nothing connected with the change ran in the context of :test.
+        taskBoot.get(":test").clear();
+        scoped("p.WebTest");
+    }
+
+    /** A condition can have disabled the class with something that the context made at its start. */
+    @Test
+    void startupCodeOfATaskSelectsItsClassesWithoutTestsInTheRecordingToo() {
+        base.test(":it", "p/Undecided");
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/B", "run()V");
+        head().body("p/B", "run()V", "2");
+        Selection selection = scoped("p.BTest", "p.Undecided", "p.WebTest");
+        assertEquals(set("p.Undecided", "p.WebTest"), selection.selectedTests().get(":it"));
+        assertEquals(Map.of(":it", set("p.Undecided")), selection.mayNotRun());
+    }
+
+    /** With this option the tests with a context stand for all that startup code can matter to. */
+    @Test
+    void startupCodeOfOneTaskSelectsAllContextTestsIfItDoesNotEscalate() {
+        base.test(":it", "p/OtherWebTest");
+        ran(":it", "p.OtherWebTest");
+        coverage.put("p.OtherWebTest", set("p/OtherWebTest"));
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/B", "run()V");
+        escalateOnBoot = false;
+        head().body("p/B", "run()V", "2");
+        scoped("p.BTest", "p.WebTest");
+    }
+
     @Test
     void bootMethodWithoutDigestEscalates() {
         boot.put("p/A", set("unknown()V"));
@@ -1905,7 +2055,7 @@ class ImpactSelectorTest {
         full("BOOT_METHOD_CHANGED");
         escalateOnBoot = false;
         assertTrue(scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.BTest").message()
-                .endsWith("It ran at a time that all tests share."));
+                .endsWith("It ran at the start of a shared context."));
     }
 
     /**

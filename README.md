@@ -15,9 +15,9 @@ Three properties set the design apart from a filter for pull requests:
 
 - **Shared Spring contexts stay shared while recording.** Code that runs while a context starts is recorded separately, by method, so there is no need for one JVM per test class.
 - **Views are part of the graph.** A changed Thymeleaf, FreeMarker, or Mustache template, GSP, or tag library leads to the tests that use it. Shared layouts and URL mappings require all tests.
-- **It fails closed.** A missing or damaged baseline, an unknown file, a weakened test, or a changed boot method means a full run. The few options that trade full runs for risk are off by default.
+- **It fails closed.** A missing or damaged baseline, an unknown file, or a weakened test means a full run. A changed startup method runs [all tests of the test tasks that ran it at startup](docs-site/modules/ROOT/pages/escalations.adoc#startup-code). The few options that trade full runs for risk are off by default.
 
-The cost: build files, configuration, migrations, security code, layouts, code that ran at context startup, and new members of Spring beans require all tests on purpose. Only a change that is really local stays scoped. Read the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc) before you rely on a scoped run for a release.
+The cost: build files, configuration, migrations, security code, layouts, and new members of Spring beans require all tests on purpose. A change of code that ran at context startup requires all tests of the test tasks that ran it. Only a change that is really local stays scoped. Read the [known limitations](docs-site/modules/ROOT/pages/known-limitations.adoc) before you rely on a scoped run for a release.
 
 ## Targets
 

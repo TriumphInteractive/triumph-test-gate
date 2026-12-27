@@ -12,8 +12,12 @@ A change that requires all tests is called an _escalation_. xref:escalations.ado
 In these cases a scoped run can pass although a test that did not run would fail.
 
 State that tests share::
-Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. With `bodyChanges = 'recorded'` that includes a value that one test class computes and another one only reads from a static field, a cache of your own, or a static initializer: an edit of the methods that compute it selects the first test class and not the second. For other changes the gate follows the references one step from a static initializer, but not from that of a Grails controller, service, or other artefact. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
+Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. With `bodyChanges = 'recorded'` that includes a value that one test class computes and another one only reads from a static field, a cache of your own, or a static initializer: an edit of the methods that compute it selects the first test class and not the second. For other changes the gate follows the references one step from a static initializer, and for xref:escalations.adoc#startup-code[startup code] any number of steps, but not from that of a Grails controller, service, or other artefact. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
 *What to do:* let each test set up what it needs. For such state in production code, xref:configuration.adoc#body-changes[`bodyChanges = 'graph'`] also follows the references in the code. A full run in random order shows which tests depend on others.
+
+State shared between test tasks::
+A test task that reads what another test task wrote, such as a generated file or a shared database, is not modeled. A startup change that alters that state runs only the task that ran the startup code. +
+*What to do:* keep test tasks independent, or make a test that reads such state a xref:configuration.adoc#policy[canary].
 
 [#outside]
 Things outside the repository::
@@ -66,11 +70,11 @@ If work that test A started still runs while test B runs, the entered methods co
 
 [#startup-views]
 Views that a constructor or setter renders during startup::
-A changed view requires all tests if the startup rendered it. For Thymeleaf, FreeMarker, and Mustache templates, the gate concludes that from the class that renders the view: one of its methods must have run during startup. Constructors, static initializers, and plain setters do not count, because Spring runs them for every bean. So a view that a constructor or setter renders itself, without calling another method of the project, is treated like a view that only requests render: the tests that ran its controller are selected, and nothing else. A GSP that the baseline and the current code both have is not affected, because the recorder sees the page itself run. +
+A changed view runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup]. For Thymeleaf, FreeMarker, and Mustache templates, the gate concludes that from the class that renders the view: one of its methods must have run during startup. Constructors, static initializers, and plain setters do not count, because Spring runs them for every bean. So a view that a constructor or setter renders itself, without calling another method of the project, is treated like a view that only requests render: the tests that ran its controller are selected, and nothing else. A GSP that the baseline and the current code both have is not affected, because the recorder sees the page itself run. +
 *What to do:* render it in another method, for example one with `@PostConstruct`, or add the path of the view to `alwaysFullRun`.
 
 GSP text read during startup::
-A changed GSP file requires all tests if its page ran during startup. If a class refers to it with `.gsp` or `grails-app/views` in a string, and that class or one that uses it ran during startup, the references of the file decide, as for other templates. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
+A changed GSP file runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup]. If a class refers to it with `.gsp` or `grails-app/views` in a string, and that class or one that uses it ran during startup, the references of the file decide, as for other templates. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
 *What to do:* add the path of such a page to `alwaysFullRun`.
 
 GSPs that only a skipped test or another process renders::
@@ -187,7 +191,7 @@ An action that changes a filter, an option, the class path, or a class file afte
 == More Full Runs Than You May Expect
 
 Boundary changes since the baseline::
-A configuration, migration, build file, or startup change requires all tests until a baseline contains it. +
+A configuration, migration, or build file change requires all tests until a baseline contains it. A xref:escalations.adoc#startup-code[startup change] runs all tests of the test tasks that ran it at startup until then. +
 *What to do:* xref:ci-setup.adoc#refresh[refresh the baseline often].
 
 Build files, including the configuration of the gate::
@@ -207,11 +211,11 @@ A baseline narrows a run only with the same operating system, architecture, Grad
 *What to do:* xref:ci-setup.adoc#reuse[record one baseline for each combination], and a new one after an upgrade.
 
 New members of Spring beans::
-A changed method body is a local change. A method, field, or annotation that is added to a bean or removed from it xref:escalations.adoc#BOOT_SHAPE_CHANGED[requires all tests], because Spring can react to it without running it. So does a new or deleted class that a framework can find on its own. +
+A changed method body is a local change. A method, field, or annotation that is added to a bean or removed from it runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_SHAPE_CHANGED[`BOOT_SHAPE_CHANGED`]) or all tests, because Spring can react to it without running it. So does a new or deleted class that a framework can find on its own. +
 *What to do:* refresh the baseline after such a change.
 
 Code whose result a framework keeps::
-An edit of a cached method, of a lazy bean, or of a callback such as a `UserDetailsService` or a JPA `AttributeConverter` requires all tests if test classes share a context. +
+An edit of a cached method, of a lazy bean, or of a callback such as a `UserDetailsService` or a JPA `AttributeConverter` runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] if test classes share a context. +
 *What to do:* xref:escalations.adoc#kept[what a framework keeps] lists what stays scoped. Close every context that a test opens itself.
 
 Reactive callbacks and caches::
@@ -219,7 +223,7 @@ If test classes share a context, a cached method that returns a `Mono`, or a rea
 *What to do:* see xref:escalations.adoc#late-results[results that arrive later] and xref:troubleshooting.adoc#uncertain-async[the ways out].
 
 Startup code that reads classes::
-If code that runs during startup scans the classes of the project, every changed class xref:escalations.adoc#BOOT_READS_CLASSES[requires all tests]. +
+If code that runs during startup scans the classes of the project, every changed class runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_READS_CLASSES[`BOOT_READS_CLASSES`]). +
 *What to do:* see the entry of that code.
 
 Edited tests::

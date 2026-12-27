@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -56,6 +57,25 @@ class CoverageMergerTest {
     private void owners(Ledger ledger) throws IOException {
         ledger.addReports(JunitXmlReports.read(reports)).write(owners, ":test", "recording");
         written = true;
+    }
+
+    /** Each task has JVMs of its own. A task without a context has an empty set, which differs from none. */
+    @Test
+    void whatRanAtBootIsKeptForEachTask() throws IOException {
+        Map<String, Object> unit = shard();
+        unit.put("boot", Map.of());
+        unit.put("contextTests", List.of());
+        write(1, unit);
+        Map<String, Object> integration = shard();
+        integration.put("task", ":it");
+        write(2, integration);
+        finished = Set.of(":test", ":it");
+
+        CoverageBaseline baseline = merge(":test", ":it");
+        SortedMap<String, SortedSet<String>> boot = new TreeMap<>(Map.of("p/A", new TreeSet<>(Set.of("<init>()V"))));
+        assertEquals(Map.of(":it", boot, ":test", new TreeMap<>()), baseline.taskBoot());
+        assertEquals(boot, baseline.bootMethods());
+        assertEquals(baseline, CoverageJson.parse(CoverageJson.write(baseline), "coverage"));
     }
 
     @Test
@@ -246,14 +266,30 @@ class CoverageMergerTest {
     }
 
     private CoverageBaseline merge() throws IOException {
+        return merge(":test");
+    }
+
+    private CoverageBaseline merge(String... tasks) throws IOException {
+        SortedMap<String, List<Path>> tests = new TreeMap<>();
+        SortedMap<String, Path> results = new TreeMap<>();
+        SortedMap<String, Path> ledgers = new TreeMap<>();
+        SortedMap<String, TestTaskSetup> setups = new TreeMap<>();
+        for (String task : tasks) {
+            tests.put(task, List.of(directory.resolve("test")));
+            results.put(task, reports);
+            ledgers.put(task, task.equals(":test") ? owners : directory.resolve("owners-" + task.substring(1) + ".json"));
+            setups.put(task, new TestTaskSetup(new TreeMap<>(), excluded, List.of()));
+        }
         ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
-                new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")))), List.of(), List.of(), List.of(),
+                tests, List.of(), List.of(), List.of(),
                 List.of(), new TreeSet<>());
         if (!written && Files.isDirectory(reports)) {
-            new Ledger().addReports(JunitXmlReports.read(reports)).write(owners, ":test", "recording");
+            for (String task : tasks) {
+                new Ledger().addReports(JunitXmlReports.read(reports)).write(ledgers.get(task), task, "recording");
+            }
         }
-        return CoverageMerger.merge(layout, graph, shards, Map.of(":test", reports), Map.of(":test", owners),
-                "recording", new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), excluded, List.of()))),
+        return CoverageMerger.merge(layout, graph, shards, results, ledgers,
+                "recording", setups,
                 finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
     }
 

@@ -103,7 +103,7 @@ Leave `mode` out of the build file. An edit of a build file requires all tests u
 |===
 |Option |Default |Meaning
 |`alwaysFullRun.paths` |None |<<globs,Globs>> of files whose change always means a full run, in addition to the <<rules,built-in rules>>. Call `paths` with one or more globs
-|`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of everything. A test class that only reads something that xref:escalations.adoc#kept[a framework kept], and runs no project code while it is made, can then be missed
+|`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of whole tasks or everything. A test class that only reads something that xref:escalations.adoc#kept[a framework kept], and runs no project code while it is made, can then be missed
 |`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not require all tests. A weakened test can then pass a scoped run
 |`bodyChanges` |`'recorded'` |How far a change reaches: `'recorded'` lets the recording decide, above all for changed method bodies and GSPs, `'graph'` follows every reference. See <<body-changes>>
 |`canaries` |None |Test classes that are part of every selection, even if nothing changed. Use it for a test that depends on something the gate doesn't compare. A name that does not exist is an error
@@ -211,7 +211,7 @@ Declare a test in `sourceReadingTests` if it finds class files in another way: w
 [#per-call-callbacks]
 === Callbacks That a Library Asks Each Time
 
-If test classes share a context, an edit of a method that overrides a method of a library and returns a value requires all tests, because xref:escalations.adoc#kept[the library may keep the result]. For a library whose contract you know, you can state that it asks each time and keeps nothing:
+If test classes share a context, an edit of a method that overrides a method of a library and returns a value runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup], because xref:escalations.adoc#kept[the library may keep the result]. For a library whose contract you know, you can state that it asks each time and keeps nothing:
 
 [source,groovy]
 ----
