@@ -127,6 +127,13 @@ unless the owner did more at boot than being created (section 6).
   message does not depend on timing. That is the graph of a build. The committed graph of a baseline has the digest
   of the entries `sourceFiles` of its `coverage.json` instead (**Changed**), which a key protects (section 5): the
   plain digest of all files would let somebody test a guess about a local file with few possible contents.
+- **Private helpers (New):** a private method with a body and without annotations is no part of the shape, only of the
+  method digests, with its flags (`ClassDigests.isHelper`). Only code of the class can call it, so a new one, a deleted one,
+  and another signature count as a change of the bodies that call it. Methods that something finds by their names stay in
+  the shape: accessors, `call`, `main`, the hooks of serialization, and those of Groovy for missing members. A dynamic
+  call of Groovy finds private methods too, so the change counts as one of the shape if a method or field with that name is
+  in the class on both sides, or in a class of the project above or below it (`Relatives`). A library above the class is
+  not checked. The rules for edits of tests compare these methods as before (`TestFamily.sameShapes`).
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
   and head, so inlined constants are found exactly.

@@ -133,7 +133,7 @@ In a large application nearly everything is connected, so `'graph'` can select m
 
 With `'recorded'`, the references still matter in these cases:
 
-* anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class is new or gone. New, removed, and changed Groovy closures and new and removed anonymous classes count as a part of the body around them
+* anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class is new or gone. New, removed, and changed Groovy closures, new and removed anonymous classes, and private methods without annotations count as a part of the body around them. A private method that something can find by its name does not, for example a getter
 * a file that is not a class changed, except for the text of a GSP, see below
 * nothing ran the class in the recording
 

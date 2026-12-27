@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
@@ -230,6 +231,33 @@ class ClassDigestsTest {
                 java("class A { static int n = 3; }").get("p/A").methodDigests().get("<clinit>()V"));
         assertNotEquals(ClassInfo.GENERATED_BODY, java("class A { static void __$swapInit() { n++; } static int n; "
                 + "static { __$swapInit(); } }").get("p/A").methodDigests().get("<clinit>()V"));
+    }
+
+    /** Whatever another class, a framework, or Groovy can find by its name stays in the shape. */
+    @Test
+    void onlyPrivateMethodsThatNobodyElseCanCallAreNoPartOfTheShape() throws IOException {
+        for (String language : new String[] {"java", "groovy"}) {
+            String source = "class A { int f() { return 1; }\n%s\n}";
+            String shape = shape(language, source.formatted(""));
+            for (String helper : List.of("private int help(int a) { return a; }", "private static int help() { return 1; }",
+                    "private synchronized void help() throws java.io.IOException { }")) {
+                assertEquals(shape, shape(language, source.formatted(helper)), helper);
+            }
+            for (String other : List.of("int help() { return 1; }", "protected int help() { return 1; }",
+                    "@Deprecated private int help() { return 1; }", "private int help(@Deprecated int a) { return a; }",
+                    "private int getHelp() { return 1; }", "private boolean isHelp() { return true; }",
+                    "private Object readResolve() { return this; }", "private Object call() { return this; }",
+                    "private int help;")) {
+                assertNotEquals(shape, shape(language, source.formatted(other)), other);
+            }
+        }
+        assertNotEquals(shape("java", "class A { }"), shape("java", "class A { private native void help(); }"));
+        assertNotEquals(java("class A { private void help() { } }").get("p/A").methodDigests(),
+                java("class A { private synchronized void help() { } }").get("p/A").methodDigests());
+    }
+
+    private String shape(String language, String source) throws IOException {
+        return build(language, source).get("p/A").shapeDigest();
     }
 
     private static Set<String> changedMethods(SortedMap<String, ClassInfo> before, SortedMap<String, ClassInfo> after) {

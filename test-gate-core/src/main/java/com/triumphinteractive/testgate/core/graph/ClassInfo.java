@@ -12,7 +12,8 @@ import java.util.SortedSet;
  * @param sourceFile     repository-relative source path, or {@code null} if it could not be determined
  * @param shapeDigest    digest of everything except method bodies: flags, hierarchy, annotations, fields with their
  *                       constant values, and the signatures and annotations of all methods. Compiler-generated
- *                       (synthetic) methods are not part of the shape
+ *                       (synthetic) methods are not part of the shape, and neither are private ones without
+ *                       annotations that only the class itself can call
  * @param methodDigests  {@code name + descriptor} to a digest of the method body, for every method that has one
  * @param supertypes     internal names of the direct superclass and interfaces
  * @param annotations    internal names of the annotations on the class and its members

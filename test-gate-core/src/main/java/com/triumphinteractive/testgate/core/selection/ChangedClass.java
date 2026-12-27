@@ -9,8 +9,13 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
-/** A class that differs between base and head. {@code base} is {@code null} if added, {@code head} if deleted. */
-record ChangedClass(String name, ClassInfo base, ClassInfo head) {
+/**
+ * A class that differs between base and head. {@code base} is {@code null} if added, {@code head} if deleted.
+ *
+ * @param sharesName a private method that is new or gone has the name of another member of the class or of a relative.
+ *                   Dynamic calls of Groovy can then get to another method than before without a difference in the caller
+ */
+record ChangedClass(String name, ClassInfo base, ClassInfo head, boolean sharesName) {
 
     static final String STATIC_INITIALIZER = "<clinit>()V";
 
@@ -21,6 +26,7 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
         SortedSet<String> names = new TreeSet<>(base.classes().keySet());
         names.addAll(head.classes().keySet());
         List<ChangedClass> changed = new ArrayList<>();
+        Relatives relatives = new Relatives(List.of(base.classes(), head.classes()));
         for (String name : names) {
             ClassInfo before = base.classes().get(name);
             ClassInfo after = head.classes().get(name);
@@ -29,7 +35,8 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
                     || !before.supertypes().equals(after.supertypes())
                     || !before.annotations().equals(after.annotations())
                     || before.testClass() != after.testClass()) {
-                changed.add(new ChangedClass(name, before, after));
+                changed.add(new ChangedClass(name, before, after,
+                        before != null && after != null && relatives.shareAName(before, after)));
             }
         }
         return changed;
@@ -40,7 +47,7 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
     }
 
     boolean shapeChanged() {
-        return addedOrDeleted() || !base.shapeDigest().equals(head.shapeDigest())
+        return addedOrDeleted() || sharesName || !base.shapeDigest().equals(head.shapeDigest())
                 || !base.supertypes().equals(head.supertypes()) || !base.annotations().equals(head.annotations());
     }
 

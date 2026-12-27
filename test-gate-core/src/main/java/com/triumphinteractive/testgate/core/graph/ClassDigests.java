@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.stream.Stream;
+import java.util.regex.Pattern;
 import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
@@ -60,6 +61,14 @@ final class ClassDigests {
     private static final Set<String> TEMPLATE_FIELDS = Set.of("LAST_MODIFIED", "SOURCE_CHECKSUM");
     private static final Set<String> PAGE_SUPERCLASSES = Set.of("org/grails/gsp/GroovyPage",
             "org/grails/gsp/CompileStaticGroovyPage", "org/grails/gsp/ModelRecordingGroovyPage");
+
+    /**
+     * Private methods that something can call without a trace of it in the class: serialization, the launcher of Java,
+     * and Groovy, which finds private methods too, for a property, a call of an object, or a missing member.
+     */
+    private static final Pattern CALLED_BY_NAME = Pattern.compile("(get|set|is)[^a-z].*|get|set|call|doCall|main|asType"
+            + "|(property|method)Missing|invokeMethod|readObject|readObjectNoData|writeObject|readResolve|writeReplace"
+            + "|.*[$<].*");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
@@ -129,11 +138,24 @@ final class ClassDigests {
             }
         }
         for (MethodNode method : node.methods) {
-            if ((method.access & Opcodes.ACC_SYNTHETIC) == 0 && !tables.isLiteralInitializer(method)) {
+            if ((method.access & Opcodes.ACC_SYNTHETIC) == 0 && !tables.isLiteralInitializer(method)
+                    && !isHelper(method)) {
                 methodShape(text, method);
             }
         }
         return text.digest();
+    }
+
+    /**
+     * A private method that only code of the class around it can call. It belongs to the bodies that call it: no framework
+     * and no other class can see that it is new, is gone, or has another signature.
+     */
+    static boolean isHelper(MethodNode method) {
+        return (method.access & Opcodes.ACC_PRIVATE) != 0 && (method.access & Opcodes.ACC_SYNTHETIC) == 0
+                && hasBody(method) && !CALLED_BY_NAME.matcher(method.name).matches()
+                && method.visibleAnnotations == null && method.invisibleAnnotations == null
+                && method.visibleTypeAnnotations == null && method.invisibleTypeAnnotations == null
+                && method.visibleParameterAnnotations == null && method.invisibleParameterAnnotations == null;
     }
 
     private static boolean hasBody(MethodNode method) {
@@ -231,6 +253,10 @@ final class ClassDigests {
         }
         inProgress.add(key);
         Text text = new Text();
+        if (isHelper(method)) {
+            // The shape does not have it, and the calls do not show whether it is synchronized.
+            text.add("helper", method.access);
+        }
         Map<AbstractInsnNode, String> callSites = tables.callSites(method);
         if (callSites == null) {
             text.add("all call sites", tables.names());

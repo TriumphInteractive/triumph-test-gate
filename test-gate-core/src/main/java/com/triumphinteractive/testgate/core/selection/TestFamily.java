@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -137,9 +138,16 @@ public final class TestFamily {
         return false;
     }
 
+    /** Also the private ones that the shape leaves out, but not what the compiler made. */
+    private static Set<String> ownMethods(ClassInfo info) {
+        return info.methodDigests().keySet().stream().filter(method -> method.indexOf('$') < 0)
+                .collect(Collectors.toSet());
+    }
+
     boolean sameShapes() {
         return base.keySet().equals(head.keySet()) && head.values().stream()
-                .allMatch(info -> base.get(info.name()).shapeDigest().equals(info.shapeDigest()));
+                .allMatch(info -> base.get(info.name()).shapeDigest().equals(info.shapeDigest())
+                        && ownMethods(base.get(info.name())).equals(ownMethods(info)));
     }
 
     boolean sameBodies() {

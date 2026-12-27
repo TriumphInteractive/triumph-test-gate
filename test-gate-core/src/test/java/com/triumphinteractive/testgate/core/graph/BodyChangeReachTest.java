@@ -2,6 +2,8 @@ package com.triumphinteractive.testgate.core.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
@@ -469,6 +471,33 @@ class BodyChangeReachTest {
         ran("p.OtherTest", "p/OtherTest", "p/Other", "p/Base");
         ran("p.MidTest", "p/MidTest", "p/Base$Mid");
         assertEquals(coverage.keySet(), afterEdit("Base", source.formatted(annotation, 2)));
+    }
+
+    /** The object ran at the start of a context, but none of the methods that did changed. */
+    @Test
+    void newPrivateHelperIsAChangeOfABody() throws Exception {
+        String source = "public class Orders extends Base { int total(int a) { return a%s; } %s }";
+        project("Base", "public class Base { private static int tax(int a) { return a; } int all() { return tax(1); } }",
+                "Orders", source.formatted("", ""));
+        tests("""
+                class OrdersTest { @Test void test() { new Orders().total(1); } }
+                class ContextTest { Orders orders; @Test void test() { } }
+                class FarTest { @Test void test() { Object base = new Base(); } }""");
+        ran("p.OrdersTest", "p/OrdersTest", "p/Orders", "p/Base");
+        ran("p.ContextTest", "p/ContextTest");
+        ran("p.FarTest", "p/FarTest", "p/Base");
+        bootMethods.put("p/Orders", new TreeSet<>(Set.of("<init>()V")));
+        bootMethods.put("p/Base", new TreeSet<>(Set.of("<init>()V")));
+        contextTests.add("p.ContextTest");
+        Set<String> selected = afterEdit("Orders", source.formatted(" + round(a)",
+                "private int round(int a) { return a; }"));
+        assertEquals(Set.of("p.OrdersTest", "p.ContextTest"), selected, "ContextTest names the class");
+
+        // A dynamic call of tax can get to another method now.
+        project("Orders", source.formatted(" + tax(a)", "private static int tax(int a) { return a; }"));
+        project.compile();
+        AssertionError full = assertThrows(AssertionError.class, () -> select("src/main/java/p/Orders.java"));
+        assertTrue(full.getMessage().contains("BOOT_SHAPE_CHANGED"), full::getMessage);
     }
 
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */
