@@ -66,8 +66,12 @@ A changed view requires all tests if the startup rendered it. For Thymeleaf, Fre
 *What to do:* render it in another method, for example one with `@PostConstruct`, or add the path of the view to `alwaysFullRun`.
 
 GSP text read during startup::
-A changed GSP file requires all tests if its page ran during startup, or if a class refers to it with `.gsp` or `grails-app/views` in a string. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
+A changed GSP file requires all tests if its page ran during startup. If a class refers to it with `.gsp` or `grails-app/views` in a string, and that class or one that uses it ran during startup, the references of the file decide, as for other templates. Startup code that reads the text of a page in another way, without rendering it, is not noticed. +
 *What to do:* add the path of such a page to `alwaysFullRun`.
+
+GSPs that only a skipped test or another process renders::
+The recording doesn't show such a page. The gate then follows the references, but not if the code only puts the name of the page together, for example `"/order/" + name`. So the edit of a page that existed before does not select that test. +
+*What to do:* write the full name of the page in the test, or list the test in `policy.canaries`.
 
 Line numbers::
 Formatting and comments change no class for the gate. A test that asserts on a line number of another class, for example in a stack trace, is not selected when only the formatting of that class changed. +

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.FileContent;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
@@ -1193,8 +1194,8 @@ class ImpactSelectorTest {
         head = plain;
         scoped("p.BTest", "p.WebTest");
 
-        // Something can read its text.
-        base = plain.copy().edge("class:p/A", "file:" + ROW, "reads");
+        // Something can read its text, and the recording does not show who used that.
+        base = plain.copy().production("p/Paths").uses("p/A", "p/Paths").edge("class:p/Paths", "file:" + ROW, "reads");
         head = base;
         scoped("p.ATest", "p.BTest", "p.WebTest");
 
@@ -1214,6 +1215,88 @@ class ImpactSelectorTest {
         full("BOOT_VIEW_CHANGED");
         escalateOnBoot = false;
         scoped("p.BTest", "p.WebTest");
+    }
+
+    /** Whoever reads the text runs a class that has the path, or one that refers to such a class. */
+    @Test
+    void pageThatClassesCanReadAsTextSelectsTheTestsThatRanThem() {
+        addViews();
+        boot.clear();
+        coverage.put("p.BTest", set("p/B", "gsp_order_row"));
+        changed(ROW);
+        // A test reads it itself.
+        base.edge("class:p/ATest", "file:" + ROW, "reads");
+        assertEquals("It refers to " + ROW + " itself, which changed. It did not render it in the recording.",
+                scoped("p.ATest", "p.BTest").testReasons().get("p.ATest").message());
+        // A test that the recording skipped reads it. That changes nothing for the others.
+        base.test(":test", "p/IdleTest").edge("class:p/IdleTest", "file:" + ROW, "reads");
+        inventory.get(":test").put("p.IdleTest", new TestCounts(2, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        coverage.put("p.IdleTest", set());
+        head = null;
+        scoped("p.ATest", "p.BTest", "p.IdleTest");
+        base.remove("p/IdleTest");
+        inventory.get(":test").remove("p.IdleTest");
+        coverage.remove("p.IdleTest");
+        base.edges.remove(new Edge("class:p/ATest", "file:" + ROW, "reads"));
+        head = null;
+        // A class that the test ran reads it, in a closure.
+        base.edge("class:p/A$_run_closure1", "file:" + ROW, "reads");
+        assertEquals(new Reason("DEPENDENCY_CHANGED", "test:p.ATest", "It ran p.A in the recording, which can read "
+                + ROW + " as text, and that changed.", List.of("file:" + ROW, "class:p/A", "test:p.ATest")),
+                scoped("p.ATest", "p.BTest").testReasons().get("p.ATest"));
+        // The other page has no reader.
+        changes.clear();
+        changed(SHOW);
+        coverage.put("p.WebTest", set("gsp_order_show"));
+        scoped("p.WebTest");
+    }
+
+    /** Nothing of a class runs when another one gets a path from a field of it. */
+    @Test
+    void readerThatOnlyHoldsThePathCountsThroughItsUsers() {
+        addViews();
+        boot.clear();
+        base.production("p/Paths").production("p/MorePaths").supertypes("p/MorePaths", "p/Paths")
+                .production("p/Other", "run()V=1").test(":test", "p/OtherTest", "p/Other")
+                .edge("class:p/Paths", "file:" + ROW, "reads");
+        ran(":test", "p.OtherTest");
+        coverage.put("p.OtherTest", set("p/OtherTest", "p/Other", "gsp_order_row", "p/Paths"));
+        changed(ROW);
+        scoped("p.OtherTest");
+        base.uses("p/A", "p/Paths");
+        scoped("p.ATest", "p.OtherTest");
+        base.uses("p/B", "p/MorePaths");
+        assertEquals(List.of("file:" + ROW, "class:p/B", "test:p.BTest"),
+                scoped("p.ATest", "p.BTest", "p.OtherTest").testReasons().get("p.BTest").path());
+    }
+
+    @Test
+    void readerWithABootMethodKeepsTheConnections() {
+        addViews();
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        base.edge("class:p/A", "file:" + ROW, "reads").uses("p/B", "p/A");
+        changed(ROW);
+        scoped("p.ATest", "p.BTest");
+        // The reader, a class nested in it, or a class that uses it.
+        for (String name : List.of("p/A", "p/A$_closure1", "p/B")) {
+            boot.put(name, set("<init>()V"));
+            scoped("p.ATest", "p.BTest", "p.WebTest");
+            boot.clear();
+        }
+        boot.put("p/A", set("warmUp()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    /** The text cannot have mattered at boot if neither the page nor anything that can read it ran then. */
+    @Test
+    void readerWithoutABootMethodDoesNotEscalate() {
+        addBootRenderer();
+        scoped("p.ATest", "p.WebTest");
+        base.edge("class:p/BTest", "file:" + ROW, "reads");
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+        boot.put("p/BTest", set("lambda$properties$0()V"));
+        full("BOOT_VIEW_CHANGED");
     }
 
     /** What a skipped test or another process renders is not in the recording. */
@@ -1293,6 +1376,31 @@ class ImpactSelectorTest {
         assertEquals(List.of("file:" + SHOW, "class:gsp_order_show"), reason.path());
         boot.remove("gsp_order_show");
         boot.put("gsp_order_show$_run_closure1", set("doCall()V"));
+        full("BOOT_VIEW_CHANGED");
+    }
+
+    /** Grails initializes the class of a page to read its static fields. That writes nothing. */
+    @Test
+    void pageOfWhichOnlyTheClassWasInitializedAtBootStaysScoped() {
+        addViews();
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_show"));
+        boot.put("gsp_order_show", set("<clinit>()V"));
+        changed(SHOW);
+        scoped("p.BTest");
+        // The page that includes a changed one did not write anything either.
+        coverage.put("p.ATest", set("gsp_order_row"));
+        base.edge("class:p/A", "file:" + ROW, "reads");
+        boot.put("p/A", set("<init>()V"));
+        changed(ROW);
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+        for (SortedSet<String> methods : List.of(set("<clinit>()V", "<init>()V"), set("<clinit>()V", "run()V"), set("*"),
+                set())) {
+            boot.put("gsp_order_show", methods);
+            full("BOOT_VIEW_CHANGED");
+        }
+        boot.put("gsp_order_show", set("<clinit>()V"));
+        boot.put("gsp_order_show$_run_closure1", set("<clinit>()V"));
         full("BOOT_VIEW_CHANGED");
     }
 

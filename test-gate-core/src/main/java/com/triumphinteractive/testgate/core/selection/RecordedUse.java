@@ -39,11 +39,13 @@ public final class RecordedUse {
     private final Set<String> startProcesses = new HashSet<>();
     /** For each graph, the top-level page classes of each file node. */
     private final List<Map<String, Set<String>>> pages = new ArrayList<>();
-    private final Set<String> readAsText = new HashSet<>();
+    private final PageReaders pageReaders;
+    private final Set<String> tests = new HashSet<>();
 
     public RecordedUse(CoverageBaseline coverage, List<DependencyGraph> graphs) {
         this.coverage = coverage;
         this.graphs = graphs;
+        this.pageReaders = new PageReaders(graphs);
         coverage.testCoverage().forEach((test, classes) -> {
             Set<String> names = new HashSet<>();
             classes.forEach(name -> names.add(ImpactGraph.topLevel(name)));
@@ -54,7 +56,9 @@ public final class RecordedUse {
         for (DependencyGraph graph : graphs) {
             Map<String, Set<String>> pagesOfFiles = new HashMap<>();
             pages.add(pagesOfFiles);
+            graph.tests().values().forEach(tests::addAll);
             for (Edge edge : graph.edges()) {
+                pageReaders.add(edge);
                 if (!edge.source().startsWith(NodeIds.CLASS)) {
                     continue;
                 }
@@ -73,9 +77,6 @@ public final class RecordedUse {
                             .add(ImpactGraph.topLevel(source));
                 } else if (edge.target().startsWith(NodeIds.FILE) && !edge.kind().equals(EdgeKinds.MAY_RENDER)) {
                     references.computeIfAbsent(source, key -> new HashSet<>()).add(edge.target());
-                    if (edge.kind().equals(EdgeKinds.READS)) {
-                        readAsText.add(edge.target());
-                    }
                 }
             }
         }
@@ -83,8 +84,9 @@ public final class RecordedUse {
 
     /**
      * The page class of a file if the recording can decide about a change of its text: the file is one analyzable page
-     * in every graph, no class can read it as text, a test rendered it, and it did not run while a shared context
-     * booted.
+     * in every graph, a test rendered it, it did not run while a shared context booted, and the recording can also show
+     * who read it as text, see {@link #readerThatRan}: each class that may do so is a test or left a trace, and none of
+     * them, or of the classes that use them, ran while a shared context booted.
      *
      * @return the name of the class, or {@code null}
      */
@@ -98,13 +100,24 @@ public final class RecordedUse {
             }
             classes.addAll(ofFile);
         }
-        if (classes.size() != 1 || readAsText.contains(fileNode)) {
+        if (classes.size() != 1
+                || !pageReaders.of(fileNode).stream().allMatch(type -> tests.contains(type) || seen.contains(type))
+                || pageReaders.usersOf(fileNode).stream().anyMatch(type -> BootRules.ranAtBoot(coverage, type))) {
             return null;
         }
         String page = classes.iterator().next();
-        boolean atBoot = coverage.bootMethods().keySet().stream()
-                .anyMatch(name -> page.equals(ImpactGraph.topLevel(name)));
-        return !atBoot && ran.values().stream().anyMatch(units -> units.contains(page)) ? page : null;
+        return !BootRules.pageRanAtBoot(coverage, page) && ran.values().stream().anyMatch(units -> units.contains(page))
+                ? page : null;
+    }
+
+    /**
+     * A class that the test ran and that may read the file as text, itself or with a path that it gets from a class
+     * that it refers to or inherits from.
+     *
+     * @return the name of the top-level class, or {@code null}
+     */
+    public String readerThatRan(String test, String fileNode) {
+        return pageReaders.usersOf(fileNode).stream().filter(type -> ran(test, type)).findFirst().orElse(null);
     }
 
     /** Whether the page refers to the same pages, layouts, tag libraries, and controllers in every graph. */

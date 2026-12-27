@@ -604,11 +604,13 @@ method of the project, does not count, for controllers as for all other classes.
 
 **GSP files (Changed): evidence instead of references.** The recorder sees each page run. The walk therefore does not start at a
 changed GSP file that has a page class in both the base and the head graph (`gsp-class` edge), unless that class or a nested
-class of it has a boot method. It does not matter then what refers to the file: a tag library that was only created at boot, a
+class of it has a boot method. `<clinit>` alone does not count for the page class: `GroovyPageMetaInfo` initializes it to
+read its static fields, and only `run()` writes text. It does not matter then what refers to the file: a tag library that was only created at boot, a
 class that ran at boot, or a page that ran at boot and skipped a conditional include. A partial or layout that was rendered as
 part of another page at boot has boot methods of its own, and a page that gets a new include is itself changed.
-References still decide for added, deleted, renamed, and unanalyzable pages, for pages that a class may read as text, and for all
-other template engines. The Grails adapter adds `class:X -> file:<page>` of kind `reads` next to `renders` if `X` or a nested
+References still decide for added, deleted, renamed, and unanalyzable pages, for all other template engines, and for
+pages that a class may read as text (kind `reads`) if such a class, a class that inherits from it, or a class that refers to
+one of these directly has any boot method. The Grails adapter adds `class:X -> file:<page>` of kind `reads` next to `renders` if `X` or a nested
 class has a string constant with `.gsp` or `grails-app/views`; rendering needs neither. Known limit: code at boot that reads the
 text of a page without such a constant, for example through a page locator, is not seen.
 Precompiled (`gsp_*`) and run-time compiled pages are the same here, because the merger translates the names.
@@ -1474,13 +1476,25 @@ otherwise the file starts the closure as before:
    added, deleted, or renamed page and every template of another engine keep the closure.
 2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method. The rules for
    boot views and the policy rule for layouts escalate as before.
-3. No edge of kind `reads` leads to the file.
+3. The recording can show who read the file as text (`PageReaders`). Each class with an edge of kind `reads` to the file is
+   a test class or was run by a test, and neither these classes, nor those that inherit from them, nor those that refer to
+   one of these directly, have a boot method. They count together with their nested classes.
 4. The other edges of the file node are equal in base and head: pages, layouts, tag libraries, and controllers.
    Strictly, only a test that ran the page could get to a new one. The condition is a margin, not a proven need.
 
-Then the tests that ran the page are selected (`It rendered <file> in the recording, which changed.`), those of which the
-test family has a direct edge to the file (`It refers to <file> itself`; an edge of kind `may-render` does not count), and, through the closure, those with an incomplete
-recording or with the start of another process, as for classes.
+Then these tests are selected:
+
+- those that ran the page (`It rendered <file> in the recording, which changed.`)
+- those of which the test family has a direct edge to the file (`It refers to <file> itself`; an edge of kind `may-render`
+  does not count)
+- those that ran a class of condition 3 (`It ran <class> in the recording, which can read <file> as text`). The references
+  count because nothing of a class that only holds the path runs when another class reads that field.
+- through the closure, those with an incomplete recording or with the start of another process, as for classes
+
+Known limits: a class that keeps the text of a page in a static field or a cache is state in the JVM, as above. A test that
+gets the path through more than one field, each in another class, is seen only if it ran one of the classes that condition 3
+names. The closure of an incomplete recording has no edges of kind `may-render` for a page that base and head have, so a
+page that only a skipped test or another process renders, and whose name is only put together there, does not select that test.
 
 Why the recording can decide: in Grails 8.0.2, 8.1.1, and 9.0.0-M1, `GroovyPageWritable.doWriteTo` has the only call of
 `GroovyPage.run()` in the page libraries of Grails (read from their bytecode), and each rendering goes through it. What Grails
