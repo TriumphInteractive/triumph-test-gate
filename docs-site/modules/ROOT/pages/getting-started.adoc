@@ -134,7 +134,7 @@ This runs all tests with the recorder attached. The last lines look like this:
 [source,text]
 ----
 > Task :testGateGraph
-Graph: 4 classes, 6 edges, 2 test classes
+Graph: 4 classes, 6 edges, 2 possible test classes
 
 > Task :testGatePrepareRecording
 
@@ -184,7 +184,7 @@ PASSED: 2 test classes ran as planned (FULL)
 Shadow check: the selector alone would have run 1 of 2 test classes (50.0%). No test failed, so it would have missed nothing.
 ----
 
-The plan names the chosen test classes if there are at most ten, and the number for each test task if there are several. The line `Shadow check` says whether the selection would have missed a test that failed. A shadow run is a complete run: add `--max-workers=4`, for example, to keep the machine usable meanwhile.
+The plan names the chosen test classes if there are at most ten, and the number for each test task if there are several. The line `Shadow check` says whether the selection would have missed a test that failed. If the change needs a full run anyway, it says that instead. A shadow run is a complete run: add `--max-workers=4`, for example, to keep the machine usable meanwhile.
 
 `build/test-gate/selection.json` has the plan, and `build/test-gate/receipt.json` the result. xref:files.adoc[Files] describes both.
 

@@ -697,6 +697,24 @@ class MainTest {
     }
 
     @Test
+    void shadowRunOfAChangeThatNeedsAFullRunHasItsLineToo() throws Exception {
+        project.toolchain.put("java", "25");
+        Map<String, Object> shadow = project.planRequest();
+        shadow.put("mode", "shadow");
+        project.expect(0, "plan", shadow);
+        String line = "Shadow check: this change runs everything without shadow mode too, so nothing would have been "
+                + "missed.";
+        project.clearResults();
+        project.report("AdderTest", "one()");
+        project.report("UpperTest", "one()");
+        project.expect(0, "verify", project.verifyRequest());
+        assertTrue(project.output.strip().endsWith(line), project.output);
+        project.report("UpperTest", "!one()");
+        failsVerification("TEST_FAILED");
+        assertEquals(line, project.output.strip());
+    }
+
+    @Test
     void missedFailureTripsTheKillSwitchUntilItIsCleared() throws Exception {
         changeAdder();
         Map<String, Object> shadow = project.planRequest();

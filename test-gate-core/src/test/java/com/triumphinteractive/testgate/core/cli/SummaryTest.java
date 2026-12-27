@@ -88,6 +88,16 @@ class SummaryTest {
     }
 
     @Test
+    void shadowCheckOfAChangeThatNeedsAFullRunSaysSo() {
+        SortedMap<String, SortedSet<String>> all = tests(Map.of(":test", List.of("p.A", "p.B")));
+        Selection selection = new Selection(Decision.FULL, Decision.FULL, "b", "h", true, List.of(),
+                List.of(new Reason("POLICY_PATH", "", "Rule.", List.of())), all,
+                tests(Map.of(":test", List.of("p.A"))), new TreeMap<>(), new TreeMap<>(), List.of());
+        assertEquals("Shadow check: this change runs everything without shadow mode too, so nothing would "
+                + "have been missed.", Summary.shadow(selection, tests(Map.of(":test", List.of("p.B")))));
+    }
+
+    @Test
     void shareIsRoundedToTheNearestTenth() {
         assertEquals("1 of 3 test classes (33.3%)", Summary.share(1, 3));
         assertEquals("2 of 3 test classes (66.7%)", Summary.share(2, 3));

@@ -24,7 +24,6 @@ import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.BodyChanges;
-import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.FileContent;
@@ -99,7 +98,7 @@ final class Commands {
         GraphJson.writeFile(output, graph);
         out.accept("Graph: " + Summary.number(graph.classes().size(), "class") + ", "
                 + Summary.number(graph.edges().size(), "edge") + ", "
-                + Summary.number(count(graph.tests()), "test class"));
+                + Summary.number(count(graph.tests()), "possible test class"));
     }
 
     void plan(StrictObject request) throws IOException {
@@ -439,7 +438,7 @@ final class Commands {
         RunReceipt.write(output, seal, input, result, planFile.sha256());
         result.notices().forEach(notice -> out.accept("Note: " + notice));
         // With any other problem the run says nothing about the selection.
-        boolean shadow = plan.mode().equals("shadow") && plan.selection().naturalDecision() == Decision.SCOPED
+        boolean shadow = plan.mode().equals("shadow")
                 && result.problems().stream().allMatch(problem -> ABOUT_FAILURES.contains(problem.code()));
         String check = shadow ? Summary.shadow(plan.selection(), failed(reports)) : null;
         if (!result.passed()) {

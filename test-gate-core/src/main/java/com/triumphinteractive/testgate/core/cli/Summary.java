@@ -86,6 +86,10 @@ final class Summary {
      * @param failed test task path to the test classes that failed
      */
     static String shadow(Selection selection, SortedMap<String, SortedSet<String>> failed) {
+        if (selection.naturalDecision() == Decision.FULL) {
+            return "Shadow check: this change runs everything without shadow mode too, "
+                    + "so nothing would have been missed.";
+        }
         int all = Commands.count(failed);
         int missed = 0;
         for (var entry : failed.entrySet()) {
