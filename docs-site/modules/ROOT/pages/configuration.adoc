@@ -105,7 +105,7 @@ Leave `mode` out of the build file. An edit of a build file requires all tests u
 |`alwaysFullRun.paths` |None |<<globs,Globs>> of files whose change always means a full run, in addition to the <<rules,built-in rules>>. Call `paths` with one or more globs
 |`alwaysFullRun.escalateOnBootSetTouch` |`true` |If `false`, a change to xref:escalations.adoc#startup-code[startup code] selects all tests that use a Spring context, instead of everything. A test class that only reads something that xref:escalations.adoc#kept[a framework kept], and runs no project code while it is made, can then be missed
 |`alwaysFullRun.enforceAppendOnlyTestEdits` |`true` |If `false`, a changed existing test is only selected and does not require all tests. A weakened test can then pass a scoped run
-|`bodyChanges` |`'recorded'` |What selects tests for a class of which only method bodies changed, and for a changed GSP: `'recorded'` or `'graph'`. See <<body-changes>>
+|`bodyChanges` |`'recorded'` |How far a change reaches: `'recorded'` lets the recording decide, above all for changed method bodies and GSPs, `'graph'` follows every reference. See <<body-changes>>
 |`canaries` |None |Test classes that are part of every selection, even if nothing changed. Use it for a test that depends on something the gate doesn't compare. A name that does not exist is an error
 |`sourceReadingTests` |None |Tests that read files of the repository. See <<source-reading-tests>>
 |`ignored` |None |Globs of files that can't affect any test, in addition to the <<ignored,built-in list>>. A wrong entry causes missed tests, so read the conditions there first
@@ -131,15 +131,24 @@ In a large application nearly everything is connected, so `'graph'` can select m
 * a test that takes another path than in the recording because of the clock, random values, the environment, or data from outside the repository
 * a test that runs the class in another process, if the gate <<other-processes,does not recognize how the process starts>>
 
-With `'recorded'`, the references still decide in these cases:
+With `'recorded'`, the references still matter in these cases:
 
 * anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class is new or gone. New, removed, and changed Groovy closures and new and removed anonymous classes count as a part of the body around them
 * a file that is not a class changed, except for the text of a GSP, see below
 * nothing ran the class in the recording
+
+The gate then follows the references from the change, but only to the first classes and pages that ran in the recording. It selects the tests that ran one of these or refer to it in their own code. A test that ran none of them never gets to the change. Where such a class ran while a Spring context started, the connected tests with a context are selected too, and where it has a static initializer, so are the tests that ran a class which refers to it.
+
+Classes can also notice a change without running anything of the changed class. So for anything but a method body the gate also goes on through interfaces, records, enums, and all classes that inherit from the changed one.
+
+Every reference counts, however long the chain is, if:
+
+* a file cannot be analyzed
+* the shape of a class changed, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
 * the recording skipped a test of the test class
 * the test class can <<other-processes,start another process>>
 
-The same option decides about a changed GSP. Grails keeps the compiled class of a page, not what the page wrote, and runs the class each time it renders the page, a template, or a layout. So with `'recorded'`, the edit of a GSP selects the test classes that rendered it in the recording, those that name it in their own code, and those that ran a class that may read it as text. The references still decide if the page is new, gone, or cannot be analyzed, if no test rendered it, if a class that may read it as text ran during startup or in no test, or if it now refers to other pages, layouts, tag libraries, or controllers than before. The templates of Spring Boot applications always follow the references, because the recording does not show which of them were rendered.
+The same option decides about a changed GSP. Grails keeps the compiled class of a page, not what the page wrote, and runs the class each time it renders the page, a template, or a layout. So with `'recorded'`, the edit of a GSP selects the test classes that rendered it in the recording, those that name it in their own code, and those that ran a class that may read it as text. The references matter if the page is new, gone, or cannot be analyzed, if no test rendered it, if a class that may read it as text ran during startup or in no test, or if it now refers to other pages, layouts, tag libraries, or controllers than before. For the templates of Spring Boot applications they always matter, because the recording does not show which of them were rendered.
 
 What a cache keeps of a page is state that tests share: if one test renders a page into a cache of your own or of a plugin, and another one only reads it there, the second test is not selected.
 

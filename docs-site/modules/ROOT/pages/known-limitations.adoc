@@ -12,13 +12,17 @@ A change that requires all tests is called an _escalation_. xref:escalations.ado
 In these cases a scoped run can pass although a test that did not run would fail.
 
 State that tests share::
-Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. With `bodyChanges = 'recorded'` that includes a value that one test class computes and another one only reads from a static field, a cache of your own, or a static initializer: an edit of the methods that compute it selects the first test class and not the second. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
+Tests can depend on what earlier tests left behind: static fields, a system property, rows in a shared database or container, messages in a broker, a Spring context from the context cache. The gate knows none of this. With `bodyChanges = 'recorded'` that includes a value that one test class computes and another one only reads from a static field, a cache of your own, or a static initializer: an edit of the methods that compute it selects the first test class and not the second. For other changes the gate follows the references one step from a static initializer, but not from that of a Grails controller, service, or other artefact. A scoped run also changes which tests run before others, so tests that depend on the order can fail or pass differently. +
 *What to do:* let each test set up what it needs. For such state in production code, xref:configuration.adoc#body-changes[`bodyChanges = 'graph'`] also follows the references in the code. A full run in random order shows which tests depend on others.
 
 [#outside]
 Things outside the repository::
 External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+` and those that you name in xref:configuration.adoc#compared-properties[`comparedSystemProperties`], and values from outside the repository that `processResources` or a generator writes into the build output. A file that Git ignores is seen only in a source or resource directory, so an ignored `.env` in the project directory is not. A process that a test starts is not recorded: with `bodyChanges = 'recorded'` the gate follows all references of a test class that can start one, if it xref:configuration.adoc#other-processes[recognizes how]. +
 *What to do:* keep a value that matters in a file of the repository, or make the test that depends on it a xref:configuration.adoc#policy[canary]. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
+
+Reflection over several classes::
+With `bodyChanges = 'recorded'`, a change selects the tests that ran a class which refers to it. Code that only inspects classes runs nothing of them. The gate recognizes the usual methods of `Class` and some generators of JSON schemas and then follows all references. With another library, a new property of an ordinary class two steps away can be missed. +
+*What to do:* make the test of such a library a xref:configuration.adoc#policy[canary].
 
 Flaky tests::
 A failure that depends on chance says nothing about the selection. A test that fails only sometimes can pass in the scoped run and fail in the next full run, where it xref:troubleshooting.adoc#kill-switch[trips the kill-switch]. +

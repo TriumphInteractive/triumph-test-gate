@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 
 /** Edges of base graph, head graph, and coverage as one graph. */
 public final class ImpactGraph {
@@ -28,6 +29,14 @@ public final class ImpactGraph {
 
     /** @param coverage may be {@code null} */
     public ImpactGraph(List<DependencyGraph> graphs, CoverageBaseline coverage) {
+        this(graphs, coverage, name -> false);
+    }
+
+    /**
+     * @param neverAtBoot whether no shared context can have used an object of the class, given by its internal name. For
+     *                    the walk to what ran at boot, such a class implements nothing
+     */
+    ImpactGraph(List<DependencyGraph> graphs, CoverageBaseline coverage, Predicate<String> neverAtBoot) {
         Set<String> tests = new TreeSet<>();
         Set<String> dispatch = new HashSet<>();
         for (DependencyGraph graph : graphs) {
@@ -75,7 +84,9 @@ public final class ImpactGraph {
             if (edge.kind().equals(EdgeKinds.ROUTE_OWNER)) {
                 activeAtBoot(edge.source(), coverage).forEach(name ->
                         atBoot.add(new Edge(NodeIds.classNode(name), edge.target(), EdgeKinds.ROUTE_OWNER)));
-            } else if (mayHaveRunAtBoot(edge, coverage)) {
+            } else if (mayHaveRunAtBoot(edge, coverage) && !(edge.source().startsWith(NodeIds.DISPATCH)
+                    && edge.target().startsWith(NodeIds.CLASS)
+                    && neverAtBoot.test(edge.target().substring(NodeIds.CLASS.length())))) {
                 atBoot.add(edge);
             }
         }
@@ -146,6 +157,11 @@ public final class ImpactGraph {
     /** Also goes from the views of a controller to the controller, and thus to its tests. */
     public ReverseClosure.Reached withOwners(Collection<String> starts) {
         return withOwners.from(starts);
+    }
+
+    /** The edges that {@link #withOwners} follows from the node. */
+    List<Edge> dependents(String node) {
+        return withOwners.dependents(node);
     }
 
     /** What {@code node} depends on: the reverse of {@link #withOwners}. */

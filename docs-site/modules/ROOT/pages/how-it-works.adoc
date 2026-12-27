@@ -54,7 +54,7 @@ The Spring Boot adapter reads Thymeleaf, FreeMarker, and Mustache templates. The
 The diff starts at the commit of the baseline and includes uncommitted and untracked files. In the source and resource directories it also includes xref:escalations.adoc#generated[files that Git ignores]. The plan selects:
 
 * tests that ran a class of which only method bodies changed, or that refer to it in their own code. The same holds for a changed GSP and the tests that rendered it. xref:configuration.adoc#body-changes[`bodyChanges`] can add all tests that are connected with it in the graph
-* tests that reach any other change, in the recording or in either graph
+* tests that ran something which refers to any other change, directly or through code that never ran in the recording. If the recording of a test is not complete, every connection in the recording or in either graph counts
 * changed and new tests, and tests that the baseline does not know. A test class also counts as changed if a class changed from which it inherits tests, including an inherited `@Nested` class
 * tests that read class files, if a class or its source file changed
 * configured canaries, and xref:configuration.adoc#source-reading-tests[tests that are declared to read a changed file]

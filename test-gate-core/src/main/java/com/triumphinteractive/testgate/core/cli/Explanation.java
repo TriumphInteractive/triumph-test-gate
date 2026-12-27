@@ -7,9 +7,11 @@ import com.triumphinteractive.testgate.core.graph.NodeIds;
 import com.triumphinteractive.testgate.core.graph.ReverseClosure;
 import com.triumphinteractive.testgate.core.selection.ImpactGraph;
 import com.triumphinteractive.testgate.core.selection.RecordedUse;
+import com.triumphinteractive.testgate.core.selection.RecordedWalk;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
@@ -25,6 +27,7 @@ final class Explanation {
     private final Set<String> undecided;
     /** {@code null} without a baseline. */
     private final RecordedUse recording;
+    private final RecordedWalk recordedWalk;
 
     Explanation(DependencyGraph head, BaselineFiles.Loaded baseline) {
         graphs.add(head);
@@ -38,6 +41,8 @@ final class Explanation {
         }
         impact = new ImpactGraph(graphs, coverage);
         recording = coverage == null ? null : new RecordedUse(coverage, graphs);
+        recordedWalk = coverage == null ? null
+                : new RecordedWalk(impact, recording, coverage, graphs);
     }
 
     void print(String file, String test, Consumer<String> out) {
@@ -78,6 +83,15 @@ final class Explanation {
         }
         String page = recording == null ? null : recording.pageOf(fileNode);
         ReverseClosure.Reached walk = impact.withOwners(starts);
+        // What every other change reaches.
+        SortedMap<String, RecordedWalk.Found> reached = null;
+        ReverseClosure.Reached readsClasses = impact.withOwners(starts.contains(NodeIds.PROJECT_CLASSES)
+                ? Set.of(NodeIds.PROJECT_CLASSES) : Set.of());
+        if (recordedWalk != null) {
+            Set<String> changed = new TreeSet<>(starts);
+            changed.remove(NodeIds.PROJECT_CLASSES);
+            reached = recordedWalk.fromStructure(changed);
+        }
         // What a change of method bodies alone reaches even if the recording decides about the classes.
         starts.removeIf(start -> start.startsWith(NodeIds.CLASS) || page != null && start.equals(fileNode));
         if (page != null) {
@@ -97,6 +111,11 @@ final class Explanation {
                         : " did not render " + path) + " in the recording and does not refer to it itself. So a"
                         + change.substring(1) + " does not select it by this path" + SETTING + ".");
             }
+            if (reached != null && walk.contains(node) && !readsClasses.contains(node)
+                    && whyReached(test, reached) == null) {
+                out.accept(test + " ran nothing in the recording that depends on " + path + ". So unless a "
+                        + "rule asks for all tests, no change of it selects it by this path" + SETTING + ".");
+            }
             return;
         }
         List<String> tests = walk.nodes().stream().filter(node -> node.startsWith(NodeIds.TEST)).toList();
@@ -114,6 +133,22 @@ final class Explanation {
             }
             if (chosen.size() < tests.size()) {
                 out.accept(change + " selects " + chosen.size() + " of them" + SETTING
+                        + (chosen.isEmpty() ? "." : ":"));
+                chosen.forEach(why -> out.accept("  " + why));
+            }
+        }
+        if (reached != null) {
+            List<String> chosen = new ArrayList<>();
+            for (String node : tests) {
+                String name = node.substring(NodeIds.TEST.length());
+                String why = readsClasses.contains(node) ? name + " reads the classes of the project."
+                        : whyReached(name, reached);
+                if (why != null) {
+                    chosen.add(why);
+                }
+            }
+            if (chosen.size() < tests.size()) {
+                out.accept("Unless a rule asks for all tests, any change selects at most " + chosen.size() + " of them" + SETTING
                         + (chosen.isEmpty() ? "." : ":"));
                 chosen.forEach(why -> out.accept("  " + why));
             }
@@ -143,6 +178,22 @@ final class Explanation {
         }
         String reader = page == null ? null : recording.readerThatRan(test, fileNode);
         return reader == null ? null : test + " ran " + reader + " in the recording, which can read the file as text.";
+    }
+
+    /** Why the walk that ends at what ran in the recording selects a connected test, or {@code null}. */
+    private String whyReached(String test, SortedMap<String, RecordedWalk.Found> reached) {
+        String gap = recording.gap(test);
+        if (gap != null) {
+            return test + ": " + gap + ", so every connection counts.";
+        }
+        RecordedWalk.Found found = reached.get(test);
+        if (found == null) {
+            String inspector = recording.inspector(test);
+            return inspector == null ? null : test + ": It uses " + inspector + ", which can look at the members of "
+                    + "types without running them, so every connection counts if more than bodies changed.";
+        }
+        return test + ": " + (found.message() == null ? "It depends on " + found.path().getFirst() + ", which changed."
+                : found.message());
     }
 
     /** A path that begins at the node of all classes says nothing about the file, so the file goes before it. */

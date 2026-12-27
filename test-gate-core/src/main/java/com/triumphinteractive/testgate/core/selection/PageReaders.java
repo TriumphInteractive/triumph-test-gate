@@ -23,6 +23,7 @@ final class PageReaders {
     private final Map<String, Set<String>> readers = new HashMap<>();
     /** By the readers, because a class that names the directory of the views reads each page. */
     private final Map<Set<String>, SortedSet<String>> users = new HashMap<>();
+    private final Map<Set<String>, Set<String>> holders = new HashMap<>();
 
     PageReaders(List<DependencyGraph> graphs) {
         this.graphs = graphs;
@@ -48,28 +49,37 @@ final class PageReaders {
         return users.computeIfAbsent(of(fileNode), this::findUsers);
     }
 
-    private SortedSet<String> findUsers(Set<String> ofFile) {
-        SortedSet<String> result = new TreeSet<>(ofFile);
-        if (ofFile.isEmpty()) {
-            return result;
-        }
-        Set<String> holders = new HashSet<>(ofFile);
-        boolean grew = true;
+    /** The readers of a file and the classes that inherit from them. */
+    Set<String> holdersOf(String fileNode) {
+        return holders.computeIfAbsent(of(fileNode), this::findHolders);
+    }
+
+    private Set<String> findHolders(Set<String> ofFile) {
+        Set<String> result = new HashSet<>(ofFile);
+        boolean grew = !ofFile.isEmpty();
         while (grew) {
             grew = false;
             for (DependencyGraph graph : graphs) {
                 for (ClassInfo info : graph.classes().values()) {
-                    if (info.supertypes().stream().anyMatch(type -> holders.contains(ImpactGraph.topLevel(type)))) {
-                        grew |= holders.add(ImpactGraph.topLevel(info.name()));
+                    if (info.supertypes().stream().anyMatch(type -> result.contains(ImpactGraph.topLevel(type)))) {
+                        grew |= result.add(ImpactGraph.topLevel(info.name()));
                     }
                 }
             }
         }
-        result.addAll(holders);
+        return result;
+    }
+
+    private SortedSet<String> findUsers(Set<String> ofFile) {
+        Set<String> held = holders.computeIfAbsent(ofFile, this::findHolders);
+        SortedSet<String> result = new TreeSet<>(held);
+        if (held.isEmpty()) {
+            return result;
+        }
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
                 if (edge.source().startsWith(NodeIds.CLASS) && edge.target().startsWith(NodeIds.CLASS)
-                        && holders.contains(unit(edge.target()))) {
+                        && held.contains(unit(edge.target()))) {
                     result.add(unit(edge.source()));
                 }
             }

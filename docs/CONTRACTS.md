@@ -1493,7 +1493,7 @@ edges, head edges, and `test -> class` edges from coverage, starting at the chan
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
 For a class of which only method bodies changed, and for a changed GSP file, `policy.bodyChanges` can replace the walk
-over the static edges (next paragraphs).
+over the static edges, and it shortens the walk from every other change (next paragraphs).
 
 **Changed method bodies (New).** `policy.bodyChanges` is `recorded` or `graph`. With `graph`, a changed body starts the
 closure above like every other change. In a large application most classes are connected with most others, so nearly
@@ -1504,8 +1504,8 @@ member. The setting takes no part in the recording, so another value needs no ne
 `bodyChanges`, so its digest and the receipt cover it.
 
 A class counts together with its nested classes, closures, and trait helpers, by the name of the top-level class. The
-recording decides about it if all of this holds; otherwise its changed classes start the closure as before, and the
-message of a selected test says which condition failed:
+recording decides about it if all of this holds; otherwise its changed classes start the walk that ends at what ran
+(below), and the message of a selected test says which condition failed:
 
 1. Every class of the unit that differs exists in base and head, with equal shape, supertypes, and annotations, in the
    same kind of source set, and with an equal static initializer. Classes that the compiler makes for an expression in a
@@ -1520,7 +1520,7 @@ message of a selected test says which condition failed:
    matters with `escalateOnBootSetTouch = false`, where only the context tests are selected for such a class.
 3. The recording has a trace of the unit: a test ran it, or it has boot methods. Without a trace, no test should be able
    to notice the change, but this is also where a gap of the recorder would show, for example code that only a process
-   started by a test runs. So the closure decides.
+   started by a test runs. So the walk decides.
 
 Then these tests are selected, all with the code `DEPENDENCY_CHANGED`:
 
@@ -1533,8 +1533,9 @@ Then these tests are selected, all with the code `DEPENDENCY_CHANGED`:
   or of the test family has the edge `class:X -> route:processes` of kind `starts` (below). It is not enough that the
   graph connects the test with such a class, because in a large application it connects nearly every test with one.
 
-Everything else starts the closure over all edges as before, in the same change set too: changes of shape, added and
-deleted classes, changed files and views, unanalyzable files, and `route:project-classes` for the class readers. A
+Everything else starts a walk over the edges, in the same change set too: changes of shape, added and deleted classes,
+changed files and views, unanalyzable files, and `route:project-classes` for the class readers. "The walk ends at what
+ran" below says how far it goes. A
 changed constant changes the shape of its class and the body of each class with a copy, so the tests that ran a copy are
 selected. A changed test source is `TEST_CHANGED` or `TEST_WEAKENED` as before. The kill-switch and shadow mode compare
 with `wouldSelect`, which follows this rule.
@@ -1555,10 +1556,10 @@ What the rule assumes, and what it can miss while `graph` selects it:
   earlier test left running. Such tests belong into `policy.canaries`, or the project needs `graph`.
 
 **Changed pages (New).** `recorded` also decides about a changed GSP file (`RecordedUse.pageOf`) if all of this holds;
-otherwise the file starts the closure as before:
+otherwise the file starts the walk that ends at what ran (below):
 
 1. The file has the same precompiled page class in base and head (kind `gsp-class`) and is analyzable in both. So an
-   added, deleted, or renamed page and every template of another engine keep the closure.
+   added, deleted, or renamed page and every template of another engine follow the edges.
 2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method, except that
    `<clinit>()V` as the only one of the page class does not count (section 6, GSP files). The rules for boot views and the
    policy rule for layouts escalate as before.
@@ -1593,6 +1594,77 @@ Checked against recorded results in the same way as the classes: of the `SCOPED`
 (revision `f8395c1`, two lanes) and the 10 of the catalog (revision `4e747ee`, two lanes) lose no test that failed in the
 complete run. That is no run of the proof with this rule. No mutant has a test that gets a page from a cache.
 
+**The walk ends at what ran (New).** With `recorded`, this holds for every change that the two rules above do not
+decide, for the tests with a complete recording that start no process (`RecordedWalk`). A test does the same as in the
+recording until it runs something that touches the change: the changed code itself, or something with an edge to it. If the
+recorder saw that run at all, each test that gets there has it in its recording. So the walk against the edges goes no
+further from there and takes the tests that ran it. The other tests keep the closure over everything, and the result is
+always a part of that closure. The rules for full runs do not depend on this walk, with one exception (rule 9).
+
+The argument holds for what runs. Code can also see a class without running it: through a member that another class
+inherits, or by reflection. So there are two walks. The one for **bodies** starts at a unit of which only method bodies
+changed (condition 1 above) and that has no trace or ran at boot, and at a file that exists on both sides. The one for
+**structure** starts at everything else: units with another shape, and classes and files that are new or gone.
+
+1. The changed nodes are always expanded, with a trace or without one. So are the classes that can read a changed file as text
+   and their subclasses (`PageReaders`): they may only hold its path. In the walk for structure, so are all classes that inherit
+   from a changed one or carry it as an annotation, over any number of steps and through classes with a trace: they behave
+   differently without a difference in their own code.
+2. At any other class or page with a trace the walk ends. A trace is one of the class itself, by a test or at the start of a
+   shared context; that of a class around it or in it does not count. Interfaces and annotations never end a walk, because
+   abstract methods, constants, and annotations leave no trace. Records and enums do not end the walk for structure, because
+   they are often read by reflection. For a page, a test must have rendered it, or it did more at a start than
+   `<clinit>()V`. A walk goes through everything else: dispatch nodes, routes, bean names, tags, and classes without a trace.
+3. Selected are the tests that ran a class of the unit, those with an edge of kind `test` to the class where the walk ended,
+   and those of which the test family refers to the unit directly. A mock, a class literal, and the read of a field run
+   nothing of the class.
+4. If the unit has boot methods, the context tests are selected too, as far as the closure over everything has them.
+5. If the class where the walk ended has a static initializer, another test may have run it. Then the tests that ran a class
+   with a direct edge to it are selected, and the context tests if such a class ran at a start. From such a class without a
+   trace the walk goes on. An initializer that holds only constants of the Groovy compiler does not count, and neither does
+   that of a Grails artefact: each of them has one, for its logger.
+6. The walk for bodies does not follow the edge from `dispatch:S` to a changed class C, or to one that can read a changed
+   file, if C has a trace, is no interface, and its unit has no boot method: whoever has an object of C ran its constructor.
+   The walk for structure follows every such edge, also to new classes of a test source set. The permitted subclasses of a
+   sealed type, the types of service providers, and a class that is found by a convention for its name are seen without an
+   object.
+7. A test that looks at the members of types by reflection gets the closure over everything from changed classes in the walk
+   for structure: a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
+   (`TypeInspectors`). That is a call of `getDeclaredFields`, `getFields`, `getDeclaredMethods`, `getMethods`,
+   `getRecordComponents`, or `getPermittedSubclasses` of `Class`, in Groovy also one without the type of the receiver and the
+   properties `declaredFields`, `declaredMethods`, `recordComponents`, and `permittedSubclasses`; or a reference to
+   `java.beans.Introspector`, `RecordComponent`, or one of the generators of schemas in the list. No class of the two
+   fixture applications has the mark, so the compilers write no such call there.
+8. Unanalyzable files and `route:project-classes` keep the closure over everything, for all tests.
+9. The walk from changed files to what ran at boot (section 6) does not end at classes with a trace. It only leaves out an
+   edge from `dispatch:S` to a class of a test source set if nothing of its unit ran at boot and either the class has a trace,
+   or its test is not in the base graph and the class is the test itself, a `@Nested` class, or an anonymous or local class
+   of these. No shared context can have such an object. A class of the application keeps the edge.
+
+The message says what the test did, for example `It ran a.X in the recording, which depends on a.Y, and a.Y changed. More
+than method bodies changed in it.`, and `path` leads from the change to the class where the walk ended, and to the test.
+
+What this can miss, in addition to the list for changed bodies:
+
+- **State in the JVM.** Rule 5 follows one step from a static initializer, and none for an artefact
+  (`staticStateOfAGrailsArtefactIsSeenByTheGraphOnly`), a static field that a method fills, or an object that is passed on.
+- **Reflection over several ordinary classes** that rule 7 does not recognize: inside of a library that is not in the list,
+  such as a mapper that describes types, or with a name that is put together. A changed member of a class that only the
+  field of another class with a trace connects with the test is then not seen.
+- **Objects without a constructor call**, for example from Java serialization, if only bodies changed and the test runs nothing
+  else of the class.
+
+Tests: `BodyChangeReachTest` has the cases that a plain form of this rule loses, with compiled classes: a new default
+method and a new static method above a class that ran, records and ordinary classes around the changed one, a sealed type, a
+static initializer, and a new class that is found by its name. `ImpactSelectorTest` has one for each rule, from
+`walkEndsAtTheFirstClassThatRanInTheRecording` on.
+
+Checked against recorded results: `ImpactSelector` itself ran on the four baselines of the proof with a changed graph for each
+of the 572 `SCOPED` generated mutants (revision `f8395c1`, two applications, two lanes), once with other bodies and once with
+another shape of all classes of the file, and with the users of the two classes with constants. No test that failed in
+the complete run was missing. In both lanes the walk for structure selected 394 tests instead of 469 for the Grails application, and
+1,337 instead of 1,359 for the Spring Boot application, where most tests use a context. That is no run of the proof with this rule.
+
 **Starts of processes (New).** The edge of kind `starts` comes from a class that names one of these types in the way that
 section 4 describes for class readers (a typed reference, or a string that is as a whole its name): `ProcessBuilder`,
 `Process`, `ProcessGroovyMethods` of Groovy, the packages `org/apache/commons/exec/`, `org/zeroturnaround/exec/`,
@@ -1612,8 +1684,8 @@ that was recorded before this change has none, and then those of the head graph 
 library types, not with the real libraries.
 
 `graph` finds the cases of the list above only if typed references lead from the test to the changed class, so it is no proof either.
-`testGateExplain` with a file and a test says when a change of bodies alone would not select a connected test, and with a
-file alone which tests such a change selects.
+`testGateExplain` with a file and a test says when a change of bodies alone, or any change, would not select a
+connected test, and with a file alone which tests such changes select. It does not know the rules for full runs.
 
 Checked against recorded results: the changed classes of the 78 `SCOPED` mutants of the catalog that edit a class
 (revision `4e747ee`, two applications, two lanes) and of the 530 generated ones (revision `f8395c1`) were compared with

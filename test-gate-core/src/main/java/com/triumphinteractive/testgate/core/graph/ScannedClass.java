@@ -75,6 +75,8 @@ final class ScannedClass {
     final SortedSet<String> implemented;
     /** A typed call or a method reference lists the classes of a package, see {@link ClassReaders}. */
     final boolean listsClasses;
+    /** A call or a method reference looks at the members of a type, see {@link TypeInspectors}. */
+    final boolean inspectsTypes;
     /** Names by which the class may call such a method without a typed reference to it. */
     final SortedSet<String> listingNames;
     /** A call or a method reference starts another process, see {@link ProcessStarters}. */
@@ -157,6 +159,7 @@ final class ScannedClass {
         this.strings = references.strings;
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
+        this.inspectsTypes = references.inspectsTypes;
         this.listingNames = references.listingNames;
         this.startsProcess = references.startsProcess;
         this.processNames = references.processNames;
@@ -256,6 +259,7 @@ final class ScannedClass {
         private final SortedSet<String> listingNames = new TreeSet<>();
         private final SortedSet<String> processNames = new TreeSet<>();
         private boolean listsClasses;
+        private boolean inspectsTypes;
         private boolean startsProcess;
 
         References() {
@@ -285,6 +289,7 @@ final class ScannedClass {
         @Override
         public String mapMethodName(String owner, String name, String descriptor) {
             listsClasses |= owner != null && ClassReaders.isListing(owner, name);
+            inspectsTypes |= owner != null && TypeInspectors.isInspection(owner, name);
             startsProcess |= owner != null && ProcessStarters.isStart(owner, name);
             return name;
         }
@@ -294,6 +299,7 @@ final class ScannedClass {
          * call of Groovy, or by a method pointer of Groovy.
          */
         void addCallName(String name) {
+            inspectsTypes |= TypeInspectors.isDynamicInspection(name);
             if (ClassReaders.mayBeListing(name)) {
                 listingNames.add(name);
             }

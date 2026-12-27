@@ -487,6 +487,51 @@ class GraphBuilderTest {
                 .collect(Collectors.toSet()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classesThatLookAtTheMembersOfTypesAreMarked(boolean classicCallSites) throws IOException {
+        project.classicCallSites = classicCallSites;
+        project.library("com/github/victools/jsonschema/generator/SchemaGenerator.java", """
+                        package com.github.victools.jsonschema.generator;
+                        public class SchemaGenerator { }""")
+                .write("src/main/java/yes/Java.java", """
+                        package yes;
+                        class Fields { Object of(Class<?> type) { return type.getDeclaredFields(); } }
+                        class Components { java.util.function.Function<Class<?>, Object> of = Class::getRecordComponents; }
+                        class Permitted { Object of(Class<?> type) { return type.getPermittedSubclasses(); } }
+                        class Beans { Object of(Class<?> type) throws Exception {
+                            return java.beans.Introspector.getBeanInfo(type); } }
+                        class Schemas { Object generator = new com.github.victools.jsonschema.generator.SchemaGenerator(); }""")
+                .write("src/main/groovy/yes/Groovy.groovy", """
+                        package yes
+                        class DynamicCall { def of(type) { type.getDeclaredFields() } }
+                        class DynamicProperty { def of(type) { type.declaredMethods } }""")
+                .write("src/main/java/no/Java.java", """
+                        package no;
+                        class Plain { String name(Class<?> type) { return type.getName(); } }
+                        class Own { Object getDeclaredFields() { return null; } Object of() { return getDeclaredFields(); } }
+                        enum Level { LOW, HIGH }
+                        record Point(int x, int y) { }
+                        sealed interface Shape permits Circle { }
+                        final class Circle implements Shape { }""")
+                .write("src/main/groovy/no/Groovy.groovy", """
+                        package no
+                        import groovy.transform.*
+                        class Fields { def fields; def of(form) { form.fields.each { println it } } }
+                        @Canonical @Sortable class Value { String name; int size }
+                        @CompileStatic class Typed { def of(List<String> names) { names.collect { it.trim() } } }
+                        enum Color { RED, GREEN }
+                        trait Named { String name; def hello() { "hello " + name } }
+                        class Person implements Named { }""")
+                .compile();
+        DependencyGraph graph = project.graph();
+        Set<String> marked = ofKind(graph, EdgeKinds.INSPECTS).stream().map(Edge::source)
+                .collect(Collectors.toCollection(TreeSet::new));
+        Set<String> expected = graph.classes().keySet().stream().filter(name -> name.startsWith("yes/"))
+                .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
+        assertEquals(expected, marked);
+    }
+
     /** A class that is loaded by its name has no typed reference, but the name is a constant of the class. */
     @Test
     void classReaderThatIsNamedByAStringCounts() throws IOException {

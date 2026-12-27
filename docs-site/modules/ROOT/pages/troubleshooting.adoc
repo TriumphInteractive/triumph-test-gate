@@ -517,7 +517,7 @@ class:com/example/Tax -> class:com/example/Invoice -> test:com.example.InvoiceTe
 com.example.InvoiceTest did not run com.example.Tax in the recording and does not refer to it itself. So a change of method bodies alone does not select it by this path (with policy.bodyChanges = 'recorded').
 ----
 
-With a file alone, the list of connected tests ends with those that such an edit selects.
+A second line says `ran nothing in the recording that depends on ...` if other edits do not select the test either, unless a rule asks for all tests. With a file alone, the list of connected tests ends with those that such edits select.
 
 A source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...`. See xref:configuration.adoc#class-readers[tests that read classes].
 

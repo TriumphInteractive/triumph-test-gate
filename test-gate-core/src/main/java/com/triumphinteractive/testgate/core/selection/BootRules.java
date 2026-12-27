@@ -289,6 +289,19 @@ final class BootRules {
         return true;
     }
 
+    /** Whether the class comes from a test source set and nothing of its top-level class ran at boot. */
+    boolean isUnusedTestClass(String name) {
+        boolean inTests = false;
+        for (DependencyGraph graph : graphs) {
+            ClassInfo info = graph.classes().get(name);
+            if (info != null && (!info.testClass() || info.interfaceType())) {
+                return false;
+            }
+            inTests |= info != null;
+        }
+        return inTests && !ranAtBoot(baseline, ImpactGraph.topLevel(name));
+    }
+
     private boolean isJUnitNested(String name) {
         for (DependencyGraph graph : graphs) {
             ClassInfo info = graph.classes().get(name);

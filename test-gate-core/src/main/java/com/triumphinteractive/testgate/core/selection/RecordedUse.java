@@ -7,11 +7,13 @@ import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -26,6 +28,8 @@ import java.util.TreeSet;
  *
  * <p>The same holds for the text of a Groovy server page. Grails keeps the class of a page and never what it wrote:
  * each time it renders a page, a template, or a layout, it runs the class again, so each test has it in its recording.
+ *
+ * <p>{@link RecordedWalk} uses the same for changes that this class cannot decide alone.
  */
 public final class RecordedUse {
 
@@ -33,12 +37,18 @@ public final class RecordedUse {
     private final List<DependencyGraph> graphs;
     private final Map<String, Set<String>> ran = new HashMap<>();
     private final Set<String> seen = new HashSet<>();
+    /** Internal names of the classes, each for itself, that a test or the start of a shared context ran. */
+    private final Set<String> traced = new HashSet<>();
+    private Map<String, SortedSet<String>> testsOfUnits;
+    private Map<String, SortedSet<String>> testsOfReferences;
     private final Map<String, Set<String>> references = new HashMap<>();
     private final Map<String, Set<String>> referencesOfTests = new HashMap<>();
     private final Set<String> usedByOthers = new HashSet<>();
     private final Set<String> startProcesses = new HashSet<>();
+    private final Set<String> inspectTypes = new HashSet<>();
     /** For each graph, the top-level page classes of each file node. */
     private final List<Map<String, Set<String>>> pages = new ArrayList<>();
+    private final Set<String> pageClasses = new HashSet<>();
     private final PageReaders pageReaders;
     private final Set<String> tests = new HashSet<>();
 
@@ -50,9 +60,11 @@ public final class RecordedUse {
             Set<String> names = new HashSet<>();
             classes.forEach(name -> names.add(ImpactGraph.topLevel(name)));
             ran.put(test, names);
+            traced.addAll(classes);
             seen.addAll(names);
         });
         coverage.bootMethods().keySet().forEach(name -> seen.add(ImpactGraph.topLevel(name)));
+        traced.addAll(coverage.bootMethods().keySet());
         for (DependencyGraph graph : graphs) {
             Map<String, Set<String>> pagesOfFiles = new HashMap<>();
             pages.add(pagesOfFiles);
@@ -72,7 +84,10 @@ public final class RecordedUse {
                     }
                 } else if (edge.kind().equals(EdgeKinds.STARTS)) {
                     startProcesses.add(source);
+                } else if (edge.kind().equals(EdgeKinds.INSPECTS)) {
+                    inspectTypes.add(source);
                 } else if (edge.kind().equals(EdgeKinds.GSP_CLASS)) {
+                    pageClasses.add(ImpactGraph.topLevel(source));
                     pagesOfFiles.computeIfAbsent(edge.target(), key -> new HashSet<>())
                             .add(ImpactGraph.topLevel(source));
                 } else if (edge.target().startsWith(NodeIds.FILE) && !edge.kind().equals(EdgeKinds.MAY_RENDER)) {
@@ -91,6 +106,22 @@ public final class RecordedUse {
      * @return the name of the class, or {@code null}
      */
     public String pageOf(String fileNode) {
+        String page = renderedPage(fileNode);
+        if (page == null
+                || !pageReaders.of(fileNode).stream().allMatch(type -> tests.contains(type) || seen.contains(type))
+                || pageReaders.usersOf(fileNode).stream().anyMatch(type -> BootRules.ranAtBoot(coverage, type))) {
+            return null;
+        }
+        return BootRules.pageRanAtBoot(coverage, page) ? null : page;
+    }
+
+    /**
+     * The page class of a file that is one analyzable page in every graph, and that a test or the start of a shared
+     * context rendered.
+     *
+     * @return the name of the class, or {@code null}
+     */
+    String renderedPage(String fileNode) {
         Set<String> classes = new HashSet<>();
         for (int i = 0; i < graphs.size(); i++) {
             Set<String> ofFile = pages.get(i).get(fileNode);
@@ -100,14 +131,51 @@ public final class RecordedUse {
             }
             classes.addAll(ofFile);
         }
-        if (classes.size() != 1
-                || !pageReaders.of(fileNode).stream().allMatch(type -> tests.contains(type) || seen.contains(type))
-                || pageReaders.usersOf(fileNode).stream().anyMatch(type -> BootRules.ranAtBoot(coverage, type))) {
+        if (classes.size() != 1) {
             return null;
         }
         String page = classes.iterator().next();
-        return !BootRules.pageRanAtBoot(coverage, page) && ran.values().stream().anyMatch(units -> units.contains(page))
-                ? page : null;
+        return !testsThatRan(page).isEmpty() || BootRules.pageRanAtBoot(coverage, page) ? page : null;
+    }
+
+    /** The classes that can hold the path of the file: those that may read it as text, and their subclasses. */
+    Set<String> holdersOf(String fileNode) {
+        return pageReaders.holdersOf(fileNode);
+    }
+
+    /**
+     * Whether a test or the start of a shared context ran code of the class itself, given by its internal name. That
+     * Grails read the static fields of a page is no rendering.
+     */
+    boolean hasTrace(String name) {
+        String type = ImpactGraph.topLevel(name);
+        return traced.contains(name) && (!pageClasses.contains(type) || !testsThatRan(type).isEmpty()
+                || BootRules.pageRanAtBoot(coverage, type));
+    }
+
+    /** The test classes with a class of the unit in their recording. */
+    SortedSet<String> testsThatRan(String type) {
+        if (testsOfUnits == null) {
+            testsOfUnits = byValue(ran);
+        }
+        return testsOfUnits.getOrDefault(type, Collections.emptySortedSet());
+    }
+
+    /** The recorded test classes for which {@link #refers} is true. */
+    SortedSet<String> testsReferringTo(String type) {
+        if (testsOfReferences == null) {
+            Map<String, Set<String>> ofTests = new HashMap<>();
+            ran.keySet().forEach(test -> ofTests.put(test, referencesOf(test)));
+            testsOfReferences = byValue(ofTests);
+        }
+        return testsOfReferences.getOrDefault(type, Collections.emptySortedSet());
+    }
+
+    private static Map<String, SortedSet<String>> byValue(Map<String, Set<String>> map) {
+        Map<String, SortedSet<String>> result = new HashMap<>();
+        map.forEach((key, values) ->
+                values.forEach(value -> result.computeIfAbsent(value, unused -> new TreeSet<>()).add(key)));
+        return result;
     }
 
     /**
@@ -155,16 +223,32 @@ public final class RecordedUse {
         if (!complete(test)) {
             return "The recording does not show what all of its tests run";
         }
-        if (startProcesses.isEmpty()) {
-            return null;
+        return firstOf(test, startProcesses)
+                .map(name -> "It uses " + BootRules.dotted(name) + ", which can start another process, and the "
+                        + "recording does not show what runs there").orElse(null);
+    }
+
+    /**
+     * A class of the test itself, or one that it ran, that looks at the members of types by reflection. That runs
+     * nothing of them, so the recording does not show which types the test depends on. It matters only if more than
+     * bodies changed.
+     *
+     * @return the name of the class, or {@code null}
+     */
+    public String inspector(String test) {
+        return firstOf(test, inspectTypes).map(BootRules::dotted).orElse(null);
+    }
+
+    /** The first class with the property that the test ran or that belongs to it. */
+    private Optional<String> firstOf(String test, Set<String> wanted) {
+        if (wanted.isEmpty()) {
+            return Optional.empty();
         }
-        Set<String> classes = new TreeSet<>(coverage.testCoverage().get(test));
+        Set<String> classes = new TreeSet<>(coverage.testCoverage().getOrDefault(test, Collections.emptySortedSet()));
         for (DependencyGraph graph : graphs) {
             classes.addAll(TestFamily.members(test, graph).keySet());
         }
-        return classes.stream().filter(startProcesses::contains).findFirst()
-                .map(name -> "It uses " + BootRules.dotted(name) + ", which can start another process, and the "
-                        + "recording does not show what runs there").orElse(null);
+        return classes.stream().filter(wanted::contains).findFirst();
     }
 
     /** Whether the recording ran every test of the class, in each task that has it. */
@@ -186,6 +270,10 @@ public final class RecordedUse {
      * @param type name of a top-level class, or a file node
      */
     public boolean refers(String test, String type) {
+        return referencesOf(test).contains(type);
+    }
+
+    private Set<String> referencesOf(String test) {
         return referencesOfTests.computeIfAbsent(test, key -> {
             Set<String> names = new HashSet<>();
             for (DependencyGraph graph : graphs) {
@@ -193,6 +281,6 @@ public final class RecordedUse {
                         .forEach(member -> names.addAll(references.getOrDefault(member, Set.of())));
             }
             return names;
-        }).contains(type);
+        });
     }
 }

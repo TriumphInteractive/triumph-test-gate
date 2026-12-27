@@ -575,8 +575,11 @@ class ImpactSelectorTest {
         boot.put("p/A", set("warmUp()V"));
         boot.put("p/B", set("<init>()V", "check()V"));
         changed("templates/mail.html");
-        scoped("p.ATest", "p.BTest");
+        // ATest ran A, and no test gets from there to the template without running B.
+        scoped("p.BTest");
         boot.remove("p/B");
+        scoped("p.BTest");
+        bodyChanges = BodyChanges.GRAPH;
         scoped("p.ATest", "p.BTest");
         for (String method : List.of("render(I)V", "*")) {
             boot.put("p/B", set("<init>()V", method));
@@ -1187,8 +1190,8 @@ class ImpactSelectorTest {
         // The page includes something that it did not include before, or no longer does.
         base.files.add("views/new.gsp");
         head = base.copy().edge("file:" + ROW, "file:views/new.gsp", "renders");
-        assertEquals("It depends on file:" + ROW + ", which changed. It refers to other pages, tags, or controllers "
-                + "than before, so every connection counts.",
+        assertEquals("It ran p.OrderController in the recording, which depends on " + ROW + ", and " + ROW
+                + " changed. It refers to other pages, tags, or controllers than before.",
                 scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
         base = head;
         head = plain;
@@ -1393,7 +1396,7 @@ class ImpactSelectorTest {
         base.edge("class:p/A", "file:" + ROW, "reads");
         boot.put("p/A", set("<init>()V"));
         changed(ROW);
-        scoped("p.ATest", "p.BTest", "p.WebTest");
+        scoped("p.ATest", "p.BTest");
         for (SortedSet<String> methods : List.of(set("<clinit>()V", "<init>()V"), set("<clinit>()V", "run()V"), set("*"),
                 set())) {
             boot.put("gsp_order_show", methods);
@@ -1598,10 +1601,15 @@ class ImpactSelectorTest {
         assertEquals("It depends on class:q/C7, which changed.",
                 select().testReasons().get("q.T20Test").message());
         bodyChanges = BodyChanges.RECORDED;
+        // Another shape also reaches the tests that ran C6, which uses C7.
         head().shape("q/C7", "2");
+        selection = scoped("q.T5Test", "q.T6Test", "q.T7Test");
+        assertEquals("It ran q.C6 in the recording, which depends on q.C7, and q.C7 changed. More than method bodies "
+                + "changed in it.", selection.testReasons().get("q.T5Test").message());
+        assertEquals("It ran q.C7 in the recording, and q.C7 changed. More than method bodies changed in it.",
+                selection.testReasons().get("q.T7Test").message());
+        bodyChanges = BodyChanges.GRAPH;
         assertEquals(40, selected(select()).size());
-        assertEquals("It depends on class:q/C7, which changed. More than method bodies changed in it, so every "
-                + "connection counts.", select().testReasons().get("q.T20Test").message());
     }
 
     /** BTest uses A through B, and the recording shows that it did not run A. */
@@ -1650,6 +1658,8 @@ class ImpactSelectorTest {
             // a test that has the object from a static field ran only the inherited method.
             head = with.copy().shape(name, "2");
             if (name.endsWith("A$1")) {
+                base.body("p/A", "<clinit>()V", "1");
+                head.body("p/A", "<clinit>()V", "1");
                 scoped("p.ATest", "p.BTest");
             } else {
                 scoped("p.ATest");
@@ -1718,8 +1728,8 @@ class ImpactSelectorTest {
         base.production("p/Remote", "<init>()V=1", "run()V=1").uses("p/B", "p/Remote");
         head().body("p/Remote", "run()V", "2");
         changed("src/main/java/p/Remote.java");
-        assertEquals("It depends on class:p/Remote, which changed. Nothing ran it in the recording, so every connection "
-                + "counts.", scoped("p.BTest").testReasons().get("p.BTest").message());
+        assertEquals("It ran p.B in the recording, which depends on p.Remote, and p.Remote changed. Nothing ran it in "
+                + "the recording.", scoped("p.BTest").testReasons().get("p.BTest").message());
         // The start of a context is a trace too, and no test needs a method that neither the start nor a test ran.
         boot.put("p/Remote", set("<init>()V"));
         scoped();
@@ -1809,7 +1819,7 @@ class ImpactSelectorTest {
         full("BOOT_METHOD_CHANGED");
         escalateOnBoot = false;
         assertTrue(scoped("p.ATest", "p.BTest", "p.WebTest").testReasons().get("p.BTest").message()
-                .endsWith("It ran at a time that all tests share, so every connection counts."));
+                .endsWith("It ran at a time that all tests share."));
     }
 
     /**
@@ -1846,5 +1856,358 @@ class ImpactSelectorTest {
             bodyChanges = BodyChanges.GRAPH;
             assertEquals(set("p.ATest", "p.BTest"), select().wouldSelect().get(":test"));
         }
+    }
+
+    /** XTest ran X, which uses Y. ZTest ran only Z, which uses X. Nothing ran Y. */
+    private void addChain() {
+        base.production("p/Y", "run()V=1").production("p/X", "run()V=1").production("p/Z", "run()V=1")
+                .uses("p/X", "p/Y").uses("p/Z", "p/X").test(":test", "p/XTest").test(":test", "p/ZTest");
+        ran(":test", "p.XTest");
+        ran(":test", "p.ZTest");
+        coverage.put("p.XTest", set("p/X", "p/XTest"));
+        coverage.put("p.ZTest", set("p/Z", "p/ZTest"));
+        changed("src/main/java/p/Y.java");
+    }
+
+    private GraphFixture otherY() {
+        head = base.copy().shape("p/Y", "2");
+        return head;
+    }
+
+    @Test
+    void walkEndsAtTheFirstClassThatRanInTheRecording() {
+        addChain();
+        otherY();
+        assertEquals(new Reason("DEPENDENCY_CHANGED", "test:p.XTest", "It ran p.X in the recording, which depends on "
+                + "p.Y, and p.Y changed. More than method bodies changed in it.",
+                List.of("class:p/Y", "class:p/X", "test:p.XTest")), scoped("p.XTest").testReasons().get("p.XTest"));
+        // A node that is no class cannot have a trace, so the walk goes through it.
+        base.edges.removeIf(edge -> edge.target().equals("class:p/Y"));
+        base.edge("route:beans/y", "class:p/Y", "bean").edge("class:p/X", "route:beans/y", "bean");
+        otherY();
+        scoped("p.XTest");
+        // Without a trace of X, the next class with one is Z.
+        coverage.put("p.XTest", set("p/XTest"));
+        scoped("p.ZTest");
+        coverage.put("p.XTest", set("p/X", "p/XTest"));
+        bodyChanges = BodyChanges.GRAPH;
+        scoped("p.XTest", "p.ZTest");
+    }
+
+    @Test
+    void testWithAnIncompleteRecordingKeepsEveryConnection() {
+        addChain();
+        inventory.get(":test").put("p.ZTest", new TestCounts(2, 1, 0, new TreeMap<>(), new TreeMap<>()));
+        otherY();
+        assertEquals("It depends on class:p/Y, which changed. More than method bodies changed in it, so every "
+                + "connection counts.", scoped("p.XTest", "p.ZTest").testReasons().get("p.ZTest").message());
+    }
+
+    /** Class X ran, and nothing shows that code of the nested class did. */
+    @Test
+    void traceOfTheClassAroundItDoesNotEndTheWalkAtANestedClass() {
+        addChain();
+        base.edges.removeIf(edge -> edge.target().equals("class:p/Y"));
+        base.production("p/X$Names").uses("p/X$Names", "p/Y").uses("p/Z", "p/X$Names").uses("p/X", "p/X$Names");
+        otherY();
+        scoped("p.XTest", "p.ZTest");
+        coverage.put("p.XTest", set("p/X", "p/X$Names", "p/XTest"));
+        scoped("p.XTest");
+    }
+
+    /** An abstract method, a constant, and an annotation of an interface leave no trace, whatever a default method does. */
+    @Test
+    void walkGoesThroughAnInterfaceThatRan() {
+        addChain();
+        scoped();
+        base.interfaceType("p/X");
+        otherY();
+        scoped("p.XTest", "p.ZTest");
+    }
+
+    /** Code reads the constants and components by reflection, which runs nothing. It cannot see another body in this way. */
+    @Test
+    void walkFromAnotherShapeGoesThroughEnumsAndRecordsThatRan() {
+        addChain();
+        for (String type : List.of("java/lang/Enum", "java/lang/Record")) {
+            base.supertypes("p/X", type);
+            otherY();
+            scoped("p.XTest", "p.ZTest");
+            head = base.copy().body("p/Y", "run()V", "2");
+            scoped("p.XTest");
+        }
+    }
+
+    @Test
+    void classOfASharedContextAddsTheConnectedContextTests() {
+        addChain();
+        for (String test : List.of("ContextTest", "OtherContextTest")) {
+            base.test(":it", "p/" + test);
+            ran(":it", "p." + test);
+            coverage.put("p." + test, set("p/" + test));
+            contextTests.add("p." + test);
+        }
+        base.uses("p/ContextTest", "p/Z");
+        boot.put("p/X", set("<init>()V"));
+        otherY();
+        Reason reason = scoped("p.ContextTest", "p.XTest").testReasons().get("p.ContextTest");
+        assertEquals("It uses a shared context. p.X ran at the start of one and depends on p.Y, and p.Y changed. "
+                + "More than method bodies changed in it.", reason.message());
+        assertEquals(List.of("class:p/Y", "class:p/X", "test:p.ContextTest"), reason.path());
+        boot.clear();
+        scoped("p.XTest");
+    }
+
+    /**
+     * Whoever has an object of X ran its constructor, so ZTest called the method of the supertype on another object, as
+     * far as bodies go. Another shape of a class can be seen without an object.
+     */
+    @Test
+    void callOfASupertypeEndsAtAnImplementationThatRanOnlyIfBodiesChanged() {
+        base.production("p/S").interfaceType("p/S").production("p/X", "<init>()V=1", "run()V=1").supertypes("p/X", "p/S")
+                .edge("dispatch:p/S", "class:p/X", EdgeKinds.SUBTYPE)
+                .edge("class:p/B", "dispatch:p/S", EdgeKinds.DISPATCH);
+        base.put("p/X$Part", "src/main/java/p/X.java", false, "run()V=1").uses("p/X", "p/X$Part");
+        changed("src/main/java/p/X.java");
+        coverage.put("p.ATest", set("p/X", "p/ATest"));
+        head = base.copy().shape("p/X", "2");
+        scoped("p.ATest", "p.BTest");
+
+        // The bodies of a unit that ran at boot, without the full run: the recording does not decide about it alone.
+        escalateOnBoot = false;
+        boot.put("p/X$Part", set("run()V"));
+        head = base.copy().body("p/X", "run()V", "2").body("p/X$Part", "run()V", "2");
+        // A shared context has the object. WebTest is the test with a context.
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+        // Nothing of X at boot. X can read the changed file.
+        boot.clear();
+        base.files.add("docs/rules.txt");
+        base.edge("class:p/X", "file:docs/rules.txt", EdgeKinds.READS);
+        head = null;
+        changes.clear();
+        changed("docs/rules.txt");
+        scoped("p.ATest");
+        // A shared context created one.
+        boot.put("p/X", set("<init>()V"));
+        scoped("p.ATest", "p.BTest");
+        boot.clear();
+        // Without a trace of X nothing is known about its objects.
+        coverage.put("p.ATest", set("p/A", "p/ATest"));
+        scoped("p.BTest");
+    }
+
+    /** A new method of a superclass replaces nothing in the code of X, but X has it now. */
+    @Test
+    void classesThatInheritFromAChangedClassOrCarryItAsAnAnnotationCountAsChanged() {
+        for (boolean annotation : List.of(false, true)) {
+            GraphFixture plain = base.copy();
+            addChain();
+            base.production("p/Mid").uses("p/X", "p/Mid").uses("p/Mid", "p/Y");
+            if (annotation) {
+                base.annotate("p/Mid", "p/Y").annotate("p/X", "p/Mid");
+            } else {
+                base.supertypes("p/Mid", "p/Y").supertypes("p/X", "p/Mid");
+            }
+            otherY();
+            scoped("p.XTest", "p.ZTest");
+            // With the same members, X does what it did unless Y runs.
+            head = base.copy().body("p/Y", "run()V", "2");
+            scoped("p.XTest");
+            base = plain;
+            changes.clear();
+        }
+    }
+
+    /** XTest ran the initializer of X, and ZTest reads the static field, which leaves no trace. */
+    @Test
+    void classWithAStaticInitializerAddsTheTestsThatRanItsUsers() {
+        addChain();
+        base.body("p/X", "<clinit>()V", "1");
+        otherY();
+        Reason reason = scoped("p.XTest", "p.ZTest").testReasons().get("p.ZTest");
+        assertEquals("It ran p.Z in the recording. That refers to p.X, which has a static initializer and depends on "
+                + "p.Y, and p.Y changed. More than method bodies changed in it.", reason.message());
+        assertEquals(List.of("class:p/Y", "class:p/X", "test:p.ZTest"), reason.path());
+
+        // A user without a trace: the walk goes on to the next one.
+        base.production("p/Reader").uses("p/B", "p/Reader").uses("p/Reader", "p/X");
+        otherY();
+        scoped("p.BTest", "p.XTest", "p.ZTest");
+
+        // The user ran when a shared context started.
+        base.test(":it", "p/ContextTest", "p/Z");
+        ran(":it", "p.ContextTest");
+        coverage.put("p.ContextTest", set("p/ContextTest"));
+        contextTests.add("p.ContextTest");
+        otherY();
+        scoped("p.BTest", "p.XTest", "p.ZTest");
+        boot.put("p/Z", set("<init>()V"));
+        assertEquals("It uses a shared context, and p.Z ran at its start. That refers to p.X, which has a static "
+                + "initializer and depends on p.Y, and p.Y changed. More than method bodies changed in it.",
+                scoped("p.BTest", "p.ContextTest", "p.XTest", "p.ZTest").testReasons().get("p.ContextTest").message());
+
+        // Only number literals of Groovy.
+        base.body("p/X", "<clinit>()V", ClassInfo.GENERATED_BODY);
+        otherY();
+        scoped("p.XTest");
+    }
+
+    /** A known limit. Each Grails artefact has an initializer for its logger, so it says nothing about other fields. */
+    @Test
+    void staticStateOfAGrailsArtefactIsSeenByTheGraphOnly() {
+        addChain();
+        base.body("p/X", "<clinit>()V", "1").annotate("p/X", "grails/artefact/Artefact");
+        otherY();
+        scoped("p.XTest");
+        bodyChanges = BodyChanges.GRAPH;
+        scoped("p.XTest", "p.ZTest");
+    }
+
+    /** A mock of X runs nothing of X. */
+    @Test
+    void testThatRefersToTheLastClassItselfIsSelected() {
+        addChain();
+        base.put("p/ZTest$Inner", "src/test/java/p/ZTest.java", true).uses("p/ZTest$Inner", "p/X");
+        otherY();
+        // The nested class ran, so the walk from X ends without it.
+        coverage.put("p.ZTest", set("p/Z", "p/ZTest", "p/ZTest$Inner"));
+        assertEquals("It refers to p.X itself, which depends on p.Y, and p.Y changed. More than method bodies changed "
+                + "in it.", scoped("p.XTest", "p.ZTest").testReasons().get("p.ZTest").message());
+    }
+
+    /** X only holds the path of the file, Z takes it from there, and nothing of X runs then. */
+    @Test
+    void walkGoesThroughTheClassesThatHoldThePathOfAFile() {
+        addChain();
+        base.files.add("docs/rules.txt");
+        base.edge("class:p/X", "file:docs/rules.txt", EdgeKinds.READS);
+        changes.clear();
+        changed("docs/rules.txt");
+        scoped("p.XTest", "p.ZTest");
+        // Z gets the field through a subclass.
+        base.edges.removeIf(edge -> edge.source().equals("class:p/Z"));
+        base.production("p/Sub", "<init>()V=1").supertypes("p/Sub", "p/X").uses("p/Sub", "p/X").uses("p/Z", "p/Sub");
+        coverage.put("p.BTest", set("p/Sub", "p/BTest"));
+        head = null;
+        scoped("p.BTest", "p.XTest", "p.ZTest");
+        // A file with another kind of edge.
+        base.edges.removeIf(edge -> edge.kind().equals(EdgeKinds.READS));
+        base.edge("class:p/X", "file:docs/rules.txt", "view");
+        head = null;
+        scoped("p.XTest");
+    }
+
+    @Test
+    void deletedClassReachesWhatRanAndAnUnreadableFileReachesEverything() {
+        addChain();
+        base.files.add("templates/x.html");
+        base.edge("class:p/X", "file:templates/x.html", "view");
+        otherY().remove("p/Y");
+        changes.clear();
+        changes.add(new ChangedFile("src/main/java/p/Y.java", Status.DELETED));
+        assertEquals(set("p.XTest"), selectedByImpact(select()));
+
+        head = base.copy();
+        head.files.remove("templates/x.html");
+        for (Status status : List.of(Status.DELETED, Status.EXCLUDED)) {
+            changes.clear();
+            changes.add(new ChangedFile("templates/x.html", status));
+            assertEquals(set("p.XTest"), selectedByImpact(select()), status::toString);
+        }
+        // An unreadable file can depend on what changed.
+        head = null;
+        base.unanalyzable.put("templates/x.html", "unreadable");
+        head().body("p/A", "run()V", "2");
+        changes.clear();
+        changed(A);
+        assertEquals(set("p.ATest", "p.XTest", "p.ZTest"), selectedByImpact(select()));
+    }
+
+    /** What includes the page did not render, so no test that ran only the controller got to the changed page. */
+    @Test
+    void walkGoesThroughAPageOfWhichNothingButTheInitializerRan() {
+        addViews();
+        boot.clear();
+        changed(ROW);
+        boot.put("gsp_order_show", set("<clinit>()V"));
+        scoped("p.WebTest");
+        coverage.put("p.BTest", set("gsp_order_show"));
+        assertEquals("It rendered " + SHOW + " in the recording, which depends on " + ROW + ", and " + ROW
+                + " changed.", scoped("p.BTest").testReasons().get("p.BTest").message());
+        // The class of the page uses a class that changed, and no test rendered it.
+        coverage.put("p.BTest", set("p/BTest"));
+        base.production("p/Y").uses("gsp_order_show", "p/Y");
+        contextTests.clear();
+        otherY();
+        changes.clear();
+        changed("src/main/java/p/Y.java");
+        scoped("p.WebTest");
+    }
+
+    /** The new test reads the page. Only it can make an object of its anonymous class, so no shared context has one. */
+    @Test
+    void doubleOfANewTestIsNoWayToTheStartOfASharedContext() {
+        base.files.add("docs/rules.txt");
+        base.edge("class:p/Booted", "dispatch:p/Service", EdgeKinds.DISPATCH).production("p/Booted", "run()V=1");
+        boot.put("p/Booted", set("run()V"));
+        for (String nested : List.of("p/NewTest$1", "p/NewTest$Stub")) {
+            head = base.copy().test(":test", "p/NewTest", nested)
+                    .put(nested, "src/test/java/p/NewTest.java", true, "<init>()V=1").supertypes(nested, "p/Service")
+                    .edge("class:" + nested, "file:docs/rules.txt", EdgeKinds.READS)
+                    .edge("dispatch:p/Service", "class:" + nested, EdgeKinds.SUBTYPE);
+            changes.clear();
+            changed("docs/rules.txt");
+            changes.add(new ChangedFile("src/test/java/p/NewTest.java", Status.ADDED));
+            if (nested.endsWith("$1")) {
+                // WebTest uses the context, and its connection ends at the class of the application.
+                assertEquals(List.of(), select().escalations());
+            } else {
+                // A scanner can take a static nested class.
+                full("BOOT_VIEW_CHANGED");
+            }
+        }
+    }
+
+    /** X only holds the path of the views, and Z checks whether an optional one exists. */
+    @Test
+    void newPageReachesTheUsersOfAClassThatHoldsItsPath() {
+        addChain();
+        head = base.copy().put("gsp_mail_footer", null, false, "run()V=1")
+                .edge("class:gsp_mail_footer", "file:" + ROW, EdgeKinds.GSP_CLASS)
+                .edge("file:" + ROW, "class:gsp_mail_footer", EdgeKinds.GSP_CLASS)
+                .edge("class:p/X", "file:" + ROW, EdgeKinds.READS);
+        head.files.add(ROW);
+        changes.clear();
+        changes.add(new ChangedFile(ROW, Status.ADDED));
+        scoped("p.XTest", "p.ZTest");
+    }
+
+    /** ATest reads the changed page and has its own implementation of a service that code of the start calls. */
+    @Test
+    void testDoubleOutsideOfEverySharedContextIsNoWayToTheStartOfOne() {
+        base.files.add("docs/rules.txt");
+        base.put("p/ATest$1", "src/test/java/p/ATest.java", true, "<init>()V=1").supertypes("p/ATest$1", "p/Service")
+                .edge("class:p/ATest$1", "file:docs/rules.txt", EdgeKinds.READS)
+                .edge("dispatch:p/Service", "class:p/ATest$1", EdgeKinds.SUBTYPE)
+                .edge("class:p/Booted", "dispatch:p/Service", EdgeKinds.DISPATCH).production("p/Booted", "run()V=1");
+        boot.put("p/Booted", set("run()V"));
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/ATest$1"));
+        changed("docs/rules.txt");
+        scoped("p.ATest");
+        bodyChanges = BodyChanges.GRAPH;
+        full("BOOT_VIEW_CHANGED");
+        bodyChanges = BodyChanges.RECORDED;
+        // The recorder did not see it.
+        coverage.put("p.ATest", set("p/A", "p/ATest"));
+        full("BOOT_VIEW_CHANGED");
+        // It ran in a shared context.
+        coverage.put("p.ATest", set("p/A", "p/ATest", "p/ATest$1"));
+        boot.put("p/ATest$1", set("<init>()V"));
+        full("BOOT_VIEW_CHANGED");
+        boot.remove("p/ATest$1");
+        // A class of the application.
+        base.put("p/ATest$1", "src/main/java/p/Impl.java", false, "<init>()V=1").supertypes("p/ATest$1", "p/Service");
+        head = null;
+        full("BOOT_VIEW_CHANGED");
     }
 }

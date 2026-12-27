@@ -51,6 +51,10 @@ class BodyChangeReachTest {
     }
 
     private Selection select(String changed) throws Exception {
+        return select(changed, Status.MODIFIED);
+    }
+
+    private Selection select(String changed, Status status) throws Exception {
         SortedMap<String, TestCounts> counts = new TreeMap<>();
         coverage.keySet().forEach(test -> counts.put(test, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>())));
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), initialized, coverage,
@@ -58,7 +62,7 @@ class BodyChangeReachTest {
         // The format of the graph has to keep what the rule needs.
         Selection selection = ImpactSelector.select(new SelectionInput(baseline, GraphJson.parse(GraphJson.write(base)),
                 GraphJson.parse(GraphJson.write(project.graph())), List.of(), new TreeMap<>(), "b",
-                new WorkingTree("h", true, List.of(new ChangedFile(changed, Status.MODIFIED)), new TreeMap<>()),
+                new WorkingTree("h", true, List.of(new ChangedFile(changed, status)), new TreeMap<>()),
                 new TreeMap<>(), true, new SelectionPolicy(List.of(), List.of(), true, bodyChanges, new TreeSet<>(),
                         new TreeMap<>(), path -> false),
                 null, false, false, LibraryAnnotations.none()));
@@ -167,5 +171,163 @@ class BodyChangeReachTest {
         assertEquals(Set.of("p.UnitTest"), selected(unit));
         bodyChanges = BodyChanges.GRAPH;
         assertEquals(coverage.keySet(), selected(unit));
+    }
+
+    /**
+     * A new method is more than a change of a body. ReaderTest gets a value that the initializer of an enum computed, and
+     * LabelTest calls a method that Card inherits now. No class of the edited file ran for them. FarTest is only connected.
+     */
+    @Test
+    void changeOfTheShapeReachesTheTestsThatRanWhatDependsOnIt() throws Exception {
+        String rules = "src/main/java/p/Rules.java";
+        String source = "package p; public class Rules { static int base() { return 1; } }";
+        project.write(rules, source)
+                .write("src/main/java/p/Level.java",
+                        "package p; public enum Level { LOW; public final int value = Rules.base(); }")
+                .write("src/main/java/p/Reader.java",
+                        "package p; public class Reader { public int low() { return Level.LOW.value; } }")
+                .write("src/main/java/p/Card.java", "package p; public class Card extends Rules { }")
+                .write("src/main/java/p/Label.java",
+                        "package p; public class Label { static String of(Card card) { return card.toString(); } }")
+                .write("src/main/java/p/Far.java",
+                        "package p; public class Far { Reader reader; int low() { return reader == null ? 0 : reader.low(); } }")
+                .write("src/test/java/p/Tests.java", """
+                        package p;
+                        import org.junit.jupiter.api.Test;
+                        class LevelTest { @Test void test() { Level.LOW.name(); } }
+                        class ReaderTest { @Test void test() { new Reader().low(); } }
+                        class LabelTest { @Test void test() { Label.of(null); } }
+                        class FarTest { @Test void test() { new Far().low(); } }""").compile();
+        base = project.graph();
+        initialized.add("p/Level");
+        ran("p.LevelTest", "p/LevelTest", "p/Level", "p/Rules");
+        ran("p.ReaderTest", "p/ReaderTest", "p/Reader");
+        ran("p.LabelTest", "p/LabelTest", "p/Label");
+        ran("p.FarTest", "p/FarTest", "p/Far");
+        project.write(rules, source.replace("{ static", "{ @Override public String toString() { return \"\"; } static"))
+                .compile();
+        assertEquals(Set.of("p.LevelTest", "p.ReaderTest", "p.LabelTest"), selected(rules));
+        bodyChanges = BodyChanges.GRAPH;
+        assertEquals(coverage.keySet(), selected(rules));
+    }
+
+    private void project(String... sources) throws Exception {
+        for (int i = 0; i < sources.length; i += 2) {
+            project.write("src/main/java/p/" + sources[i] + ".java", "package p; " + sources[i + 1]);
+        }
+    }
+
+    private void tests(String source) throws Exception {
+        project.write("src/test/java/p/Tests.java", "package p;\nimport org.junit.jupiter.api.Test;\n" + source).compile();
+        base = project.graph();
+    }
+
+    private Set<String> afterEdit(String type, String source) throws Exception {
+        project(type, source);
+        project.compile();
+        return selected("src/main/java/p/" + type + ".java");
+    }
+
+    /** The result of BTest changes. Only a static method of Leaf ran, and Mid never did. */
+    @Test
+    void newDefaultMethodReachesObjectsBelowAnInterfaceThatRan() throws Exception {
+        project("Root", "public interface Root { default int price() { return 1; } }",
+                "Mid", "public interface Mid extends Root { }",
+                "Leaf", "public interface Leaf extends Mid { static void warm() { } }",
+                "Item", "public final class Item implements Leaf { }",
+                "Caller", "public class Caller { public static int value() { return new Item().price(); } }");
+        tests("""
+                class ATest { @Test void test() { Leaf.warm(); } }
+                class BTest { @Test void test() { Caller.value(); } }""");
+        ran("p.ATest", "p/ATest", "p/Leaf");
+        ran("p.BTest", "p/BTest", "p/Caller", "p/Item", "p/Root");
+        assertEquals(Set.of("p.ATest", "p.BTest"), afterEdit("Mid",
+                "public interface Mid extends Root { default int price() { return 2; } }"));
+    }
+
+    /** The call names Child, and a static method of a superclass runs without it. */
+    @Test
+    void newStaticMethodReachesCallersThatNameASubclassThatRan() throws Exception {
+        project("Original", "public class Original { static int code() { return 10; } }",
+                "Parent", "public class Parent extends Original { }", "Child", "public class Child extends Parent { }",
+                "Reader", "public class Reader { static int read() { return Child.code(); } }");
+        tests("""
+                class ATest { @Test void test() { new Child(); } }
+                class BTest { @Test void test() { Reader.read(); } }""");
+        ran("p.ATest", "p/ATest", "p/Child", "p/Parent", "p/Original");
+        ran("p.BTest", "p/BTest", "p/Reader", "p/Original");
+        assertEquals(Set.of("p.ATest", "p.BTest"), afterEdit("Parent",
+                "public class Parent extends Original { static int code() { return 20; } }"));
+    }
+
+    /** BTest looks at the types of the components and runs none of the records. */
+    @Test
+    void newComponentReachesTestsThatInspectARecordAroundIt() throws Exception {
+        project("Address", "public record Address(String street) { }", "Order", "public record Order(Address address) { }",
+                "Envelope", "public record Envelope(Order order) { }",
+                "Schema", "public class Schema { static Object of(Class<?> type) { return type.getRecordComponents(); } }");
+        tests("""
+                class ATest { @Test void test() { new Order(null); } }
+                class BTest { Class<?> type = Envelope.class; @Test void test() { } }""");
+        ran("p.ATest", "p/ATest", "p/Order");
+        ran("p.BTest", "p/BTest");
+        assertEquals(Set.of("p.ATest", "p.BTest"),
+                afterEdit("Address", "public record Address(String street, String postalCode) { }"));
+    }
+
+    /** With ordinary classes, the walk ends at Order. A test that inspects types itself or through what it ran goes on. */
+    @Test
+    void newFieldReachesTestsThatInspectTypes() throws Exception {
+        project("Address", "public class Address { String street; }", "Order", "public class Order { Address address; }",
+                "Envelope", "public class Envelope { Order order; }",
+                "Schema", "public class Schema { static Object of(Class<?> type) { return type.getDeclaredFields(); } }");
+        tests("""
+                class ATest { @Test void test() { new Order(); } }
+                class OwnTest { @Test void test() { Envelope.class.getDeclaredFields(); } }
+                class HelperTest { Object of(Class<?> type) { return Schema.of(type); }
+                    @Test void test() { of(Envelope.class); } }
+                class NameTest { Class<?> type = Envelope.class; @Test void test() { } }""");
+        ran("p.ATest", "p/ATest", "p/Order");
+        ran("p.OwnTest", "p/OwnTest");
+        ran("p.HelperTest", "p/HelperTest", "p/Schema");
+        ran("p.NameTest", "p/NameTest");
+        assertEquals(Set.of("p.ATest", "p.OwnTest", "p.HelperTest"),
+                afterEdit("Address", "public class Address { String street; String postalCode; }"));
+        assertEquals("It depends on class:p/Address, which changed. It uses p.Schema, which can look at the members of "
+                + "types without running them, so every connection counts.",
+                select("src/main/java/p/Address.java").testReasons().get("p.HelperTest").message());
+    }
+
+    /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */
+    @Test
+    void changedSubtypeReachesTestsThatInspectTheSealedType() throws Exception {
+        project("Event", "public sealed interface Event permits Accepted { }",
+                "Accepted", "public final class Accepted implements Event { }",
+                "Names", "public class Names { static int count() { return Event.class.getPermittedSubclasses().length; } }");
+        tests("""
+                class ATest { @Test void test() { new Accepted(); } }
+                class BTest { @Test void test() { Event.class.getPermittedSubclasses(); } }
+                class CTest { @Test void test() { Names.count(); } }""");
+        ran("p.ATest", "p/ATest", "p/Accepted");
+        ran("p.BTest", "p/BTest");
+        ran("p.CTest", "p/CTest", "p/Names");
+        assertEquals(coverage.keySet(), afterEdit("Accepted", "public non-sealed class Accepted implements Event { }"));
+    }
+
+    /** The factory finds an implementation by a convention for its name, so no text names the new class. */
+    @Test
+    void newTestClassReachesTheUsersOfItsSupertype() throws Exception {
+        project("Widget", "public interface Widget { }", "Widgets", """
+                public class Widgets {
+                    static boolean custom() {
+                        try { return Class.forName(Widget.class.getName() + "Impl") != null; }
+                        catch (ClassNotFoundException e) { return false; }
+                    }
+                }""");
+        tests("class BTest { @Test void test() { Widgets.custom(); } }");
+        ran("p.BTest", "p/BTest", "p/Widgets");
+        String added = "src/test/java/p/WidgetImpl.java";
+        project.write(added, "package p; class WidgetImpl implements Widget { }").compile();
+        assertEquals(Set.of("p.BTest"), select(added, Status.ADDED).selectedTests().get(":test"));
     }
 }

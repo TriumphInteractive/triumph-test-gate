@@ -21,6 +21,9 @@ public final class NodeIds {
     /** Stands for other processes that code of the project can start. Never counts as changed. */
     public static final String PROCESSES = ROUTE + "processes";
 
+    /** Stands for the members of types that code looks at by reflection. Never counts as changed. */
+    public static final String TYPES = ROUTE + "types";
+
     private NodeIds() {
     }
 

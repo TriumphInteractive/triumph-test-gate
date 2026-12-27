@@ -1,0 +1,291 @@
+package com.triumphinteractive.testgate.core.selection;
+
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
+import com.triumphinteractive.testgate.core.graph.Edge;
+import com.triumphinteractive.testgate.core.graph.EdgeKinds;
+import com.triumphinteractive.testgate.core.graph.NodeIds;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * The walk from a change that ends where the recording can take over. A test does the same as in the recording until it
+ * runs something that touches the change: the changed code itself, or something with an edge to it. If the recorder saw
+ * that run at all, each test that gets there has it in its recording. So the walk goes no further from there and takes
+ * the tests that ran it. Through everything without a trace it goes on.
+ *
+ * <p>It answers only for tests with a complete recording, see {@link RecordedUse#gap}, and says nothing about the start
+ * of a shared context, which {@link BootRules} checks.
+ */
+public final class RecordedWalk {
+
+    /** Its classes always have an initializer, for the logger that the compiler adds. */
+    private static final String ARTEFACT = "grails/artefact/Artefact";
+
+    private final ImpactGraph graph;
+    private final RecordedUse recording;
+    private final CoverageBaseline baseline;
+    private final List<DependencyGraph> graphs;
+    /** From a type to the classes that inherit from it or carry it as an annotation. */
+    private final Map<String, Set<String>> heirs = new HashMap<>();
+
+    // One walk.
+    private final Map<String, Edge> steps = new HashMap<>();
+    private final SortedMap<String, Found> found = new TreeMap<>();
+    private final Set<String> changed = new HashSet<>();
+    private final Set<String> changedUnits = new HashSet<>();
+    private boolean structural;
+    private SortedSet<String> following = new TreeSet<>();
+
+    /**
+     * How the walk got to a test.
+     *
+     * @param path    nodes from the change to the test
+     * @param message what the test did, or {@code null} if the path of edges says it
+     */
+    public record Found(List<String> path, String message) {
+    }
+
+    public RecordedWalk(ImpactGraph graph, RecordedUse recording, CoverageBaseline baseline,
+            List<DependencyGraph> graphs) {
+        this.graph = graph;
+        this.recording = recording;
+        this.baseline = baseline;
+        this.graphs = graphs;
+        for (DependencyGraph each : graphs) {
+            for (ClassInfo info : each.classes().values()) {
+                info.supertypes().forEach(type -> heirs.computeIfAbsent(type, key -> new HashSet<>()).add(info.name()));
+                info.annotations().forEach(type ->
+                        heirs.computeIfAbsent(type, key -> new HashSet<>()).add(info.name()));
+            }
+        }
+    }
+
+    /** The tests that changed method bodies or the changed text of a file can reach. */
+    public SortedMap<String, Found> fromBodies(Collection<String> starts) {
+        return from(starts, false);
+    }
+
+    /**
+     * The tests that every other change can reach: another shape, and what is new or gone. A class that inherits from
+     * such a class or is annotated with it can change its behavior without a difference in its own code. Code can also
+     * see such a change without running anything of the class, for example with the list of the permitted subclasses of
+     * a type, so the walk ends in fewer places.
+     */
+    public SortedMap<String, Found> fromStructure(Collection<String> starts) {
+        return from(starts, true);
+    }
+
+    private SortedMap<String, Found> from(Collection<String> starts, boolean structural) {
+        this.structural = structural;
+        steps.clear();
+        found.clear();
+        changed.clear();
+        changedUnits.clear();
+        changed.addAll(starts);
+        Deque<String> open = new ArrayDeque<>();
+        if (structural) {
+            starts.stream().filter(start -> start.startsWith(NodeIds.CLASS))
+                    .forEach(start -> open.add(start.substring(NodeIds.CLASS.length())));
+        }
+        while (!open.isEmpty()) {
+            for (String heir : heirs.getOrDefault(open.remove(), Set.of())) {
+                if (changed.add(NodeIds.classNode(heir))) {
+                    open.add(heir);
+                }
+            }
+        }
+        for (String start : starts) {
+            if (start.startsWith(NodeIds.FILE)) {
+                changedUnits.addAll(recording.holdersOf(start));
+            }
+            steps.put(start, null);
+        }
+        SortedSet<String> level = new TreeSet<>(starts);
+        while (!level.isEmpty()) {
+            following = new TreeSet<>();
+            level.forEach(this::visit);
+            level = following;
+        }
+        return new TreeMap<>(found);
+    }
+
+    private void visit(String node) {
+        if (node.startsWith(NodeIds.TEST)) {
+            found.putIfAbsent(node.substring(NodeIds.TEST.length()), new Found(pathTo(node), null));
+            return;
+        }
+        boolean isClass = node.startsWith(NodeIds.CLASS);
+        String unit = tracedUnit(node);
+        if (unit == null && isClass) {
+            // The class itself has no trace, but a test that ran the class around it is a candidate all the same.
+            takeTestsThatRan(unitOf(node), node);
+        } else if (unit != null) {
+            takeTestsThatRan(unit, node);
+            if (!isChanged(node)) {
+                stop(node, unit);
+                return;
+            }
+        }
+        for (Edge edge : graph.dependents(node)) {
+            if (!isClass || !edge.source().startsWith(NodeIds.DISPATCH) || !everyHolderIsKnown(node)) {
+                follow(edge);
+            }
+        }
+    }
+
+    private void follow(Edge edge) {
+        if (!steps.containsKey(edge.source())) {
+            steps.put(edge.source(), edge);
+            following.add(edge.source());
+        }
+    }
+
+    private boolean isChanged(String node) {
+        return changed.contains(node) || node.startsWith(NodeIds.CLASS) && changedUnits.contains(unitOf(node));
+    }
+
+    /**
+     * The unit of a class or page that the recorder saw run, so that each test that uses it has it in its recording.
+     * Only a trace of the class itself counts, and no trace of an interface: its abstract methods, its constants, and
+     * its annotations leave none, whatever its other methods do. Records and enums are read by reflection a lot.
+     */
+    private String tracedUnit(String node) {
+        if (node.startsWith(NodeIds.FILE)) {
+            return recording.renderedPage(node);
+        }
+        if (!node.startsWith(NodeIds.CLASS)) {
+            return null;
+        }
+        String name = node.substring(NodeIds.CLASS.length());
+        return recording.hasTrace(name) && infos(name).stream().noneMatch(info -> info.interfaceType()
+                || structural && (info.supertypes().contains("java/lang/Record")
+                        || info.supertypes().contains("java/lang/Enum")))
+                ? ImpactGraph.topLevel(name) : null;
+    }
+
+    /**
+     * Whoever has an object of the class ran its constructor, so a test that only calls a method of a supertype needs no
+     * edge to the class. That fails for an object that a shared context made, and for a class that was only looked at.
+     */
+    private boolean everyHolderIsKnown(String node) {
+        String name = node.substring(NodeIds.CLASS.length());
+        return !structural && tracedUnit(node) != null
+                && !BootRules.ranAtBoot(baseline, ImpactGraph.topLevel(name));
+    }
+
+    private void stop(String node, String unit) {
+        boolean page = node.startsWith(NodeIds.FILE);
+        String name = page ? NodeIds.describe(node) : unit;
+        if (page ? BootRules.pageRanAtBoot(baseline, unit) : BootRules.ranAtBoot(baseline, unit)) {
+            takeContextTests(name, node);
+        }
+        List<Edge> dependents = graph.dependents(node);
+        for (Edge edge : dependents) {
+            if (edge.source().startsWith(NodeIds.TEST)) {
+                follow(edge);
+            }
+        }
+        // A mock of the class runs nothing of it, and neither does a class literal or the read of a field.
+        for (String test : recording.testsReferringTo(unit)) {
+            take(test, node, "It refers to " + name + " itself, which depends on ", false);
+        }
+        if (!keepsState(node)) {
+            return;
+        }
+        // Another test may have run the initializer, and the read of a static field leaves no trace.
+        for (Edge edge : dependents) {
+            String user = edge.source();
+            if (!user.startsWith(NodeIds.CLASS) && !user.startsWith(NodeIds.FILE)) {
+                continue;
+            }
+            String userUnit = tracedUnit(user);
+            if (userUnit == null) {
+                follow(edge);
+                continue;
+            }
+            String why = " refers to " + name + ", which has a static initializer and depends on ";
+            for (String test : recording.testsThatRan(userUnit)) {
+                take(test, node, "It ran " + userUnit + " in the recording. That" + why, false);
+            }
+            if (BootRules.ranAtBoot(baseline, userUnit)) {
+                for (String test : baseline.contextTests()) {
+                    take(test, node, "It uses a shared context, and " + userUnit + " ran at its start. That" + why, false);
+                }
+            }
+        }
+    }
+
+    private boolean keepsState(String node) {
+        return node.startsWith(NodeIds.CLASS) && infos(node.substring(NodeIds.CLASS.length())).stream().anyMatch(info -> {
+            String digest = info.methodDigests().get(ChangedClass.STATIC_INITIALIZER);
+            return digest != null && !digest.equals(ClassInfo.GENERATED_BODY) && !info.annotations().contains(ARTEFACT);
+        });
+    }
+
+    private void takeTestsThatRan(String unit, String node) {
+        boolean page = node.startsWith(NodeIds.FILE);
+        String did = page ? "It rendered " + NodeIds.describe(node) + " in the recording" : "It ran " + unit
+                + " in the recording";
+        String start = pathTo(node).getFirst();
+        boolean itself = start.equals(node) || start.startsWith(NodeIds.CLASS) && unitOf(start).equals(unit);
+        for (String test : recording.testsThatRan(unit)) {
+            take(test, node, did + (itself ? ", and " : ", which depends on "), itself);
+        }
+    }
+
+    private void takeContextTests(String name, String node) {
+        for (String test : baseline.contextTests()) {
+            take(test, node, "It uses a shared context. " + name + " ran at the start of one and depends on ", false);
+        }
+    }
+
+    /**
+     * @param did    begins the message; the name of what changed follows
+     * @param itself the node belongs to what changed
+     */
+    private void take(String test, String node, String did, boolean itself) {
+        if (found.containsKey(test)) {
+            return;
+        }
+        List<String> path = pathTo(node);
+        String start = NodeIds.describe(path.getFirst());
+        path.add(NodeIds.testNode(test));
+        found.put(test, new Found(path, did + start + (itself ? "" : ", and " + start) + " changed."));
+    }
+
+    private List<String> pathTo(String node) {
+        List<String> path = new ArrayList<>(List.of(node));
+        for (Edge step = steps.get(node); step != null; step = steps.get(step.target())) {
+            path.addFirst(step.target());
+        }
+        return path;
+    }
+
+    private List<ClassInfo> infos(String name) {
+        List<ClassInfo> result = new ArrayList<>();
+        for (DependencyGraph each : graphs) {
+            ClassInfo info = each.classes().get(name);
+            if (info != null) {
+                result.add(info);
+            }
+        }
+        return result;
+    }
+
+    private static String unitOf(String classNode) {
+        return ImpactGraph.topLevel(classNode.substring(NodeIds.CLASS.length()));
+    }
+}

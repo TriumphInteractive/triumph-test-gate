@@ -33,6 +33,10 @@ class ExplanationTest {
             "p.ModelTest", set("p/ModelTest", "p/OrderController"), "p.NameTest", set("p/NameTest")));
 
     private List<String> explain(String test) {
+        return explain(PAGE, test);
+    }
+
+    private List<String> explain(String file, String test) {
         SortedMap<String, TestCounts> counts = new TreeMap<>();
         for (String name : coverage.keySet()) {
             counts.put(name, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>()));
@@ -41,7 +45,7 @@ class ExplanationTest {
                 new TreeMap<>(Map.of(":test", counts)), new TreeMap<>());
         List<String> lines = new ArrayList<>();
         new Explanation(graph.data(null), new BaselineFiles.Loaded(baseline, graph.data("b"), "", "", true, List.of()))
-                .print(PAGE, test, lines::add);
+                .print(file, test, lines::add);
         return lines;
     }
 
@@ -80,5 +84,26 @@ class ExplanationTest {
                 lines.subList(5, lines.size()));
         assertEquals(1, explain("p.TextTest").size());
         assertEquals(2, explain("p.ModelTest").size());
+    }
+
+    /** ModelTest ran the controller, which uses the class. NameTest ran only Outer, which uses the controller. */
+    @Test
+    void classNamesTheTestsThatAChangeOfItsShapeSelects() {
+        String file = "src/main/java/p/Rules.java";
+        graph.production("p/Rules", "run()V=1").production("p/Outer", "run()V=1").uses("p/OrderController", "p/Rules")
+                .uses("p/Outer", "p/OrderController");
+        coverage.put("p.NameTest", set("p/NameTest", "p/Outer"));
+        String limit = "Unless a rule asks for all tests, ";
+        assertEquals(List.of(limit + "any change selects at most 2 of them (with policy.bodyChanges = "
+                + "'recorded'):",
+                "  p.ModelTest: It ran p.OrderController in the recording, which depends on p.Rules, and p.Rules changed.",
+                "  p.PageTest: It ran p.OrderController in the recording, which depends on p.Rules, and p.Rules changed."),
+                explain(file, null).subList(4, 7));
+        assertEquals(7, explain(file, null).size());
+        assertEquals(List.of("class:p/Rules -> class:p/OrderController -> class:p/Outer -> test:p.NameTest",
+                "p.NameTest ran nothing in the recording that depends on " + file + ". So unless a rule asks for all tests, "
+                        + "no change of it selects it by this path (with policy.bodyChanges = 'recorded')."),
+                explain(file, "p.NameTest"));
+        assertEquals(1, explain(file, "p.ModelTest").size());
     }
 }

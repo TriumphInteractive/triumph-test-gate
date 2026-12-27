@@ -34,6 +34,11 @@ public final class ReverseClosure {
         dependents.values().forEach(Collections::sort);
     }
 
+    /** The edges that end at the node, in order. */
+    public List<Edge> dependents(String node) {
+        return Collections.unmodifiableList(dependents.getOrDefault(node, List.of()));
+    }
+
     /** Walks backwards from the nodes. The start nodes count as reached, also if no edge mentions them. */
     public Reached from(Collection<String> starts) {
         // Whole levels in node order: of several shortest paths, the one through the smallest nodes and kinds wins.

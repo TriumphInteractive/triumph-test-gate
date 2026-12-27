@@ -372,6 +372,9 @@ public final class GraphBuilder {
             if (ProcessStarters.usedBy(type, named)) {
                 edges.add(new Edge(source, NodeIds.PROCESSES, EdgeKinds.STARTS));
             }
+            if (TypeInspectors.usedBy(type, named)) {
+                edges.add(new Edge(source, NodeIds.TYPES, EdgeKinds.INSPECTS));
+            }
         }
     }
 
