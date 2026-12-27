@@ -1,6 +1,9 @@
 package com.triumphinteractive.testgate.core.json;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +40,13 @@ public final class Snapshot {
      * and such a file is still the document that was written: a string of JSON never has a line break in it.
      */
     public Snapshot withUnixLineEndings() {
+        int first = 0;
+        while (first < content.length && content[first] != '\r') {
+            first++;
+        }
+        if (first == content.length) {
+            return this;
+        }
         int length = 0;
         byte[] converted = new byte[content.length];
         for (int i = 0; i < content.length; i++) {
@@ -53,6 +63,11 @@ public final class Snapshot {
 
     public String sha256() {
         return Digests.sha256(content);
+    }
+
+    /** Decode only as the parser consumes the same bytes that were hashed. */
+    public Reader reader() {
+        return new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8.newDecoder());
     }
 
     /** @throws JsonException if the content is not UTF-8 */

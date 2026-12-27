@@ -138,8 +138,9 @@ class BoundBaselineTest {
             EngineProject project = project("old-" + part);
             Path file = project.root.resolve(".test-gate/baseline/" + part + ".json");
             String text = Files.readString(file);
-            String old = text.replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")
-                    .replaceAll("\"(abstractType|spockFeatures)\": [^,]*,\\s*", "");
+            int current = part.equals("graph") ? 3 : 2;
+            String old = text.replaceFirst("\"schemaVersion\":\\s*" + current, "\"schemaVersion\": 1")
+                    .replaceAll("\"(abstractType|spockFeatures)\":\\s*[^,]*,\\s*", "");
             assertEquals(part.equals("graph"), text.contains("\"abstractType\"") && !old.contains("\"abstractType\""));
             assertTrue(old.contains("\"schemaVersion\": 1"));
             Files.writeString(file, old);
@@ -148,7 +149,8 @@ class BoundBaselineTest {
             assertEquals("FULL", selection.get("decision"));
             assertEquals(List.of("BASELINE_INVALID"), EngineProject.codes(selection), project.output);
             assertTrue(project.output.contains("FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported "
-                    + "schemaVersion 1 of the " + part + ", this version of the gate reads 2. Record a new one with "
+                    + "schemaVersion 1 of the " + part + ", this version of the gate reads " + current
+                    + ". Record a new one with "
                     + "testGateMergeCoverage -PtestGateCollect=true."), project.output);
             assertEquals(null, selection.get("baselineCoverageSha256"));
         }

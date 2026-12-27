@@ -86,7 +86,7 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
             coverageSha256 = coverageFile.sha256();
             graphSha256 = graphFile.sha256();
             recorded = CoverageJson.parse(coverageFile.text(), coverage.toString());
-            base = GraphJson.parse(graphFile.text());
+            base = GraphJson.read(graphFile.reader());
         } catch (IOException | RuntimeException e) {
             String why = String.valueOf(e.getMessage());
             return failed("BASELINE_INVALID", "The baseline cannot be read: " + why + (why.endsWith(".") ? "" : ".")

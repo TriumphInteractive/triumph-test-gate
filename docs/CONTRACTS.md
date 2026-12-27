@@ -102,6 +102,13 @@ unless the owner did more at boot than being created (section 6).
   only the timestamp field and the instruction that initializes it.
 - A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
   concrete class of a test source set that has one counts as a test.
+- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 3.
+  Earlier versions require a new baseline. The keys in every object and the strings in every array are in increasing
+  UTF-16 order, without duplicates. After `schemaVersion` and `sourcesDigest`, `structure` holds the graph.
+  A method body digest that occurs once is a string. Repeated digests are stored once in `structure.bodies` and
+  referred to by zero-based integer index. Both forms preserve the complete digest of each method.
+  Edges are grouped by source and kind. The kind `+` stores matching `type` and `dispatch` lists once, with
+  their `class:` targets. Reading restores both edges. Literal kinds beginning with `+` get an extra leading `+`.
 - `graph.json` stores `sourcesDigest`: SHA-256 over the sorted paths and content digests of all files below the source and
   resource directories. `plan` recomputes it for the head graph and exits with 3 if it differs, because the classes
   were then not compiled from these sources. An edit in the moments between compilation and `graph` is not detected.
