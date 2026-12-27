@@ -6,8 +6,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
@@ -22,6 +24,7 @@ final class CompiledViews {
     private static final String CHECKSUM = "SOURCE_CHECKSUM";
 
     private final Map<String, String> classes = new HashMap<>();
+    private final Set<String> pages = new HashSet<>();
     private boolean manifestFound;
 
     static CompiledViews load(GraphContext context) throws IOException {
@@ -47,6 +50,7 @@ final class CompiledViews {
                 }
             }
         }
+        views.pages.addAll(views.classes.values());
         return views;
     }
 
@@ -60,7 +64,7 @@ final class CompiledViews {
     }
 
     boolean isPage(String internalName) {
-        return classes.containsValue(internalName) || classes.containsValue(GrailsNames.topLevel(internalName));
+        return pages.contains(internalName) || pages.contains(GrailsNames.topLevel(internalName));
     }
 
     /**

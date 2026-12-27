@@ -1,10 +1,12 @@
 package com.triumphinteractive.testgate.grails;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -19,9 +21,20 @@ final class ClassStrings extends ClassVisitor {
 
     private static final String TAG = "Lgrails/gsp/Tag;";
     private static final String ARTEFACT = "Lgrails/artefact/Artefact;";
+    private static final String GROOVY_CALL = "org/codehaus/groovy/vmplugin/v8/IndyInterface";
+    /** Libraries that find or render pages. */
+    private static final List<String> PAGE_TYPES = List.of("grails/gsp/", "org/grails/gsp/", "org/grails/web/gsp/",
+            "grails/web/pages/", "org/grails/web/pages/", "org/grails/web/servlet/view/", "grails/testing/web/",
+            "org/springframework/web/servlet/ModelAndView", "org/springframework/web/servlet/View", "groovy/text/");
+    /** The names by which a call hands a page to one of them. */
+    private static final Set<String> PAGE_ARGUMENTS = Set.of("view", "template", "tmpl", "modelAndView");
 
     /** String constants, and the names in Groovy call sites, which are strings as well. */
     final Set<String> strings = new TreeSet<>();
+    /** Those of {@link #strings} that are only names of called methods. */
+    final Set<String> called = new TreeSet<>();
+    /** Those of {@link #strings} that the code continues with something else: parts of a GString or a concatenation. */
+    final Set<String> starts = new TreeSet<>();
     /** Properties that Grails can inject by name. */
     final Set<String> properties = new TreeSet<>();
     final Set<String> tags = new TreeSet<>();
@@ -29,6 +42,8 @@ final class ClassStrings extends ClassVisitor {
     final Map<String, String> annotations = new HashMap<>();
     final Set<String> staticFields = new TreeSet<>();
     private final Map<String, String> staticStrings = new HashMap<>();
+    private boolean setsView;
+    private boolean usesPageTypes;
 
     private ClassStrings() {
         super(Opcodes.ASM9);
@@ -63,9 +78,38 @@ final class ClassStrings extends ClassVisitor {
         return staticStrings.get(field);
     }
 
+    /** Whether the code names a view or template as an argument or property, or a bean that renders or finds pages. */
+    boolean namesPageArgument() {
+        return setsView || PAGE_ARGUMENTS.stream().anyMatch(strings::contains)
+                || Stream.concat(strings.stream(), properties.stream()).anyMatch(name -> name.startsWith("groovyPage"));
+    }
+
+    /**
+     * Whether the class uses a library for pages. The traits of Grails give such types to each interceptor and tag
+     * library, so for these it says nothing.
+     */
+    boolean usesPageTypes() {
+        return usesPageTypes;
+    }
+
     private void addConstant(Object value) {
         if (value instanceof String string) {
             strings.add(string);
+            called.remove(string);
+        } else if (value instanceof Type type) {
+            addType(type.getDescriptor());
+        }
+    }
+
+    private void addType(String text) {
+        usesPageTypes = usesPageTypes || text != null && PAGE_TYPES.stream().anyMatch(text::contains);
+    }
+
+    @Override
+    public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+        addType(superName);
+        for (String type : interfaces) {
+            addType(type);
         }
     }
 
@@ -86,6 +130,7 @@ final class ClassStrings extends ClassVisitor {
     @Override
     public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
         addConstant(value);
+        addType(descriptor);
         if ((access & Opcodes.ACC_STATIC) != 0) {
             staticFields.add(name);
             if (value instanceof String string) {
@@ -142,6 +187,8 @@ final class ClassStrings extends ClassVisitor {
 
         private final String method;
         private String last;
+        /** Strings since the last array of strings, which are the fixed parts if a GString follows. */
+        private final List<String> parts = new ArrayList<>();
 
         Strings(String method) {
             super(Opcodes.ASM9);
@@ -161,13 +208,46 @@ final class ClassStrings extends ClassVisitor {
             addConstant(value);
             if (value instanceof String string) {
                 last = string;
+                parts.add(string);
             }
         }
 
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
+            boolean call = name.equals("invoke") && bootstrap.getOwner().equals(GROOVY_CALL);
             for (Object argument : arguments) {
-                addConstant(argument);
+                if (!call) {
+                    addConstant(argument);
+                } else if (argument instanceof String method && strings.add(method)) {
+                    called.add(method);
+                }
+            }
+            if (bootstrap.getOwner().equals("java/lang/invoke/StringConcatFactory") && arguments.length > 0
+                    && arguments[0] instanceof String recipe) {
+                for (String part : recipe.split("[\u0001\u0002]")) {
+                    addConstant(part);
+                    starts.add(part);
+                }
+            }
+        }
+
+        @Override
+        public void visitTypeInsn(int opcode, String type) {
+            addType(type);
+            if (opcode == Opcodes.ANEWARRAY && type.equals("java/lang/String")) {
+                parts.clear();
+            }
+        }
+
+        @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            addType(owner);
+            if (owner.equals("org/codehaus/groovy/runtime/GStringImpl") && name.equals("<init>")) {
+                starts.addAll(parts);
+            }
+            // Statically compiled code calls the setter. What the trait adds to every interceptor does not count.
+            if ((name.equals("setView") || name.equals("setModelAndView")) && !owner.endsWith("$Trait$Helper")) {
+                setsView = true;
             }
         }
 

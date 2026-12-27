@@ -73,6 +73,23 @@ class GspPageTest {
     }
 
     @Test
+    void textForTheBrowserIsNoCode() {
+        GspPage page = GspPage.parse("""
+                <script>grid.render(data); loader.include(module); store.price(1);</script>
+                <p>include the page: x</p> <g:link controller="order">x</g:link>
+                <g:if test="${a}">render(template: 'text')</g:if>
+                <% out << render(template: 'scriptlet', body: { %>text<% }) %>
+                <a title="${render(template: 'expression')}"><g:if test="render(template: 'attribute')">x</g:if></a>
+                """);
+        assertEquals(Set.of(Name.literal("scriptlet"), Name.literal("expression"), Name.literal("attribute")),
+                page.templates);
+        assertEquals(Set.of(), page.views);
+        assertEquals(Set.of(), page.controllers);
+        assertFalse(page.tags.contains(new GspPage.Tag("store", Name.literal("price"))));
+        assertEquals(Set.of(Name.ANY), GspPage.parse("text ${x + ' render(it)").templates);
+    }
+
+    @Test
     void aScriptletInANameIsAnExpression() {
         assertEquals(Set.of(new Name("/shared/", true)),
                 GspPage.parse("<g:render template=\"/shared/<%= kind %>\"/>").templates);
