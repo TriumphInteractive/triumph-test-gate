@@ -288,6 +288,7 @@ final class ScannedClass {
         public Object mapValue(Object value) {
             if (value instanceof String string) {
                 strings.add(string);
+                inspectsTypes |= TypeInspectors.isInspectionName(string);
                 if (ClassReaders.mayBeListing(string)) {
                     listingNames.add(string);
                 }
@@ -313,7 +314,7 @@ final class ScannedClass {
          * by a method pointer of Groovy.
          */
         void addCallName(String name) {
-            inspectsTypes |= TypeInspectors.isDynamicInspection(name);
+            inspectsTypes |= TypeInspectors.isInspectionName(name);
             if (ClassReaders.mayBeListing(name)) {
                 listingNames.add(name);
             }

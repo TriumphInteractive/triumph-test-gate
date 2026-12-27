@@ -546,6 +546,9 @@ public final class ImpactSelector {
             reached.putAll(recorded.fromBodies(bodies));
             recorded.fromStructure(starts).forEach(reached::putIfAbsent);
             starts.retainAll(classNodes);
+            // Whoever lists the members of a type also sees the method of a new lambda.
+            changedClasses.stream().filter(changed -> changed.methodsDiffer() && !changed.partOfABody())
+                    .forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
             inspected = graph.withOwners(starts);
         }
         Set<String> changedNames = changedTypes.keySet();

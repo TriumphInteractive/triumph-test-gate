@@ -534,7 +534,13 @@ class GraphBuilderTest {
                 .write("src/main/groovy/yes/Groovy.groovy", """
                         package yes
                         class DynamicCall { def of(type) { type.getDeclaredFields() } }
-                        class DynamicProperty { def of(type) { type.declaredMethods } }""")
+                        class DynamicProperty { def of(type) { type.declaredMethods } }
+                        class PublicFields { def of(type) { type.getFields() } }
+                        class PublicMethods { def of(type) { type?.getMethods() } }
+                        class Pointer { def of(type) { type.&getDeclaredFields } }
+                        class Reference { def of(type) { type::getMethods } }
+                        class Spread { def of(types) { types*.getDeclaredFields() } }
+                        class SpreadProperty { def of(types) { types*.declaredFields } }""")
                 .write("src/main/java/no/Java.java", """
                         package no;
                         class Plain { String name(Class<?> type) { return type.getName(); } }

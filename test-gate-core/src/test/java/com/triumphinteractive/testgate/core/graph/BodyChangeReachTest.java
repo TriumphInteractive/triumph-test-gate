@@ -39,6 +39,8 @@ class BodyChangeReachTest {
     private DependencyGraph base;
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> initialized = new TreeSet<>();
+    private final SortedMap<String, SortedSet<String>> bootMethods = new TreeMap<>();
+    private final SortedSet<String> contextTests = new TreeSet<>();
     private BodyChanges bodyChanges = BodyChanges.RECORDED;
 
     @BeforeEach
@@ -57,8 +59,8 @@ class BodyChangeReachTest {
     private Selection select(String changed, Status status) throws Exception {
         SortedMap<String, TestCounts> counts = new TreeMap<>();
         coverage.keySet().forEach(test -> counts.put(test, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>())));
-        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), initialized, coverage,
-                new TreeSet<>(), new TreeMap<>(Map.of(":test", counts)), new TreeMap<>());
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), bootMethods, initialized, coverage,
+                contextTests, new TreeMap<>(Map.of(":test", counts)), new TreeMap<>());
         // The format of the graph has to keep what the rule needs.
         Selection selection = ImpactSelector.select(new SelectionInput(baseline, GraphJson.parse(GraphJson.write(base)),
                 GraphJson.parse(GraphJson.write(project.graph())), List.of(), new TreeMap<>(), "b",
@@ -296,6 +298,86 @@ class BodyChangeReachTest {
         assertEquals("It depends on class:p/Address, which changed. It uses p.Schema, which can look at the members of "
                 + "types without running them, so every connection counts.",
                 select("src/main/java/p/Address.java").testReasons().get("p.HelperTest").message());
+    }
+
+    /** The compiler adds a method for the lambda, and the assertion of OwnTest counts it. The shape stays the same. */
+    @Test
+    void newLambdaReachesTestsThatInspectTypes() throws Exception {
+        String source = "public class Child { String format(String s) { return s.trim(); } int size(String s) { return 1; } }";
+        project("Child", source, "Marker", "public class Marker { public Child child; }",
+                "Counts", """
+                        public class Counts { static int of() {
+                            return Marker.class.getDeclaredFields()[0].getType().getDeclaredMethods().length; } }""");
+        tests("""
+                class UseTest { @Test void test() { new Marker(); } }
+                class ChildTest { @Test void test() { new Child(); } }
+                class CountTest { @Test void test() { Counts.of(); } }
+                class NameTest { Class<?> type = Marker.class; @Test void test() { } }""");
+        ran("p.UseTest", "p/UseTest", "p/Marker");
+        ran("p.CountTest", "p/CountTest", "p/Counts");
+        ran("p.NameTest", "p/NameTest");
+        String edited = source.replace("return s.trim()", "return s.lines().map(line -> line.trim()).findFirst().get()");
+        assertEquals(Set.of("p.UseTest", "p.CountTest", "p.NameTest"), afterEdit("Child", edited));
+        // Also if the recording decides about the class.
+        ran("p.ChildTest", "p/ChildTest", "p/Child");
+        assertEquals(Set.of("p.ChildTest", "p.CountTest"), afterEdit("Child", edited));
+        // Without a new method there is nothing to see.
+        assertEquals(Set.of("p.ChildTest"), afterEdit("Child", source.replace("trim", "strip")));
+    }
+
+    /** CheckTest reads the annotation of the package through a class that it does not run. */
+    @Test
+    void changedAnnotationOfAPackageReachesReadersThroughItsClasses() throws Exception {
+        project("Marker", "public class Marker { }");
+        project.write("src/main/java/p/package-info.java", "@Deprecated(since = \"1\") package p;")
+                .write("src/main/java/q/Policy.java", """
+                        package q;
+                        public class Policy { public static String since() {
+                            return p.Marker.class.getPackage().getAnnotation(Deprecated.class).since(); } }""")
+                .write("src/test/java/q/CheckTest.java",
+                        "package q; class CheckTest { @org.junit.jupiter.api.Test void test() { Policy.since(); } }");
+        tests("class UseTest { @Test void test() { new Marker(); } }");
+        ran("p.UseTest", "p/UseTest", "p/Marker");
+        ran("q.CheckTest", "q/CheckTest", "q/Policy");
+        project.write("src/main/java/p/package-info.java", "@Deprecated(since = \"2\") package p;").compile();
+        assertEquals(coverage.keySet(), selected("src/main/java/p/package-info.java"));
+    }
+
+    /** CheckTest gets to the changed class only through its nested class, and runs neither. */
+    @Test
+    void changedAnnotationOfAClassReachesReadersThroughItsNestedClass() throws Exception {
+        project("Outer", "@Deprecated(since = \"1\") public class Outer { public static class Inner { } }");
+        project.write("src/main/java/q/Policy.java", """
+                        package q;
+                        public class Policy { public static String since() {
+                            Class<?> outer = p.Outer.Inner.class.getEnclosingClass();
+                            return outer.getAnnotation(Deprecated.class).since(); } }""");
+        tests("""
+                class UseTest { @Test void test() { new Outer.Inner(); } }
+                class CheckTest { @Test void test() { q.Policy.since(); } }""");
+        ran("p.UseTest", "p/UseTest", "p/Outer$Inner");
+        ran("p.CheckTest", "p/CheckTest", "q/Policy");
+        assertEquals(coverage.keySet(), afterEdit("Outer",
+                "@Deprecated(since = \"2\") public class Outer { public static class Inner { } }"));
+    }
+
+    /** The nested class ran at the start of a context and can have read the annotation there. */
+    @Test
+    void changedAnnotationOfAClassReachesContextsThatStartedItsNestedClass() throws Exception {
+        project("Outer", "@Deprecated(since = \"1\") public class Outer { public static class Inner { } }",
+                "Reader", "public class Reader { public Outer.Inner inner; }",
+                "Page", "public class Page { public Reader reader; }");
+        tests("""
+                class ReaderTest { @Test void test() { new Reader(); new Page(); } }
+                class ContextTest { Page page; @Test void test() { } }
+                class OtherTest { Page page; @Test void test() { } }""");
+        ran("p.ReaderTest", "p/ReaderTest", "p/Reader", "p/Page");
+        ran("p.ContextTest", "p/ContextTest");
+        ran("p.OtherTest", "p/OtherTest");
+        bootMethods.put("p/Outer$Inner", new TreeSet<>(Set.of("<init>()V")));
+        contextTests.add("p.ContextTest");
+        assertEquals(Set.of("p.ReaderTest", "p.ContextTest"), afterEdit("Outer",
+                "@Deprecated(since = \"2\") public class Outer { public static class Inner { } }"));
     }
 
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */

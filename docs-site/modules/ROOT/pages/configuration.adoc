@@ -137,14 +137,14 @@ With `'recorded'`, the references still matter in these cases:
 * a file that is not a class changed, except for the text of a GSP, see below
 * nothing ran the class in the recording
 
-The gate then follows the references from the change, but only to the first classes and pages that ran in the recording. It selects the tests that ran one of these or refer to it in their own code. A test that ran none of them never gets to the change. Where such a class ran while a Spring context started, the connected tests with a context are selected too, and where it has a static initializer, so are the tests that ran a class which refers to it.
+The gate then follows the references from the change, but only to the first classes and pages that ran in the recording. It selects the tests that ran one of these or refer to it in their own code. A test that ran none of them never gets to the change. Where such a class ran while a Spring context started, the connected tests with a context are selected too, and where it has a static initializer and is no Grails artefact, so are the tests that ran a class which refers to it.
 
-Classes can also notice a change without running anything of the changed class. So for anything but a method body the gate also goes on through interfaces, records, enums, and all classes that inherit from the changed one.
+Classes can also notice a change without running anything of the changed class. So for anything but a method body the gate also goes on through interfaces, records, enums, all classes that inherit from the changed one, and, if the annotations of a package changed, all classes of the package.
 
 Every reference counts, however long the chain is, if:
 
 * a file cannot be analyzed
-* the shape of a class changed, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
+* the shape of a class changed or it got or lost a method that the compiler makes for a lambda, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
 * the recording skipped a test of the test class
 * the test class can <<other-processes,start another process>>
 

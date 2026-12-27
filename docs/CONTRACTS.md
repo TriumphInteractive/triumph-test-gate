@@ -1609,7 +1609,9 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
 1. The changed nodes are always expanded, with a trace or without one. So are the classes that can read a changed file as text
    and their subclasses (`PageReaders`): they may only hold its path. In the walk for structure, so are all classes that inherit
    from a changed one or carry it as an annotation, over any number of steps and through classes with a trace: they behave
-   differently without a difference in their own code.
+   differently without a difference in their own code. The same holds for the other classes of the unit and, if a
+   `package-info` changed, for the classes of its package: code can name one of them only to read the annotation of the class
+   around it or of the package.
 2. At any other class or page with a trace the walk ends. A trace is one of the class itself, by a test or at the start of a
    shared context; that of a class around it or in it does not count. Interfaces and annotations never end a walk, because
    abstract methods, constants, and annotations leave no trace. Records and enums do not end the walk for structure, because
@@ -1618,7 +1620,9 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
 3. Selected are the tests that ran a class of the unit, those with an edge of kind `test` to the class where the walk ended,
    and those of which the test family refers to the unit directly. A mock, a class literal, and the read of a field run
    nothing of the class.
-4. If the unit has boot methods, the context tests are selected too, as far as the closure over everything has them.
+4. If the unit has boot methods, the context tests are selected too, as far as the closure over everything has them. In the
+   walk for structure this also holds for the classes of rule 1 that did not change themselves, for example a nested class of
+   the changed one that ran at the start of a context.
 5. If the class where the walk ended has a static initializer, another test may have run it. Then the tests that ran a class
    with a direct edge to it are selected, and the context tests if such a class ran at a start. From such a class without a
    trace the walk goes on. An initializer that holds only constants of the Groovy compiler does not count, and neither does
@@ -1629,10 +1633,12 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    sealed type, the types of service providers, and a class that is found by a convention for its name are seen without an
    object.
 7. A test that looks at the members of types by reflection gets the closure over everything from changed classes in the walk
-   for structure: a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
+   for structure, and from a class of which only bodies changed if it has other methods than before, for example because of a
+   new lambda: a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
    (`TypeInspectors`). That is a call of `getDeclaredFields`, `getFields`, `getDeclaredMethods`, `getMethods`,
    `getRecordComponents`, or `getPermittedSubclasses` of `Class`, in Groovy also one without the type of the receiver and the
-   properties `declaredFields`, `declaredMethods`, `recordComponents`, and `permittedSubclasses`; or a reference to
+   properties `declaredFields`, `declaredMethods`, `recordComponents`, and `permittedSubclasses`; one of these names as a
+   text, as in a method pointer or a spread call; or a reference to
    `java.beans.Introspector`, `RecordComponent`, or one of the generators of schemas in the list. No class of the two
    fixture applications has the mark, so the compilers write no such call there.
 8. Unanalyzable files and `route:project-classes` keep the closure over everything, for all tests.
@@ -1649,7 +1655,8 @@ What this can miss, in addition to the list for changed bodies:
 - **State in the JVM.** Rule 5 follows one step from a static initializer, and none for an artefact
   (`staticStateOfAGrailsArtefactIsSeenByTheGraphOnly`), a static field that a method fills, or an object that is passed on.
 - **Reflection over several ordinary classes** that rule 7 does not recognize: inside of a library that is not in the list,
-  such as a mapper that describes types, or with a name that is put together. A changed member of a class that only the
+  such as a mapper that describes types, through the meta class of Groovy, or with a name that is put together. Rule 7
+  also does not see a synthetic field that the compiler adds for a number literal in a body (classic call sites). A changed member of a class that only the
   field of another class with a trace connects with the test is then not seen.
 - **Objects without a constructor call**, for example from Java serialization, if only bodies changed and the test runs nothing
   else of the class.
@@ -1676,7 +1683,7 @@ Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the desc
 that these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, any type of `java.util`,
 because a `LinkedList` is a `Deque` too), and there is no argument, one that can be a map, or two. For `exec` the
 receiver is `Runtime`, a closure, which passes the call on, or of unknown type. A receiver with any other static type,
-such as a typed `Sql`, does not count. An untyped `js.exec(...)` of Geb does. Of 6,172 Groovy classes in the libraries
+such as a typed `Sql`, does not count, and neither does a class of the project that extends a list. An untyped `js.exec(...)` of Geb does. Of 6,172 Groovy classes in the libraries
 of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. Classic call sites, which Grails
 uses by default, show less, and the same rule applies to what they show (**Changed**: every call of such a name counted,
 also `service.execute(a, b, c)`): the number of arguments, the declared type of a field that is the receiver, and an

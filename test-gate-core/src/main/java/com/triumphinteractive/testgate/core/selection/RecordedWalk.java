@@ -38,8 +38,11 @@ public final class RecordedWalk {
     private final RecordedUse recording;
     private final CoverageBaseline baseline;
     private final List<DependencyGraph> graphs;
-    /** From a type to the classes that inherit from it or carry it as an annotation. */
+    /** From a type to the classes that inherit from it or carry it as an annotation, and from a package to its classes. */
     private final Map<String, Set<String>> heirs = new HashMap<>();
+
+    /** From a top-level class to all classes of it. */
+    private final Map<String, Set<String>> members = new HashMap<>();
 
     // One walk.
     private final Map<String, Edge> steps = new HashMap<>();
@@ -69,6 +72,9 @@ public final class RecordedWalk {
                 info.supertypes().forEach(type -> heirs.computeIfAbsent(type, key -> new HashSet<>()).add(info.name()));
                 info.annotations().forEach(type ->
                         heirs.computeIfAbsent(type, key -> new HashSet<>()).add(info.name()));
+                heirs.computeIfAbsent(info.name().substring(0, info.name().lastIndexOf('/') + 1) + "package-info",
+                        key -> new HashSet<>()).add(info.name());
+                members.computeIfAbsent(ImpactGraph.topLevel(info.name()), key -> new HashSet<>()).add(info.name());
             }
         }
     }
@@ -97,8 +103,11 @@ public final class RecordedWalk {
         changed.addAll(starts);
         Deque<String> open = new ArrayDeque<>();
         if (structural) {
-            starts.stream().filter(start -> start.startsWith(NodeIds.CLASS))
-                    .forEach(start -> open.add(start.substring(NodeIds.CLASS.length())));
+            // Code that names only a nested class can ask it for the class around it, and the other way round.
+            starts.stream().filter(start -> start.startsWith(NodeIds.CLASS)).forEach(start -> {
+                open.add(start.substring(NodeIds.CLASS.length()));
+                members.getOrDefault(unitOf(start), Set.of()).forEach(name -> changed.add(NodeIds.classNode(name)));
+            });
         }
         while (!open.isEmpty()) {
             for (String heir : heirs.getOrDefault(open.remove(), Set.of())) {
@@ -137,6 +146,10 @@ public final class RecordedWalk {
             if (!isChanged(node)) {
                 stop(node, unit);
                 return;
+            }
+            if (structural && steps.get(node) != null) {
+                // The boot rules check what changed itself and what inherits from it, not the classes around and in it.
+                takeContextTestsIfAtBoot(node, unit);
             }
         }
         for (Edge edge : graph.dependents(node)) {
@@ -187,11 +200,8 @@ public final class RecordedWalk {
     }
 
     private void stop(String node, String unit) {
-        boolean page = node.startsWith(NodeIds.FILE);
-        String name = page ? NodeIds.describe(node) : unit;
-        if (page ? BootRules.pageRanAtBoot(baseline, unit) : BootRules.ranAtBoot(baseline, unit)) {
-            takeContextTests(name, node);
-        }
+        String name = node.startsWith(NodeIds.FILE) ? NodeIds.describe(node) : unit;
+        takeContextTestsIfAtBoot(node, unit);
         List<Edge> dependents = graph.dependents(node);
         for (Edge edge : dependents) {
             if (edge.source().startsWith(NodeIds.TEST)) {
@@ -246,9 +256,13 @@ public final class RecordedWalk {
         }
     }
 
-    private void takeContextTests(String name, String node) {
-        for (String test : baseline.contextTests()) {
-            take(test, node, "It uses a shared context. " + name + " ran at the start of one and depends on ", false);
+    private void takeContextTestsIfAtBoot(String node, String unit) {
+        boolean page = node.startsWith(NodeIds.FILE);
+        if (page ? BootRules.pageRanAtBoot(baseline, unit) : BootRules.ranAtBoot(baseline, unit)) {
+            String name = page ? NodeIds.describe(node) : unit;
+            for (String test : baseline.contextTests()) {
+                take(test, node, "It uses a shared context. " + name + " ran at the start of one and depends on ", false);
+            }
         }
     }
 
