@@ -46,6 +46,8 @@ class ImpactSelectorTest {
     private GraphFixture head;
 
     private final SortedMap<String, SortedSet<String>> boot = new TreeMap<>();
+    /** What ran at boot in each task. If it is empty, all of {@link #boot} did in every task. */
+    private final SortedMap<String, SortedMap<String, SortedSet<String>>> taskBoot = new TreeMap<>();
     private final SortedSet<String> initialized = new TreeSet<>();
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> contextTests = set("p.WebTest");
@@ -100,6 +102,10 @@ class ImpactSelectorTest {
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
+        if (!taskBoot.isEmpty()) {
+            baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage, contextTests, inventory,
+                    new TreeMap<>(), new TreeMap<>(), taskBoot);
+        }
         SortedMap<String, String> digests = new TreeMap<>();
         changes.stream().filter(change -> !hidden.contains(change.path()) && !localFiles.contains(change.path()))
                 .forEach(change -> digests.put(change.path(), change.status() == Status.DELETED ? null : "digest"));
@@ -741,6 +747,85 @@ class ImpactSelectorTest {
         boot.put("p/A", set("*"));
         head().body("p/A", "run()V", "2");
         assertTrue(full("BOOT_METHOD_CHANGED").escalations().getFirst().message().contains("framework keeps"));
+    }
+
+    private void bootIn(String task, String type, String... methods) {
+        boot.computeIfAbsent(type, key -> new TreeSet<>()).addAll(set(methods));
+        taskBoot.computeIfAbsent(task, key -> new TreeMap<>()).put(type, set(methods));
+    }
+
+    /** The tests of the other task run in other JVMs, and none of their contexts ran the method. */
+    @Test
+    void changeAtTheBootOfOneTaskRunsThatTaskAndWhatTheChangeReachesInOthers() {
+        base.test(":it", "p/OtherWebTest");
+        ran(":it", "p.OtherWebTest");
+        coverage.put("p.OtherWebTest", set("p/OtherWebTest"));
+        bootIn(":it", "p/A", "<init>()V", "boot()V");
+        bootIn(":test", "p/A", "<init>()V");
+        head().body("p/A", "boot()V", "2");
+        changed(A);
+        Selection selection = scoped("p.ATest", "p.WebTest", "p.OtherWebTest");
+        assertEquals("BOOT_METHOD_CHANGED", selection.testReasons().get("p.OtherWebTest").code());
+        assertTrue(selection.testReasons().get("p.OtherWebTest").message().startsWith("All tests of :it run. p.A.boot()V"));
+
+        head().shape("p/A", "2");
+        full("BOOT_METHOD_CHANGED", "BOOT_SHAPE_CHANGED");
+        taskBoot.get(":test").clear();
+        scoped("p.ATest", "p.WebTest", "p.OtherWebTest");
+
+        bootIn(":test", "p/A", "boot()V");
+        full("BOOT_METHOD_CHANGED", "BOOT_SHAPE_CHANGED");
+        // Nothing is known about the contexts of a task.
+        taskBoot.remove(":test");
+        full("BOOT_METHOD_CHANGED", "BOOT_SHAPE_CHANGED");
+    }
+
+    @Test
+    void differentTasksCanBeAffectedByDifferentChanges() {
+        bootIn(":it", "p/A", "boot()V");
+        bootIn(":test", "p/B", "run()V");
+        head().body("p/A", "boot()V", "2");
+        scoped("p.ATest", "p.WebTest");
+        head().body("p/B", "run()V", "2");
+        full("BOOT_METHOD_CHANGED", "BOOT_METHOD_CHANGED");
+    }
+
+    /** Frameworks can see the class in the contexts of every task, and any test can depend on a static initializer. */
+    @Test
+    void otherStartupRulesStillRunEveryTask() {
+        base.production("p/A", "<init>()V=1", "run()V=1", "boot()V=1", "<clinit>()V=1");
+        bootIn(":it", "p/A", "boot()V");
+        bootIn(":test", "p/B");
+        taskBoot.get(":test").clear();
+        initialized.add("p/A");
+        head().body("p/A", "boot()V", "2").body("p/A", "<clinit>()V", "2");
+        full("INITIALIZER_CHANGED");
+    }
+
+    @Test
+    void pageThatRanAtTheBootOfOneTaskRunsThatTask() {
+        addViews();
+        base.test(":it", "p/OtherWebTest");
+        ran(":it", "p.OtherWebTest");
+        coverage.put("p.OtherWebTest", set("p/OtherWebTest"));
+        boot.clear();
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "gsp_order_row", "run()V");
+        changed(ROW);
+        Selection selection = select();
+        assertEquals(List.of(), selection.escalations());
+        assertEquals(set("p.OtherWebTest", "p.WebTest"), selection.selectedTests().get(":it"));
+        assertTrue(!selection.selectedTests().get(":test").contains("p.ATest"));
+    }
+
+    @Test
+    void readerOfClassesAtTheBootOfOneTaskRunsThatTask() {
+        base.production("p/Reader", "<init>()V=1").edge("class:p/Reader", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/Reader", "<init>()V");
+        head().body("p/B", "run()V", "2");
+        Selection selection = scoped("p.BTest", "p.WebTest");
+        assertEquals("BOOT_READS_CLASSES", selection.testReasons().get("p.WebTest").code());
     }
 
     @Test

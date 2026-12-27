@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.core.coverage;
 
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Merged result of one complete recording run.
@@ -22,6 +24,9 @@ import java.util.TreeMap;
  *                     a blank, and its line ending ({@code lf} or {@code crlf}). The digest is the SHA-256, or a
  *                     keyed digest of it if the baseline is sealed with a key. A later plan compares the files on
  *                     disk with this
+ * @param taskBoot     test task path to its part of {@code bootMethods}, for every task with a test JVM in the
+ *                     recording. The file has only this. Each test task has JVMs of its own, so what ran at the start
+ *                     of a context in one of them has no effect on the tests of another
  */
 public record CoverageBaseline(
         String commitSha,
@@ -32,12 +37,13 @@ public record CoverageBaseline(
         SortedSet<String> contextTests,
         SortedMap<String, SortedMap<String, TestCounts>> inventory,
         SortedMap<String, TestTaskSetup> testTasks,
-        SortedMap<String, String> sourceFiles) {
+        SortedMap<String, String> sourceFiles,
+        SortedMap<String, SortedMap<String, SortedSet<String>>> taskBoot) {
 
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
     public static final String ALL_METHODS = "*";
 
-    /** A recording that does not say what was in the source directories. */
+    /** A recording that does not say what was in the source directories, nor in which task something ran at boot. */
     public CoverageBaseline(
             String commitSha,
             SortedMap<String, String> toolchain,
@@ -48,11 +54,27 @@ public record CoverageBaseline(
             SortedMap<String, SortedMap<String, TestCounts>> inventory,
             SortedMap<String, TestTaskSetup> testTasks) {
         this(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests, inventory, testTasks,
-                new TreeMap<>());
+                new TreeMap<>(), everywhere(inventory.keySet(), bootMethods));
+    }
+
+    private static SortedMap<String, SortedMap<String, SortedSet<String>>> everywhere(Set<String> tasks,
+            SortedMap<String, SortedSet<String>> bootMethods) {
+        SortedMap<String, SortedMap<String, SortedSet<String>>> result = new TreeMap<>();
+        tasks.forEach(task -> result.put(task, bootMethods));
+        return result;
+    }
+
+    /** What ran at boot in any of the tasks. */
+    static SortedMap<String, SortedSet<String>> union(
+            SortedMap<String, SortedMap<String, SortedSet<String>>> taskBoot) {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        taskBoot.values().forEach(boot -> boot.forEach((name, methods) ->
+                result.computeIfAbsent(name, key -> new TreeSet<>()).addAll(methods)));
+        return result;
     }
 
     public CoverageBaseline withSourceFiles(SortedMap<String, String> files) {
         return new CoverageBaseline(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests,
-                inventory, testTasks, new TreeMap<>(files));
+                inventory, testTasks, new TreeMap<>(files), taskBoot);
     }
 }

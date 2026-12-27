@@ -122,7 +122,8 @@ class RealEngineCallbacksTest {
     }
 
     private static boolean inBootSet(TestProject project) {
-        Object methods = ((Map<?, ?>) project.json(COVERAGE).get("bootMethods")).get("demo/Shout");
+        Object ofTask = ((Map<?, ?>) project.json(COVERAGE).get("bootMethods")).get(":test");
+        Object methods = ((Map<?, ?>) ofTask).get("demo/Shout");
         assertTrue(methods instanceof List<?> list && list.contains("<init>()V"), String.valueOf(methods));
         return ((List<?>) methods).contains(CALLBACK);
     }

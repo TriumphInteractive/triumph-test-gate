@@ -45,7 +45,7 @@ public final class CoverageMerger {
     private final Map<Recording, String> recordedDigests = new HashMap<>();
     private final SortedSet<String> problems = new TreeSet<>();
 
-    private final SortedMap<String, SortedSet<String>> boot = new TreeMap<>();
+    private final SortedMap<String, SortedMap<String, SortedSet<String>>> boot = new TreeMap<>();
     private final SortedSet<String> initialized = new TreeSet<>();
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> contextTests = new TreeSet<>();
@@ -117,8 +117,8 @@ public final class CoverageMerger {
         if (!problems.isEmpty()) {
             throw new CoverageException(List.copyOf(problems));
         }
-        return new CoverageBaseline(commitSha, new TreeMap<>(toolchain), boot, initialized, coverage, contextTests,
-                inventory, new TreeMap<>(testTasks));
+        return new CoverageBaseline(commitSha, new TreeMap<>(toolchain), CoverageBaseline.union(boot), initialized,
+                coverage, contextTests, inventory, new TreeMap<>(testTasks), new TreeMap<>(), boot);
     }
 
     private void add(String file, Map<String, Object> shard, Set<String> tasks) throws IOException {
@@ -141,9 +141,10 @@ public final class CoverageMerger {
         for (Map.Entry<String, String> entry : classes.entrySet()) {
             names.put(entry.getKey(), check(task, entry.getKey(), entry.getValue()));
         }
+        SortedMap<String, SortedSet<String>> bootOfTask = boot.computeIfAbsent(task, key -> new TreeMap<>());
         CoverageJson.map(shard.get("boot"), "boot", CoverageJson::set).forEach((name, methods) -> {
             for (String known : translate(List.of(name), names)) {
-                boot.computeIfAbsent(known, key -> new TreeSet<>()).addAll(methods);
+                bootOfTask.computeIfAbsent(known, key -> new TreeSet<>()).addAll(methods);
             }
         });
         initialized.addAll(translate(CoverageJson.set(shard.get("initialized"), "initialized"), names));

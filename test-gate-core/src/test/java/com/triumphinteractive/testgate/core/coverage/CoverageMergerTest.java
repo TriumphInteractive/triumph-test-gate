@@ -69,6 +69,7 @@ class CoverageMergerTest {
 
         CoverageBaseline baseline = merge();
         assertEquals(Map.of("p/A", new TreeSet<>(List.of("<init>()V", "run()V"))), baseline.bootMethods());
+        assertEquals(Map.of(":test", baseline.bootMethods()), baseline.taskBoot());
         assertEquals(new TreeSet<>(List.of("p/A", "p/ATest")), baseline.initialized());
         assertEquals(Map.of("p.ATest", new TreeSet<>(List.of("p/A", "p/ATest"))), baseline.testCoverage());
         assertEquals(1, baseline.inventory().get(":test").get("p.ATest").tests());
@@ -77,7 +78,7 @@ class CoverageMergerTest {
         CoverageJson.writeFile(file, baseline);
         assertEquals(baseline, CoverageJson.readFile(file));
         String text = Files.readString(file);
-        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 2", "\"schemaVersion\": 1"),
+        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 3", "\"schemaVersion\": 2"),
                 text.replace("\"tests\": 1", "\"tests\": -1"), text.replace("\"commitSha\"", "\"commit\""),
                 text.replace("\"initialized\": [\n    \"p/A\"", "\"initialized\": [\n    \"p/Z\""))) {
             Files.writeString(file, other);

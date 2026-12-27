@@ -24,6 +24,9 @@ final class BootRules {
 
     static final String INITIALIZER_CHANGED = "INITIALIZER_CHANGED";
     static final String MODULE_CHANGED = "MODULE_CHANGED";
+    /** The codes of the rules that depend on what ran at boot in a task. */
+    static final Set<String> OF_A_TASK = Set.of("BOOT_METHOD_CHANGED", "BOOT_SHAPE_CHANGED", "BOOT_READS_CLASSES",
+            "BOOT_VIEW_CHANGED");
     private static final String SHARED = "ran while a shared context booted or helped compute a result that a "
             + "framework keeps";
     private static final Set<String> ONLY_INITIALIZED = Set.of(ChangedClass.STATIC_INITIALIZER);
@@ -52,10 +55,14 @@ final class BootRules {
     /** For each graph, the page classes of each GSP file node. */
     private final List<Map<String, TreeSet<String>>> pagesOfFiles = new ArrayList<>();
     private final PageReaders pageReaders;
-    private final SortedSet<String> bootReaders = new TreeSet<>();
+    /** Classes that read class files. */
+    private final SortedSet<String> classReaders = new TreeSet<>();
+    /** What ran at boot: in all test tasks, or in one of them, see {@link #inTask}. */
+    private final SortedMap<String, SortedSet<String>> boot;
 
     BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head, LibraryAnnotations libraries) {
         this.baseline = baseline;
+        this.boot = baseline.bootMethods();
         this.graphs = List.of(base, head);
         this.pages = ImpactGraph.pageClasses(graphs);
         this.pageReaders = new PageReaders(graphs);
@@ -77,9 +84,8 @@ final class BootRules {
                 pageReaders.add(edge);
                 if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.source().startsWith(NodeIds.CLASS)) {
                     add(pagesOfFile, edge.target(), edge.source().substring(NodeIds.CLASS.length()));
-                } else if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)
-                        && isBoot(edge.source().substring(NodeIds.CLASS.length()))) {
-                    bootReaders.add(edge.source());
+                } else if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)) {
+                    classReaders.add(edge.source().substring(NodeIds.CLASS.length()));
                 }
                 if (edge.source().equals(NodeIds.GRAILS_ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
                     foundByConvention.add(edge.target().substring(NodeIds.CLASS.length()));
@@ -102,15 +108,51 @@ final class BootRules {
         annotated = new ReverseClosure(List.of(annotationEdges), Set.of());
     }
 
+    private BootRules(BootRules all, SortedMap<String, SortedSet<String>> boot) {
+        this.boot = boot;
+        baseline = all.baseline;
+        graphs = all.graphs;
+        frameworkTypes = all.frameworkTypes;
+        testClasses.addAll(all.testClasses);
+        ranDuringRecording.addAll(all.ranDuringRecording);
+        subtypes = all.subtypes;
+        annotated = all.annotated;
+        users.putAll(all.users);
+        references.putAll(all.references);
+        namedBy.putAll(all.namedBy);
+        foundByConvention.addAll(all.foundByConvention);
+        pages = all.pages;
+        pagesOfFiles.addAll(all.pagesOfFiles);
+        pageReaders = all.pageReaders;
+        classReaders.addAll(all.classReaders);
+    }
+
+    /**
+     * The same rules for the contexts of one test task, or {@code null} if the recording has nothing about the task. A
+     * task has JVMs of its own, so what ran at boot only in other tasks matters to its tests like any other code.
+     */
+    BootRules inTask(String task) {
+        SortedMap<String, SortedSet<String>> ofTask = baseline.taskBoot().get(task);
+        return ofTask == null ? null : new BootRules(this, ofTask);
+    }
+
+    /** The rules of {@link #check(ChangedClass)} that ask what ran at boot, and nothing else. */
+    List<Reason> checkBoot(ChangedClass changed) {
+        List<Reason> reasons = new ArrayList<>();
+        bootMethodChanged(changed, reasons);
+        if (changed.shapeChanged()) {
+            bootShapeChanged(changed, reasons);
+        }
+        return reasons;
+    }
+
     List<Reason> check(ChangedClass changed) {
         if (changed.name().equals("module-info")) {
             return List.of(reason(MODULE_CHANGED, changed, "The module descriptor was added, was deleted, or changed. "
                     + "It decides what every class can access and which services it finds.", null));
         }
-        List<Reason> reasons = new ArrayList<>();
-        bootMethodChanged(changed, reasons);
+        List<Reason> reasons = checkBoot(changed);
         if (changed.shapeChanged()) {
-            bootShapeChanged(changed, reasons);
             frameworkClassChanged(changed, reasons);
         }
         discoverableClass(changed, reasons);
@@ -128,10 +170,10 @@ final class BootRules {
         if (seen == null) {
             return List.of();
         }
-        return bootReaders.stream().map(node -> new Reason("BOOT_READS_CLASSES", node,
-                dotted(node.substring(NodeIds.CLASS.length())) + " reads the classes of the project and "
+        return classReaders.stream().filter(this::isBoot).map(name -> new Reason("BOOT_READS_CLASSES",
+                NodeIds.classNode(name), dotted(name) + " reads the classes of the project and "
                         + SHARED + ". " + NodeIds.describe(seen) + " changed.",
-                List.of(seen, NodeIds.PROJECT_CLASSES, node))).toList();
+                List.of(seen, NodeIds.PROJECT_CLASSES, NodeIds.classNode(name)))).toList();
     }
 
     /**
@@ -151,11 +193,11 @@ final class BootRules {
             Set<String> classes = pagesOfFiles.get(i).get(fileNode);
             if (classes == null
                     || graphs.get(i).unanalyzableFiles().containsKey(fileNode.substring(NodeIds.FILE.length()))
-                    || classes.stream().anyMatch(page -> pageRanAtBoot(baseline, page))) {
+                    || classes.stream().anyMatch(page -> pageRanAtBoot(boot, page))) {
                 return false;
             }
         }
-        return pageReaders.usersOf(fileNode).stream().noneMatch(type -> ranAtBoot(baseline, type));
+        return pageReaders.usersOf(fileNode).stream().noneMatch(type -> ranAtBoot(boot, type));
     }
 
     /**
@@ -163,19 +205,27 @@ final class BootRules {
      * page. Grails initializes the class to read its static fields. Only {@code run()} writes the text.
      */
     static boolean pageRanAtBoot(CoverageBaseline baseline, String page) {
+        return pageRanAtBoot(baseline.bootMethods(), page);
+    }
+
+    private static boolean pageRanAtBoot(SortedMap<String, SortedSet<String>> boot, String page) {
         String name = page.replace('.', '/');
-        SortedSet<String> methods = baseline.bootMethods().get(name);
-        return methods != null && !methods.equals(ONLY_INITIALIZED) || nestedRanAtBoot(baseline, name);
+        SortedSet<String> methods = boot.get(name);
+        return methods != null && !methods.equals(ONLY_INITIALIZED) || nestedRanAtBoot(boot, name);
     }
 
     /** @param type name of a top-level class, which counts together with its nested classes */
     static boolean ranAtBoot(CoverageBaseline baseline, String type) {
-        String name = type.replace('.', '/');
-        return baseline.bootMethods().containsKey(name) || nestedRanAtBoot(baseline, name);
+        return ranAtBoot(baseline.bootMethods(), type);
     }
 
-    private static boolean nestedRanAtBoot(CoverageBaseline baseline, String name) {
-        return !baseline.bootMethods().subMap(name + "$", name + "%").isEmpty();
+    private static boolean ranAtBoot(SortedMap<String, SortedSet<String>> boot, String type) {
+        String name = type.replace('.', '/');
+        return boot.containsKey(name) || nestedRanAtBoot(boot, name);
+    }
+
+    private static boolean nestedRanAtBoot(SortedMap<String, SortedSet<String>> boot, String name) {
+        return !boot.subMap(name + "$", name + "%").isEmpty();
     }
 
     /** Views and other files that are not classes. */
@@ -186,10 +236,10 @@ final class BootRules {
                 continue;
             }
             String name = node.substring(NodeIds.CLASS.length());
-            if (pages.contains(name) && !pageRanAtBoot(baseline, name)) {
+            if (pages.contains(name) && !pageRanAtBoot(boot, name)) {
                 continue;
             }
-            if (isBoot(name) && (isView(name) || moreThanWiring(baseline.bootMethods().get(name)))) {
+            if (isBoot(name) && (isView(name) || moreThanWiring(boot.get(name)))) {
                 reasons.put(name, new Reason("BOOT_VIEW_CHANGED", node,
                         dotted(name) + " depends on a changed file and " + SHARED + ".",
                         ImpactGraph.path(fromFiles, node)));
@@ -204,7 +254,7 @@ final class BootRules {
     }
 
     private void bootMethodChanged(ChangedClass changed, List<Reason> reasons) {
-        SortedSet<String> methods = baseline.bootMethods().get(changed.name());
+        SortedSet<String> methods = boot.get(changed.name());
         if (methods == null) {
             return;
         }
@@ -347,7 +397,7 @@ final class BootRules {
     }
 
     private boolean isBoot(String name) {
-        return baseline.bootMethods().containsKey(name);
+        return boot.containsKey(name);
     }
 
     private boolean isInterface(String name) {

@@ -613,7 +613,12 @@ public final class ImpactSelector {
                     .ifPresent(change -> choose(test, "SOURCE_READING_TEST", "It reads " + change.path() + ".",
                             List.of(NodeIds.fileNode(change.path()), NodeIds.testNode(test))));
         });
+        boolean everyTask = !input.policy().escalateOnBootSetTouch() || chooseTasksWithBoot(rules, changedClasses,
+                seenByReaders, fileNodes, graph);
         for (Reason reason : boot) {
+            if (!everyTask && BootRules.OF_A_TASK.contains(reason.code())) {
+                continue;
+            }
             // A module and the state of a static initializer matter to all tests, not only to those with a context.
             if (input.policy().escalateOnBootSetTouch() || reason.code().equals(BootRules.INITIALIZER_CHANGED)
                     || reason.code().equals(BootRules.MODULE_CHANGED)) {
@@ -626,6 +631,45 @@ public final class ImpactSelector {
                 }
             }
         }
+    }
+
+    /**
+     * Chooses all tests of each task in which a context can start in another way than before. The tests of the other
+     * tasks are chosen as for any other change.
+     *
+     * @return whether that would be every task. Then the reasons are ones for a complete run, and nothing is chosen here.
+     *         Also if it is none, because then the start of a context is not one of a task that takes part
+     */
+    private boolean chooseTasksWithBoot(BootRules rules, List<ChangedClass> changedClasses, String seenByReaders,
+            Set<String> fileNodes, ImpactGraph graph) {
+        SortedMap<String, Reason> affected = new TreeMap<>();
+        int tasks = 0;
+        for (var entry : known.entrySet()) {
+            if (entry.getValue().isEmpty()) {
+                continue;
+            }
+            tasks++;
+            BootRules ofTask = rules.inTask(entry.getKey());
+            if (ofTask == null) {
+                return true;
+            }
+            List<Reason> reasons = new ArrayList<>();
+            changedClasses.forEach(changed -> reasons.addAll(ofTask.checkBoot(changed)));
+            reasons.addAll(ofTask.checkClassReaders(seenByReaders));
+            reasons.addAll(ofTask.check(graph.atBoot(ofTask.mayMatterAtBoot(fileNodes))));
+            if (!reasons.isEmpty()) {
+                affected.put(entry.getKey(), reasons.getFirst());
+            }
+        }
+        if (affected.isEmpty() || affected.size() == tasks) {
+            return true;
+        }
+        affected.forEach((task, reason) -> known.get(task).forEach(test -> {
+            List<String> path = new ArrayList<>(reason.path());
+            path.add(NodeIds.testNode(test));
+            choose(test, reason.code(), "All tests of " + task + " run. " + reason.message(), List.copyOf(path));
+        }));
+        return false;
     }
 
     /**
