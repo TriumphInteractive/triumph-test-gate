@@ -882,6 +882,17 @@ library above any subclass in the project declares it (`aMethodThatASubclassGive
 file of the project whose supertypes cannot be read makes the recording uncertain. Class loaders are told apart by
 identity, since a loader can define `equals` (`loadersAreToldApartByIdentity`).
 
+The test JVMs of a task read these class files once between them (**Changed**: each JVM read all of them). The first one
+that needs the supertypes takes a file lock, reads the class files, and writes the supertypes to
+`<testgate.classes>.supertypes`, beside the list of the class directories; the others wait for the lock and read that
+file (`theTestJvmsOfATaskReadTheClassFilesOnce`). The file names the state that it was made from, a SHA-256 of the path,
+the size, and the time of each class file and of the time of the list, and it ends with a SHA-256 of its content. The
+plugin writes the list anew for each recording, so nothing from an earlier one is used. With another state, with damage,
+or where the file cannot be read, locked, or written, a JVM reads the class files itself
+(`whatAnotherStateOfTheProjectLeftIsNotUsed`, `aSharedFileThatCannotBeUsedChangesNothing`). If a class file cannot be
+read, nothing is shared, and each JVM reports it (`aClassFileThatCannotBeReadIsReportedByEachJvm`). A class that is
+loaded is compared with its own class file as before, so this file decides only which methods are callbacks.
+
 A callback window goes to the boot set if a test class of the window, or any test class that opened the window before
 it outlived its class, is a context user at the end of the recording. A callback window that is still open when the
 next test class starts (on another thread, or because it returned a `CompletableFuture` that completes later) is

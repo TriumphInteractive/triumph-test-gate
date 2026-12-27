@@ -393,16 +393,27 @@ final class Callbacks {
         return result;
     }
 
-    /**
-     * Reads the supertypes of every class file of the project, once. A class file that cannot be read may give any
-     * method of its supertypes to a library, and nothing can tell which.
-     */
+    /** Needs the supertypes of every class of the project, once. */
     private synchronized void hierarchy() {
         if (supertypes != null) {
             return;
         }
-        Map<String, Set<String>> up = new HashMap<>();
+        List<String> problems = new ArrayList<>();
+        Map<String, Set<String>> up = project.supertypes(() -> readSupertypes(problems), problems::isEmpty);
+        problems.forEach(uncertain);
         Map<String, Set<String>> down = new HashMap<>();
+        up.forEach((name, types) -> types.stream().filter(type -> !project.files(type).isEmpty())
+                .forEach(type -> down.computeIfAbsent(type, key -> new TreeSet<>()).add(name)));
+        subtypes = down;
+        supertypes = up;
+    }
+
+    /**
+     * Reads every class file of the project. One that cannot be read may give any method of its supertypes to a
+     * library, and nothing can tell which.
+     */
+    private Map<String, Set<String>> readSupertypes(List<String> problems) {
+        Map<String, Set<String>> up = new HashMap<>();
         for (String name : project.names()) {
             for (Path file : project.files(name)) {
                 try {
@@ -413,15 +424,12 @@ final class Callbacks {
                     }
                     types.addAll(List.of(reader.getInterfaces()));
                 } catch (IOException | RuntimeException e) {
-                    uncertain.accept("The supertypes of the class file " + file + " could not be read: "
+                    problems.add("The supertypes of the class file " + file + " could not be read: "
                             + Failures.text(e));
                 }
             }
         }
-        up.forEach((name, types) -> types.stream().filter(type -> !project.files(type).isEmpty())
-                .forEach(type -> down.computeIfAbsent(type, key -> new TreeSet<>()).add(name)));
-        subtypes = down;
-        supertypes = up;
+        return up;
     }
 
     private static boolean isOfJdk(String name) {

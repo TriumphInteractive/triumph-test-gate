@@ -3,19 +3,25 @@ package com.triumphinteractive.testgate.runtime;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.CodeSource;
+import java.security.MessageDigest;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -28,13 +34,45 @@ final class ProjectClasses {
     /** Whether a page class from this location is one of a library. */
     private final Map<String, Boolean> libraries = new ConcurrentHashMap<>();
 
+    /** Null without a list that other JVMs read too. */
+    private final SharedSupertypes shared;
+
     /** @param directories class directories; one that does not exist has no classes */
     ProjectClasses(List<Path> directories) throws IOException {
+        this(directories, null);
+    }
+
+    /**
+     * The state of the class files is the name, the size, and the time of each one, and the time of the list, which the
+     * build writes anew for each recording: what another recording left is never used.
+     */
+    private ProjectClasses(List<Path> directories, Path list) throws IOException {
+        List<String> state = new ArrayList<>();
         for (Path directory : directories) {
             if (Files.isDirectory(directory)) {
-                add(directory.toRealPath());
+                add(directory.toRealPath(), state);
             }
         }
+        if (list == null) {
+            shared = null;
+            return;
+        }
+        Collections.sort(state);
+        MessageDigest digest = SharedSupertypes.sha256();
+        digest.update(Files.getLastModifiedTime(list).toString().getBytes(StandardCharsets.UTF_8));
+        state.forEach(file -> digest.update(('\n' + file).getBytes(StandardCharsets.UTF_8)));
+        shared = new SharedSupertypes(list.resolveSibling(list.getFileName() + ".supertypes"),
+                HexFormat.of().formatHex(digest.digest()));
+    }
+
+    /**
+     * The supertypes of each class, from the class files or from another JVM that has read them.
+     *
+     * @param read     reads the class files
+     * @param complete whether that found everything
+     */
+    Map<String, Set<String>> supertypes(Supplier<Map<String, Set<String>>> read, BooleanSupplier complete) {
+        return shared == null ? read.get() : shared.get(read, complete);
     }
 
     /** Reads the file named by {@code testgate.classes}. */
@@ -45,7 +83,7 @@ final class ProjectClasses {
                 directories.add(Path.of(line.strip()));
             }
         }
-        return new ProjectClasses(directories);
+        return new ProjectClasses(directories, list);
     }
 
     Set<String> names() {
@@ -113,7 +151,7 @@ final class ProjectClasses {
         return source == null ? null : source.getLocation();
     }
 
-    private void add(Path directory) throws IOException {
+    private void add(Path directory, List<String> state) throws IOException {
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
@@ -121,6 +159,7 @@ final class ProjectClasses {
                 if (name.endsWith(EXTENSION)) {
                     files.computeIfAbsent(name.substring(0, name.length() - EXTENSION.length()),
                             key -> new ArrayList<>(1)).add(file);
+                    state.add(file + "\n" + attributes.size() + "\n" + attributes.lastModifiedTime());
                 }
                 return FileVisitResult.CONTINUE;
             }
