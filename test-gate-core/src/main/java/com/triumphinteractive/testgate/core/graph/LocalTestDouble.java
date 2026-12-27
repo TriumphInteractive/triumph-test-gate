@@ -117,12 +117,13 @@ final class LocalTestDouble {
     }
 
     static void narrow(Map<String, ScannedClass> scanned, Map<String, ClassInfo> classes,
-            Set<String> tests, Set<Edge> edges) {
+            Set<String> tests, Set<Edge> edges, Set<String> different) {
         Map<String, String> candidates = new HashMap<>();
         Map<String, String> members = new HashMap<>();
         for (ScannedClass member : scanned.values()) {
             if (!member.privateMember || !member.plainConstructor || !member.annotations.isEmpty()
-                    || !classes.get(member.name).testClass()) {
+                    || !classes.get(member.name).testClass() || different.contains(member.name)
+                    || different.contains(member.outerName) || different.contains(member.superName)) {
                 continue;
             }
             ScannedClass owner = scanned.get(member.outerName);

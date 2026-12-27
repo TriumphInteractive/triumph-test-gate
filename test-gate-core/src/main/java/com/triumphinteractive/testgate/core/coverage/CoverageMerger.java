@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.FileTrees;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
@@ -30,6 +32,7 @@ public final class CoverageMerger {
             "boot", "initialized", "tests", "contextTests", "stats");
 
     private final ProjectLayout layout;
+    private final DependencyGraph graph;
     private final SortedMap<String, TestTaskSetup> testTasks;
     private final Set<String> finished;
     private final RuntimePages pages;
@@ -37,8 +40,8 @@ public final class CoverageMerger {
     private final Map<String, Path> testOwners;
     private final String recordingId;
     private final List<Path> classDirs = new ArrayList<>();
-    private final Map<String, Set<String>> fileDigests = new HashMap<>();
-    private final Map<String, String> recordedDigests = new HashMap<>();
+    private final Map<String, Map<Path, String>> fileDigests = new HashMap<>();
+    private final Map<Recording, String> recordedDigests = new HashMap<>();
     private final SortedSet<String> problems = new TreeSet<>();
 
     private final SortedMap<String, SortedSet<String>> boot = new TreeMap<>();
@@ -47,12 +50,16 @@ public final class CoverageMerger {
     private final SortedSet<String> contextTests = new TreeSet<>();
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
 
+    private record Recording(String task, String name) {
+    }
+
     private CoverageMerger(ProjectLayout layout, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
-            RuntimePages pages, Map<String, Path> testOwners, String recordingId) {
+            DependencyGraph graph, Map<String, Path> testOwners, String recordingId) {
         this.layout = layout;
+        this.graph = graph;
         this.testTasks = testTasks;
         this.finished = finished;
-        this.pages = pages;
+        this.pages = new RuntimePages(graph, layout.repoRoot().toString());
         this.testOwners = testOwners;
         this.recordingId = recordingId;
         classDirs.addAll(layout.mainClassDirs());
@@ -77,7 +84,7 @@ public final class CoverageMerger {
         if (!testOwners.keySet().containsAll(junitXml.keySet())) {
             throw new IllegalArgumentException("testOwners must name every test task of junitXml");
         }
-        return new CoverageMerger(layout, testTasks, finished, new RuntimePages(graph, layout.repoRoot().toString()),
+        return new CoverageMerger(layout, testTasks, finished, graph,
                 testOwners, recordingId).merge(shards, junitXml, commitSha, toolchain);
     }
 
@@ -131,7 +138,7 @@ public final class CoverageMerger {
         SortedMap<String, String> classes = CoverageJson.map(shard.get("classes"), "classes", CanonicalJson::string);
         Map<String, String> names = new HashMap<>();
         for (Map.Entry<String, String> entry : classes.entrySet()) {
-            names.put(entry.getKey(), check(entry.getKey(), entry.getValue()));
+            names.put(entry.getKey(), check(task, entry.getKey(), entry.getValue()));
         }
         CoverageJson.map(shard.get("boot"), "boot", CoverageJson::set).forEach((name, methods) -> {
             for (String known : translate(List.of(name), names)) {
@@ -161,14 +168,14 @@ public final class CoverageMerger {
     }
 
     /** @return the name for the baseline, or {@code null} if the class does not belong there */
-    private String check(String className, String digest) throws IOException {
-        Set<String> files = fileDigests.get(className);
+    private String check(String task, String className, String digest) throws IOException {
+        Map<Path, String> files = fileDigests.get(className);
         if (files == null) {
-            files = new HashSet<>();
+            files = new HashMap<>();
             for (Path dir : classDirs) {
                 Path file = dir.resolve(className + ".class");
                 if (Files.isRegularFile(file)) {
-                    files.add(Digests.sha256(file));
+                    files.put(dir, Digests.sha256(file));
                 }
             }
             fileDigests.put(className, files);
@@ -185,14 +192,32 @@ public final class CoverageMerger {
                 return null;
             }
         }
-        if (!files.contains(digest)) {
+        ClassInfo info = graph.classes().get(className);
+        boolean test = info != null && info.testClass() && info.sourceFile() != null;
+        boolean matches = test ? matchesTask(task, className, digest, files) : files.containsValue(digest);
+        if (!matches) {
             problems.add("Class " + className + (files.isEmpty() ? " has no class file" : " differs from its class file"));
         }
-        String other = recordedDigests.putIfAbsent(className, digest);
+        String other = recordedDigests.putIfAbsent(new Recording(test ? task : null, className), digest);
         if (other != null && !other.equals(digest)) {
             problems.add("Class " + className + " was recorded with two different contents");
         }
         return className;
+    }
+
+    private boolean matchesTask(String task, String name, String digest, Map<Path, String> files) {
+        boolean local = false;
+        for (Path dir : layout.testClassDirs().getOrDefault(task, List.of())) {
+            String found = files.get(dir);
+            if (digest.equals(found)) {
+                return true;
+            }
+            local |= found != null;
+        }
+        // A helper can belong to another source set. Do not let its file hide a stale or missing test output.
+        return !local && !files.isEmpty()
+                && !graph.tests().getOrDefault(task, Collections.emptySortedSet()).contains(name.replace('/', '.'))
+                && files.values().stream().allMatch(digest::equals);
     }
 
     /** Gradle does not run a test task without classes to look at. */
