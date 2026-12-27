@@ -873,6 +873,36 @@ class RecordedBootTest {
     }
 
     /**
+     * Nothing reaches the context or the application, but a static field has a bean that a listener of the refresh, and
+     * a runner of the application, have configured after its creation.
+     */
+    @Test
+    void whatAContextDidToABeanThatOutlivesItBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LeftSettingRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of("AfterFactoryRecorded", "LeftSettingRecorded"), strings(shard.get("contextTests")));
+        assertEquals(List.of("refreshed"), names(members(shard, "boot").get("Settled")), shard::toString);
+    }
+
+    @Test
+    void whatAnApplicationDidToABeanThatOutlivesItBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LeftApplicationSettingRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of("ran", "refreshed"), names(members(shard, "boot").get("Settled")), shard::toString);
+    }
+
+    /** The same context, but the bean is in a local variable too: nothing is left. */
+    @Test
+    void aContextOfWhichNothingIsReachedHasNoOtherUsers() throws Exception {
+        Map<String, Object> shard = record(List.of(), "DroppedSettingRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of(), strings(shard.get("contextTests")).stream().filter("AfterFactoryRecorded"::equals)
+                .toList(), shard::toString);
+        assertUses(shard, "DroppedSettingRecorded", List.of("Setting", "Settled"), List.of());
+        assertEquals(null, members(shard, "boot").get("Settled"), shard::toString);
+    }
+
+    /**
      * Spring reads its table of SQL error codes with a bean factory that it drops, and keeps the codes in a static
      * field. That happens in the first test class that meets an error of a database, and has nothing to do with the
      * project.

@@ -38,6 +38,9 @@ final class RecorderState {
     private static final int CAUSES = 5;
     /** A context that a whole test run uses can make any number of objects. */
     private static final int OBJECTS_OF_A_CONTAINER = 10_000;
+    /** From here on, the time that the questions to the collector take is worth a word. */
+    private static final int MANY_COLLECTIONS = 10;
+    private static final long LONG_COLLECTIONS = 5_000_000_000L;
 
     private final HitStore store = new HitStore();
     private final String task;
@@ -93,6 +96,14 @@ final class RecorderState {
      * something still reaches one of these objects says whether a later test class can.
      */
     private final Map<String, List<WeakReference<Object>>> objects = new HashMap<>();
+    /** Of these, the ones in whose windows code of the project ran, or may have run. */
+    private final Set<String> ranProjectCode = new HashSet<>();
+    /** Of these, the ones that belong together, see {@link #relate}: each one has the same set. */
+    private final Map<String, Set<String>> related = new HashMap<>();
+    /** Asks the JVM to collect its garbage. Another one only for a test. */
+    Runnable collector = System::gc;
+    private int collections;
+    private long collectionNanos;
     /** The fresh containers that were there when a test class ended. The next one to start decides about them. */
     private final Set<String> left = new HashSet<>();
     /** Segments that get no more hits, until the store is told after the next switch. */
@@ -174,7 +185,7 @@ final class RecorderState {
     }
 
     void planFinished() {
-        decideLeft();
+        decideLeft(null);
         String note;
         String summary;
         synchronized (this) {
@@ -190,8 +201,12 @@ final class RecorderState {
 
     /** What put the most classes into the boot set. Only for the reader of the log: no shard has it. */
     private String summary(Map<String, Set<String>> causes) {
+        String cost = collections <= MANY_COLLECTIONS && collectionNanos < LONG_COLLECTIONS ? null
+                : collections + " garbage collections in " + (collectionNanos / 1_000_000) + " ms asked whether something "
+                        + "still reaches the bean factories and contexts that test classes left. A test that destroys "
+                        + "its own needs none";
         if (causes.isEmpty()) {
-            return null;
+            return cost == null ? null : "Test Gate: in this JVM of " + task + ", " + cost;
         }
         Set<String> classes = new HashSet<>();
         causes.values().forEach(classes::addAll);
@@ -201,6 +216,9 @@ final class RecorderState {
         usersByOrigin.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(CAUSES)
                 .forEach(origin -> parts.add(origin.getValue() + " test class(es) count as users of something "
                         + "that is kept because they started after " + origin.getKey() + " was left"));
+        if (cost != null) {
+            parts.add(cost);
+        }
         return "Test Gate: the boot set of this JVM of " + task + " has methods of " + classes.size()
                 + " class(es), and an edit of one of them is a full run: " + String.join("; ", parts);
     }
@@ -228,7 +246,7 @@ final class RecorderState {
 
     /** The same for the class of a suite, which stays the test class for all that its members do. */
     void suiteStarted(String suiteClass) {
-        decideLeft();
+        decideLeft(suiteClass);
         synchronized (this) {
             openSuites.add(suiteClass);
             started(suiteClass);
@@ -242,7 +260,7 @@ final class RecorderState {
      * @return the test class that the initializer belongs to, for the call of {@link #testFinished}
      */
     String initializerStarted(String testClass) {
-        decideLeft();
+        decideLeft(testClass);
         synchronized (this) {
             String owner = openSuites.size() == 1 ? openSuites.iterator().next() : testClass;
             started(owner);
@@ -251,7 +269,7 @@ final class RecorderState {
     }
 
     void testStarted(String testClass) {
-        decideLeft();
+        decideLeft(testClass);
         started(testClass);
     }
 
@@ -260,72 +278,151 @@ final class RecorderState {
      * has reported the end of the class, so this is the first moment that can tell. The collector says what is still
      * reached. It is asked only if something was left, and here, so that no result depends on when it runs by itself. A
      * JVM that ignores the question keeps everything.
+     *
+     * @param next the test class that starts, or null at the end of the test plan
      */
-    private void decideLeft() {
+    private void decideLeft(String next) {
         synchronized (this) {
-            if (left.isEmpty() || !openTests.isEmpty()) {
+            if (!openTests.isEmpty()) {
+                return;
+            }
+            if (next != null && next.equals(lastTest)) {
+                // The class goes on, after the initializers of its shared fields.
+                left.clear();
+            }
+            if (left.isEmpty()) {
                 return;
             }
         }
-        System.gc();
+        long begin = System.nanoTime();
+        WeakReference<Object> unused = unused();
+        collector.run();
+        boolean collected = unused.get() == null;
+        long nanos = System.nanoTime() - begin;
         List<String> notes = new ArrayList<>();
         synchronized (this) {
+            if (collected) {
+                collections++;
+                collectionNanos += nanos;
+            }
             store.collect();
+            fresh.forEach((container, itsSegments) -> {
+                if (objects.containsKey(container) && itsSegments.stream().anyMatch(segment -> !segment.entered.isEmpty())) {
+                    ranProjectCode.add(container);
+                }
+            });
+            // All answers come before the first consequence, which changes what the others are asked about.
+            Set<String> gone = new HashSet<>(left);
+            gone.removeIf(container -> !isGone(container));
             for (String container : List.copyOf(left)) {
-                forgetIfNotOfTheProject(container);
-                Object reached = reached(container);
-                if (isGone(container)) {
+                if (gone.contains(container)) {
                     settle(container, false);
+                    untrack(container);
                 } else {
-                    keep(container, reached == null ? null : reached.getClass().getName(), lastTest, notes);
+                    keep(container, state(container, collected), lastTest, notes);
                 }
             }
             // One that was kept before ends in the same way: from now on nobody can read it.
-            keptForAll.removeIf(this::isGone);
-            objects.keySet().removeIf(container -> !fresh.containsKey(container) && !keptForAll.contains(container));
+            for (String container : List.copyOf(keptForAll)) {
+                if (isGone(container)) {
+                    keptForAll.remove(container);
+                    untrack(container);
+                }
+            }
             begin();
         }
         notes.forEach(RecorderState::print);
     }
 
-    /**
-     * What a container made counts only if code of the project ran in its windows. Otherwise nobody can miss such code,
-     * and a library may keep what it read with a container of its own, as Spring does with the SQL error codes.
-     */
-    private void forgetIfNotOfTheProject(String container) {
-        List<WeakReference<Object>> known = objects.get(container);
-        if (known != null && fresh.get(container).stream().allMatch(segment -> segment.entered.isEmpty())) {
-            known.subList(1, known.size()).clear();
+    /** No variable of the caller reaches the object, so a collector that works takes it. */
+    private static WeakReference<Object> unused() {
+        return new WeakReference<>(new Object());
+    }
+
+    /** What the last question to the collector says about a container that is kept, for the note. */
+    private String state(String container, boolean collected) {
+        if (!collected) {
+            return ". This JVM did not collect its garbage when it was asked to, so nothing says whether anything still "
+                    + "reaches it";
         }
+        Object reached = reached(container);
+        return reached == null ? "" : ". Something still reaches it, or what it or a container with it made: an object of "
+                + "the class " + reached.getClass().getName();
     }
 
-    /** In an open window something is still made for the container, for example the value of a future. */
+    /** Neither the container nor one that belongs to it is reached. */
     private boolean isGone(String container) {
-        return objects.containsKey(container) && reached(container) == null && !openKeeps.contains(container);
+        return objects.containsKey(container) && reached(container) == null
+                // In an open window something is still made for it, for example the value of a future.
+                && related.getOrDefault(container, Set.of(container)).stream().noneMatch(openKeeps::contains);
     }
 
-    /** The container or something that it made, if somebody still has it. */
+    /**
+     * The container, one that belongs to it, or something that they made, if somebody still has it. What a container
+     * made counts only if code of the project ran in its windows. Otherwise nobody can miss such code, and a library
+     * may keep what it read with a container of its own, as Spring does with the SQL error codes.
+     */
     private Object reached(String container) {
-        for (WeakReference<Object> object : objects.getOrDefault(container, List.of())) {
-            Object reached = object.get();
-            if (reached != null) {
-                return reached;
+        for (String member : related.getOrDefault(container, Set.of(container))) {
+            List<WeakReference<Object>> known = objects.getOrDefault(member, List.of());
+            for (WeakReference<Object> object : ranProjectCode.contains(member) || known.isEmpty() ? known
+                    : known.subList(0, 1)) {
+                Object reached = object.get();
+                if (reached != null) {
+                    return reached;
+                }
             }
         }
         return null;
     }
 
+    /**
+     * Containers whose windows are open together belong together: a context and its bean factory, an application and
+     * its context. What one did, others have in their beans: a refresh configures a bean that the bean factory made, or
+     * changes the definition of one that it makes later. A container that is kept needs that no more: whatever runs in its
+     * windows is in the boot set.
+     */
+    private void relate(String container) {
+        if (!objects.containsKey(container) || !fresh.containsKey(container)) {
+            return;
+        }
+        for (String open : openKeeps) {
+            Set<String> group = related.get(container);
+            Set<String> other = related.get(open);
+            if (open.equals(container) || !objects.containsKey(open) || !fresh.containsKey(open)
+                    || group != null && group == other) {
+                continue;
+            }
+            Set<String> all = new LinkedHashSet<>(group == null ? Set.of(container) : group);
+            all.addAll(other == null ? Set.of(open) : other);
+            all.forEach(member -> related.put(member, all));
+        }
+    }
+
+    /** The container has ended. */
+    private void untrack(String container) {
+        objects.remove(container);
+        ranProjectCode.remove(container);
+        Set<String> group = related.remove(container);
+        if (group != null) {
+            group.remove(container);
+        }
+    }
+
+    /** Nothing can prove any more that the container or one that belongs to it is gone. */
+    private void neverGone(String container) {
+        List.copyOf(related.getOrDefault(container, Set.of(container))).forEach(this::untrack);
+    }
+
     /** The container is kept, and if it costs the later test classes their precision, a note says so. */
-    private void keep(String container, String type, String testClass, List<String> notes) {
+    private void keep(String container, String state, String testClass, List<String> notes) {
         boolean readByAll = freshForAll.contains(container);
         settle(container, true);
         // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set. One note is enough.
         if (readByAll && notes.isEmpty()) {
             notes.add("Test Gate: a bean factory or an application context that was made during test class "
                     + testClass + " was not destroyed when the class ended. Nothing says who reads it, so every "
-                    + "test class after it counts as a user of what is kept"
-                    + (type == null ? "" : ". Something still reaches it, or what it made: an object of the class "
-                            + type));
+                    + "test class after it counts as a user of what is kept" + state);
         }
     }
 
@@ -386,7 +483,7 @@ final class RecorderState {
                 if (objects.containsKey(container)) {
                     left.add(container);
                 } else {
-                    keep(container, null, testClass, notes);
+                    keep(container, "", testClass, notes);
                 }
             }
             forget(credit -> credit.tests.contains(testClass));
@@ -438,8 +535,7 @@ final class RecorderState {
                 || object instanceof ClassLoader)) {
             known.add(new WeakReference<>(object));
             if (known.size() > OBJECTS_OF_A_CONTAINER) {
-                // Without them it stays kept.
-                objects.remove(container);
+                neverGone(container);
             }
         }
     }
@@ -449,7 +545,7 @@ final class RecorderState {
     }
 
     synchronized void containerDestroyed(String container) {
-        objects.remove(container);
+        untrack(container);
         if (fresh.containsKey(container)) {
             // Its test class has ended already if it was left, so it lived on.
             settle(container, left.contains(container));
@@ -478,7 +574,18 @@ final class RecorderState {
             freshForAll.add(other);
         }
         Arrays.fill(known, null);
-        objects.remove(container);
+        List<WeakReference<Object>> own = objects.get(container);
+        List<WeakReference<Object>> ofOther = objects.get(other);
+        if (own == null) {
+            neverGone(other);
+        } else if (ofOther != null) {
+            // Not the first container itself: nothing can start it again without a window.
+            ofOther.addAll(own.subList(1, own.size()));
+            if (ranProjectCode.contains(container)) {
+                ranProjectCode.add(other);
+            }
+        }
+        untrack(container);
         left.remove(container);
         for (Segment segment : fresh.remove(container)) {
             segment.fresh.remove(container);
@@ -501,6 +608,11 @@ final class RecorderState {
                 toggle();
             }
         } else {
+            if (!fresh.containsKey(container) && objects.containsKey(container)) {
+                // It is kept, and its hits are not its own any more.
+                ranProjectCode.add(container);
+            }
+            relate(container);
             openKeeps.add(container);
             begin();
         }
@@ -709,7 +821,13 @@ final class RecorderState {
             if (kept) {
                 segment.boot = true;
                 segment.cause = origin;
-                segment.fresh.forEach(other -> fresh.get(other).remove(segment));
+                segment.fresh.forEach(other -> {
+                    fresh.get(other).remove(segment);
+                    // The segment may have had hits of the other one.
+                    if (objects.containsKey(other)) {
+                        ranProjectCode.add(other);
+                    }
+                });
                 segment.fresh.clear();
                 contextTests.addAll(users(segment));
                 contextUsedInGap |= openGaps.contains(segment);

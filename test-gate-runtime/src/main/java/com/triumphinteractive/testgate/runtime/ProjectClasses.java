@@ -121,8 +121,9 @@ final class ProjectClasses {
     }
 
     /**
-     * An archive that can be read and has no class of the project, for one can be the jar of a project. Classes without
-     * a package do not count: a plugin and an application can both have their own {@code UrlMappings}.
+     * An archive that can be read and has classes in packages, but none of the project, for one can be the jar of a
+     * project. Classes without a package do not count: a plugin and an application can both have their own
+     * {@code UrlMappings}. An application that was packaged as a whole has its classes in a directory of the archive.
      */
     private boolean isLibrary(String location) {
         try {
@@ -131,9 +132,11 @@ final class ProjectClasses {
                 return false;
             }
             try (ZipFile zip = new ZipFile(archive.toFile())) {
-                return zip.stream().map(ZipEntry::getName).filter(name -> name.endsWith(EXTENSION)
-                        && name.indexOf('/') >= 0).noneMatch(
-                                name -> files.containsKey(name.substring(0, name.length() - EXTENSION.length())));
+                List<String> classes = zip.stream().map(ZipEntry::getName).filter(name -> name.endsWith(EXTENSION)
+                        && name.indexOf('/') >= 0 && !name.startsWith("META-INF/")).toList();
+                return !classes.isEmpty() && classes.stream().noneMatch(name -> name.startsWith("BOOT-INF/classes/")
+                        || name.startsWith("WEB-INF/classes/")
+                        || files.containsKey(name.substring(0, name.length() - EXTENSION.length())));
             }
         } catch (IOException | RuntimeException e) {
             return false;
