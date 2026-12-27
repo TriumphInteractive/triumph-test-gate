@@ -37,8 +37,13 @@ final class CallsByName {
             boolean callsByName = everywhere;
             for (AbstractInsnNode instruction : method.instructions) {
                 if (instruction instanceof LdcInsnNode constant && constant.cst instanceof String text
-                        && wanted.test(text) && !isStored(constant)) {
-                    found.add(text);
+                        && wanted.test(text)) {
+                    // Few other things have this name, and the class must name the runtime too, or be one of Groovy.
+                    if (text.equals("exec")) {
+                        result.add(text);
+                    } else if (!isStored(constant)) {
+                        found.add(text);
+                    }
                 }
                 callsByName |= isCallByName(instruction);
             }

@@ -418,7 +418,15 @@ class GraphBuilderTest {
                         class Reflective {
                             Object run() throws Exception { return Runtime.class.getMethod("exec", String.class); }
                         }
-                        class Named { String name = "java.lang.ProcessBuilder"; }""")
+                        class Named { String name = "java.lang.ProcessBuilder"; }
+                        class Stored {
+                            String[] names = {"exec"};
+                            Object run() throws Exception { return Runtime.class.getMethod(names[0], String.class); }
+                        }
+                        class Elsewhere {
+                            String name() { return "exec"; }
+                            Object run() throws Exception { return Runtime.class.getMethod(name(), String.class); }
+                        }""")
                 .write("src/main/java/no/Java.java", """
                         package no;
                         class Processors { int count = Runtime.getRuntime().availableProcessors(); }
@@ -451,6 +459,7 @@ class GraphBuilderTest {
                         class Choice { def run(a, b) { a.execute(b ? [dir: 'x'] : 'y') + a.execute(b ?: 'y') } }
                         class Spreads { def run(a, List b) { a.execute(*b) } }
                         class FieldOfString { String command; def run() { command.execute() } }
+                        class FieldOfDeque { Deque<String> command; def run() { command.execute() } }
                         class PartOfField { def holder; def run() { this.holder.command.execute() } }
                         class ByString { def run(command) { command.invokeMethod('execute', null) } }
                         class ExecPointer { def run(runtime) { runtime.&exec } }

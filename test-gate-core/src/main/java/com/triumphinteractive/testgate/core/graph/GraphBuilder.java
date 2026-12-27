@@ -15,7 +15,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -108,10 +108,14 @@ public final class GraphBuilder {
         SortedMap<String, SortedSet<String>> unknownUsers = new TreeMap<>();
         Sink sink = new Sink(declared, unanalyzable, unknownUsers);
         // Discovery and adapters read one definition by name. Give each compilation a turn and union their results.
-        for (Map<String, ScannedClass> overrides : compilations()) {
+        testClasses.keySet().forEach(task -> tests.put(task, new TreeSet<>()));
+        for (Map.Entry<Map<String, ScannedClass>, Set<String>> compilation : compilations().entrySet()) {
             Map<String, ScannedClass> view = copies.isEmpty() ? scanned : new TreeMap<>(scanned);
-            view.putAll(overrides);
-            addTests(view, testClasses, tests, undecidedTests);
+            view.putAll(compilation.getKey());
+            // Another task never sees these classes together, so they say nothing about its tests.
+            for (String task : compilation.getValue()) {
+                addTests(view, task, testClasses.get(task), tests, undecidedTests);
+            }
             Context context = new Context(view);
             for (GraphContributor contributor : contributors) {
                 contributor.contribute(context, sink);
@@ -215,24 +219,27 @@ public final class GraphBuilder {
         return names;
     }
 
-    /** Treat the Java and Groovy outputs of a task together, including for inherited tests. */
-    private Collection<Map<String, ScannedClass>> compilations() {
+    /** Treat the Java and Groovy outputs of a task together, including for inherited tests. Each has its tasks. */
+    private Map<Map<String, ScannedClass>, Set<String>> compilations() {
         if (copies.isEmpty()) {
-            return List.of(Map.of());
+            return Map.of(Map.of(), layout.testClassDirs().keySet());
         }
         Map<String, Map<String, ScannedClass>> byOutput = new TreeMap<>();
         copies.forEach((name, all) -> all.forEach((output, type) ->
                 byOutput.computeIfAbsent(output, key -> new TreeMap<>()).put(name, type)));
-        Set<Map<String, ScannedClass>> views = new LinkedHashSet<>();
-        for (List<Path> dirs : layout.testClassDirs().values()) {
-            List<Map<String, ScannedClass>> outputs = dirs.stream().map(GraphBuilder::absolute)
+        Map<Map<String, ScannedClass>, Set<String>> views = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Path>> task : layout.testClassDirs().entrySet()) {
+            List<Map<String, ScannedClass>> outputs = task.getValue().stream().map(GraphBuilder::absolute)
                     .map(this::label).sorted().filter(byOutput::containsKey).map(byOutput::get).toList();
             Map<String, ScannedClass> together = new TreeMap<>();
             outputs.forEach(output -> output.forEach(together::putIfAbsent));
+            if (outputs.isEmpty()) {
+                views.computeIfAbsent(together, key -> new TreeSet<>()).add(task.getKey());
+            }
             for (Map<String, ScannedClass> output : outputs) {
                 Map<String, ScannedClass> view = new TreeMap<>(together);
                 view.putAll(output);
-                views.add(view);
+                views.computeIfAbsent(view, key -> new TreeSet<>()).add(task.getKey());
             }
         }
         return views;
@@ -460,24 +467,20 @@ public final class GraphBuilder {
         return result;
     }
 
-    private void addTests(Map<String, ScannedClass> view, SortedMap<String, SortedSet<String>> testClasses,
+    private void addTests(Map<String, ScannedClass> view, String task, SortedSet<String> names,
             SortedMap<String, SortedSet<String>> tests, SortedSet<String> undecidedTests) {
-        TestDiscovery discovery = new TestDiscovery(view);
-        testClasses.forEach((task, names) -> {
-            SortedSet<String> found = tests.computeIfAbsent(task, key -> new TreeSet<>());
-            TestDiscovery.Found result = discovery.find(names.stream().map(view::get).toList());
-            result.containers().forEach((topLevel, containers) -> {
-                String test = topLevel.replace('/', '.');
-                if (!result.undecided().contains(topLevel)) {
-                    undecidedTests.remove(test);
-                } else if (tests.values().stream().noneMatch(known -> known.contains(test))) {
-                    undecidedTests.add(test);
-                }
-                found.add(test);
-                edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(topLevel), EdgeKinds.TEST));
-                containers.forEach(container ->
-                        edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(container), EdgeKinds.TEST)));
-            });
+        TestDiscovery.Found result = new TestDiscovery(view).find(names.stream().map(view::get).toList());
+        result.containers().forEach((topLevel, containers) -> {
+            String test = topLevel.replace('/', '.');
+            if (!result.undecided().contains(topLevel)) {
+                undecidedTests.remove(test);
+            } else if (tests.values().stream().noneMatch(known -> known.contains(test))) {
+                undecidedTests.add(test);
+            }
+            tests.get(task).add(test);
+            edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(topLevel), EdgeKinds.TEST));
+            containers.forEach(container ->
+                    edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(container), EdgeKinds.TEST)));
         });
     }
 

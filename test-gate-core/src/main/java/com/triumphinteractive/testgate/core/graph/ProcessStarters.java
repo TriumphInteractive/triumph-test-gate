@@ -43,7 +43,7 @@ final class ProcessStarters {
      */
     private static final Pattern GROOVY_CALL = Pattern.compile(
             "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
-                    + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w*Collection|(concurrent/)?\\w*List|RandomAccess|Vector|Stack);"
+                    + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w+|concurrent/\\w*(List|Queue|Deque)\\w*);"
                     + "|\\[+(L[^;]+;|[A-Z]))"
                     + "(|\\[?Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
 

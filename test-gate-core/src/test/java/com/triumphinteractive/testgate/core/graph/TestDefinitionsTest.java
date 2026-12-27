@@ -139,6 +139,21 @@ class TestDefinitionsTest {
         assertEquals(Set.of(), graph(dirs).undecidedTests());
     }
 
+    /** The superclass has a test in one compilation only, and only the other one has the subclass. */
+    @Test
+    void definitionsOfOneTaskSayNothingAboutTheTestsOfAnother() throws IOException {
+        compile("abstract class Sample { @org.junit.jupiter.api.Test void t() {} }", "a");
+        compile("abstract class Sample { void t() {} }", "b");
+        new TestProject(root).write("src/test/java/p/Helper.java", "package p; class Helper extends Sample {}").compile();
+        Path helper = new TestProject(root).classes("java", "test").resolve("p/Helper.class");
+        Files.copy(helper, root.resolve("b/p/Helper.class"));
+        ProjectLayout original = new TestProject(root).layout();
+        DependencyGraph graph = GraphBuilder.build(new ProjectLayout(root, root, original.mainClassDirs(),
+                new TreeMap<>(Map.of(":a", List.of(root.resolve("a")), ":b", List.of(root.resolve("b")))),
+                original.mainSourceDirs(), original.testSourceDirs(), List.of(), List.of(), new TreeSet<>()), null, List.of());
+        assertEquals(Set.of(), graph.tests().get(":b"));
+    }
+
     @Test
     void productionCopiesAndMixedOutputsStillConflict() throws IOException {
         compile("class Sample { int a; }", "a");

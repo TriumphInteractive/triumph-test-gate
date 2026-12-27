@@ -752,6 +752,21 @@ class ErrorCodesWithOwnCodeRecorded {
     }
 }
 
+/** Spring finds a table of the project too, whose codes a method of the project makes. */
+class ErrorCodesOfTheProjectRecorded {
+
+    static SQLErrorCodes create() {
+        SQLErrorCodes made = new SQLErrorCodes();
+        made.setDuplicateKeyCodes(LeftBean.code());
+        return made;
+    }
+
+    @Test
+    void test() {
+        assertEquals("1", SQLErrorCodesFactory.getInstance().getErrorCodes("Own").getDuplicateKeyCodes()[0]);
+    }
+}
+
 /** Leaves the same kind of object, but from a bean factory of its own with a method of the project. */
 class OwnErrorCodesRecorded {
 
