@@ -1183,12 +1183,21 @@ by `_`; the code source is `file:/groovy/script`.
 - `route:grails-artefacts -> class:X`, kind `name`, marks artefacts that Grails finds by convention: an added or deleted `X` is
   `DISCOVERABLE_CLASS` even if other classes refer to it.
 - Links between classes and pages (**Changed**, a page or service of a large application reached nearly every test):
-  - A string constant of a class names a page if a page has exactly this name. Otherwise it counts as the start of a name
-    if it has a slash and the class is a controller, renders or reads pages itself (an argument `view` or `template`, a
-    bean `groovyPage*`, a type of the page libraries, a string with `.gsp` or `grails-app/views`), or if the code
-    continues the constant (a part of a GString or of a concatenation in Java), or if it ends with a slash. `/contact` in
-    any other class is an address. A constant of only slashes, dots, and spaces names nothing. `grails-app/views/` still
-    stands for every page in every class, because a class can get the rest of the path from another one.
+  - A string constant of a class names the page that has exactly this name.
+  - It also counts as the start of longer names, whether or not a page has exactly this name, if it has a slash and the
+    code continues the constant (a part of a GString or of a concatenation in Java), if it ends with a slash, or if it
+    contains `grails-app/views` and does not end with `.gsp`. In a controller and in a class that renders or reads pages
+    itself (an argument `view` or `template`, a bean `groovyPage*`, a type of the page libraries, a string with `.gsp` or
+    `grails-app/views`) each constant with a slash is a start if no page has exactly this name, or if the class puts
+    texts together. A placeholder of a format (`%` or `{`) ends the start.
+  - A class puts texts together if it or a class nested in it concatenates strings in Java, calls `plus`, `concat`,
+    `<<`, `append`, `insert`, `join`, `format`, or `sprintf` on a text or by a dynamic call of Groovy, or has a GString
+    that continues a value. The byte code does not show which constant such a call continues, so in any other class of
+    this kind each constant with a slash gives edges of the kind `may-render` to the pages whose names it can begin. The
+    selector follows them only for a page that base or head does not have: the recording knows who used the others.
+  - `/contact` in a class without any of this is an address and gives no edge, unless a page has exactly this name. A
+    constant of only slashes, dots, and spaces names nothing. `grails-app/views/` still stands for every page in every
+    class, because a class can get the rest of the path from another one.
   - An interceptor that has such an argument renders views and templates relative to any controller, a tag library only
     templates: Grails 8.0.2 and 9.0.0-M1 include a view of a tag library by its address.
   - A relative name in a page means another file for each controller. The edge of the page is the one for its own
@@ -1203,8 +1212,9 @@ by `_`; the code source is `file:/groovy/script`.
   Why no recorded test is missed: a test that rendered a page has its class in the recording, so a changed or deleted page
   selects it without these edges. They matter for an added page, for a class that reads the text of a page, and for a
   class with new code, which is changed itself. Known limit: an added page whose name is put together only from parts
-  that the rules above do not see, for example `"/${directory}/${name}"`, or passed as `'/mail/rec' + kind` by a class
-  that does not render itself, selects only the tests of the controller of its directory.
+  that the rules above do not see, for example `"/${directory}/${name}"`, a constant that only
+  another class continues, or `'/mail/KIND'.replace('KIND', kind)`, selects only the tests of the controller of its
+  directory.
 - Digests: drop the field `SOURCE_CHECKSUM` of pages. Classic Groovy call sites (Grails 8.x application classes): ignore
   `$createCallSiteArray*`, `$getCallSiteArray`, and `$callSiteArray`, and digest the name of a call site instead of its index, so
   that one added call does not change every method.
@@ -1469,7 +1479,7 @@ otherwise the file starts the closure as before:
    Strictly, only a test that ran the page could get to a new one. The condition is a margin, not a proven need.
 
 Then the tests that ran the page are selected (`It rendered <file> in the recording, which changed.`), those of which the
-test family has a direct edge to the file (`It refers to <file> itself`), and, through the closure, those with an incomplete
+test family has a direct edge to the file (`It refers to <file> itself`; an edge of kind `may-render` does not count), and, through the closure, those with an incomplete
 recording or with the start of another process, as for classes.
 
 Why the recording can decide: in Grails 8.0.2, 8.1.1, and 9.0.0-M1, `GroovyPageWritable.doWriteTo` has the only call of
@@ -2141,7 +2151,9 @@ named as limits in this section.
   (`... writes to the classes of :it, but testGateGraph does not wait for it.`). If no task is known to write to a
   class directory, `testGateGraph` fails if the task has no class file at all, and prints a note if it has some; and
   the test task fails if a class file is there that was not there when the run started, because it can be a test that
-  the plan does not know. A task without class files whose writers are all known works, with a note. With isolated
+  the plan does not know. Each directory counts on its own, and a task without outputs, such as `testClasses`, stands
+  for the tasks that it depends on. A task without class files whose writers are all known works, with a note, and so
+  does a task whose include and exclude patterns leave out every class file that it has. With isolated
   projects the gate cannot ask for the writers of other projects, so a task without class files gets only the note.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
@@ -2166,6 +2178,9 @@ named as limits in this section.
   depend on it). A file is looked for when the reader starts and when the run is planned, so the outputs of a task are
   never resolved before the tasks that it depends on have ended. `-x` on such a task and a compiler there with
   `failOnError = false` fail the build.
+  An included build that has plugins of this build runs their tasks before the task graph is ready, and the same tasks
+  can build a library of the test class path (**Changed**: this failed with `Cannot call Task.usesService`). Their
+  outcome is known then, and one that a condition skipped fails the run, whether or not something uses what it left.
   Use `files(data).builtBy(stage)` to declare a class path producer. With plain `dependsOn`, the gate also
   checks scheduled dependencies of the plan, recording preparation and participating tests for outputs on
   the resolved class path (**Changed**). It checks each after its dependencies have had their turn. A task

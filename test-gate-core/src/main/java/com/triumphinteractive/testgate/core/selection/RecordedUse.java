@@ -71,7 +71,7 @@ public final class RecordedUse {
                 } else if (edge.kind().equals(EdgeKinds.GSP_CLASS)) {
                     pagesOfFiles.computeIfAbsent(edge.target(), key -> new HashSet<>())
                             .add(ImpactGraph.topLevel(source));
-                } else if (edge.target().startsWith(NodeIds.FILE)) {
+                } else if (edge.target().startsWith(NodeIds.FILE) && !edge.kind().equals(EdgeKinds.MAY_RENDER)) {
                     references.computeIfAbsent(source, key -> new HashSet<>()).add(edge.target());
                     if (edge.kind().equals(EdgeKinds.READS)) {
                         readAsText.add(edge.target());

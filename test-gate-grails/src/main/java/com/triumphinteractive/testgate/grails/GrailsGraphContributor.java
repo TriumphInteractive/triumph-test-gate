@@ -35,6 +35,7 @@ public final class GrailsGraphContributor implements GraphContributor {
 
     static final String ADAPTER = "grails";
     private static final Pattern NO_NAME = Pattern.compile("[/.\\s]*");
+    private static final Pattern PLACEHOLDER = Pattern.compile("[%{]");
 
     @Override
     public String adapter() {
@@ -213,7 +214,11 @@ public final class GrailsGraphContributor implements GraphContributor {
                     found.addAll(views.below(directory));
                 }
                 for (String string : controller.strings().strings) {
-                    found.addAll(named(string, true, controller.name(), controller.name()));
+                    Set<String> exact = named(string, false, controller.name(), controller.name());
+                    found.addAll(exact);
+                    if (exact.isEmpty() || controller.strings().joinsTexts() || isStart(string, controller.strings())) {
+                        found.addAll(named(string, true, controller.name(), controller.name()));
+                    }
                     found.addAll(views.layouts(Name.literal(string)));
                     linkInlinePage(route, string, controller.name());
                 }
@@ -224,28 +229,38 @@ public final class GrailsGraphContributor implements GraphContributor {
         /**
          * Pages that a string constant can mean.
          *
-         * @param start a constant that is no page itself can be the start of the name of one. One without any letter, such
-         *              as {@code //} or {@code ../}, does not say of which
+         * @param start the constant is only the start of the name. One without any letter, such as {@code //} or
+         *              {@code ../}, does not say of which. A placeholder of a format ends it
          */
         private Set<String> named(String string, boolean start, String viewContext, String templateContext) {
-            if (NO_NAME.matcher(string).matches() || string.indexOf('\n') >= 0) {
+            if (string.isBlank() || string.indexOf('\n') >= 0) {
                 return Set.of();
             }
-            Set<String> found = new TreeSet<>(views.views(Name.literal(string), viewContext));
-            found.addAll(views.templates(Name.literal(string), templateContext));
-            if (found.isEmpty() && start && string.indexOf('/') >= 0) {
-                found.addAll(views.views(new Name(string, true), viewContext));
-                found.addAll(views.templates(new Name(string, true), templateContext));
+            if (start && string.indexOf('/') < 0) {
+                return Set.of();
             }
+            Name name = start ? new Name(PLACEHOLDER.split(string, 2)[0], true) : Name.literal(string);
+            if (NO_NAME.matcher(name.text()).matches()) {
+                return Set.of();
+            }
+            Set<String> found = new TreeSet<>(views.views(name, viewContext));
+            found.addAll(views.templates(name, templateContext));
             return found;
+        }
+
+        /** Whether the constant alone shows that something follows: also a directory of views, for a file in it. */
+        private static boolean isStart(String string, ClassStrings owner) {
+            return string.endsWith("/") || owner.starts.contains(string)
+                    || string.contains("grails-app/views") && !string.endsWith(".gsp");
         }
 
         /**
          * Services, jobs, tests, and other classes can render a page without a controller. They get a direct edge.
          * URL mappings are linked through routes, because their closures always run at boot.
          *
-         * <p>Most strings with a slash are addresses. In a class that neither renders nor reads pages itself, one that
-         * is no page counts as the start of a name only if the code continues it or if it ends with a slash.
+         * <p>Most strings with a slash are addresses. One is taken for the start of the name of a page if the code
+         * shows that it continues, or if the class renders or reads pages itself and no page has this name. In a class
+         * that puts texts together, any string may be a start. If this is the only reason, the edge has its own kind.
          */
         private void linkClasses() {
             Set<String> readers = new HashSet<>();
@@ -255,6 +270,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                 }
             });
             Map<String, Boolean> renderers = new HashMap<>();
+            Map<String, Boolean> joining = new HashMap<>();
             for (Map.Entry<String, ClassStrings> entry : classes.entrySet()) {
                 String topLevel = GrailsNames.topLevel(entry.getKey());
                 ClassStrings owner = classes.get(topLevel);
@@ -268,15 +284,24 @@ public final class GrailsGraphContributor implements GraphContributor {
                 boolean renders = renderers.computeIfAbsent(topLevel, name -> reads || family(name).stream()
                         .map(classes::get).anyMatch(member -> member != null
                                 && (member.namesPageArgument() || !inRequest && member.usesPageTypes())));
+                boolean joins = joining.computeIfAbsent(topLevel, name -> family(name).stream()
+                        .map(classes::get).anyMatch(member -> member != null && member.joinsTexts()));
                 String pageContext = inRequest ? Views.ANY_CONTEXT : Views.DETACHED_CONTEXT;
                 // Only templates are relative to the controller in a tag library: it includes a view by its address.
                 String viewContext = interceptor && renders ? Views.ANY_CONTEXT : "";
                 String templateContext = inRequest && renders ? Views.ANY_CONTEXT : "";
                 String node = NodeIds.classNode(entry.getKey());
                 Set<String> found = new TreeSet<>();
+                Set<String> possible = new TreeSet<>();
                 for (String string : entry.getValue().strings) {
-                    boolean start = renders || string.endsWith("/") || entry.getValue().starts.contains(string);
-                    found.addAll(named(string, start, viewContext, templateContext));
+                    Set<String> exact = named(string, false, viewContext, templateContext);
+                    found.addAll(exact);
+                    boolean start = isStart(string, entry.getValue());
+                    if (start || renders && (joins || exact.isEmpty())) {
+                        found.addAll(named(string, true, viewContext, templateContext));
+                    } else if (joins) {
+                        possible.addAll(named(string, true, viewContext, templateContext));
+                    }
                     linkInlinePage(node, string, pageContext);
                 }
                 for (String view : found) {
@@ -285,6 +310,8 @@ public final class GrailsGraphContributor implements GraphContributor {
                         sink.edge(node, viewFiles.get(view), EdgeKinds.READS);
                     }
                 }
+                possible.removeAll(found);
+                possible.forEach(view -> sink.edge(node, viewFiles.get(view), EdgeKinds.MAY_RENDER));
                 if (renders) {
                     render(node, found, pageContext);
                 }

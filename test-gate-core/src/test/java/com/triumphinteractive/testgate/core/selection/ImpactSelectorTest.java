@@ -1159,6 +1159,9 @@ class ImpactSelectorTest {
         base.edge("class:p/ATest", "file:" + SHOW, "renders");
         assertEquals("It refers to " + SHOW + " itself, which changed. It did not render it in the recording.",
                 scoped("p.ATest", "p.BTest").testReasons().get("p.ATest").message());
+        // It may put the name together, but the recording knows which tests rendered a page that was there.
+        base.edge("class:p/WebTest", "file:" + SHOW, EdgeKinds.MAY_RENDER);
+        scoped("p.ATest", "p.BTest");
         // Several changes add up.
         changed(ROW);
         head().body("p/A", "run()V", "2");
@@ -1223,6 +1226,29 @@ class ImpactSelectorTest {
         assertEquals("It depends on file:" + ROW + ", which changed. It uses p.OrderController, which can start "
                 + "another process, and the recording does not show what runs there, so every connection counts.",
                 scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
+    }
+
+    /** The class may only put the name of the page together. The recording shows who used a page that was there. */
+    @Test
+    void possibleRenderingCountsForAnAddedOrDeletedPageOnly() {
+        addViews();
+        base.edge("class:p/B", "file:" + ROW, EdgeKinds.MAY_RENDER);
+        changed(ROW);
+        scoped("p.WebTest");
+        base.edge("class:p/B", "file:" + SHOW, "renders");
+        scoped("p.BTest", "p.WebTest");
+    }
+
+    @Test
+    void possibleRenderingOfAnAddedPageSelectsTheTestsOfTheClass() {
+        String added = SHOW.replace("show", "added");
+        head().put("gsp_order_added", null, false, "run()V=1")
+                .edge("class:gsp_order_added", "file:" + added, "gsp-class")
+                .edge("file:" + added, "class:gsp_order_added", "gsp-class")
+                .edge("class:p/B", "file:" + added, EdgeKinds.MAY_RENDER);
+        head().files.add(added);
+        changes.add(new ChangedFile(added, Status.ADDED));
+        scoped("p.BTest");
     }
 
     @Test
