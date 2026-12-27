@@ -89,6 +89,22 @@ class ProjectClassTransformerTest {
         assertEquals(List.of(), uncertain);
     }
 
+    /** An application replaces a class of a plugin by its own one with the same name. */
+    @Test
+    void aLibraryStaysOneIfTheProjectReplacesAClassOfIt() throws Exception {
+        String page = "gsp_library_login_auth_gsp";
+        Path library = jar("replaced.jar", "p/Other.class", page + ".class", "p/Small.class");
+        assertNull(transform(page, domain(library.toUri().toString()), classFile(page, 1)));
+
+        Path sameSize = jar("size.jar", Map.of("p/Small.class", new byte[small.length]), "p/Other.class");
+        assertNull(transform(page, domain(sameSize.toUri().toString()), classFile(page, 1)));
+
+        // The code of the project itself, together with that of a library.
+        Path own = jar("both.jar", Map.of("p/Small.class", small), "p/Other.class");
+        assertNotNull(transform(page, domain(own.toUri().toString()), classFile(page, 1)));
+        assertEquals(List.of(), uncertain);
+    }
+
     /** Then the list of the class directories lacks one of the project: the merge must hear of the page. */
     @Test
     void aPrecompiledPageThatMayBelongToTheProjectIsRecorded() throws Exception {
@@ -169,8 +185,17 @@ class ProjectClassTransformerTest {
     }
 
     private Path jar(String name, String... entries) throws Exception {
+        return jar(name, Map.of(), entries);
+    }
+
+    private Path jar(String name, Map<String, byte[]> files, String... entries) throws Exception {
         Path file = jars.resolve(name);
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+            for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue());
+                zip.closeEntry();
+            }
             for (String entry : entries) {
                 zip.putNextEntry(new ZipEntry(entry));
                 zip.closeEntry();

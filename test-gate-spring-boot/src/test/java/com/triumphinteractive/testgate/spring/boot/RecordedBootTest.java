@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.spring.boot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -365,7 +366,7 @@ class RecordedBootTest {
         assertEquals(List.of("<init>()V", "supportsParameter(Lorg/springframework/core/MethodParameter;)Z"),
                 boot.get("OwnResolver"), shard::toString);
         assertEquals(List.of("resolver()Z"), boot.get("Chosen"), shard::toString);
-        assertUses(shard, "ResolverSecondRecorded", List.of("Greeting", "OwnHandler", "OwnInterceptor", "Used"),
+        assertUses(shard, "ResolverSecondRecorded", List.of("Greeting", "CountedLog", "OwnInterceptor", "Used"),
                 List.of("OwnResolver", "Chosen"));
         assertUses(shard, "ResolverThirdRecorded", List.of("OwnResolver", "Used"), List.of("Chosen"));
         assertEquals(null, boot.get("Used"), shard::toString);
@@ -374,7 +375,7 @@ class RecordedBootTest {
         // The bean of a request ends with it.
         assertTrue(!boot.get("ResolverConfiguration").contains("basket()Ljava/lang/StringBuilder;"), shard::toString);
         // Asked for every call, so every test class enters it.
-        assertEquals(List.of("<init>()V"), boot.get("OwnHandler"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("CountedLog"), shard::toString);
     }
 
     /** The second test class gets the result from the cache. Behind an interface of the JDK, nothing else leads to it. */
@@ -913,6 +914,24 @@ class RecordedBootTest {
 
         assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
         assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+    }
+
+    @Test
+    void theErrorCodesMakeNoUsersIfCodeOfTheProjectRunsMeanwhile() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ErrorCodesWithOwnCodeRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+        assertUses(shard, "ErrorCodesWithOwnCodeRecorded", List.of("CountedLog"), List.of());
+    }
+
+    /** Only the table that Spring reads for itself is data of Spring. */
+    @Test
+    void errorCodesThatTheProjectMakesBelongToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OwnErrorCodesRecorded", "AfterFactoryRecorded");
+
+        assertTrue(strings(shard.get("contextTests")).contains("AfterFactoryRecorded"), shard::toString);
+        assertNotNull(members(shard, "boot").get("LeftBean"), shard::toString);
     }
 
     /** Hibernate Validator makes and initializes the validator of a constraint once. It asks it each time. */

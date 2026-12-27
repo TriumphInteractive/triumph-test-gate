@@ -13,6 +13,7 @@ import java.security.CodeSource;
 import java.security.MessageDigest;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -121,9 +122,11 @@ final class ProjectClasses {
     }
 
     /**
-     * An archive that can be read and has classes in packages, but none of the project, for one can be the jar of a
-     * project. Classes without a package do not count: a plugin and an application can both have their own
-     * {@code UrlMappings}. An application that was packaged as a whole has its classes in a directory of the archive.
+     * An archive that can be read and has classes in packages that the project does not have, for one can be the jar of a
+     * project. An application may replace classes of a plugin by its own ones with the same names. Their code differs,
+     * so one class with the very code of the project says that the archive is made from the project. Classes without a
+     * package do not count: a plugin and an application can both have their own {@code UrlMappings}. An application that
+     * was packaged as a whole has its classes in a directory of the archive.
      */
     private boolean isLibrary(String location) {
         try {
@@ -132,11 +135,25 @@ final class ProjectClasses {
                 return false;
             }
             try (ZipFile zip = new ZipFile(archive.toFile())) {
-                List<String> classes = zip.stream().map(ZipEntry::getName).filter(name -> name.endsWith(EXTENSION)
-                        && name.indexOf('/') >= 0 && !name.startsWith("META-INF/")).toList();
-                return !classes.isEmpty() && classes.stream().noneMatch(name -> name.startsWith("BOOT-INF/classes/")
-                        || name.startsWith("WEB-INF/classes/")
-                        || files.containsKey(name.substring(0, name.length() - EXTENSION.length())));
+                boolean others = false;
+                for (ZipEntry entry : Collections.list(zip.entries())) {
+                    String name = entry.getName();
+                    if (!name.endsWith(EXTENSION) || name.indexOf('/') < 0 || name.startsWith("META-INF/")) {
+                        continue;
+                    }
+                    if (name.startsWith("BOOT-INF/classes/") || name.startsWith("WEB-INF/classes/")) {
+                        return false;
+                    }
+                    List<Path> own = files(name.substring(0, name.length() - EXTENSION.length()));
+                    others |= own.isEmpty();
+                    for (Path file : own) {
+                        if (Files.size(file) == entry.getSize()
+                                && Arrays.equals(Files.readAllBytes(file), zip.getInputStream(entry).readAllBytes())) {
+                            return false;
+                        }
+                    }
+                }
+                return others;
             }
         } catch (IOException | RuntimeException e) {
             return false;

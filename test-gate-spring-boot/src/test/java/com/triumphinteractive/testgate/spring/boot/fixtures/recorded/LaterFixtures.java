@@ -2,6 +2,7 @@ package com.triumphinteractive.testgate.spring.boot.fixtures.recorded;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -12,6 +13,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
@@ -47,6 +52,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerCodecConfigurer;
+import org.springframework.jdbc.support.SQLErrorCodes;
 import org.springframework.jdbc.support.SQLErrorCodesFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.EnableAsync;
@@ -707,7 +713,68 @@ class ErrorCodesRecorded {
     }
 }
 
+/** Code of the project that runs for each message of the log. */
+class CountedLog extends Handler {
+
+    static int asked;
+
+    @Override
+    public void publish(LogRecord record) {
+        asked++;
+    }
+
+    @Override
+    public void flush() {
+    }
+
+    @Override
+    public void close() {
+    }
+}
+
+/** The same table while code of the project runs in the windows of the bean factory: that logs what it creates. */
+class ErrorCodesWithOwnCodeRecorded {
+
+    @Test
+    void test() {
+        Logger logger = Logger.getLogger("org.springframework.beans");
+        CountedLog handler = new CountedLog();
+        logger.addHandler(handler);
+        logger.setUseParentHandlers(false);
+        logger.setLevel(Level.ALL);
+        try {
+            assertNotNull(SQLErrorCodesFactory.getInstance().getErrorCodes("H2").getDuplicateKeyCodes());
+        } finally {
+            logger.setLevel(Level.INFO);
+            logger.removeHandler(handler);
+        }
+        assertTrue(CountedLog.asked > 0);
+    }
+}
+
+/** Leaves the same kind of object, but from a bean factory of its own with a method of the project. */
+class OwnErrorCodesRecorded {
+
+    static Object codes;
+
+    @Test
+    void test() {
+        DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+        factory.registerBeanDefinition("codes", new RootBeanDefinition(SQLErrorCodes.class, () -> {
+            SQLErrorCodes made = new SQLErrorCodes();
+            made.setDuplicateKeyCodes(LeftBean.code());
+            return made;
+        }));
+        codes = factory.getBean("codes");
+        assertNotNull(codes);
+    }
+}
+
 class LeftBean {
+
+    static String code() {
+        return "1";
+    }
 }
 
 /** Leaves a bean in a static field, and not the bean factory that made it. */

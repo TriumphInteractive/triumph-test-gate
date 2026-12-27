@@ -36,6 +36,8 @@ final class RecorderState {
     private static final String CALLBACKS = "callbacks in test classes that use something that is kept";
     private static final String BEFORE = "what ran before the first test class";
     private static final int CAUSES = 5;
+    /** A row of the table of SQL error codes. */
+    private static final String ERROR_CODES = "org.springframework.jdbc.support.SQLErrorCodes";
     /** A context that a whole test run uses can make any number of objects. */
     private static final int OBJECTS_OF_A_CONTAINER = 10_000;
     /** From here on, the time that the questions to the collector take is worth a word. */
@@ -98,6 +100,8 @@ final class RecorderState {
     private final Map<String, List<WeakReference<Object>>> objects = new HashMap<>();
     /** Of these, the ones in whose windows code of the project ran, or may have run. */
     private final Set<String> ranProjectCode = new HashSet<>();
+    /** Of these, the ones with which Spring reads its table of SQL error codes. */
+    private final Set<String> ofErrorCodes = new HashSet<>();
     /** Of these, the ones that belong together, see {@link #relate}: each one has the same set. */
     private final Map<String, Set<String>> related = new HashMap<>();
     /** Asks the JVM to collect its garbage. Another one only for a test. */
@@ -403,6 +407,7 @@ final class RecorderState {
     private void untrack(String container) {
         objects.remove(container);
         ranProjectCode.remove(container);
+        ofErrorCodes.remove(container);
         Set<String> group = related.remove(container);
         if (group != null) {
             group.remove(container);
@@ -524,6 +529,33 @@ final class RecorderState {
         // The context cache reaches what it hands out, and it says when that ends.
         if (!handedOut) {
             objects.put(container, new ArrayList<>(List.of(object)));
+            if (isReadingErrorCodes()) {
+                ofErrorCodes.add(container);
+            }
+        }
+    }
+
+    /**
+     * Whether Spring reads its table of SQL error codes on this thread. It does so once in a JVM, with a bean factory of
+     * its own, and keeps the codes in a static field.
+     */
+    private static boolean isReadingErrorCodes() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")));
+    }
+
+    /**
+     * A row of that table is data of Spring, whatever code of the project ran at the same time, for example a filter of
+     * the log. It is more only if a table of the project names a translator class.
+     */
+    private boolean isErrorCodes(String container, Object object) {
+        if (!ofErrorCodes.contains(container) || !object.getClass().getName().equals(ERROR_CODES)) {
+            return false;
+        }
+        try {
+            return object.getClass().getMethod("getCustomSqlExceptionTranslator").invoke(object) == null;
+        } catch (ReflectiveOperationException e) {
+            return false;
         }
     }
 
@@ -532,7 +564,7 @@ final class RecorderState {
         // The JVM keeps such an object for itself, and it leads to nothing of the project.
         if (known != null && !(object instanceof String || object instanceof Number || object instanceof Boolean
                 || object instanceof Character || object instanceof Enum || object instanceof Class
-                || object instanceof ClassLoader)) {
+                || object instanceof ClassLoader || isErrorCodes(container, object))) {
             known.add(new WeakReference<>(object));
             if (known.size() > OBJECTS_OF_A_CONTAINER) {
                 neverGone(container);

@@ -706,7 +706,10 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    `whatAnApplicationDidToABeanThatOutlivesItBelongsToTheBootSet`). The returned objects count only if project code ran
    in the windows of the container: Spring reads its SQL error codes with a bean factory of its own and keeps them in a
    static field, which concerns no project (`whatAContainerMadeWithoutCodeOfTheProjectDoesNotKeepIt`,
-   `theErrorCodesOfSpringJdbcMakeNoUsers`). If one of these is still reached, through a static field, a thread, a cache,
+   `theErrorCodesOfSpringJdbcMakeNoUsers`). These codes do not count either if project code ran meanwhile, for example a
+   filter of the log, unless a table of the project names a translator class (**Changed**: one database error made
+   hundreds of later unit tests context users, `theErrorCodesMakeNoUsersIfCodeOfTheProjectRunsMeanwhile`,
+   `errorCodesThatTheProjectMakesBelongToTheBootSet`). If one of these is still reached, through a static field, a thread, a cache,
    or a shutdown hook, the container is kept as before, and so is one with an open window, one with more than 10,000
    such objects, and every one in a JVM that does not collect on request (`-XX:+DisableExplicitGC`,
    `aJvmThatDoesNotCollectOnRequestKeepsEverything`). What ran for it is in the coverage of its test class in each case.
@@ -1232,8 +1235,9 @@ by `_`; the code source is `file:/groovy/script`.
 
 - Recorder: instruments these classes (`*_gsp` and `gsp_*` with that code source, and their nested classes). A precompiled
   `gsp_*` class that is in no class directory of the project is one of a library if it comes from an archive that can be
-  read, that has classes in packages, but none of the project, and that is no packaged application (`BOOT-INF/classes`,
-  `WEB-INF/classes`) (**Changed**: Grails loads all pages of a plugin, and each of them
+  read, that has classes in packages that the project does not have, none with the very bytes of a class file of the
+  project, and that is no packaged application (`BOOT-INF/classes`, `WEB-INF/classes`). An application may so replace a
+  class of a plugin (`aLibraryStaysOneIfTheProjectReplacesAClassOfIt`) (**Changed**: Grails loads all pages of a plugin, and each of them
   failed the merge). It never changes with the project, so it is not recorded
   (`aPrecompiledPageOfALibraryIsNoPageOfTheProject`). From anywhere else, also from a jar of the project, it is recorded
   as before, and the merge fails if it belongs to no declared file
