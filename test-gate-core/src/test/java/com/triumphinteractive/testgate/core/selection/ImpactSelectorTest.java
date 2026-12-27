@@ -893,7 +893,8 @@ class ImpactSelectorTest {
             assertEquals(set("FRAMEWORK_CLASS_CHANGED"), codes(select()), type);
         }
         for (String type : List.of("grails/testing/web/controllers/ControllerUnitTest",
-                "grails/plugin/geb/ContainerGebSpec",
+                "grails/plugin/geb/ContainerGebSpec", "org/grails/testing/GrailsUnitTest$Trait$FieldHelper",
+                "org/springframework/context/ApplicationContextAware",
                 "org/springframework/test/context/junit4/AbstractJUnit4SpringContextTests")) {
             head = null;
             head().test(":it", "p/NewWebTest").supertypes("p/NewWebTest", type);

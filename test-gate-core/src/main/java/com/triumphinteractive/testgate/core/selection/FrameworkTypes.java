@@ -38,7 +38,9 @@ final class FrameworkTypes {
      * a container. The container itself is a static field, whose initializer the rule for static state watches.</li>
      * <li>Injection points and {@code @Import}, which act on the class that carries them only if it is a bean or a
      * test, and {@code @Transactional}.</li>
-     * <li>The test support of Grails: traits and base classes of specifications, and {@code @Integration}.</li>
+     * <li>The test support of Grails: traits and base classes of specifications, the interfaces that the compiler makes of
+     * the fields of these traits, and {@code @Integration}. That annotation also makes the class
+     * {@code ApplicationContextAware}, which acts only on a bean and on the class itself.</li>
      * </ul>
      * Not in the list, among others: {@code jakarta.inject.Named}, which is a stereotype for component scanning, and
      * the test packages of other Spring projects, such as {@code @EmbeddedKafka}, which sets system properties.
@@ -53,7 +55,8 @@ final class FrameworkTypes {
             + "|org/springframework/transaction/annotation/Transactional"
             + "|jakarta/inject/Inject|jakarta/annotation/Resource|jakarta/transaction/Transactional"
             + "|jakarta/persistence/Persistence(Context|Unit)"
-            + "|grails/testing/.*|grails/plugin/geb/.*|grails/gorm/transactions/(Rollback|Transactional)");
+            + "|org/springframework/context/ApplicationContextAware"
+            + "|(org/)?grails/testing/.*|grails/plugin/geb/.*|grails/gorm/transactions/(Rollback|Transactional)");
 
     private final List<Map<String, ClassInfo>> project;
     private final boolean hasBoot;

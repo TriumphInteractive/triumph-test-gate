@@ -540,7 +540,8 @@ Escalate a changed class `C` when one of these holds:
    (`org/springframework/security/test/context/support/`); `@ServiceConnection` and `@ImportTestcontainers` (the
    container itself is a static field, see rule 6); injection points (`@Autowired`, `@Value`, `@Qualifier`, `@Inject`,
    `@Resource`, `@PersistenceContext`, `@PersistenceUnit`); `@Import`; `@Transactional` of Spring and Jakarta; and the
-   test support of Grails (`grails/testing/`, `grails/plugin/geb/`, `@Rollback` and `@Transactional` of GORM).
+   test support of Grails (`grails/testing/`, `org/grails/testing/`, `grails/plugin/geb/`, `@Rollback` and
+   `@Transactional` of GORM, and `ApplicationContextAware`, which `@Integration` adds to the class).
    Everything else stays visible on a test class too, for example `jakarta.inject.Named` and
    `jakarta.annotation.ManagedBean` (stereotypes for component scanning), `@Component`, `@Configuration`, the test
    packages of other Spring projects (`@EmbeddedKafka` sets system properties for the JVM; the others were not
