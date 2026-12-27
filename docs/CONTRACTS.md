@@ -170,7 +170,19 @@ unless the owner did more at boot than being created (section 6).
   finds no test at all, because the only selected class can be an undecided one.
 - Every source set can have its own `package-info` and `module-info`. One node stands for all definitions of a name: its shape
   digest covers the class directory and digest of each, `sourceFile` is the first source, and the others are edges of kind
-  `source`. Two different ordinary classes with one name are an error that names both files.
+  `source`. Two different ordinary classes with one name are an error that names both files, with one exception.
+- **Repeated compilation of tests (Changed).** Two or more test outputs can have different bytes for a class if
+  every definition maps unambiguously to the same source file in the repository. Production classes and missing,
+  different or ambiguous sources do not qualify. One node takes the union of the edges, supertypes, annotations,
+  Spock features and fields. It is abstract only if every definition is abstract. Discovery and graph contributors
+  see each compilation, including the other outputs of its task. A possible test in any compilation counts, and a
+  definite test in any compilation settles discovery. Dispatch narrowing needs a single definition of the member,
+  its enclosing test and its superclass.
+  The shape, the shape with the abstract flag cleared and each method body are compared separately. Equal digests
+  keep their single value. Otherwise the digest covers the values by sorted output label, including a missing
+  method, so exchanging outputs counts as a change. The label uses the repository-relative directory, or the
+  task names and directory name for an external output. Two external outputs with the same label and different
+  bytes are an error. An edit of only a method body still uses `policy.bodyChanges` (section 8).
 - Precompiled pages have no source file, and an edit of static HTML may leave their digest equal. The walk always starts at
   the `file:` node of a changed declared file too, not only at changed classes.
 
@@ -1418,12 +1430,18 @@ After the last test plan has ended with nothing open, the shutdown of the JVM wr
 closes its contexts in a shutdown hook, and what that does would otherwise mark the last test class as a context user
 by chance (`whatHappensAfterTheLastPlanIsNotRecorded`).
 
-`initialized` lists classes whose `<clinit>` ran. A class with two digests in one run or a digest that differs from the class
-file (except pages compiled at run time), a missing shard, `complete: false`, or a nonempty `uncertain` fails the merge.
+`initialized` lists classes whose `<clinit>` ran. A digest that differs from the class file (except pages compiled at
+run time), a missing shard, `complete: false`, or a nonempty `uncertain` fails the merge. Two digests of a class also
+fail the merge, except across tasks for separately compiled tests (section 4). Each task must report a digest of
+its own compiled output, and all its shards must agree. A helper from another source set with no file in the
+task's output must have only one possible content. Coverage still takes the union of the hits.
+`RepeatedCompilationTest` records the same Spock specification compiled with two Groovy call site settings,
+checks that a closure has different bytes, and verifies the clean build, a production edit, an added feature
+and a weakened assertion.
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
 XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
-class of a shard has a result. Graph, coverage and test owners use version 2. A baseline of another version cannot be
+class of a shard has a result. The graph uses version 3, coverage and test owners use version 2. A baseline of another version cannot be
 read: `BASELINE_INVALID`, with a message that names both versions and the command that records a new one
 (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
 

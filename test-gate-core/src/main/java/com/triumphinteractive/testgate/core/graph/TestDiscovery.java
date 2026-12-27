@@ -168,7 +168,9 @@ public final class TestDiscovery {
 
     private void collectSupertypes(String name, Set<String> result) {
         for (String current = name; current != null; ) {
-            result.add(current);
+            if (!result.add(current)) {
+                break;
+            }
             ScannedClass type = classes.get(current);
             current = type == null ? null : type.superName;
         }

@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +40,8 @@ public final class GraphBuilder {
     private final ProjectLayout layout;
     private final Path repoRoot;
     private final SortedMap<String, ScannedClass> scanned = new TreeMap<>();
+    private final SortedMap<String, SortedMap<String, ScannedClass>> copies = new TreeMap<>();
+    private final Set<String> different = new HashSet<>();
     /** Name of a {@code package-info} or {@code module-info} to its definitions by class directory. */
     private final SortedMap<String, SortedMap<String, ScannedClass>> infoClasses = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> infoSources = new TreeMap<>();
@@ -58,7 +61,7 @@ public final class GraphBuilder {
      * @param commitSha    commit that the classes were compiled from, or {@code null} for a dirty working tree
      * @param contributors those of adapters that the layout does not enable are ignored
      * @throws IOException if a class file is corrupt, or if two directories contain different classes of one name.
-     *                     A {@code package-info} or {@code module-info} can differ: one node stands for all of them
+     *                     A {@code package-info}, {@code module-info}, or test compiled from the same source can differ
      */
     public static DependencyGraph build(ProjectLayout layout, String commitSha, List<GraphContributor> contributors)
             throws IOException {
@@ -90,23 +93,35 @@ public final class GraphBuilder {
             testClasses.put(task.getKey(), names);
         }
 
+        copies.keySet().retainAll(different);
+        copies.forEach((name, all) -> {
+            scanned.put(name, all.get(all.firstKey()));
+            classes.put(name, TestDefinitions.combine(classes.get(name), all));
+        });
         addClassEdges();
         addDocumentEdges();
         SortedSet<String> undecidedTests = new TreeSet<>();
-        SortedMap<String, SortedSet<String>> tests = addTests(testClasses, undecidedTests);
+        SortedMap<String, SortedSet<String>> tests = new TreeMap<>();
 
         SortedSet<String> declared = new TreeSet<>();
         SortedMap<String, SortedSet<String>> unanalyzable = new TreeMap<>();
-        Context context = new Context();
         SortedMap<String, SortedSet<String>> unknownUsers = new TreeMap<>();
         Sink sink = new Sink(declared, unanalyzable, unknownUsers);
-        for (GraphContributor contributor : contributors) {
-            contributor.contribute(context, sink);
+        // Discovery and adapters read one definition by name. Give each compilation a turn and union their results.
+        for (Map<String, ScannedClass> overrides : compilations()) {
+            Map<String, ScannedClass> view = copies.isEmpty() ? scanned : new TreeMap<>(scanned);
+            view.putAll(overrides);
+            addTests(view, testClasses, tests, undecidedTests);
+            Context context = new Context(view);
+            for (GraphContributor contributor : contributors) {
+                contributor.contribute(context, sink);
+            }
         }
+        tests.replaceAll((task, names) -> Collections.unmodifiableSortedSet(names));
         Set<String> confirmed = new HashSet<>();
         tests.values().forEach(names -> names.stream().filter(name -> !undecidedTests.contains(name))
                 .forEach(name -> confirmed.add(name.replace('.', '/'))));
-        LocalTestDouble.narrow(scanned, classes, confirmed, edges);
+        LocalTestDouble.narrow(scanned, classes, confirmed, edges, different);
         return new DependencyGraph(
                 commitSha,
                 sourcesDigest,
@@ -163,8 +178,20 @@ public final class GraphBuilder {
             }
             ScannedClass other = scanned.get(type.name);
             if (other != null) {
-                if (Files.mismatch(other.file, file) != -1) {
-                    throw new IOException("Different classes with the same name: " + other.file + " and " + file);
+                if (!other.file.equals(file)) {
+                    ClassInfo known = classes.get(type.name);
+                    boolean same = Files.mismatch(other.file, file) == -1;
+                    if (testClass && known.testClass() && known.sourceFile() != null
+                            && repoRoot.resolve(known.sourceFile()).equals(sources.find(type.name, type.sourceName))) {
+                        SortedMap<String, ScannedClass> all = copies.computeIfAbsent(type.name, key -> new TreeMap<>());
+                        addCopy(all, other);
+                        addCopy(all, type);
+                        if (!same) {
+                            different.add(type.name);
+                        }
+                    } else if (!same) {
+                        throw collision(other, type);
+                    }
                 }
                 continue;
             }
@@ -186,6 +213,54 @@ public final class GraphBuilder {
                             ? Collections.unmodifiableSortedSet(type.fields) : Collections.emptySortedSet()));
         }
         return names;
+    }
+
+    /** Treat the Java and Groovy outputs of a task together, including for inherited tests. */
+    private Collection<Map<String, ScannedClass>> compilations() {
+        if (copies.isEmpty()) {
+            return List.of(Map.of());
+        }
+        Map<String, Map<String, ScannedClass>> byOutput = new TreeMap<>();
+        copies.forEach((name, all) -> all.forEach((output, type) ->
+                byOutput.computeIfAbsent(output, key -> new TreeMap<>()).put(name, type)));
+        Set<Map<String, ScannedClass>> views = new LinkedHashSet<>();
+        for (List<Path> dirs : layout.testClassDirs().values()) {
+            List<Map<String, ScannedClass>> outputs = dirs.stream().map(GraphBuilder::absolute)
+                    .map(this::label).sorted().filter(byOutput::containsKey).map(byOutput::get).toList();
+            Map<String, ScannedClass> together = new TreeMap<>();
+            outputs.forEach(output -> output.forEach(together::putIfAbsent));
+            for (Map<String, ScannedClass> output : outputs) {
+                Map<String, ScannedClass> view = new TreeMap<>(together);
+                view.putAll(output);
+                views.add(view);
+            }
+        }
+        return views;
+    }
+
+    private String label(Path dir) {
+        if (dir.startsWith(repoRoot)) {
+            return "project/" + forwardSlashes(repoRoot.relativize(dir));
+        }
+        return "external/" + layout.testClassDirs().entrySet().stream()
+                .filter(task -> task.getValue().stream().map(GraphBuilder::absolute).anyMatch(dir::equals))
+                .map(Map.Entry::getKey).toList() + "/" + dir.getFileName();
+    }
+
+    private void addCopy(SortedMap<String, ScannedClass> all, ScannedClass type) throws IOException {
+        Path dir = type.file;
+        int depth = Path.of(type.name + ".class").getNameCount();
+        for (int i = 0; i < depth; i++) {
+            dir = dir.getParent();
+        }
+        ScannedClass previous = all.putIfAbsent(label(dir), type);
+        if (previous != null && !previous.file.equals(type.file) && Files.mismatch(previous.file, type.file) != -1) {
+            throw collision(previous, type);
+        }
+    }
+
+    private static IOException collision(ScannedClass first, ScannedClass second) {
+        return new IOException("Different classes with the same name: " + first.file + " and " + second.file);
     }
 
     private static boolean isInfoClass(String name) {
@@ -242,11 +317,12 @@ public final class GraphBuilder {
     private void addClassEdges() {
         infoSources.forEach((name, files) -> files.stream().skip(1).forEach(file ->
                 edges.add(new Edge(NodeIds.classNode(name), NodeIds.fileNode(file), EdgeKinds.SOURCE))));
-        List<ScannedClass> definitions = new ArrayList<>(scanned.values());
+        List<ScannedClass> definitions = definitions();
         infoClasses.values().forEach(all -> definitions.addAll(all.values()));
         for (ScannedClass type : definitions) {
             String source = NodeIds.classNode(type.name);
-            Set<String> supertypes = classes.get(type.name).supertypes();
+            Set<String> supertypes = different.contains(type.name)
+                    ? supertypes(type) : classes.get(type.name).supertypes();
             for (String member : type.suiteMembers) {
                 if (isOther(type, member)) {
                     edges.add(new Edge(source, NodeIds.classNode(member), EdgeKinds.SUITE_MEMBER));
@@ -299,24 +375,34 @@ public final class GraphBuilder {
         }
     }
 
+    private List<ScannedClass> definitions() {
+        List<ScannedClass> definitions = new ArrayList<>(scanned.values());
+        copies.values().forEach(all -> all.values().stream().skip(1).forEach(definitions::add));
+        return definitions;
+    }
+
     private boolean isOther(ScannedClass type, String name) {
         return !type.name.equals(name) && scanned.containsKey(name);
     }
 
     private boolean isSubtype(String name, String ancestor) {
+        return isSubtype(name, ancestor, new HashSet<>());
+    }
+
+    private boolean isSubtype(String name, String ancestor, Set<String> visited) {
         ClassInfo info = classes.get(name);
-        return info != null && info.supertypes().stream()
-                .anyMatch(supertype -> supertype.equals(ancestor) || isSubtype(supertype, ancestor));
+        return info != null && visited.add(name) && !different.contains(name) && info.supertypes().stream()
+                .anyMatch(supertype -> supertype.equals(ancestor) || isSubtype(supertype, ancestor, visited));
     }
 
     /** Documentation is ignored in changes, except by a test class that seems to read it. */
     private void addDocumentEdges() throws IOException {
         SortedMap<String, List<String>> constants = new TreeMap<>();
-        for (ScannedClass type : scanned.values()) {
+        for (ScannedClass type : definitions()) {
             if (classes.get(type.name).testClass()) {
                 List<String> found = type.strings.stream().filter(GraphBuilder::endsLikeDocument).toList();
                 if (!found.isEmpty()) {
-                    constants.put(type.name, found);
+                    constants.computeIfAbsent(type.name, key -> new ArrayList<>()).addAll(found);
                 }
             }
         }
@@ -374,16 +460,17 @@ public final class GraphBuilder {
         return result;
     }
 
-    private SortedMap<String, SortedSet<String>> addTests(SortedMap<String, SortedSet<String>> testClasses,
-            SortedSet<String> undecidedTests) {
-        TestDiscovery discovery = new TestDiscovery(scanned);
-        SortedMap<String, SortedSet<String>> tests = new TreeMap<>();
+    private void addTests(Map<String, ScannedClass> view, SortedMap<String, SortedSet<String>> testClasses,
+            SortedMap<String, SortedSet<String>> tests, SortedSet<String> undecidedTests) {
+        TestDiscovery discovery = new TestDiscovery(view);
         testClasses.forEach((task, names) -> {
-            SortedSet<String> found = new TreeSet<>();
-            TestDiscovery.Found result = discovery.find(names.stream().map(scanned::get).toList());
+            SortedSet<String> found = tests.computeIfAbsent(task, key -> new TreeSet<>());
+            TestDiscovery.Found result = discovery.find(names.stream().map(view::get).toList());
             result.containers().forEach((topLevel, containers) -> {
                 String test = topLevel.replace('/', '.');
-                if (result.undecided().contains(topLevel)) {
+                if (!result.undecided().contains(topLevel)) {
+                    undecidedTests.remove(test);
+                } else if (tests.values().stream().noneMatch(known -> known.contains(test))) {
                     undecidedTests.add(test);
                 }
                 found.add(test);
@@ -391,9 +478,7 @@ public final class GraphBuilder {
                 containers.forEach(container ->
                         edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(container), EdgeKinds.TEST)));
             });
-            tests.put(task, Collections.unmodifiableSortedSet(found));
         });
-        return tests;
     }
 
     private String relativize(Path file) {
@@ -414,6 +499,12 @@ public final class GraphBuilder {
 
     private final class Context implements GraphContext {
 
+        private final Map<String, ScannedClass> view;
+
+        Context(Map<String, ScannedClass> view) {
+            this.view = view;
+        }
+
         @Override
         public ProjectLayout layout() {
             return layout;
@@ -426,7 +517,7 @@ public final class GraphBuilder {
 
         @Override
         public byte[] classBytes(String internalName) {
-            ScannedClass type = scanned.get(internalName);
+            ScannedClass type = view.get(internalName);
             if (type == null) {
                 throw new IllegalArgumentException("Not a project class: " + internalName);
             }

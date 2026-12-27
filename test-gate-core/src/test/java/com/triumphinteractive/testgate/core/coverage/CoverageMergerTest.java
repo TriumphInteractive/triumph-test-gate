@@ -23,6 +23,7 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.json.JsonException;
+import com.triumphinteractive.testgate.core.selection.GraphFixture;
 
 /** The merge of shards from a real recording is tested in the runtime module, which writes them. */
 class CoverageMergerTest {
@@ -105,6 +106,40 @@ class CoverageMergerTest {
         assertEquals(List.of("Class p/A differs from its class file"), problems());
         Files.delete(directory.resolve("main/p/A.class"));
         assertEquals(List.of("Class p/A has no class file"), problems());
+    }
+
+    @Test
+    void compiledTestsMustMatchTheRecordingOfTheirOwnTask() throws Exception {
+        graph = new GraphFixture().test(":test", "p/ATest").test(":other", "p/ATest").data("base");
+        Path alternate = Files.createDirectories(directory.resolve("alternate/p")).resolve("ATest.class");
+        Files.writeString(alternate, "alternate");
+        Path otherOwners = directory.resolve("other.json");
+        var results = JunitXmlReports.read(reports);
+        new Ledger().addReports(results).write(owners, ":test", "recording");
+        new Ledger().addReports(results).write(otherOwners, ":other", "recording");
+        ProjectLayout layout = new ProjectLayout(directory, directory, List.of(directory.resolve("main")),
+                new TreeMap<>(Map.of(":test", List.of(directory.resolve("test")),
+                        ":other", List.of(directory.resolve("alternate")))), List.of(), List.of(), List.of(),
+                List.of(), new TreeSet<>());
+        TestTaskSetup setup = new TestTaskSetup(new TreeMap<>(), excluded, List.of());
+        java.util.concurrent.Callable<CoverageBaseline> merge = () -> CoverageMerger.merge(layout, graph, shards,
+                Map.of(":test", reports, ":other", reports), Map.of(":test", owners, ":other", otherOwners),
+                "recording", new TreeMap<>(Map.of(":test", setup, ":other", setup)), Set.of(":test", ":other"),
+                "0".repeat(40), new TreeMap<>());
+        write(1, shard());
+        Map<String, Object> other = shard();
+        other.put("task", ":other");
+        write(2, other);
+        assertTrue(assertThrows(CoverageException.class, merge::call).problems().toString().contains("p/ATest"));
+        other.put("classes", Map.of("p/A", Digests.sha256("A"), "p/ATest", Digests.sha256("alternate")));
+        write(2, other);
+        assertEquals(Set.of(":test", ":other"), merge.call().inventory().keySet());
+        Files.writeString(alternate, "stale");
+        assertTrue(assertThrows(CoverageException.class, merge::call).problems().toString().contains("p/ATest"));
+        Files.delete(alternate);
+        other.put("classes", shard().get("classes"));
+        write(2, other);
+        assertTrue(assertThrows(CoverageException.class, merge::call).problems().toString().contains("p/ATest"));
     }
 
     @Test
