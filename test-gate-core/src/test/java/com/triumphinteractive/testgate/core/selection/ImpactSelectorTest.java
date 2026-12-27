@@ -36,7 +36,7 @@ class ImpactSelectorTest {
     private static final String SHOW = "grails-app/views/order/show.gsp";
     private static final String ROW = "grails-app/views/order/_row.gsp";
 
-    private final GraphFixture base = new GraphFixture()
+    private GraphFixture base = new GraphFixture()
             .production("p/A", "<init>()V=1", "run()V=1", "boot()V=1")
             .production("p/B", "run()V=1")
             .test(":test", "p/ATest", "p/A")
@@ -1404,13 +1404,82 @@ class ImpactSelectorTest {
         scoped("p.ATest", "p.BTest");
         head = base.copy().supertypes("p/A", "p/Parent");
         scoped("p.ATest", "p.BTest");
-        // One class of the file that is not a change of bodies is enough, for example a new closure.
-        head = base.copy().body("p/A", "run()V", "2").put("p/A$_run_closure1", A, false, "doCall()V=1")
-                .uses("p/A", "p/A$_run_closure1");
+        // One class of the file that is not a change of bodies is enough, for example a new nested class.
+        head = base.copy().body("p/A", "run()V", "2").put("p/A$Line", A, false, "text()V=1").uses("p/A", "p/A$Line");
         scoped("p.ATest", "p.BTest");
         // The initializer did not run in the recording. If it had, every test would run.
         base.body("p/A", "<clinit>()V", "1");
         head = base.copy().body("p/A", "<clinit>()V", "2");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    /** The compiler makes these classes for an expression in a body, and only that body can create them. */
+    @Test
+    void closuresAndAnonymousClassesBelongToTheBody() {
+        connectBTestWithA();
+        changed(A);
+        for (String name : List.of("p/A$_run_closure1", "p/A$1$_run_closure2", "p/A$1")) {
+            String supertype = name.endsWith("A$1") ? "java/lang/Object" : "groovy/lang/Closure";
+            GraphFixture with = base.copy().body("p/A", "run()V", "2").put(name, A, false, "doCall()V=1")
+                    .supertypes(name, supertype).uses("p/A", name);
+            head = with;
+            scoped("p.ATest");
+            // Gone.
+            GraphFixture without = base;
+            base = with;
+            head = without;
+            scoped("p.ATest");
+            // Another one has the name now. An anonymous class can have got a method that replaces an inherited one, and
+            // a test that has the object from a static field ran only the inherited method.
+            head = with.copy().shape(name, "2");
+            if (name.endsWith("A$1")) {
+                scoped("p.ATest", "p.BTest");
+            } else {
+                scoped("p.ATest");
+            }
+            // Something else knows the class.
+            head = with.copy().shape(name, "2").uses("p/B", name);
+            scoped("p.ATest", "p.BTest");
+            base = without;
+        }
+        // Only the name looks like a closure.
+        head = base.copy().body("p/A", "run()V", "2").put("p/A$_closure1", A, false, "x()V=1").uses("p/A", "p/A$_closure1");
+        scoped("p.ATest", "p.BTest");
+        // The code around it is more than a body: it is in the static initializer.
+        base.body("p/A", "<clinit>()V", "1");
+        head = base.copy().body("p/A", "<clinit>()V", "2").put("p/A$1", A, false, "x()V=1").uses("p/A", "p/A$1");
+        scoped("p.ATest", "p.BTest");
+    }
+
+    @Test
+    void deletedClosureWithNumbersOnlyIsNoInitializer() {
+        base.put("p/A$_run_closure1", A, false, "doCall()V=1", "<clinit>()V=" + ClassInfo.GENERATED_BODY)
+                .supertypes("p/A$_run_closure1", "groovy/lang/Closure").uses("p/A", "p/A$_run_closure1");
+        initialized.add("p/A$_run_closure1");
+        head().body("p/A", "run()V", "2").remove("p/A$_run_closure1");
+        changed(A);
+        scoped("p.ATest");
+        base.body("p/A$_run_closure1", "<clinit>()V", "real");
+        full("INITIALIZER_CHANGED");
+    }
+
+    /** What a test runs in another process is not in the recording. Being connected with such a class is not enough. */
+    @Test
+    void testThatCanStartAProcessFollowsTheGraph() {
+        connectBTestWithA();
+        base.production("p/Starter").edge("class:p/Starter", "route:processes", EdgeKinds.STARTS).uses("p/B", "p/Starter");
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest");
+        coverage.put("p.BTest", set("p/B", "p/BTest", "p/Starter"));
+        assertEquals("It depends on class:p/A, which changed. It uses p.Starter, which can start another process, and the "
+                + "recording does not show what runs there, so every connection counts.",
+                scoped("p.ATest", "p.BTest").testReasons().get("p.BTest").message());
+        // A class of the test itself counts even if the recording does not have it.
+        coverage.put("p.BTest", set("p/B", "p/BTest"));
+        base.put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/BTest", "p/Base")
+                .edge("class:p/Base", "route:processes", EdgeKinds.STARTS);
+        head = base.copy().body("p/A", "run()V", "2");
         scoped("p.ATest", "p.BTest");
     }
 

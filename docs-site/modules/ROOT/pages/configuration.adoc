@@ -125,16 +125,34 @@ Most edits change the code inside of methods and nothing else. `bodyChanges` dec
 |`'graph'` |Also every test class that is connected with the class through references in the code, however long the chain is
 |===
 
-In a large application nearly everything is connected, so `'graph'` can select most tests for every edit. `'recorded'` relies on the recording: a test that did not run the class does not get to the changed code. It can miss a test that only reads something that another test left in the JVM, for example a value in a static field. See xref:known-limitations.adoc#missed[state that tests share].
+In a large application nearly everything is connected, so `'graph'` can select most tests for every edit. `'recorded'` relies on the recording: it expects that a test which did not run the class in the recording does not run it now either. That is not always true. It can miss:
+
+* a test that only reads something that another test left in the JVM, for example a value in a static field. See xref:known-limitations.adoc#missed[state that tests share]
+* a test that takes another path than in the recording because of the clock, random values, the environment, or data from outside the repository
+* a test that runs the class in another process, if the gate <<other-processes,does not recognize how the process starts>>
 
 With `'recorded'`, the references still decide in these cases:
 
-* anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class or closure is new or gone
+* anything but a method body changed: a method, field, or annotation was added or removed, a signature, a superclass, or a static initializer changed, or a class is new or gone. New, removed, and changed Groovy closures and new and removed anonymous classes count as a part of the body around them
 * a file that is not a class changed, for example a view
 * nothing ran the class in the recording
 * the recording skipped a test of the test class
+* the test class can <<other-processes,start another process>>
 
 The full runs for xref:escalations.adoc[escalations] are the same with both values. The setting does not need a new baseline, but an edit of the build file requires all tests until the next one.
+
+[#other-processes]
+=== Tests That Start Other Processes
+
+A test of a command line application often starts it in a JVM of its own, and the recording does not show what runs there. With `bodyChanges = 'recorded'`, a test class therefore keeps all of its connections if a project class that it ran, or one of its own classes, can start a process. Its own classes are the test class, its nested classes, and their base classes. The gate recognizes these ways:
+
+* the JDK: `ProcessBuilder`, `Runtime.exec`, and every class that uses the type `Process`
+* Groovy: `execute()`, `toProcessBuilder()`, and `pipeline()` on strings, arrays, and lists. Where the compiled code does not tell the type of the receiver, a call with one of these names counts too. In classes compiled without `invokedynamic` that is every such call, for example `sql.execute(...)`
+* Apache Commons Exec, ZT Process Executor, NuProcess, Pty4J, the command line classes of Plexus, the `java`, `exec`, and `execute` tasks of Ant, Maven Invoker and Verifier, Gradle TestKit, and the Gradle Tooling API
+
+The JDK and Groovy are tested with the real classes, the libraries only with stand-ins of the same names.
+
+It does not recognize other launchers, `AntBuilder`, containers, processes that a shared context starts, a process that an earlier test started and that still runs, or a remote machine. Name such a test in <<policy,`canaries`>>, or set `bodyChanges = 'graph'` if there are many of them. With `'graph'` too, the code of the test has to be connected with the changed class. If the test names the started program only in a script, a build file, or a path to a JAR, only `canaries` helps.
 
 [#globs]
 === Globs

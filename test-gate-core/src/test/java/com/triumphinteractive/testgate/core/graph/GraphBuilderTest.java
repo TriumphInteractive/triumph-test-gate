@@ -387,6 +387,88 @@ class GraphBuilderTest {
                 ofKind(project.graph(), EdgeKinds.SCANS));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classesThatCanStartAProcessAreMarked(boolean classicCallSites) throws IOException {
+        project.classicCallSites = classicCallSites;
+        for (String name : List.of("org/apache/commons/exec/DefaultExecutor", "org/zeroturnaround/exec/ProcessExecutor",
+                "com/zaxxer/nuprocess/NuProcessBuilder", "com/pty4j/PtyProcessBuilder",
+                "org/codehaus/plexus/util/cli/Commandline", "org/apache/tools/ant/taskdefs/Java",
+                "org/apache/tools/ant/taskdefs/ExecTask", "org/apache/tools/ant/taskdefs/Execute",
+                "org/apache/maven/shared/invoker/DefaultInvoker", "org/apache/maven/shared/verifier/Verifier",
+                "org/apache/maven/it/Verifier", "org/gradle/testkit/runner/GradleRunner",
+                "org/gradle/tooling/GradleConnector")) {
+            int slash = name.lastIndexOf('/');
+            String type = name.substring(slash + 1);
+            project.library(name + ".java", "package " + name.substring(0, slash).replace('/', '.') + "; public class "
+                    + type + " { }").write("src/test/java/yes/" + name.replace('/', '_') + ".java",
+                    "package yes; class " + name.replace('/', '_') + " { Object o = new " + name.replace('/', '.') + "(); }");
+        }
+        project.library("org/apache/tools/ant/taskdefs/Javac.java",
+                        "package org.apache.tools.ant.taskdefs; public class Javac { }")
+                .write("src/main/java/yes/Java.java", """
+                        package yes;
+                        class Builder { Object run() throws Exception { return new ProcessBuilder("x").start(); } }
+                        class Exec { void run() throws Exception { Runtime.getRuntime().exec("x"); } }
+                        class Reference {
+                            interface Start { Process of(String command) throws Exception; }
+                            Start start = Runtime.getRuntime()::exec;
+                        }
+                        class Result { void run(java.util.concurrent.Callable<Process> start) { } }
+                        class Reflective {
+                            Object run() throws Exception { return Runtime.class.getMethod("exec", String.class); }
+                        }
+                        class Named { String name = "java.lang.ProcessBuilder"; }""")
+                .write("src/main/java/no/Java.java", """
+                        package no;
+                        class Processors { int count = Runtime.getRuntime().availableProcessors(); }
+                        class Id { long id = ProcessHandle.current().pid(); }
+                        class Pool { void run(java.util.concurrent.Executor pool) { pool.execute(() -> { }); } }
+                        class Text { String text = "exec execute"; String name = "execute"; }
+                        class Compiler { Object javac = new org.apache.tools.ant.taskdefs.Javac(); }
+                        class ByHelper { yes.Helper helper; void run() { helper.run(); } }""")
+                .write("src/main/java/yes/Helper.java",
+                        "package yes; public class Helper { ProcessBuilder builder; public void run() { } }")
+                .write("src/main/groovy/yes/Groovy.groovy", """
+                        package yes
+                        class Literal { def run() { 'ls'.execute() } }
+                        class Template { def run(x) { "ls ${x}".execute() } }
+                        class Words { def run() { ['ls', '-l'].execute() } }
+                        class Options { def run() { ['ls'].execute(dir: 'x') } }
+                        class Environment { def run() { 'ls'.execute([], new File('.')) } }
+                        class Strings { def run(String[] words) { words.execute() } }
+                        class Unknown { def command; def run() { command.execute() } }
+                        class Safe { def command; def run() { command?.execute() } }
+                        class Spread { def run() { ['ls', 'pwd']*.execute() } }
+                        class Pointer { def run() { 'ls'.&execute } }
+                        class Several { def run() { ['ls', 'wc'].pipeline() } }
+                        class ByBuilder { def run() { 'ls'.toProcessBuilder() } }
+                        class DynamicExec { def run() { Runtime.runtime.exec('ls') } }
+                        @groovy.transform.CompileStatic class Typed { def run() { 'ls'.execute() } }""")
+                .write("src/main/groovy/no/Groovy.groovy", """
+                        package no
+                        class Plain { def run(list) { list.collect { it.name } } }
+                        class OtherExec { def run(helper) { helper.exec('x') } }""")
+                .write("src/main/groovy/typed/Groovy.groovy", """
+                        package typed
+                        class Statement { def sql; def run() { sql.execute('select 1') } }
+                        class Tasks { def run(java.util.concurrent.Executor pool) { pool.execute { 1 } } }
+                        class Own { def execute() { 1 } }
+                        class Self { def run() { execute() }; def execute() { 1 } }""")
+                .compile();
+        Set<String> marked = ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::source)
+                .collect(Collectors.toCollection(TreeSet::new));
+        Set<String> expected = project.graph().classes().keySet().stream().filter(name -> name.startsWith("yes/"))
+                .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
+        if (classicCallSites) {
+            // These call sites have names only, so any call of this name counts.
+            expected.addAll(Set.of("class:typed/Statement", "class:typed/Tasks", "class:typed/Self"));
+        }
+        assertEquals(expected, marked);
+        assertEquals(Set.of(NodeIds.PROCESSES), ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::target)
+                .collect(Collectors.toSet()));
+    }
+
     /** A class that is loaded by its name has no typed reference, but the name is a constant of the class. */
     @Test
     void classReaderThatIsNamedByAStringCounts() throws IOException {

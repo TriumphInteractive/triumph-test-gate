@@ -17,7 +17,7 @@ Tests can depend on what earlier tests left behind: static fields, a system prop
 
 [#outside]
 Things outside the repository::
-External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+` and those that you name in xref:configuration.adoc#compared-properties[`comparedSystemProperties`], and values from outside the repository that `processResources` or a generator writes into the build output. A file that Git ignores is seen only in a source or resource directory, so an ignored `.env` in the project directory is not. A process that a test starts is not recorded. +
+External services, databases, containers, other processes, the clock, and environment variables are not part of the diff. Neither are `jvmArgs`, system properties other than `+junit.*+` and those that you name in xref:configuration.adoc#compared-properties[`comparedSystemProperties`], and values from outside the repository that `processResources` or a generator writes into the build output. A file that Git ignores is seen only in a source or resource directory, so an ignored `.env` in the project directory is not. A process that a test starts is not recorded: with `bodyChanges = 'recorded'` the gate follows all references of a test class that can start one, if it xref:configuration.adoc#other-processes[recognizes how]. +
 *What to do:* keep a value that matters in a file of the repository, or make the test that depends on it a xref:configuration.adoc#policy[canary]. After a change outside of it, run everything once with `-PtestGateForceFull=true`.
 
 Flaky tests::

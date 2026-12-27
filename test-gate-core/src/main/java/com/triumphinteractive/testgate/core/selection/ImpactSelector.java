@@ -516,8 +516,8 @@ public final class ImpactSelector {
         for (SortedSet<String> tests : known.values()) {
             for (String test : tests) {
                 String node = NodeIds.testNode(test);
-                boolean allRan = recording == null || recording.complete(test);
-                ReverseClosure.Reached walk = allRan ? withoutBodies : connected;
+                String gap = recording == null ? null : recording.gap(test);
+                ReverseClosure.Reached walk = gap == null ? withoutBodies : connected;
                 Reason recorded = recording == null ? null : usedInRecording(test, decidedByRecording, recording);
                 if (changedNames.contains(test)) {
                     choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(connected, node));
@@ -532,8 +532,8 @@ public final class ImpactSelector {
                                 + NodeIds.describe(seenByReaders) + " changed.", path);
                     } else {
                         String why = whyConnected.getOrDefault(start, "");
-                        if (why.isEmpty() && !allRan && classNodes.contains(start)) {
-                            why = " The recording does not show what all of its tests run, so every connection counts.";
+                        if (why.isEmpty() && gap != null && classNodes.contains(start)) {
+                            why = " " + gap + ", so every connection counts.";
                         }
                         choose(test, "DEPENDENCY_CHANGED", "It depends on " + start + (opaque.contains(start)
                                 ? ", which cannot be analyzed." : ", which changed.") + why, path);
@@ -564,7 +564,8 @@ public final class ImpactSelector {
 
     /**
      * The recording decides about a class, taken together with its nested classes, closures, and trait helpers, if it
-     * existed before and only method bodies differ, and if the recording has seen it at all.
+     * existed before and only method bodies differ, with the closures and anonymous classes in them, and if the
+     * recording has seen it at all.
      *
      * @param type    name of the top-level class
      * @param changes the changed classes of it
@@ -573,7 +574,8 @@ public final class ImpactSelector {
      */
     private static String whyNotDecidedByRecording(String type, List<ChangedClass> changes, Set<String> boot,
             RecordedUse recording) {
-        if (!changes.stream().allMatch(ChangedClass::onlyBodiesChanged)) {
+        if (!changes.stream().allMatch(changed -> changed.onlyBodiesChanged()
+                || changed.partOfABody() && !recording.usedByOthers(changed.name()))) {
             return "More than method bodies changed in it, so every connection counts.";
         }
         if (boot.contains(type)) {

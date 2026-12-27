@@ -303,7 +303,8 @@ final class BootRules {
 
     private void initializerChanged(ChangedClass changed, List<Reason> reasons) {
         String name = changed.name();
-        boolean ran = baseline.initialized().contains(name) && !changed.sameBody(ChangedClass.STATIC_INITIALIZER);
+        boolean ran = baseline.initialized().contains(name) && !changed.sameBody(ChangedClass.STATIC_INITIALIZER)
+                && !changed.lostOnlyLiterals();
         boolean isNew = ranDuringRecording.contains(name) && changed.gained(ChangedClass.STATIC_INITIALIZER);
         if (ran || isNew) {
             reasons.add(reason(INITIALIZER_CHANGED, changed, "The static initializer of " + dotted(name)

@@ -65,9 +65,8 @@ final class ClassReaders {
     private ClassReaders() {
     }
 
-    /** @param inTestSourceSet whether the class comes from a class directory of a test task */
-    static boolean usedBy(ScannedClass type, boolean inTestSourceSet) {
-        // The types that the class names: with a typed reference, or with a string by which it can load one.
+    /** The types that the class names: with a typed reference, or with a string by which it can load one. */
+    static Set<String> namedBy(ScannedClass type) {
         Set<String> named = new HashSet<>(type.uses);
         named.addAll(type.annotations);
         named.addAll(type.interfaces);
@@ -79,6 +78,14 @@ final class ClassReaders {
                 named.add(string.replace('.', '/'));
             }
         }
+        return named;
+    }
+
+    /**
+     * @param named           what {@link #namedBy} returned for the class
+     * @param inTestSourceSet whether the class comes from a class directory of a test task
+     */
+    static boolean usedBy(ScannedClass type, Set<String> named, boolean inTestSourceSet) {
         return isAmong(named, TYPES) || inTestSourceSet && isAmong(named, TYPES_IN_TESTS) || type.listsClasses
                 // A call by name has no owner: reflection, and the dynamic calls and method pointers of Groovy. The
                 // class must also name the type.

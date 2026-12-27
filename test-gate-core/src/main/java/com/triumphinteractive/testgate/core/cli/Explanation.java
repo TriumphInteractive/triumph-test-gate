@@ -122,8 +122,9 @@ final class Explanation {
                 return test + " ran " + type + " in the recording.";
             }
         }
-        if (!recording.complete(test)) {
-            return "The recording does not show what all tests of " + test + " run, so every connection counts.";
+        String gap = recording.gap(test);
+        if (gap != null) {
+            return test + ": " + gap + ", so every connection counts.";
         }
         for (String type : types) {
             if (test.equals(type) || recording.refers(test, type)) {
