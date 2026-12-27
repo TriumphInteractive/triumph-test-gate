@@ -70,7 +70,7 @@ A changed GSP file requires all tests if its page ran during startup. If a class
 *What to do:* add the path of such a page to `alwaysFullRun`.
 
 GSPs that only a skipped test or another process renders::
-The recording doesn't show such a page. The gate then follows the references, but not if the code only puts the name of the page together, for example `"/order/" + name`. So the edit of a page that existed before does not select that test. +
+The recording doesn't show such a page. The gate then follows the references. For a page that existed before, it leaves out a constant that a class only may continue, such as `'/order/rec' + suffix` in a helper that neither renders nor reads pages. If that is the only connection with the page, its edit can miss the test. +
 *What to do:* write the full name of the page in the test, or list the test in `policy.canaries`.
 
 Line numbers::

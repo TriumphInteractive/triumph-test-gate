@@ -2,14 +2,19 @@ package com.triumphinteractive.testgate.grails;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
+import com.triumphinteractive.testgate.core.selection.RecordedUse;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -142,6 +147,61 @@ class GrailsGraphPrecisionTest {
         assertEquals(all, app.pagesOfClass("Typed"));
         assertEquals(all, app.pagesOf("class:app/Reader", "reads"));
         assertEquals(all, app.pagesOfClass("RenderingTest"));
+    }
+
+    /** A route says which pages a controller renders. That it reads the text of one of them is an edge of the class. */
+    @Test
+    void aControllerReadsOnlyThePagesOfWhichItNamesTheSource() throws IOException {
+        SyntheticApp app = new SyntheticApp(directory)
+                .page("mail/receipt", "x").page("mail/_line", "x").page("mail/other", "x").page("index", "x")
+                .page("receipt/index", "x").page("receipt/show", "x").page("folder/show", "x")
+                .artefact("Controller", "ReceiptController", """
+                        def index() { [address: '/mail/other', kind: 'show'] }
+                        def show() { render(view: 'show') }
+                        def raw() { render(text: new File('grails-app/views/mail/receipt.gsp').text) }
+                        """)
+                .artefact("Controller", "ClosureController", """
+                        def raw() { ['mail/_line.gsp'].collect { new File('grails-app/views/mail/_line.gsp').text } }
+                        """)
+                .artefact("Controller", "PartsController", "def raw() { text('/mail/' + params.kind + '.gsp') }")
+                .artefact("Controller", "FolderController", "def raw() { new File('grails-app/views/mail').list() }")
+                .artefact("Controller", "PlainController", "def index() { render(view: '/mail/receipt') }")
+                .artefact("UrlMappings", "UrlMappings", """
+                        static mappings = {
+                            "/"(view: '/index')
+                            "/raw" { text = new File('grails-app/views/mail/other.gsp').text }
+                        }
+                        """)
+                .test("RawTest", "assert open('raw')").test("MailTest", "assert open('mail')")
+                .build();
+        assertEquals(Set.of("mail/receipt"), app.pagesOf("class:app/ReceiptController", "reads"));
+        assertEquals(Set.of("mail/_line"), app.pagesOf("class:app/ClosureController", "reads"));
+        Set<String> mail = Set.of("mail/receipt", "mail/_line", "mail/other");
+        assertEquals(mail, app.pagesOf("class:app/PartsController", "reads"));
+        assertEquals(mail, app.pagesOf("class:app/FolderController", "reads"));
+        assertEquals(Set.of(), app.pagesOf("class:app/PlainController", "reads"));
+        assertEquals(Set.of("mail/other"), app.pagesOf("class:app/UrlMappings", "reads"));
+        // What a controller renders still belongs to its route.
+        assertEquals(Set.of(), app.pagesOfClass("ReceiptController"));
+        assertTrue(app.pagesOf("route:controller-views/receipt", "renders")
+                .containsAll(Set.of("receipt/index", "receipt/show", "mail/receipt", "mail/other")));
+        assertEquals(Set.of("mail/receipt"), app.pagesOf("route:controller-views/plain", "renders"));
+
+        // The recording decides about the page, and the test that read its text is one of those that it names.
+        TreeMap<String, SortedSet<String>> ran = new TreeMap<>(Map.of(
+                "app.RawTest", new TreeSet<>(Set.of("app/RawTest", "app/ReceiptController", "app/PartsController",
+                        "app/FolderController")),
+                "app.MailTest", new TreeSet<>(Set.of("app/MailTest", "gsp_mail_receipt_gsp", "gsp_receipt_show_gsp"))));
+        RecordedUse recording = new RecordedUse(new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(),
+                new TreeSet<>(), ran, new TreeSet<>(), new TreeMap<>(), new TreeMap<>()),
+                List.of(app.graph(), app.graph()));
+        String receipt = "file:grails-app/views/mail/receipt.gsp";
+        assertEquals("gsp_mail_receipt_gsp", recording.pageOf(receipt));
+        assertEquals("app.FolderController", recording.readerThatRan("app.RawTest", receipt));
+        assertNull(recording.readerThatRan("app.MailTest", receipt));
+        String show = "file:grails-app/views/receipt/show.gsp";
+        assertEquals("gsp_receipt_show_gsp", recording.pageOf(show));
+        assertNull(recording.readerThatRan("app.RawTest", show));
     }
 
     /** An exact name does not hide the other pages that a continued constant can mean. */

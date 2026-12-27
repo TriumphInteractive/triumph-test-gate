@@ -611,7 +611,9 @@ part of another page at boot has boot methods of its own, and a page that gets a
 References still decide for added, deleted, renamed, and unanalyzable pages, for all other template engines, and for
 pages that a class may read as text (kind `reads`) if such a class, a class that inherits from it, or a class that refers to
 one of these directly has any boot method. The Grails adapter adds `class:X -> file:<page>` of kind `reads` next to `renders` if `X` or a nested
-class has a string constant with `.gsp` or `grails-app/views`; rendering needs neither. Known limit: code at boot that reads the
+class has a string constant with `.gsp` or `grails-app/views`; rendering needs neither. Controllers and URL mappings render
+through routes and get only `reads`, for the pages that such a constant itself means. If it means none, as `.gsp` alone, the
+other constants with a slash in `X` and its nested classes count too. Known limit: code at boot that reads the
 text of a page without such a constant, for example through a page locator, is not seen.
 Precompiled (`gsp_*`) and run-time compiled pages are the same here, because the merger translates the names.
 
@@ -1518,8 +1520,9 @@ otherwise the file starts the closure as before:
 
 1. The file has the same precompiled page class in base and head (kind `gsp-class`) and is analyzable in both. So an
    added, deleted, or renamed page and every template of another engine keep the closure.
-2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method. The rules for
-   boot views and the policy rule for layouts escalate as before.
+2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method, except that
+   `<clinit>()V` as the only one of the page class does not count (section 6, GSP files). The rules for boot views and the
+   policy rule for layouts escalate as before.
 3. The recording can show who read the file as text (`PageReaders`). Each class with an edge of kind `reads` to the file is
    a test class or was run by a test, and neither these classes, nor those that inherit from them, nor those that refer to
    one of these directly, have a boot method. They count together with their nested classes.
@@ -1558,9 +1561,12 @@ section 4 describes for class readers (a typed reference, or a string that is as
 `org/apache/maven/shared/verifier/`, `org/gradle/testkit/runner/`, and `org/gradle/tooling/`, `org/apache/maven/it/Verifier`,
 and `Java`, `ExecTask`, and `Execute` of `org/apache/tools/ant/taskdefs/`; or that calls `Runtime.exec`, also by name.
 Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the descriptor of the call decides: the name is
-`execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, or of unknown type, and there is no
-argument, one that can be a map, or two. The table of classic call sites has only names, so there every call of
-such a name counts, also `sql.execute(...)`. So does a string with such a name in a Groovy class, which is how method
+`execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, of unknown type, or of a type that
+these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, `Collection`, `RandomAccess`), and there is no
+argument, one that can be a map, or two. For `exec` the receiver is `Runtime`, a closure, which passes the call on, or of
+unknown type. A receiver with any other static type, such as a typed `Sql`, does not count. An untyped `js.exec(...)` of Geb
+does. Of 6,172 Groovy classes in the libraries of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. The table of classic call sites has only names, so there every call of
+such a name counts, also `sql.execute(...)` and `jobs.exec(...)`. So does a string with such a name in a Groovy class, which is how method
 pointers and the spread operator call. Such a wrong mark only costs precision. The node `route:processes` never counts
 as changed, so the edges do not affect any walk. They are ordinary edges, so the format of the graph is the same. A graph
 that was recorded before this change has none, and then those of the head graph count. Tested with the real JDK and Groovy classes and with stand-ins of the
