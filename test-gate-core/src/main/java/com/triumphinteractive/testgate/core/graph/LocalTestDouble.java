@@ -155,6 +155,8 @@ final class LocalTestDouble {
             }
         }
         // Keep the ordinary supertype link, owner references, all lambda edges and explicit test links.
-        edges.removeIf(edge -> edge.kind().equals(EdgeKinds.SUBTYPE) && candidates.containsKey(edge.target()));
+        edges.removeIf(edge -> edge.kind().equals(EdgeKinds.SUBTYPE) && (candidates.containsKey(edge.target())
+                || edge.target().startsWith(NodeIds.DISPATCH) && candidates.containsKey(
+                        NodeIds.CLASS + edge.target().substring(NodeIds.DISPATCH.length()))));
     }
 }

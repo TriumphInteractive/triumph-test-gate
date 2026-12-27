@@ -335,6 +335,9 @@ public final class GraphJson {
                     throw new JsonException("No edges for " + source);
                 }
                 do {
+                    if (kind.startsWith("+") && !kind.equals("+") && !kind.startsWith("++")) {
+                        throw new JsonException("Invalid edge kind " + kind);
+                    }
                     expect(JsonToken.START_ARRAY);
                     String previous = null;
                     while (in.nextToken() != JsonToken.END_ARRAY) {
