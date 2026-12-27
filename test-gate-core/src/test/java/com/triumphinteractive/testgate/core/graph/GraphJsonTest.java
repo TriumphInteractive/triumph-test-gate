@@ -32,7 +32,8 @@ class GraphJsonTest {
             new TreeSet<>(List.of("p.A")),
             new TreeSet<>(List.of("a")),
             new TreeMap<>(Map.of("b", "reason")),
-            new TreeMap<>(Map.of("c", "other reason")));
+            new TreeMap<>(Map.of("c", "other reason")),
+            new TreeSet<>(List.of("find", "save")));
 
     @Test
     void undecidedTestsMustBeTests() {
@@ -67,9 +68,9 @@ class GraphJsonTest {
     }
 
     @Test
-    void versionTwoIsRejectedBeforeItsClassFieldsAreInterpreted() {
-        String old = "{\"classes\":{\"p/A\":{\"obsolete\":true}},\"edges\":{},\"schemaVersion\":2}";
-        assertEquals("Unsupported schemaVersion 2 of the graph, this version of the gate reads 3.",
+    void oldVersionIsRejectedBeforeItsClassFieldsAreInterpreted() {
+        String old = "{\"classes\":{\"p/A\":{\"obsolete\":true}},\"edges\":{},\"schemaVersion\":3}";
+        assertEquals("Unsupported schemaVersion 3 of the graph, this version of the gate reads 4.",
                 assertThrows(JsonException.class, () -> GraphJson.parse(old)).getMessage());
     }
 
@@ -106,8 +107,8 @@ class GraphJsonTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "\"schemaVersion\":3 | \"schemaVersion\":1",
-        "\"schemaVersion\":3 | \"schemaVersion\":\"1\"",
+        "\"schemaVersion\":4 | \"schemaVersion\":1",
+        "\"schemaVersion\":4 | \"schemaVersion\":\"1\"",
         "\"commitSha\":null, | ",
         "\"commitSha\":null | \"commitSha\":null,\"extra\":1",
         "\"sourcesDigest\":\"d\" | \"sourcesDigest\":null",

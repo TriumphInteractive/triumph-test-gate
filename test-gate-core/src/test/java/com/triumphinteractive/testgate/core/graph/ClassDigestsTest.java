@@ -247,6 +247,8 @@ class ClassDigestsTest {
                     "@Deprecated private int help() { return 1; }", "private int help(@Deprecated int a) { return a; }",
                     "private int getHelp() { return 1; }", "private boolean isHelp() { return true; }",
                     "private Object readResolve() { return this; }", "private Object call() { return this; }",
+                    "private boolean asBoolean() { return true; }", "private Object plus(Object o) { return o; }",
+                    "private void init() { }", "private void beforeInsert() { }",
                     "private int help;")) {
                 assertNotEquals(shape, shape(language, source.formatted(other)), other);
             }
@@ -254,6 +256,9 @@ class ClassDigestsTest {
         assertNotEquals(shape("java", "class A { }"), shape("java", "class A { private native void help(); }"));
         assertNotEquals(java("class A { private void help() { } }").get("p/A").methodDigests(),
                 java("class A { private synchronized void help() { } }").get("p/A").methodDigests());
+        String generic = "class A { private static Object help(java.util.List<%s> values) { return values; } }";
+        assertNotEquals(java(generic.formatted("String")).get("p/A").methodDigests(),
+                java(generic.formatted("Integer")).get("p/A").methodDigests(), "a binder reads the type argument");
     }
 
     private String shape(String language, String source) throws IOException {

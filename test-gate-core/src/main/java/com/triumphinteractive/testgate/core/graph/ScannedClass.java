@@ -86,6 +86,7 @@ final class ScannedClass {
     final boolean startsProcess;
     /** Names by which the class may do so without a known receiver. */
     final SortedSet<String> processNames;
+    final DynamicCalls dynamicCalls;
 
     private ScannedClass(Path file, ClassNode node, References references, byte[] bytes, Budget budget) {
         this.file = file;
@@ -175,6 +176,7 @@ final class ScannedClass {
             startsProcess |= ClassicCalls.anyMatch(node, tables, ProcessStarters::isDynamicStart);
         }
         this.startsProcess = startsProcess;
+        this.dynamicCalls = DynamicCalls.of(node, tables);
         this.processNames = references.processNames;
         this.privateMember = LocalTestDouble.privateMember(node, self);
         this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);

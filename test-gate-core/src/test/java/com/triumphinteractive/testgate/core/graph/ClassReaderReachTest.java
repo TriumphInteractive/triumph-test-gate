@@ -154,7 +154,7 @@ class ClassReaderReachTest {
         DependencyGraph graph = base;
         base = new DependencyGraph(graph.commitSha(), graph.sourcesDigest(), graph.classes(), graph.edges(),
                 graph.tests(), graph.undecidedTests(), new TreeSet<>(Set.of(resource)), graph.unanalyzableFiles(),
-                graph.unknownUsers());
+                graph.unknownUsers(), graph.calledNames());
         changes.add(new ChangedFile(resource, Status.MODIFIED));
         selects(NONE);
     }

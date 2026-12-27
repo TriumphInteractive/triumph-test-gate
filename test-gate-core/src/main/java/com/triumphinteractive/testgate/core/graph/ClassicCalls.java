@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiPredicate;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -49,26 +50,61 @@ final class ClassicCalls {
         return false;
     }
 
+    /**
+     * Adds the names of all methods that the class calls.
+     *
+     * @return false if there is a method that this class does not understand
+     */
+    static boolean addNames(ClassNode node, GroovyTables tables, Set<String> others, Set<String> own) {
+        for (MethodNode method : node.methods) {
+            Map<AbstractInsnNode, String> sites = tables.callSites(method);
+            if (sites == null || !visit(method, sites, (site, name, call) -> {
+                switch (call.name) {
+                    case "call", "callSafe" -> others.add(name);
+                    case "callCurrent", "callCurrentSafe", "callStatic" -> own.add(name);
+                    default -> {
+                        // A property or a constructor.
+                    }
+                }
+            })) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private interface Visitor {
+        void call(AbstractInsnNode site, String name, MethodInsnNode call);
+    }
+
     /** @return null if the calls do not nest as expected */
     private static Boolean find(ClassNode node, MethodNode method, Map<AbstractInsnNode, String> sites,
             BiPredicate<String, String> test) {
+        boolean[] found = new boolean[1];
+        boolean known = visit(method, sites, (site, name, call) -> {
+            String descriptor = descriptor(node, site, call);
+            found[0] |= descriptor != null && test.test(name, descriptor);
+        });
+        return known ? found[0] : null;
+    }
+
+    /** @return false if the calls do not nest as expected */
+    private static boolean visit(MethodNode method, Map<AbstractInsnNode, String> sites, Visitor visitor) {
         Map<AbstractInsnNode, String> taken = new HashMap<>();
         sites.forEach((push, name) -> taken.put(next(push), name));
         Deque<AbstractInsnNode> open = new ArrayDeque<>();
-        boolean found = false;
         for (AbstractInsnNode instruction : method.instructions) {
             if (taken.containsKey(instruction)) {
                 open.push(instruction);
             } else if (instruction instanceof MethodInsnNode call && call.owner.equals(CALL_SITE)) {
                 if (open.isEmpty()) {
-                    return null;
+                    return false;
                 }
                 AbstractInsnNode site = open.pop();
-                String descriptor = descriptor(node, site, call);
-                found |= descriptor != null && test.test(taken.get(site), descriptor);
+                visitor.call(site, taken.get(site), call);
             }
         }
-        return open.isEmpty() ? found : null;
+        return open.isEmpty();
     }
 
     /** @return null for a call that is never one of a method of another object */

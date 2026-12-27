@@ -139,7 +139,7 @@ public final class GraphFixture {
 
     public DependencyGraph data(String commit) {
         return new DependencyGraph(commit, "sources", classes, edges, tests, undecided, files, unanalyzable,
-                unknownUsers);
+                unknownUsers, new TreeSet<>());
     }
 
     public static SortedSet<String> set(String... values) {

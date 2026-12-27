@@ -140,7 +140,7 @@ public final class TestFamily {
 
     /** Also the private ones that the shape leaves out, but not what the compiler made. */
     private static Set<String> ownMethods(ClassInfo info) {
-        return info.methodDigests().keySet().stream().filter(method -> method.indexOf('$') < 0)
+        return info.methodDigests().keySet().stream().filter(method -> method.lastIndexOf('$', method.indexOf('(')) < 0)
                 .collect(Collectors.toSet());
     }
 

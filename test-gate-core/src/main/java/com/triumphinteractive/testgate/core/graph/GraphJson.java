@@ -80,6 +80,7 @@ public final class GraphJson {
             out.writeObjectFieldStart("structure");
             Map<String, Integer> bodies = sharedBodies(graph);
             strings(out, "bodies", bodies.keySet());
+            strings(out, "calledNames", graph.calledNames());
             out.writeObjectFieldStart("classes");
             for (var entry : graph.classes().entrySet()) {
                 ClassInfo info = entry.getValue();
@@ -240,6 +241,8 @@ public final class GraphJson {
             expect(JsonToken.START_OBJECT);
             field("bodies");
             List<String> bodies = List.copyOf(strings());
+            field("calledNames");
+            SortedSet<String> called = strings();
             field("classes");
             SortedMap<String, ClassInfo> classes = new TreeMap<>();
             expect(JsonToken.START_OBJECT);
@@ -273,7 +276,8 @@ public final class GraphJson {
             expect(JsonToken.END_OBJECT);
             expect(null);
             return new DependencyGraph(commit, sources, Collections.unmodifiableSortedMap(classes), edges,
-                    Collections.unmodifiableSortedMap(tests), undecided, declared, unanalyzable, unknown);
+                    Collections.unmodifiableSortedMap(tests), undecided, declared, unanalyzable, unknown,
+                    called);
         }
 
         private void version() throws IOException {

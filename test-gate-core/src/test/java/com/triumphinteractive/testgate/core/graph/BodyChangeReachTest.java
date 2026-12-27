@@ -500,6 +500,26 @@ class BodyChangeReachTest {
         assertTrue(full.getMessage().contains("BOOT_SHAPE_CHANGED"), full::getMessage);
     }
 
+    /** The recorder saw no method of the project behind the call, and the caller does not change. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void newPrivateMethodThatGroovyCallsFromAnotherClassIsAChangeOfTheShape(boolean classicCallSites) throws Exception {
+        project.classicCallSites = classicCallSites;
+        project.write("src/main/groovy/p/Page.groovy",
+                "package p; class Page { java.text.DateFormat dates; def show(day) { dates.format(day) } }");
+        String source = "public class Dates extends java.text.SimpleDateFormat { %s }";
+        project("Dates", source.formatted(""));
+        tests("class PageTest { @Test void test() { new Page().show(null); } }");
+        ran("p.PageTest", "p/PageTest", "p/Page");
+        bootMethods.put("p/Dates", new TreeSet<>(Set.of("<init>()V")));
+
+        assertEquals(Set.of(), afterEdit("Dates", source.formatted("private String year(java.sql.Date day) { return null; }")));
+        project("Dates", source.formatted("private String format(java.sql.Date day) { return null; }"));
+        project.compile();
+        AssertionError full = assertThrows(AssertionError.class, () -> select("src/main/java/p/Dates.java"));
+        assertTrue(full.getMessage().contains("BOOT_SHAPE_CHANGED"), full::getMessage);
+    }
+
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */
     @Test
     void changedSubtypeReachesTestsThatInspectTheSealedType() throws Exception {

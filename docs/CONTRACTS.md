@@ -113,9 +113,10 @@ unless the owner did more at boot than being created (section 6).
   only the timestamp field and the instruction that initializes it.
 - A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
   concrete class of a test source set that has one counts as a test.
-- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 3.
+- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 4.
   Earlier versions require a new baseline. The keys in every object and the strings in every array are in increasing
   UTF-16 order, without duplicates. After `schemaVersion` and `sourcesDigest`, `structure` holds the graph.
+  `structure.calledNames` has the names of the calls that the private helpers below need.
   A method body digest that occurs once is a string. Repeated digests are stored once in `structure.bodies` and
   referred to by zero-based integer index. Both forms preserve the complete digest of each method.
   Edges are grouped by source and kind. The kind `+` stores matching `type` and `dispatch` lists once, with
@@ -128,12 +129,16 @@ unless the owner did more at boot than being created (section 6).
   of the entries `sourceFiles` of its `coverage.json` instead (**Changed**), which a key protects (section 5): the
   plain digest of all files would let somebody test a guess about a local file with few possible contents.
 - **Private helpers (New):** a private method with a body and without annotations is no part of the shape, only of the
-  method digests, with its flags (`ClassDigests.isHelper`). Only code of the class can call it, so a new one, a deleted one,
-  and another signature count as a change of the bodies that call it. Methods that something finds by their names stay in
-  the shape: accessors, `call`, `main`, the hooks of serialization, and those of Groovy for missing members. A dynamic
-  call of Groovy finds private methods too, so the change counts as one of the shape if a method or field with that name is
-  in the class on both sides, or in a class of the project above or below it (`Relatives`). A library above the class is
-  not checked. The rules for edits of tests compare these methods as before (`TestFamily.sameShapes`).
+  method digests, with its flags, signature, and exceptions (`ClassDigests.isHelper`). A new one, a deleted one, and another
+  signature count as a change of the bodies that call it. Methods that something finds by their names stay in the shape:
+  accessors, conversions, operators, `call`, `main`, and the hooks of serialization, of the lifecycle of beans and domain
+  classes, and of Groovy for missing members. A dynamic call of Groovy finds private methods of other classes too. So
+  the change counts as one of the shape if a method or field with that name is in the class on both sides or in a class of
+  the project above or below it, or if `calledNames` of one of the two graphs has the name (`Relatives`). That list has
+  every name that Groovy code of the project calls dynamically on an object other than itself, or on itself if no
+  class of the same source declares such a method (`DynamicCalls`). A name that only exists as a text while the code
+  runs is not found. The rules for edits of tests also compare the names and descriptors of these methods
+  (`TestFamily.sameShapes`).
 - **Constants (Changed):** no source heuristic. A changed constant is part of the shape digest of its class, and every
   class that inlined it has a different body digest in the head graph. The selector compares *all* class digests of base
   and head, so inlined constants are found exactly.

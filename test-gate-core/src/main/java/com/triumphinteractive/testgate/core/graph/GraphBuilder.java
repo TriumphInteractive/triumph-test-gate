@@ -135,7 +135,8 @@ public final class GraphBuilder {
                 Collections.unmodifiableSortedSet(undecidedTests),
                 Collections.unmodifiableSortedSet(declared),
                 joined(unanalyzable),
-                joined(unknownUsers));
+                joined(unknownUsers),
+                Collections.unmodifiableSortedSet(DynamicCalls.names(definitions())));
     }
 
     private static SortedMap<String, String> joined(SortedMap<String, SortedSet<String>> reasons) {

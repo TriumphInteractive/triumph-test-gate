@@ -94,6 +94,6 @@ class RuntimePagesTest {
             }
         }
         return new DependencyGraph("0".repeat(40), "sources", classes, edges, new TreeMap<>(Map.of()),
-                new TreeSet<>(), files, new TreeMap<>(), new TreeMap<>());
+                new TreeSet<>(), files, new TreeMap<>(), new TreeMap<>(), new TreeSet<>());
     }
 }

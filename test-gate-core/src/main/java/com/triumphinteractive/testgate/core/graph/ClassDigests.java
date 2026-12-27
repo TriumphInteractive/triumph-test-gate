@@ -63,12 +63,16 @@ final class ClassDigests {
             "org/grails/gsp/CompileStaticGroovyPage", "org/grails/gsp/ModelRecordingGroovyPage");
 
     /**
-     * Private methods that something can call without a trace of it in the class: serialization, the launcher of Java,
-     * and Groovy, which finds private methods too, for a property, a call of an object, or a missing member.
+     * Private methods that something can call without their name in the code of the project: serialization, the launcher
+     * of Java, the lifecycle of beans and domain classes, and Groovy, which finds private methods too, for a property, a
+     * missing member, a condition, or an operator. Other calls by a name are in {@link DependencyGraph#calledNames}.
      */
-    private static final Pattern CALLED_BY_NAME = Pattern.compile("(get|set|is)[^a-z].*|get|set|call|doCall|main|asType"
-            + "|(property|method)Missing|invokeMethod|readObject|readObjectNoData|writeObject|readResolve|writeReplace"
-            + "|.*[$<].*");
+    private static final Pattern CALLED_BY_NAME = Pattern.compile("(get|set|is|before|after|on)[^a-z].*|get|set|main"
+            + "|init|destroy|close|configure|call|doCall|(property|method)Missing|invokeMethod"
+            + "|readObject|readObjectNoData|writeObject|readResolve|writeReplace|readExternal|writeExternal"
+            + "|equals|compareTo|compare|hashCode|toString|clone|finalize|as[^a-z].*|to[^a-z].*|iterator|size|length"
+            + "|plus|minus|multiply|div|intdiv|mod|remainder|power|next|previous|positive|negative|bitwiseNegate"
+            + "|and|or|xor|implies|leftShift|rightShift|rightShiftUnsigned|contains|containsKey|putAt|.*[$<].*");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
@@ -147,8 +151,9 @@ final class ClassDigests {
     }
 
     /**
-     * A private method that only code of the class around it can call. It belongs to the bodies that call it: no framework
-     * and no other class can see that it is new, is gone, or has another signature.
+     * A private method that nothing finds but code that calls it by its name. It belongs to the bodies that call it: no
+     * framework can see that it is new, is gone, or has another signature. Whether code of another class calls the name
+     * takes both graphs, see {@code Relatives}.
      */
     static boolean isHelper(MethodNode method) {
         return (method.access & Opcodes.ACC_PRIVATE) != 0 && (method.access & Opcodes.ACC_SYNTHETIC) == 0
@@ -254,8 +259,8 @@ final class ClassDigests {
         inProgress.add(key);
         Text text = new Text();
         if (isHelper(method)) {
-            // The shape does not have it, and the calls do not show whether it is synchronized.
-            text.add("helper", method.access);
+            // The shape does not have it, and the calls do not show its flags or the type arguments of its signature.
+            methodShape(text, method);
         }
         Map<AbstractInsnNode, String> callSites = tables.callSites(method);
         if (callSites == null) {

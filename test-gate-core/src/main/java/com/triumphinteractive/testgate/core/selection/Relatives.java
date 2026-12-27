@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.core.selection;
 
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
+import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -14,17 +15,22 @@ import java.util.Set;
 /** The classes of the project above and below a class. */
 final class Relatives {
 
-    private final List<? extends Map<String, ClassInfo>> graphs;
+    private final List<Map<String, ClassInfo>> graphs = new ArrayList<>();
+    private final Set<String> calledNames = new HashSet<>();
     /** From a type to its direct subtypes, made for the first question. */
     private Map<String, Set<String>> heirs;
 
-    Relatives(List<? extends Map<String, ClassInfo>> graphs) {
-        this.graphs = graphs;
+    Relatives(DependencyGraph base, DependencyGraph head) {
+        for (DependencyGraph graph : List.of(base, head)) {
+            graphs.add(graph.classes());
+            calledNames.addAll(graph.calledNames());
+        }
     }
 
     /**
-     * Whether a method that only one of the two has shares its name with a method that both have, with a field, or with a
-     * member of a relative. What the compiler made has names of its own.
+     * Whether a method that only one of the two has shares its name with a method that both have, with a field, with a
+     * member of a relative, or with a dynamic call on an object of unknown type. What the compiler made has names of its
+     * own.
      */
     boolean shareAName(ClassInfo before, ClassInfo after) {
         Set<String> onlyOne = new HashSet<>(before.methodDigests().keySet());
@@ -36,6 +42,9 @@ final class Relatives {
         names.removeIf(name -> name.indexOf('$') >= 0 || name.indexOf('<') >= 0);
         if (names.isEmpty()) {
             return false;
+        }
+        if (names.stream().anyMatch(calledNames::contains)) {
+            return true;
         }
         Set<String> others = names(both);
         others.addAll(before.fields());
