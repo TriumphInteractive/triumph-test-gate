@@ -52,6 +52,7 @@ final class BootRules {
     /** For each graph, the page classes of each GSP file node. */
     private final List<Map<String, TreeSet<String>>> pagesOfFiles = new ArrayList<>();
     private final Set<String> readAsText = new HashSet<>();
+    private final SortedSet<String> bootReaders = new TreeSet<>();
 
     BootRules(CoverageBaseline baseline, DependencyGraph base, DependencyGraph head, LibraryAnnotations libraries) {
         this.baseline = baseline;
@@ -76,6 +77,9 @@ final class BootRules {
                     add(pagesOfFile, edge.target(), edge.source().substring(NodeIds.CLASS.length()));
                 } else if (edge.kind().equals(EdgeKinds.READS)) {
                     readAsText.add(edge.target());
+                } else if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)
+                        && isBoot(edge.source().substring(NodeIds.CLASS.length()))) {
+                    bootReaders.add(edge.source());
                 }
                 if (edge.source().equals(NodeIds.GRAILS_ARTEFACTS) && edge.kind().equals(EdgeKinds.NAME)) {
                     foundByConvention.add(edge.target().substring(NodeIds.CLASS.length()));
@@ -124,21 +128,10 @@ final class BootRules {
         if (seen == null) {
             return List.of();
         }
-        SortedMap<String, Reason> reasons = new TreeMap<>();
-        for (DependencyGraph graph : graphs) {
-            for (Edge edge : graph.edges()) {
-                if (edge.kind().equals(EdgeKinds.SCANS) && edge.source().startsWith(NodeIds.CLASS)) {
-                    String name = edge.source().substring(NodeIds.CLASS.length());
-                    if (isBoot(name)) {
-                        reasons.put(name, new Reason("BOOT_READS_CLASSES", edge.source(), dotted(name)
-                                + " reads the classes of the project and " + SHARED + ". "
-                                + NodeIds.describe(seen) + " changed.",
-                                List.of(seen, NodeIds.PROJECT_CLASSES, edge.source())));
-                    }
-                }
-            }
-        }
-        return List.copyOf(reasons.values());
+        return bootReaders.stream().map(node -> new Reason("BOOT_READS_CLASSES", node,
+                dotted(node.substring(NodeIds.CLASS.length())) + " reads the classes of the project and "
+                        + SHARED + ". " + NodeIds.describe(seen) + " changed.",
+                List.of(seen, NodeIds.PROJECT_CLASSES, node))).toList();
     }
 
     /**
@@ -160,8 +153,8 @@ final class BootRules {
             Set<String> classes = pagesOfFiles.get(i).get(fileNode);
             if (classes == null
                     || graphs.get(i).unanalyzableFiles().containsKey(fileNode.substring(NodeIds.FILE.length()))
-                    || baseline.bootMethods().keySet().stream().anyMatch(ran -> classes.stream()
-                            .anyMatch(page -> ran.equals(page) || ran.startsWith(page + "$")))) {
+                    || classes.stream().anyMatch(page -> isBoot(page)
+                            || !baseline.bootMethods().subMap(page + "$", page + "%").isEmpty())) {
                 return false;
             }
         }

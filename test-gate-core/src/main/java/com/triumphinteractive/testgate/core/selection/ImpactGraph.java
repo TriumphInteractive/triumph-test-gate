@@ -12,7 +12,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -88,9 +87,18 @@ public final class ImpactGraph {
             return List.of();
         }
         String controller = controllerNode.substring(NodeIds.CLASS.length());
-        return coverage.bootMethods().entrySet().stream()
-                .filter(ran -> ran.getKey().equals(controller) || ran.getKey().startsWith(controller + "$"))
-                .filter(ran -> BootRules.moreThanWiring(ran.getValue())).map(Map.Entry::getKey).toList();
+        var boot = coverage.bootMethods();
+        List<String> active = new ArrayList<>();
+        if (boot.containsKey(controller) && BootRules.moreThanWiring(boot.get(controller))) {
+            active.add(controller);
+        }
+        // '%' immediately follows '$' in the sorted map, so this range contains exactly the nested classes.
+        boot.subMap(controller + "$", controller + "%").forEach((name, methods) -> {
+            if (BootRules.moreThanWiring(methods)) {
+                active.add(name);
+            }
+        });
+        return active;
     }
 
     /**

@@ -120,6 +120,46 @@ class ImpactSelectorTest {
         return selection;
     }
 
+    @Test
+    void pageAndControllerLookupsDoNotScanEveryBootClassForEachFile() {
+        class BootMethods extends TreeMap<String, SortedSet<String>> {
+            private static final long serialVersionUID = 1L;
+            int scans;
+
+            @Override
+            public Set<String> keySet() {
+                scans++;
+                return super.keySet();
+            }
+
+            @Override
+            public Set<Map.Entry<String, SortedSet<String>>> entrySet() {
+                scans++;
+                return super.entrySet();
+            }
+        }
+        BootMethods methods = new BootMethods();
+        Set<String> files = new TreeSet<>();
+        for (int i = 0; i < 50; i++) {
+            String file = "file:page" + i;
+            files.add(file);
+            base.edge("class:Page" + i, file, EdgeKinds.GSP_CLASS)
+                    .edge("route:views/" + i, "class:Controller" + i, EdgeKinds.ROUTE_OWNER);
+            methods.put("Controller" + i, set("<init>()V"));
+        }
+        methods.put("Controller1$Helper$Nested", set("show()V"));
+        methods.put("Page1$Nested", set("run()V"));
+        methods.put("Page10Extra", set("run()V"));
+        CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), methods, initialized, coverage,
+                contextTests, inventory, new TreeMap<>());
+        BootRules rules = new BootRules(baseline, base.data("b"), head().data(null), new LibraryAnnotations(List.of()));
+        assertEquals(Set.of("file:page1"), rules.mayMatterAtBoot(files));
+        ImpactGraph graph = new ImpactGraph(List.of(base.data("b")), baseline);
+        assertEquals(Set.of("route:views/1", "class:Controller1$Helper$Nested"),
+                graph.atBoot(Set.of("route:views/1")).nodes());
+        assertTrue(methods.scans <= 3, "full boot map lookups: " + methods.scans);
+    }
+
     /** BTest is still a class, and the graph finds no test in it any more. */
     @Test
     void classThatLostItsTestsIsNoTestIfThePlanNamesTheEdit() {
