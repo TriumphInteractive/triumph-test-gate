@@ -43,8 +43,12 @@ public final class ImpactGraph {
             coverage.testCoverage().forEach((test, classes) -> classes.forEach(name ->
                     edges.add(new Edge(NodeIds.testNode(test), NodeIds.classNode(name), COVERAGE))));
         }
+        Set<String> lastingPages = lastingPages(graphs);
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
+                if (edge.kind().equals(EdgeKinds.MAY_RENDER) && lastingPages.contains(edge.target())) {
+                    continue;
+                }
                 // A caller in one graph may need an implementation that exists only in the other.
                 if (edge.kind().equals(EdgeKinds.DISPATCH) && edge.target().startsWith(NodeIds.DISPATCH)
                         && !dispatch.contains(edge.target())) {
@@ -77,6 +81,25 @@ public final class ImpactGraph {
         }
         atBootOnly = new ReverseClosure(List.of(atBoot), Set.of());
         withOwners = new ReverseClosure(List.of(edges), Set.of());
+    }
+
+    /** Files with a page class in every graph. One graph alone does not say which pages are new. */
+    private static Set<String> lastingPages(List<DependencyGraph> graphs) {
+        Set<String> result = new HashSet<>();
+        for (int i = 0; i < graphs.size() && graphs.size() > 1; i++) {
+            Set<String> pages = new HashSet<>();
+            for (Edge edge : graphs.get(i).edges()) {
+                if (edge.kind().equals(EdgeKinds.GSP_CLASS) && edge.target().startsWith(NodeIds.FILE)) {
+                    pages.add(edge.target());
+                }
+            }
+            if (i == 0) {
+                result.addAll(pages);
+            } else {
+                result.retainAll(pages);
+            }
+        }
+        return result;
     }
 
     /** An edge of a method, see {@link EdgeKinds#inMethod}, does nothing at boot if the recorder did not see it run. */

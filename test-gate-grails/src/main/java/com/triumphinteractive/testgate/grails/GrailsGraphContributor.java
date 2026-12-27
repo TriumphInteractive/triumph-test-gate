@@ -36,11 +36,6 @@ public final class GrailsGraphContributor implements GraphContributor {
     static final String ADAPTER = "grails";
     private static final Pattern NO_NAME = Pattern.compile("[/.\\s]*");
     private static final Pattern PLACEHOLDER = Pattern.compile("[%{]");
-    /**
-     * Class to a page whose name a string of the class can begin, although nothing shows that the class continues this
-     * string or has to do with pages. It matters only for an added page: the recording knows who used the others.
-     */
-    static final String MAY_RENDER = "may-render";
 
     @Override
     public String adapter() {
@@ -316,7 +311,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                     }
                 }
                 possible.removeAll(found);
-                possible.forEach(view -> sink.edge(node, viewFiles.get(view), MAY_RENDER));
+                possible.forEach(view -> sink.edge(node, viewFiles.get(view), EdgeKinds.MAY_RENDER));
                 if (renders) {
                     render(node, found, pageContext);
                 }

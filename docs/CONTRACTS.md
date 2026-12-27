@@ -1193,8 +1193,8 @@ by `_`; the code source is `file:/groovy/script`.
   - A class puts texts together if it or a class nested in it concatenates strings in Java, calls `plus`, `concat`,
     `<<`, `append`, `insert`, `join`, `format`, or `sprintf` on a text or by a dynamic call of Groovy, or has a GString
     that continues a value. The byte code does not show which constant such a call continues, so in any other class of
-    this kind each constant with a slash gives edges of the kind `may-render` to the pages whose names it can begin. They
-    matter only for an added page. The selector follows them like any other edge.
+    this kind each constant with a slash gives edges of the kind `may-render` to the pages whose names it can begin. The
+    selector follows them only for a page that base or head does not have: the recording knows who used the others.
   - `/contact` in a class without any of this is an address and gives no edge, unless a page has exactly this name. A
     constant of only slashes, dots, and spaces names nothing. `grails-app/views/` still stands for every page in every
     class, because a class can get the rest of the path from another one.

@@ -38,6 +38,12 @@ public final class EdgeKinds {
     /** Compiled page class to its GSP file, and back. */
     public static final String GSP_CLASS = "gsp-class";
 
+    /**
+     * Class to a page whose name it may put together from parts. It counts for an added or deleted page only: the
+     * recording shows which tests ran a page that existed all along.
+     */
+    public static final String MAY_RENDER = "may-render";
+
     private EdgeKinds() {
     }
 
