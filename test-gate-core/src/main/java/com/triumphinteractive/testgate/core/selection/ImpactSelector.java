@@ -634,6 +634,12 @@ public final class ImpactSelector {
                 return new Reason("DEPENDENCY_CHANGED", node, "It refers to " + NodeIds.describe(page)
                         + " itself, which changed. It did not render it in the recording.", List.of(page, node));
             }
+            String reader = recording.readerThatRan(test, page);
+            if (reader != null) {
+                return new Reason("DEPENDENCY_CHANGED", node, "It ran " + reader + " in the recording, which can read "
+                        + NodeIds.describe(page) + " as text, and that changed.",
+                        List.of(page, NodeIds.classNode(reader), node));
+            }
         }
         return null;
     }

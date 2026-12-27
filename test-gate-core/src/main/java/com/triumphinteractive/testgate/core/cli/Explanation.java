@@ -92,7 +92,7 @@ final class Explanation {
             out.accept(walk.contains(node) ? pathFrom(fileNode, walk, node)
                     : "No path from " + path + " to " + test);
             if (recordingDecides && walk.contains(node) && !withoutBodies.contains(node)
-                    && whySelected(test, types, fileNode) == null) {
+                    && whySelected(test, types, fileNode, page) == null) {
                 out.accept(test + (page == null ? " did not run " + String.join(" or ", types)
                         : " did not render " + path) + " in the recording and does not refer to it itself. So a"
                         + change.substring(1) + " does not select it by this path" + SETTING + ".");
@@ -107,7 +107,7 @@ final class Explanation {
             for (String node : tests) {
                 String name = node.substring(NodeIds.TEST.length());
                 String why = withoutBodies.contains(node) ? name + " reaches the file itself."
-                        : whySelected(name, types, fileNode);
+                        : whySelected(name, types, fileNode, page);
                 if (why != null) {
                     chosen.add(why);
                 }
@@ -123,7 +123,7 @@ final class Explanation {
     }
 
     /** Why such a change selects a test that is connected with the classes or the page, or {@code null}. */
-    private String whySelected(String test, Set<String> types, String fileNode) {
+    private String whySelected(String test, Set<String> types, String fileNode, String page) {
         for (String type : types) {
             if (recording.ran(test, type)) {
                 return test + " ran " + type + " in the recording.";
@@ -141,7 +141,8 @@ final class Explanation {
         if (recording.refers(test, fileNode)) {
             return test + " refers to the file itself.";
         }
-        return null;
+        String reader = page == null ? null : recording.readerThatRan(test, fileNode);
+        return reader == null ? null : test + " ran " + reader + " in the recording, which can read the file as text.";
     }
 
     /** A path that begins at the node of all classes says nothing about the file, so the file goes before it. */
