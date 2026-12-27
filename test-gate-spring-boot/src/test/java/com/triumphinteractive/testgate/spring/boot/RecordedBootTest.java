@@ -366,7 +366,7 @@ class RecordedBootTest {
         assertEquals(List.of("<init>()V", "supportsParameter(Lorg/springframework/core/MethodParameter;)Z"),
                 boot.get("OwnResolver"), shard::toString);
         assertEquals(List.of("resolver()Z"), boot.get("Chosen"), shard::toString);
-        assertUses(shard, "ResolverSecondRecorded", List.of("Greeting", "CountedLog", "OwnInterceptor", "Used"),
+        assertUses(shard, "ResolverSecondRecorded", List.of("Greeting", "OwnHandler", "OwnInterceptor", "Used"),
                 List.of("OwnResolver", "Chosen"));
         assertUses(shard, "ResolverThirdRecorded", List.of("OwnResolver", "Used"), List.of("Chosen"));
         assertEquals(null, boot.get("Used"), shard::toString);
@@ -375,7 +375,7 @@ class RecordedBootTest {
         // The bean of a request ends with it.
         assertTrue(!boot.get("ResolverConfiguration").contains("basket()Ljava/lang/StringBuilder;"), shard::toString);
         // Asked for every call, so every test class enters it.
-        assertEquals(List.of("<init>()V"), boot.get("CountedLog"), shard::toString);
+        assertEquals(List.of("<init>()V"), boot.get("OwnHandler"), shard::toString);
     }
 
     /** The second test class gets the result from the cache. Behind an interface of the JDK, nothing else leads to it. */
