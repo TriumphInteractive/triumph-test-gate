@@ -138,7 +138,7 @@ class BoundBaselineTest {
             EngineProject project = project("old-" + part);
             Path file = project.root.resolve(".test-gate/baseline/" + part + ".json");
             String text = Files.readString(file);
-            int current = part.equals("graph") ? 3 : 2;
+            int current = part.equals("graph") ? 4 : 2;
             String old = text.replaceFirst("\"schemaVersion\":\\s*" + current, "\"schemaVersion\": 1")
                     .replaceAll("\"(abstractType|spockFeatures)\":\\s*[^,]*,\\s*", "");
             assertEquals(part.equals("graph"), text.contains("\"abstractType\"") && !old.contains("\"abstractType\""));
