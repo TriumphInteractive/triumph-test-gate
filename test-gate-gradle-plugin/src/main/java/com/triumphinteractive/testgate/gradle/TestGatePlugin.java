@@ -162,6 +162,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
     /** Everything that needs the project. Nothing of it is reachable from a task action. */
     private static final class Wiring {
 
+        private static final String DECLARE_PRODUCER = "Let the class directories of the test task say which task "
+                + "builds them: use the classesDirs of a source set, or declare it with "
+                + "testClassesDirs = files(<directory>).builtBy(<task>).";
+
         private final Project project;
         private final TestGateExtension extension;
         private final FileCollection tools;
@@ -178,6 +182,12 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private final Map<String, List<String>> producerOutputs = new TreeMap<>();
         private final Map<String, List<String>> producerDependencies = new TreeMap<>();
+        /** What the class directories and the class path of a test task say about the tasks that build them. */
+        private final Map<Test, Set<Task>> classesBuilders = new HashMap<>();
+        private final Map<Test, Set<Task>> classPathBuilders = new HashMap<>();
+        private Set<Task> declaredWriters = Set.of();
+        /** Test task path to its class directories that no known task writes. */
+        private final Map<String, List<String>> unknownProducers = new TreeMap<>();
         private List<Object> gateFiles;
         private TaskProvider<TestGateGraph> graph;
         private TaskProvider<TestGatePlan> plan;
@@ -331,7 +341,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 String description, Action<? super T> action) {
             return engineTask(name, type, description, task -> {
                 describeLayout(task.getProjectLayout(), this::describe);
-                task.dependsOn((Callable<Object>) this::classesDirs, (Callable<Object>) this::classesTasks);
+                task.dependsOn((Callable<Object>) this::classesDirs, (Callable<Object>) this::classesTasks,
+                        (Callable<Object>) this::classesProducers);
                 task.getGateFiles().from(gateFiles);
                 task.getAllGateFiles().set(allGateFiles);
                 task.usesService(allGateFiles);
@@ -404,7 +415,75 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private List<Object> classpaths() {
-            return testTasks().stream().<Object>map(Test::getClasspath).toList();
+            List<Test> tests = testTasks();
+            if (!isolated()) {
+                tests.forEach(test -> classPathBuilders.put(test, builders(test, test.getClasspath())));
+            }
+            return tests.stream().<Object>map(Test::getClasspath).toList();
+        }
+
+        /**
+         * The tasks that write the class directories of the test tasks. A directory can be a plain file that does
+         * not say who writes it, while the test task depends on that task itself. The graph has to wait for it, too:
+         * otherwise it would not have these tests, and nobody would miss them.
+         */
+        private Set<Task> classesProducers() {
+            Set<Task> result = new HashSet<>();
+            if (isolated()) {
+                // Isolated projects may not ask for dependencies.
+                return result;
+            }
+            declaredWriters = builders(null, project.files(classesDirs()));
+            Set<File> known = new HashSet<>();
+            for (SourceSet sourceSet : sources.sourceSetsWithTests()) {
+                known.addAll(sourceSet.getOutput().getClassesDirs().getFiles());
+            }
+            for (Test test : testTasks()) {
+                Set<Task> builders = builders(test, test.getTestClassesDirs());
+                classesBuilders.put(test, builders);
+                Set<File> plain = new HashSet<>(test.getTestClassesDirs().getFiles());
+                plain.removeAll(known);
+                plain.removeIf(directory -> builders.stream().anyMatch(task -> writes(task, Set.of(directory))));
+                if (!plain.isEmpty()) {
+                    result.addAll(writersBefore(test, plain));
+                }
+            }
+            return result;
+        }
+
+        /**
+         * Only while Gradle puts the task graph together: once it is ready, Gradle refuses to look up a task of
+         * another project by its path.
+         */
+        private static Set<Task> builders(Test test, FileCollection files) {
+            return new HashSet<>(files.getBuildDependencies().getDependencies(test));
+        }
+
+        /** The tasks that a test task depends on, directly or not, and that write to one of the directories. */
+        private Set<Task> writersBefore(Test test, Set<File> directories) {
+            Set<Task> result = new HashSet<>();
+            Set<Task> seen = new HashSet<>(Set.of(test));
+            Deque<Task> open = new ArrayDeque<>(seen);
+            while (!open.isEmpty()) {
+                Task task = open.remove();
+                for (Task dependency : task.getTaskDependencies().getDependencies(task)) {
+                    // The tasks of the gate ask this method. A task of another build is not ours to look into before
+                    // the task graphs are ready; observeWriters does that.
+                    if (dependency instanceof EngineTask || dependency.getProject().getGradle() != project.getGradle()
+                            || !seen.add(dependency)) {
+                        continue;
+                    }
+                    if (writes(dependency, directories)) {
+                        result.add(dependency);
+                    }
+                    open.add(dependency);
+                }
+            }
+            return result;
+        }
+
+        private boolean isolated() {
+            return features.getIsolatedProjects().getActive().get();
         }
 
         /** Tells what the entries of a test class path are. A gate run has no recorder. */
@@ -584,6 +663,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 test.getOutputs().file(owners).withPropertyName("testGateOwners");
                 TaskRun run = new TaskRun(state, marker(test), reports(test).get().getAsFile(), owners,
                         project.getProjectDir(), classPaths, lateProducers.getOrDefault(test, Set.of()),
+                        unknownProducers.getOrDefault(test.getPath(), List.of()),
                         extension.getComparedSystemProperties().get(), current);
                 if (gating) {
                     GatedTest.configure(test, selection, run, current);
@@ -628,7 +708,16 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<Task> seen = new HashSet<>(open);
             while (!open.isEmpty()) {
                 Task task = open.remove();
-                for (Task dependency : task.getTaskDependencies().getDependencies(task)) {
+                Set<Task> direct = new HashSet<>(directDependencies(task));
+                try {
+                    // Gradle documents the dependencies in the task graph as a part of that graph. The versions that we
+                    // test also have the excluded ones there. Another version may not, so ask the task as well.
+                    direct.addAll(task.getTaskDependencies().getDependencies(task));
+                } catch (RuntimeException e) {
+                    // It depends on a task of another project by its path. Gradle cannot look that up any more.
+                    project.getLogger().debug("The test gate asks only the task graph about {}", task.getPath(), e);
+                }
+                for (Task dependency : direct) {
                     if (!seen.add(dependency)) {
                         continue;
                     }
@@ -648,6 +737,16 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return task.getProject().getGradle().getTaskGraph().hasTask(task);
         }
 
+        /** Of a scheduled task, as Gradle has already resolved them. Transitive dependencies are not in it. */
+        private static Set<Task> directDependencies(Task task) {
+            try {
+                return task.getProject().getGradle().getTaskGraph().getDependencies(task);
+            } catch (IllegalStateException e) {
+                // Its build has already run it, for the plugins of this one, and keeps only the names of its tasks.
+                return new HashSet<>(task.getTaskDependencies().getDependencies(task));
+            }
+        }
+
         /** The path of a task, which only tells tasks of one build apart. */
         private String taskName(Task task) {
             if (task.getProject().getGradle() == project.getGradle()) {
@@ -658,8 +757,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private Map<Test, Set<String>> observeProducers(TaskExecutionGraph taskGraph, List<Test> planned) {
-            boolean isolated = features.getIsolatedProjects().getActive().get();
-            Set<String> writers = observeWriters(taskGraph, isolated);
+            boolean isolated = isolated();
+            Set<String> writers = observeWriters(taskGraph, isolated, planned);
             // Isolated projects may not ask for dependencies. The plan and recording say what is unknown.
             Set<Task> upstream = isolated ? Set.of() : classPathDependencies();
             Set<String> classPath = observeOutputs(upstream, writers, true);
@@ -684,16 +783,18 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return late;
         }
 
-        private Set<String> observeWriters(TaskExecutionGraph taskGraph, boolean isolated) {
+        private Set<String> observeWriters(TaskExecutionGraph taskGraph, boolean isolated, List<Test> planned) {
             Set<File> outputs = outputDirs().keySet();
             Set<Task> writers = new HashSet<>();
+            Set<Task> before = isolated ? Set.of() : dependencies(List.of(graph.get()), task -> true).keySet();
+            // Includes a shared suite compiled by another project, also behind a task that only depends on others.
+            writers.addAll(declaredWriters);
+            before.stream().filter(task -> !(task instanceof EngineTask) && declaresOutputIn(task, outputs))
+                    .forEach(writers::add);
             if (!isolated) {
-                // Includes a shared suite compiled by another project. The graph depends on these directories.
-                writers.addAll(project.files(classesDirs()).getBuildDependencies().getDependencies(null));
+                requireNoLateWriters(planned, before);
             }
             // By name so that no task outside the graph is configured.
-            Set<Task> before = isolated ? Set.of() : dependencies(List.of(graph.get()),
-                    task -> task.getProject().equals(project)).keySet();
             for (String name : project.getTasks().getNames()) {
                 if (!taskGraph.hasTask(project.absoluteProjectPath(name))) {
                     continue;
@@ -719,15 +820,46 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 }
             }
             graph.get().getProducers().set(names);
+            findUnknownProducers(writers);
+            graph.get().getUnknownProducers().set(unknownProducers);
+            graph.get().getOtherProjectsUnknown().set(isolated);
             return names;
+        }
+
+        /** Tasks of this project are checked by name. These are the others, for example of an included build. */
+        private void requireNoLateWriters(List<Test> planned, Set<Task> before) {
+            for (Test test : planned) {
+                Set<File> directories = test.getTestClassesDirs().getFiles();
+                for (Task task : dependencies(List.of(test), task -> true).keySet()) {
+                    if (!before.contains(task) && !task.getProject().equals(project)
+                            && declaresOutputIn(task, directories)) {
+                        throw new GradleException(taskName(task) + " writes to the classes of " + test.getPath()
+                                + ", but testGateGraph does not wait for it. " + DECLARE_PRODUCER);
+                    }
+                }
+            }
+        }
+
+        private void findUnknownProducers(Set<Task> writers) {
+            for (Test test : testTasks()) {
+                // Who declares a builder without outputs has said who writes there.
+                if (classesBuilders.getOrDefault(test, Set.of()).stream()
+                        .anyMatch(task -> !task.getOutputs().getHasOutput())) {
+                    continue;
+                }
+                List<String> unknown = test.getTestClassesDirs().getFiles().stream()
+                        .filter(directory -> writers.stream().noneMatch(task -> writes(task, Set.of(directory))))
+                        .map(File::getAbsolutePath).sorted().toList();
+                if (!unknown.isEmpty()) {
+                    unknownProducers.put(test.getPath(), unknown);
+                }
+            }
         }
 
         // Only declared class path dependencies tell us which intermediate tasks read the outputs of others.
         private Set<Task> classPathDependencies() {
             Set<Task> roots = new HashSet<>();
-            for (Test test : testTasks()) {
-                roots.addAll(test.getClasspath().getBuildDependencies().getDependencies(test));
-            }
+            classPathBuilders.values().forEach(roots::addAll);
             Map<Task, Set<? extends Task>> upstream = dependencies(roots, task -> true);
             upstream.forEach((task, direct) -> producerDependencies.put(taskName(task),
                     direct.stream().map(this::taskName).sorted().toList()));
@@ -783,7 +915,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 if (result.containsKey(task) || !isScheduled(task)) {
                     continue;
                 }
-                Set<? extends Task> direct = task.getTaskDependencies().getDependencies(task);
+                Set<Task> direct = directDependencies(task);
                 result.put(task, direct);
                 direct.stream().filter(follow).forEach(open::add);
             }
@@ -799,15 +931,19 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
         }
 
+        /** Also if its outputs are not known yet: it may be one that writes there. */
         private static boolean writes(Task task, Set<File> directories) {
-            Set<File> files;
-            try {
-                files = task.getOutputs().getFiles().getFiles();
-            } catch (RuntimeException e) {
-                // Its outputs are not known yet, so it may be one.
-                return true;
-            }
-            return files.stream().map(File::toPath).anyMatch(file -> directories.stream().map(File::toPath)
+            List<String> files = outputs(task);
+            return files.contains(CurrentBuild.UNKNOWN) || overlap(files, directories);
+        }
+
+        private static boolean declaresOutputIn(Task task, Set<File> directories) {
+            List<String> files = outputs(task);
+            return !files.contains(CurrentBuild.UNKNOWN) && overlap(files, directories);
+        }
+
+        private static boolean overlap(List<String> files, Set<File> directories) {
+            return files.stream().map(Path::of).anyMatch(file -> directories.stream().map(File::toPath)
                     .anyMatch(directory -> file.startsWith(directory) || directory.startsWith(file)));
         }
 

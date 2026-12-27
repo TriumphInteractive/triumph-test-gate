@@ -46,6 +46,11 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
                 byTask(json.get("classFiles")));
     }
 
+    /** The class files that were in the class directories of a test task. */
+    Set<String> classFilesOf(String path) {
+        return new HashSet<>(strings(classFiles.get(path)));
+    }
+
     /** Whether a test task looks for tests in the class. */
     public boolean hasCandidate(String className) {
         String classFile = className.replace('.', '/') + ".class";

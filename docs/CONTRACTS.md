@@ -1975,8 +1975,18 @@ named as limits in this section.
   build cache, and without source are fine. A condition that we add last tells the difference, also with the configuration
   cache. A compiler with `failOnError = false` and a local writer that is not a dependency of `testGateGraph`
   fail the build. For a shared suite compiled in another project, the graph depends on the build dependencies
-  of the class directories. Only those writers of the other project are checked here. Use its `classesDirs`
+  of the class directories, and what these depend on. Use its `classesDirs`
   or declare the producer with `builtBy` (**Changed**).
+- Class directories of a test task that are plain files do not say who writes them (**Changed**). `testGateGraph` then
+  depends on every task of the same build that the test task depends on, directly or not, and that writes there by its
+  declared outputs, also in a preview without the test task. Before, a preview on a clean checkout had no
+  tests for such a task and said nothing, and a run failed only by Gradle's check for implicit dependencies.
+  A writer of another build must be declared with `builtBy`; otherwise the run fails
+  (`... writes to the classes of :it, but testGateGraph does not wait for it.`). If no task is known to write to a
+  class directory, `testGateGraph` fails if the task has no class file at all, and prints a note if it has some; and
+  the test task fails if a class file is there that was not there when the run started, because it can be a test that
+  the plan does not know. A task without class files whose writers are all known works, with a note. With isolated
+  projects the gate cannot ask for the writers of other projects, so a task without class files gets only the note.
   Known limits: a task that writes there without declaring it as an output, an action that ends its task with
   `StopExecutionException`, and a condition that another `whenReady` hook adds after ours are not detected.
   Only tasks of the task graph are inspected, by name, so the gate configures no task that would not run anyway.
@@ -2254,6 +2264,11 @@ named as limits in this section.
 - `-x` on a task that the plan or the recording needs, such as `compileJava`, fails the build when the task graph is
   ready, and so does `-x` on a participating `Test` task, in a gate run and in a recording (**Changed**: a gate run
   left an excluded test task to `testGateVerify`). `The test gate needs :test, which -x excludes.`
+  What a task depends on comes from the task graph (**Changed**): Gradle 9.4.1 and 9.9.4, unlike 9.0.0,
+  refuse to look up `dependsOn ':other:task'` or `builtBy(':other:task')` when the task graph is ready, and the build
+  failed with `State of build ':' should not be in state Finished`. Gradle documents these dependencies as a part of
+  the graph. That an excluded task is among them is only what 9.0.0, 9.4.1, and 9.9.4 do, which a test checks; so the
+  plugin asks the task itself as well where Gradle allows it.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
 - `testGate.mode` defaults to the Gradle property `testGateMode` (`-PtestGateMode=shadow`, or
   `ORG_GRADLE_PROJECT_testGateMode` in the environment), and without it to `authoritative`. So the mode can change

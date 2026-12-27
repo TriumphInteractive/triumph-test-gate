@@ -371,6 +371,7 @@ Any other archive that the build makes of the project fails a recording if it is
 The gate compares what the tests run against with the baseline. Old output of a task that did not run would be compared, found unchanged, and tested in the place of the current code. So:
 
 * A task that writes into a class or resource directory of the project must do its work. A condition (`onlyIf`, `enabled = false`) that skips `compileJava`, `processResources`, or a generator that writes there fails the build. Up to date, from the build cache, and without source are fine. A compiler with `failOnError = false` fails the build too.
+* The class directories of a test task must say which task writes them: use the `classesDirs` of a source set, or `testClassesDirs = files(<directory>).builtBy(<task>)`. For plain directories, the gate looks for the writer among the tasks of the same build that the test task depends on, and runs it before it reads the classes.
 * Any other task that builds something for the class path of the tests, such as the jar or a generator of another project, may be skipped by a condition as long as nothing uses a file that it left from an earlier build. If the class path has such a file, or a task that ran read one, the build fails with `A condition skipped ..., and ... reads what it left from an earlier build`.
 * A task that writes a file of the class path must run before the plan. Declare it with the file collection:
 +

@@ -2,9 +2,12 @@ package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.function.Predicate;
+import org.gradle.api.GradleException;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.testing.Test;
 
@@ -22,6 +25,7 @@ public final class TaskRun {
     private final File projectDir;
     private final TestClassPaths classPaths;
     private final Set<String> producers;
+    private final List<String> unknownProducers;
     private final Set<String> compared;
     private final Provider<CurrentBuild> build;
 
@@ -31,9 +35,10 @@ public final class TaskRun {
      * @param reports    directory of the gate for the JUnit XML of this task
      * @param owners     file of the gate with every result of the task and the test class that ran it
      * @param projectDir of the project of the task, which a task may not ask for while it runs
+     * @param unknownProducers class directories of the task that no known task writes
      */
     public TaskRun(File state, File marker, File reports, File owners, File projectDir, TestClassPaths classPaths,
-            Set<String> producers, Set<String> compared, Provider<CurrentBuild> build) {
+            Set<String> producers, List<String> unknownProducers, Set<String> compared, Provider<CurrentBuild> build) {
         this.state = state;
         this.marker = marker;
         this.reports = reports;
@@ -41,6 +46,7 @@ public final class TaskRun {
         this.projectDir = projectDir;
         this.classPaths = classPaths;
         this.producers = producers;
+        this.unknownProducers = unknownProducers;
         this.compared = compared;
         this.build = build;
     }
@@ -53,6 +59,7 @@ public final class TaskRun {
      */
     void beforeDecision(Test test) {
         requireSameSetup(test, classFile -> true);
+        requireNoLateClasses(test);
         build.get().setupCompared(test.getPath());
     }
 
@@ -66,6 +73,7 @@ public final class TaskRun {
         RunFiles.deleteEvidence(marker, owners);
         // Nothing is left out yet: the selection is applied after this.
         requireSameSetup(test, classFile -> true);
+        requireNoLateClasses(test);
         build.get().reportsBefore(test.getPath(), OwnReports.state(publicReports(test)));
         // Now and not when the build is configured: the listener holds what one execution ran, and so it is no part
         // of the task that the configuration cache stores.
@@ -105,6 +113,24 @@ public final class TaskRun {
         current.requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
                 + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, current.digests().counts());
+    }
+
+    /**
+     * Tests may write class files, so a new one does not count otherwise. But if nobody knows who writes to a class
+     * directory, it can be a test that was compiled after the plan, and the plan would never miss it.
+     */
+    private void requireNoLateClasses(Test test) {
+        if (unknownProducers.isEmpty()) {
+            return;
+        }
+        SortedSet<String> late = TestSetup.classFiles(unknownProducers.stream().map(File::new).toList());
+        late.removeAll(RunState.read(state).classFilesOf(test.getPath()));
+        if (!late.isEmpty()) {
+            throw new GradleException("The test gate does not know " + String.join(", ", late) + ", which "
+                    + test.getPath() + " looks at: something wrote there after testGateGraph had read the classes, and "
+                    + "no known task does. Let the class directories of the task say which task builds them, with "
+                    + "testClassesDirs = files(<directory>).builtBy(<task>), and let that task declare its outputs.");
+        }
     }
 
     private static File publicReports(Test test) {
