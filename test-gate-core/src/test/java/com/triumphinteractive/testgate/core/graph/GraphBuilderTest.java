@@ -464,6 +464,7 @@ class GraphBuilderTest {
                         class Tasks { def run(java.util.concurrent.Executor pool) { pool.execute { 1 } } }
                         class OtherExec { def run(no.Jobs jobs) { jobs.exec('x') } }
                         class DelegateExec { def run(runtime) { runtime.with { exec('ls') } } }
+                        class DelegateWords { def run(command) { command.with { execute() } } }
                         class OwnExec { def run() { exec('x') }; def exec(job) { job } }
                         class Database { def run(Query query) { query.execute('select 1') } }
                         class Query { def execute(String text) { text } }
@@ -475,7 +476,7 @@ class GraphBuilderTest {
         Set<String> expected = project.graph().classes().keySet().stream().filter(name -> name.startsWith("yes/"))
                 .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
         // The closure hands the call on. Its class has the mark, not the class around it.
-        expected.add("class:typed/DelegateExec$_run_closure1");
+        expected.addAll(Set.of("class:typed/DelegateExec$_run_closure1", "class:typed/DelegateWords$_run_closure1"));
         if (classicCallSites) {
             // These call sites have names only, so any call of this name counts.
             expected.addAll(Set.of("class:typed/Statement", "class:typed/Tasks", "class:typed/Self",

@@ -165,6 +165,9 @@ class GrailsGraphPrecisionTest {
                         """)
                 .artefact("Controller", "PartsController", "def raw() { text('/mail/' + params.kind + '.gsp') }")
                 .artefact("Controller", "FolderController", "def raw() { new File('grails-app/views/mail').list() }")
+                .artefact("Controller", "DotController", "def raw() { new File('./grails-app/views/mail/_line.gsp').text }")
+                .artefact("Controller", "ModuleController",
+                        "def raw() { new File('web/grails-app/views/mail/_line.gsp').text }")
                 .artefact("Controller", "PlainController", "def index() { render(view: '/mail/receipt') }")
                 .artefact("UrlMappings", "UrlMappings", """
                         static mappings = {
@@ -175,7 +178,9 @@ class GrailsGraphPrecisionTest {
                 .test("RawTest", "assert open('raw')").test("MailTest", "assert open('mail')")
                 .build();
         assertEquals(Set.of("mail/receipt"), app.pagesOf("class:app/ReceiptController", "reads"));
-        assertEquals(Set.of("mail/_line"), app.pagesOf("class:app/ClosureController", "reads"));
+        for (String controller : List.of("ClosureController", "DotController", "ModuleController")) {
+            assertEquals(Set.of("mail/_line"), app.pagesOf("class:app/" + controller, "reads"), controller);
+        }
         Set<String> mail = Set.of("mail/receipt", "mail/_line", "mail/other");
         assertEquals(mail, app.pagesOf("class:app/PartsController", "reads"));
         assertEquals(mail, app.pagesOf("class:app/FolderController", "reads"));

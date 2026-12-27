@@ -20,6 +20,8 @@ final class Views {
     /** Like {@link #ANY_CONTEXT}, for pages rendered outside a request cycle, which never get a layout by convention. */
     static final String DETACHED_CONTEXT = "?";
 
+    private static final String LOCATION = "grails-app/views";
+
     private final Set<String> paths;
 
     Views(Collection<String> paths) {
@@ -100,11 +102,11 @@ final class Views {
     }
 
     private static String withoutLocation(String text) {
-        String result = text;
-        for (String prefix : new String[] {"/WEB-INF", "/grails-app/views", "grails-app/views"}) {
-            if (result.startsWith(prefix)) {
-                result = result.substring(prefix.length());
-            }
+        String result = text.startsWith("/WEB-INF") ? text.substring("/WEB-INF".length()) : text;
+        // Also after "./" or the directory of the project.
+        int at = ("/" + result).indexOf("/" + LOCATION);
+        if (at >= 0) {
+            result = result.substring(at + LOCATION.length());
         }
         return result.endsWith(".gsp") ? result.substring(0, result.length() - 4) : result;
     }

@@ -38,11 +38,11 @@ final class ProcessStarters {
 
     /**
      * Static types of a dynamic call that can be one of these: a receiver that is a command or a type that a command
-     * also has, then no argument, a map of options, or the environment and the directory.
+     * also has, or a closure, which passes the call on to its delegate, then no argument, a map of options, or the environment and the directory.
      */
     private static final Pattern GROOVY_CALL = Pattern.compile(
             "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
-                    + "|Lgroovy/lang/GString;|Ljava/util/(\\w*Collection|(concurrent/)?\\w*List|RandomAccess|Vector|Stack);"
+                    + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w*Collection|(concurrent/)?\\w*List|RandomAccess|Vector|Stack);"
                     + "|\\[+(L[^;]+;|[A-Z]))"
                     + "(|Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
 

@@ -313,7 +313,7 @@ final class RecorderState {
             });
             // All answers come before the first consequence, which changes what the others are asked about.
             Set<String> gone = new HashSet<>(left);
-            gone.removeIf(container -> !isGone(container));
+            gone.removeIf(container -> !collected || !isGone(container));
             for (String container : List.copyOf(left)) {
                 if (gone.contains(container)) {
                     settle(container, false);
@@ -324,7 +324,7 @@ final class RecorderState {
             }
             // One that was kept before ends in the same way: from now on nobody can read it.
             for (String container : List.copyOf(keptForAll)) {
-                if (isGone(container)) {
+                if (collected && isGone(container)) {
                     keptForAll.remove(container);
                     untrack(container);
                 }

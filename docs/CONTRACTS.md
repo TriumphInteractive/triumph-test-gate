@@ -1124,6 +1124,8 @@ Known limits:
   a lambda, a method reference, or a closure that the project handed to it, where no row of the table observes it.
 - A library that keeps what a method without a result did, where no row observes it. `Servlet.init`, `Filter.init`, and
   `ConstraintValidator.initialize` have rows.
+- An object of a library that a left container made without any code of the project in its windows, and that code of the
+  project changed in the window of another container of the group, for example a listener of the refresh.
 - An object that outlives a container that was left, and that none of its windows returned: what a test took out of a
   bean (`context.getBean(Bar.class).getFoo()` in a static field), a bean that is made for every caller, or what the code
   of a bean put into a static field on its own. If nothing reaches the container, a container that belongs to it, or
