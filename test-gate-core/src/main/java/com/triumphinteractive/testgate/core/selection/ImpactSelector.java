@@ -488,10 +488,11 @@ public final class ImpactSelector {
         boot.addAll(rules.check(graph.atBoot(rules.mayMatterAtBoot(fileNodes))));
 
         // Everything that is connected with a change, and what is left of it if the recording decides about the classes
-        // of which only bodies changed.
+        // of which only bodies changed, and about pages.
         ReverseClosure.Reached connected = graph.withOwners(starts);
         ReverseClosure.Reached withoutBodies = connected;
         SortedMap<String, String> decidedByRecording = new TreeMap<>();
+        SortedMap<String, String> decidedPages = new TreeMap<>();
         SortedMap<String, String> whyConnected = new TreeMap<>();
         RecordedUse recording = null;
         if (input.policy().bodyChanges() == BodyChanges.RECORDED) {
@@ -510,6 +511,16 @@ public final class ImpactSelector {
                     }
                 }
             }
+            for (String node : fileNodes) {
+                String page = recording.pageOf(node);
+                if (page != null && recording.sameReferences(node)) {
+                    decidedPages.put(node, page);
+                    starts.remove(node);
+                } else if (page != null) {
+                    whyConnected.put(node, " It refers to other pages, tags, or controllers than before, so every "
+                            + "connection counts.");
+                }
+            }
             withoutBodies = graph.withOwners(starts);
         }
         Set<String> changedNames = changedTypes.keySet();
@@ -518,7 +529,8 @@ public final class ImpactSelector {
                 String node = NodeIds.testNode(test);
                 String gap = recording == null ? null : recording.gap(test);
                 ReverseClosure.Reached walk = gap == null ? withoutBodies : connected;
-                Reason recorded = recording == null ? null : usedInRecording(test, decidedByRecording, recording);
+                Reason recorded = recording == null ? null : usedInRecording(test, decidedByRecording,
+                        decidedPages, recording);
                 if (changedNames.contains(test)) {
                     choose(test, "TEST_CHANGED", "The test itself changed.", ImpactGraph.path(connected, node));
                 } else if (recorded != null) {
@@ -532,7 +544,8 @@ public final class ImpactSelector {
                                 + NodeIds.describe(seenByReaders) + " changed.", path);
                     } else {
                         String why = whyConnected.getOrDefault(start, "");
-                        if (why.isEmpty() && gap != null && classNodes.contains(start)) {
+                        if (why.isEmpty() && gap != null
+                                && (classNodes.contains(start) || decidedPages.containsKey(start))) {
                             why = " " + gap + ", so every connection counts.";
                         }
                         choose(test, "DEPENDENCY_CHANGED", "It depends on " + start + (opaque.contains(start)
@@ -584,8 +597,12 @@ public final class ImpactSelector {
         return recording.seen(type) ? null : "Nothing ran it in the recording, so every connection counts.";
     }
 
-    /** @param types top-level classes that the recording decides about, each with a changed class of it */
-    private static Reason usedInRecording(String test, SortedMap<String, String> types, RecordedUse recording) {
+    /**
+     * @param types top-level classes that the recording decides about, each with a changed class of it
+     * @param pages nodes of the changed pages that it decides about, each with its page class
+     */
+    private static Reason usedInRecording(String test, SortedMap<String, String> types, SortedMap<String, String> pages,
+            RecordedUse recording) {
         String node = NodeIds.testNode(test);
         for (var type : types.entrySet()) {
             if (recording.ran(test, type.getKey())) {
@@ -598,11 +615,24 @@ public final class ImpactSelector {
                         + BootRules.dotted(type.getValue()) + " changed.", path);
             }
         }
+        for (var page : pages.entrySet()) {
+            if (recording.ran(test, page.getValue())) {
+                return new Reason("DEPENDENCY_CHANGED", node, "It rendered " + NodeIds.describe(page.getKey())
+                        + " in the recording, which changed.",
+                        List.of(page.getKey(), NodeIds.classNode(page.getValue()), node));
+            }
+        }
         for (var type : types.entrySet()) {
             if (recording.refers(test, type.getKey())) {
                 return new Reason("DEPENDENCY_CHANGED", node, "It refers to " + type.getKey() + " itself, and "
                         + BootRules.dotted(type.getValue()) + " changed. It did not run it in the recording.",
                         List.of(NodeIds.classNode(type.getValue()), node));
+            }
+        }
+        for (String page : pages.keySet()) {
+            if (recording.refers(test, page)) {
+                return new Reason("DEPENDENCY_CHANGED", node, "It refers to " + NodeIds.describe(page)
+                        + " itself, which changed. It did not render it in the recording.", List.of(page, node));
             }
         }
         return null;

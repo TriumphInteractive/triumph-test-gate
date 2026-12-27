@@ -6,12 +6,14 @@ import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
 import com.triumphinteractive.testgate.core.graph.NodeIds;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeSet;
 
 /**
@@ -21,6 +23,9 @@ import java.util.TreeSet;
  * <p>If only method bodies of a class changed, a test that did not run the class does the same as in the recording: it
  * never gets to changed code. That does not hold for a test that depends on state which another test left in the JVM,
  * and the recording says nothing about code in another process that a test starts, see {@link #gap}.
+ *
+ * <p>The same holds for the text of a Groovy server page. Grails keeps the class of a page and never what it wrote:
+ * each time it renders a page, a template, or a layout, it runs the class again, so each test has it in its recording.
  */
 public final class RecordedUse {
 
@@ -32,6 +37,9 @@ public final class RecordedUse {
     private final Map<String, Set<String>> referencesOfTests = new HashMap<>();
     private final Set<String> usedByOthers = new HashSet<>();
     private final Set<String> startProcesses = new HashSet<>();
+    /** For each graph, the top-level page classes of each file node. */
+    private final List<Map<String, Set<String>>> pages = new ArrayList<>();
+    private final Set<String> readAsText = new HashSet<>();
 
     public RecordedUse(CoverageBaseline coverage, List<DependencyGraph> graphs) {
         this.coverage = coverage;
@@ -44,6 +52,8 @@ public final class RecordedUse {
         });
         coverage.bootMethods().keySet().forEach(name -> seen.add(ImpactGraph.topLevel(name)));
         for (DependencyGraph graph : graphs) {
+            Map<String, Set<String>> pagesOfFiles = new HashMap<>();
+            pages.add(pagesOfFiles);
             for (Edge edge : graph.edges()) {
                 if (!edge.source().startsWith(NodeIds.CLASS)) {
                     continue;
@@ -58,9 +68,59 @@ public final class RecordedUse {
                     }
                 } else if (edge.kind().equals(EdgeKinds.STARTS)) {
                     startProcesses.add(source);
+                } else if (edge.kind().equals(EdgeKinds.GSP_CLASS)) {
+                    pagesOfFiles.computeIfAbsent(edge.target(), key -> new HashSet<>())
+                            .add(ImpactGraph.topLevel(source));
+                } else if (edge.target().startsWith(NodeIds.FILE)) {
+                    references.computeIfAbsent(source, key -> new HashSet<>()).add(edge.target());
+                    if (edge.kind().equals(EdgeKinds.READS)) {
+                        readAsText.add(edge.target());
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * The page class of a file if the recording can decide about a change of its text: the file is one analyzable page
+     * in every graph, no class can read it as text, a test rendered it, and it did not run while a shared context
+     * booted.
+     *
+     * @return the name of the class, or {@code null}
+     */
+    public String pageOf(String fileNode) {
+        Set<String> classes = new HashSet<>();
+        for (int i = 0; i < graphs.size(); i++) {
+            Set<String> ofFile = pages.get(i).get(fileNode);
+            if (ofFile == null
+                    || graphs.get(i).unanalyzableFiles().containsKey(fileNode.substring(NodeIds.FILE.length()))) {
+                return null;
+            }
+            classes.addAll(ofFile);
+        }
+        if (classes.size() != 1 || readAsText.contains(fileNode)) {
+            return null;
+        }
+        String page = classes.iterator().next();
+        boolean atBoot = coverage.bootMethods().keySet().stream()
+                .anyMatch(name -> page.equals(ImpactGraph.topLevel(name)));
+        return !atBoot && ran.values().stream().anyMatch(units -> units.contains(page)) ? page : null;
+    }
+
+    /** Whether the page refers to the same pages, layouts, tag libraries, and controllers in every graph. */
+    boolean sameReferences(String fileNode) {
+        return graphs.stream().map(graph -> {
+            SortedSet<Edge> result = new TreeSet<>();
+            for (Edge edge : graph.edges().tailSet(new Edge(fileNode, "", ""))) {
+                if (!edge.source().equals(fileNode)) {
+                    break;
+                }
+                if (!edge.kind().equals(EdgeKinds.GSP_CLASS)) {
+                    result.add(edge);
+                }
+            }
+            return result;
+        }).distinct().count() == 1;
     }
 
     /** Whether any test or the start of a shared context ran the class. If not, the recorder may have missed it. */
@@ -109,6 +169,8 @@ public final class RecordedUse {
     /**
      * Whether the test class, one of its nested classes, or a base class of these refers to the class directly. Such a
      * test can read a field, which leaves no trace in the recording.
+     *
+     * @param type name of a top-level class, or a file node
      */
     public boolean refers(String test, String type) {
         return referencesOfTests.computeIfAbsent(test, key -> {

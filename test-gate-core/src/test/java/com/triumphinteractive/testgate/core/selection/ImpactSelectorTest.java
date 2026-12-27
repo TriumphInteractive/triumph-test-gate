@@ -1137,9 +1137,92 @@ class ImpactSelectorTest {
         coverage.put("p.BTest", set("gsp_order_row"));
         coverage.put("p.ATest", set("gsp_order_show"));
         changed(ROW);
+        bodyChanges = BodyChanges.GRAPH;
         Selection selection = scoped("p.ATest", "p.BTest", "p.WebTest");
         assertEquals(List.of("file:" + ROW, "class:gsp_order_row", "test:p.BTest"),
                 selection.testReasons().get("p.BTest").path());
+    }
+
+    /** Each rendering runs the page, so a test without it in the recording does not get to the changed text. */
+    @Test
+    void renderedPageSelectsTheTestsThatRanIt() {
+        addViews();
+        // With a controller that did something at boot, a deleted page or a template without a page class escalates.
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_show$_run_closure1"));
+        coverage.put("p.ATest", set("gsp_order_row"));
+        changed(SHOW);
+        assertEquals(new Reason("DEPENDENCY_CHANGED", "test:p.BTest", "It rendered " + SHOW
+                + " in the recording, which changed.", List.of("file:" + SHOW, "class:gsp_order_show", "test:p.BTest")),
+                scoped("p.BTest").testReasons().get("p.BTest"));
+        // The test names the page, for example to compare it with the view that a controller chose.
+        base.edge("class:p/ATest", "file:" + SHOW, "renders");
+        assertEquals("It refers to " + SHOW + " itself, which changed. It did not render it in the recording.",
+                scoped("p.ATest", "p.BTest").testReasons().get("p.ATest").message());
+        // Several changes add up.
+        changed(ROW);
+        head().body("p/A", "run()V", "2");
+        changed(A);
+        scoped("p.ATest", "p.BTest");
+        changed("templates/order.html");
+        base.files.add("templates/order.html");
+        base.edge("route:controller-views/order", "file:templates/order.html", "view");
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+    }
+
+    @Test
+    void pageWithoutCompleteEvidenceFollowsTheGraph() {
+        addViews();
+        // With a controller that did something at boot, a deleted page or a template without a page class escalates.
+        boot.clear();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        changed(ROW);
+        scoped("p.BTest");
+        GraphFixture plain = base;
+
+        // The page includes something that it did not include before, or no longer does.
+        base.files.add("views/new.gsp");
+        head = base.copy().edge("file:" + ROW, "file:views/new.gsp", "renders");
+        assertEquals("It depends on file:" + ROW + ", which changed. It refers to other pages, tags, or controllers "
+                + "than before, so every connection counts.",
+                scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
+        base = head;
+        head = plain;
+        scoped("p.BTest", "p.WebTest");
+
+        // Something can read its text.
+        base = plain.copy().edge("class:p/A", "file:" + ROW, "reads");
+        head = base;
+        scoped("p.ATest", "p.BTest", "p.WebTest");
+
+        // Nothing rendered it, only its deleted or added class says something, or it ran at boot.
+        base = plain.copy();
+        head = base;
+        coverage.put("p.BTest", set("p/BTest"));
+        scoped("p.WebTest");
+        coverage.put("p.BTest", set("gsp_order_row"));
+        head = base.copy().remove("gsp_order_row");
+        scoped("p.BTest", "p.WebTest");
+        base = head;
+        head = plain;
+        scoped("p.BTest", "p.WebTest");
+        base = plain;
+        boot.put("gsp_order_row", set("run()V"));
+        full("BOOT_VIEW_CHANGED");
+        escalateOnBoot = false;
+        scoped("p.BTest", "p.WebTest");
+    }
+
+    /** What a skipped test or another process renders is not in the recording. */
+    @Test
+    void testWithAnIncompleteRecordingFollowsTheGraphForPagesToo() {
+        addViews();
+        coverage.put("p.BTest", set("gsp_order_row"));
+        changed(ROW);
+        base.edge("class:" + CONTROLLER, "route:processes", EdgeKinds.STARTS);
+        assertEquals("It depends on file:" + ROW + ", which changed. It uses p.OrderController, which can start "
+                + "another process, and the recording does not show what runs there, so every connection counts.",
+                scoped("p.BTest", "p.WebTest").testReasons().get("p.WebTest").message());
     }
 
     @Test

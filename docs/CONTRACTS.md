@@ -1395,8 +1395,8 @@ whose classes all have equal digests (comments, formatting) affects nothing but 
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
 are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
-For a class of which only method bodies changed, `policy.bodyChanges` can replace the walk over the static edges (next
-paragraph).
+For a class of which only method bodies changed, and for a changed GSP file, `policy.bodyChanges` can replace the walk
+over the static edges (next paragraphs).
 
 **Changed method bodies (New).** `policy.bodyChanges` is `recorded` or `graph`. With `graph`, a changed body starts the
 closure above like every other change. In a large application most classes are connected with most others, so nearly
@@ -1456,6 +1456,32 @@ What the rule assumes, and what it can miss while `graph` selects it:
 - **Code in another process**, if another test ran the same class in the JVM of the tests, and the start of the process is
   not recognized or belongs to no test: another launcher, a container, a process that a shared context starts or that an
   earlier test left running. Such tests belong into `policy.canaries`, or the project needs `graph`.
+
+**Changed pages (New).** `recorded` also decides about a changed GSP file (`RecordedUse.pageOf`) if all of this holds;
+otherwise the file starts the closure as before:
+
+1. The file has the same precompiled page class in base and head (kind `gsp-class`) and is analyzable in both. So an
+   added, deleted, or renamed page and every template of another engine keep the closure.
+2. A test has the page class, or a nested class of it, in its recording, and the page has no boot method. The rules for
+   boot views and the policy rule for layouts escalate as before.
+3. No edge of kind `reads` leads to the file.
+4. The other edges of the file node are equal in base and head: pages, layouts, tag libraries, and controllers.
+   Strictly, only a test that ran the page could get to a new one. The condition is a margin, not a proven need.
+
+Then the tests that ran the page are selected (`It rendered <file> in the recording, which changed.`), those of which the
+test family has a direct edge to the file (`It refers to <file> itself`), and, through the closure, those with an incomplete
+recording or with the start of another process, as for classes.
+
+Why the recording can decide: in Grails 8.0.2, 8.1.1, and 9.0.0-M1, `GroovyPageWritable.doWriteTo` has the only call of
+`GroovyPage.run()` in the page libraries of Grails (read from their bytecode), and each rendering goes through it. What Grails
+caches is the class of a page, so a later test enters `run()` again. Templates and layouts have page classes of their own,
+and closures of the body are nested classes. Static text is not in the class, but only `run()` writes it, so the file counts and not
+the digest of the class. What it can miss is the list above: output that a cache keeps (a cache tag of a plugin, a hand-written
+cache), a page that a server in another process renders without a recognized start, and requests that end after their test.
+
+Checked against recorded results in the same way as the classes: of the `SCOPED` mutants that edit a page, the 30 generated ones
+(revision `f8395c1`, two lanes) and the 10 of the catalog (revision `4e747ee`, two lanes) lose no test that failed in the
+complete run. That is no run of the proof with this rule. No mutant has a test that gets a page from a cache.
 
 **Starts of processes (New).** The edge of kind `starts` comes from a class that names one of these types in the way that
 section 4 describes for class readers (a typed reference, or a string that is as a whole its name): `ProcessBuilder`,

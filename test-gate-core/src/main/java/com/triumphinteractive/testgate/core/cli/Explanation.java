@@ -76,9 +76,15 @@ final class Explanation {
         if (graphs.stream().anyMatch(graph -> ImpactGraph.sources(graph).contains(path))) {
             starts.add(NodeIds.PROJECT_CLASSES);
         }
+        String page = recording == null ? null : recording.pageOf(fileNode);
         ReverseClosure.Reached walk = impact.withOwners(starts);
         // What a change of method bodies alone reaches even if the recording decides about the classes.
-        starts.removeIf(start -> start.startsWith(NodeIds.CLASS));
+        starts.removeIf(start -> start.startsWith(NodeIds.CLASS) || page != null && start.equals(fileNode));
+        if (page != null) {
+            types.add(page);
+        }
+        String change = page == null ? "A change of method bodies alone"
+                : "A change of the page that leaves its references alone";
         ReverseClosure.Reached withoutBodies = impact.withOwners(starts);
         boolean recordingDecides = !types.isEmpty() && recording != null && types.stream().allMatch(recording::seen);
         if (test != null) {
@@ -86,10 +92,10 @@ final class Explanation {
             out.accept(walk.contains(node) ? pathFrom(fileNode, walk, node)
                     : "No path from " + path + " to " + test);
             if (recordingDecides && walk.contains(node) && !withoutBodies.contains(node)
-                    && whySelected(test, types) == null) {
-                out.accept(test + " did not run " + String.join(" or ", types)
-                        + " in the recording and does not refer to it itself. So a change of method bodies alone does "
-                        + "not select it by this path" + SETTING + ".");
+                    && whySelected(test, types, fileNode) == null) {
+                out.accept(test + (page == null ? " did not run " + String.join(" or ", types)
+                        : " did not render " + path) + " in the recording and does not refer to it itself. So a"
+                        + change.substring(1) + " does not select it by this path" + SETTING + ".");
             }
             return;
         }
@@ -100,13 +106,14 @@ final class Explanation {
             List<String> chosen = new ArrayList<>();
             for (String node : tests) {
                 String name = node.substring(NodeIds.TEST.length());
-                String why = withoutBodies.contains(node) ? name + " reaches the file itself." : whySelected(name, types);
+                String why = withoutBodies.contains(node) ? name + " reaches the file itself."
+                        : whySelected(name, types, fileNode);
                 if (why != null) {
                     chosen.add(why);
                 }
             }
             if (chosen.size() < tests.size()) {
-                out.accept("A change of method bodies alone selects " + chosen.size() + " of them" + SETTING
+                out.accept(change + " selects " + chosen.size() + " of them" + SETTING
                         + (chosen.isEmpty() ? "." : ":"));
                 chosen.forEach(why -> out.accept("  " + why));
             }
@@ -115,8 +122,8 @@ final class Explanation {
                 .forEach(name -> out.accept(name + UNDECIDED));
     }
 
-    /** Why a change of method bodies alone selects a test that is connected with the classes, or {@code null}. */
-    private String whySelected(String test, Set<String> types) {
+    /** Why such a change selects a test that is connected with the classes or the page, or {@code null}. */
+    private String whySelected(String test, Set<String> types, String fileNode) {
         for (String type : types) {
             if (recording.ran(test, type)) {
                 return test + " ran " + type + " in the recording.";
@@ -130,6 +137,9 @@ final class Explanation {
             if (test.equals(type) || recording.refers(test, type)) {
                 return test + " refers to " + type + " itself.";
             }
+        }
+        if (recording.refers(test, fileNode)) {
+            return test + " refers to the file itself.";
         }
         return null;
     }
