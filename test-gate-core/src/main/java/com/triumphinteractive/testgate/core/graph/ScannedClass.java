@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.graph;
 
+import com.triumphinteractive.testgate.core.json.Digests;
 import java.io.IOException;
 import java.lang.invoke.LambdaMetafactory;
 import java.nio.ByteBuffer;
@@ -38,6 +39,8 @@ final class ScannedClass {
     private static final int MAGIC = 0xCAFEBABE;
 
     final Path file;
+    private final byte[] cached;
+    private final String fileDigest;
     final String name;
     final String sourceName;
     final int access;
@@ -53,6 +56,9 @@ final class ScannedClass {
     final boolean localOrAnonymous;
     /** Meaningful for member classes only. */
     final boolean staticMember;
+    final boolean privateMember;
+    final boolean plainConstructor;
+    final Set<String> localCalls;
     final List<String> memberClasses = new ArrayList<>();
 
     final String shapeDigest;
@@ -72,8 +78,10 @@ final class ScannedClass {
     /** Names by which the class may call such a method without a typed reference to it. */
     final SortedSet<String> listingNames;
 
-    private ScannedClass(Path file, ClassNode node, References references) {
+    private ScannedClass(Path file, ClassNode node, References references, byte[] bytes, Budget budget) {
         this.file = file;
+        this.cached = budget != null && budget.reserve(bytes.length) ? bytes : null;
+        this.fileDigest = budget != null && cached == null ? Digests.sha256(bytes) : null;
         this.name = node.name;
         this.sourceName = node.sourceFile;
         this.superName = node.superName;
@@ -146,10 +154,41 @@ final class ScannedClass {
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
         this.listingNames = references.listingNames;
+        this.privateMember = LocalTestDouble.privateMember(node, self);
+        this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);
+        this.localCalls = LocalTestDouble.calls(node, this);
+    }
+
+    /** One byte budget shared by all parallel readers and all class directories of a build. */
+    static final class Budget {
+        private int remaining;
+
+        Budget(int bytes) {
+            remaining = bytes;
+        }
+
+        private synchronized boolean reserve(int bytes) {
+            if (bytes > remaining) {
+                return false;
+            }
+            remaining -= bytes;
+            return true;
+        }
+    }
+
+    byte[] classBytes() throws IOException {
+        if (cached != null) {
+            return cached.clone();
+        }
+        byte[] bytes = Files.readAllBytes(file);
+        if (!Digests.sha256(bytes).equals(fileDigest)) {
+            throw new IOException("Class changed during graph creation: " + file);
+        }
+        return bytes;
     }
 
     /** @throws IOException also if the file is not a valid class file */
-    static ScannedClass read(Path file) throws IOException {
+    static ScannedClass read(Path file, Budget budget) throws IOException {
         byte[] bytes = Files.readAllBytes(file);
         if (bytes.length < 8 || ByteBuffer.wrap(bytes).getInt() != MAGIC) {
             throw new IOException("Not a class file: " + file);
@@ -159,7 +198,7 @@ final class ScannedClass {
             References references = new References();
             // Frames only repeat inferred types.
             new ClassReader(bytes).accept(new Scanner(node, references), ClassReader.SKIP_FRAMES);
-            return new ScannedClass(file, node, references);
+            return new ScannedClass(file, node, references, bytes, budget);
         } catch (RuntimeException e) {
             throw new IOException("Cannot read class file " + file + ": " + e, e);
         }

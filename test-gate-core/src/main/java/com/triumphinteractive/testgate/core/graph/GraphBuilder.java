@@ -44,9 +44,11 @@ public final class GraphBuilder {
     private final SortedMap<String, SortedSet<String>> infoSources = new TreeMap<>();
     private final SortedMap<String, ClassInfo> classes = new TreeMap<>();
     private final SortedSet<Edge> edges = new TreeSet<>();
+    private final ScannedClass.Budget budget;
 
-    private GraphBuilder(ProjectLayout layout) {
+    private GraphBuilder(ProjectLayout layout, boolean hasContributors) {
         this.layout = layout;
+        this.budget = hasContributors ? new ScannedClass.Budget(64 * 1024 * 1024) : null;
         this.repoRoot = absolute(layout.repoRoot());
     }
 
@@ -67,7 +69,9 @@ public final class GraphBuilder {
     /** @param sourcesDigest of the files of the source directories, read before the classes are */
     public static DependencyGraph build(ProjectLayout layout, String commitSha, List<GraphContributor> contributors,
             String sourcesDigest) throws IOException {
-        return new GraphBuilder(layout).build(commitSha, contributors, sourcesDigest);
+        List<GraphContributor> enabled = contributors.stream()
+                .filter(contributor -> layout.adapters().contains(contributor.adapter())).toList();
+        return new GraphBuilder(layout, !enabled.isEmpty()).build(commitSha, enabled, sourcesDigest);
     }
 
     private DependencyGraph build(String commitSha, List<GraphContributor> contributors, String sourcesDigest)
@@ -97,10 +101,12 @@ public final class GraphBuilder {
         SortedMap<String, SortedSet<String>> unknownUsers = new TreeMap<>();
         Sink sink = new Sink(declared, unanalyzable, unknownUsers);
         for (GraphContributor contributor : contributors) {
-            if (layout.adapters().contains(contributor.adapter())) {
-                contributor.contribute(context, sink);
-            }
+            contributor.contribute(context, sink);
         }
+        Set<String> confirmed = new HashSet<>();
+        tests.values().forEach(names -> names.stream().filter(name -> !undecidedTests.contains(name))
+                .forEach(name -> confirmed.add(name.replace('.', '/'))));
+        LocalTestDouble.narrow(scanned, classes, confirmed, edges);
         return new DependencyGraph(
                 commitSha,
                 sourcesDigest,
@@ -135,7 +141,7 @@ public final class GraphBuilder {
         Object[] read = new Object[files.size()];
         IntStream.range(0, read.length).parallel().forEach(i -> {
             try {
-                read[i] = ScannedClass.read(files.get(i));
+                read[i] = ScannedClass.read(files.get(i), budget);
             } catch (IOException e) {
                 read[i] = e;
             }
@@ -421,7 +427,7 @@ public final class GraphBuilder {
                 throw new IllegalArgumentException("Not a project class: " + internalName);
             }
             try {
-                return Files.readAllBytes(type.file);
+                return type.classBytes();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

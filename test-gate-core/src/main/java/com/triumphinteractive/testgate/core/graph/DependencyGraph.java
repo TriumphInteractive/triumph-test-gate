@@ -28,7 +28,7 @@ public record DependencyGraph(
         SortedMap<String, String> unanalyzableFiles,
         SortedMap<String, String> unknownUsers) {
 
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
 
     /** A previously recorded test moved out of this task if discovery still finds it, but only elsewhere. */
     public boolean movedFrom(String task, String test) {

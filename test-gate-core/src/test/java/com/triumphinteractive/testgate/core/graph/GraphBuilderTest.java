@@ -643,6 +643,35 @@ class GraphBuilderTest {
     }
 
     @Test
+    void contributorsSeeTheScannedBytesEvenIfTheFileIsReplaced() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { }").compile();
+        project.adapters.add("example");
+        Path file = project.classes("java", "main").resolve("p/A.class");
+        byte[] scanned = Files.readAllBytes(file);
+        project.graph(contributor("example", (context, sink) -> {
+            Files.write(file, new byte[scanned.length]);
+            byte[] first = context.classBytes("p/A");
+            assertArrayEquals(scanned, first);
+            first[0] = 0;
+            assertArrayEquals(scanned, context.classBytes("p/A"));
+        }));
+    }
+
+    @Test
+    void classesBeyondTheBudgetMustMatchTheScannedFileOnEveryRead() throws IOException {
+        project.write("src/main/java/p/A.java", "package p; class A { }").compile();
+        Path file = project.classes("java", "main").resolve("p/A.class");
+        byte[] bytes = Files.readAllBytes(file);
+        ScannedClass.Budget budget = new ScannedClass.Budget(bytes.length);
+        ScannedClass cached = ScannedClass.read(file, budget);
+        ScannedClass uncached = ScannedClass.read(file, budget);
+        assertArrayEquals(bytes, uncached.classBytes());
+        Files.write(file, new byte[bytes.length]);
+        assertArrayEquals(bytes, cached.classBytes());
+        assertTrue(assertThrows(IOException.class, uncached::classBytes).getMessage().contains(file.toString()));
+    }
+
+    @Test
     void contributorsRunOnlyForEnabledAdapters() throws IOException {
         project.write("src/main/java/p/A.java", "package p; class A { }").compile();
         project.adapters.add("spring-boot");

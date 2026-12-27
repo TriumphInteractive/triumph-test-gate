@@ -135,7 +135,7 @@ final class Commands {
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
         Snapshot headGraphFile = Snapshot.read(headGraph);
-        DependencyGraph head = GraphJson.parse(headGraphFile.text());
+        DependencyGraph head = GraphJson.read(headGraphFile.reader());
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
@@ -307,10 +307,9 @@ final class Commands {
             // The graph of the build names the sources by a digest of their bytes. The baseline is committed, and
             // such a digest confirms a guess of a file that Git ignores, so its graph names what the coverage has.
             DependencyGraph committed = head.withSourcesDigest(SourcesDigest.of(recorded));
-            GraphJson.writeFile(newGraph, committed);
+            String graphDigest = GraphJson.writeAndDigest(newGraph, committed);
             // Of what was written, and not of what is in the files by now.
-            receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)),
-                    Digests.sha256(GraphJson.write(committed)));
+            receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)), graphDigest);
             receipt.write(newReceipt, seal);
             // The receipt is last: until then, an old receipt does not match the new files.
             SequencedMap<Path, Path> contents = new LinkedHashMap<>();
@@ -389,7 +388,7 @@ final class Commands {
         if (plan.baselineGraphSha256() != null && baselineGraph != null && Files.exists(baselineGraph)) {
             Snapshot graphFile = Snapshot.read(baselineGraph).withUnixLineEndings();
             if (plan.baselineGraphSha256().equals(graphFile.sha256())) {
-                base = GraphJson.parse(graphFile.text());
+                base = GraphJson.read(graphFile.reader());
             }
         }
         CoverageBaseline coverage = null;
@@ -425,7 +424,7 @@ final class Commands {
         WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
                 plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
         RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
-                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.parse(headGraphFile.text()),
+                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.read(headGraphFile.reader()),
                 headGraphFile.sha256(), base, coverage, coverageSha256, toolchain, markers, reports,
                 infrastructureFailures, killSwitch.active());
         RunVerifier.Result result = RunVerifier.verify(input);

@@ -51,6 +51,14 @@ unless the owner did more at boot than being created (section 6).
   its own supertype), add `A -> class:T` and `A -> dispatch:T`; add `dispatch:T -> class:S` for each direct project
   subtype `S`, and `dispatch:T -> dispatch:S`. A change in an implementation thus reaches callers of the interface without
   dragging in sibling implementations. A `super` call is not a use.
+  **Changed.** The impact walk omits a caller's edge to a dispatch node with no outgoing edge in either graph.
+  Both graphs count because a caller can disappear in the same edit that adds an implementation.
+  A private, final, non-static member of a confirmed final Jupiter test can omit the subtype edge from dispatch
+  to the member itself. The scanner requires a plain unannotated subclass with a plain constructor chain to Object,
+  no other users or names, and direct construction followed immediately by a call in a test method. The method
+  must be defined on the member and cannot use its receiver. The test still reaches its member and the member
+  still depends on its superclass. Static helpers, configurations, interface implementations, lambdas, factories
+  and uncertain cases keep their edges. This rule does not establish confinement for arbitrary reflective code.
 - `name` edges: a string constant or annotation value that equals the binary or internal name of a project class.
 - **Class readers (Changed).** A class that uses a library whose purpose is to read class files, or to list the classes of a
   package, has the edge `class:X -> route:project-classes` of kind `scans`. The node counts as changed whenever a class
@@ -102,6 +110,13 @@ unless the owner did more at boot than being created (section 6).
   only the timestamp field and the instruction that initializes it.
 - A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
   concrete class of a test source set that has one counts as a test.
+- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 3.
+  Earlier versions require a new baseline. The keys in every object and the strings in every array are in increasing
+  UTF-16 order, without duplicates. After `schemaVersion` and `sourcesDigest`, `structure` holds the graph.
+  A method body digest that occurs once is a string. Repeated digests are stored once in `structure.bodies` and
+  referred to by zero-based integer index. Both forms preserve the complete digest of each method.
+  Edges are grouped by source and kind. The kind `+` stores matching `type` and `dispatch` lists once, with
+  their `class:` targets. Reading restores both edges. Literal kinds beginning with `+` get an extra leading `+`.
 - `graph.json` stores `sourcesDigest`: SHA-256 over the sorted paths and content digests of all files below the source and
   resource directories. `plan` recomputes it for the head graph and exits with 3 if it differs, because the classes
   were then not compiled from these sources. An edit in the moments between compilation and `graph` is not detected.

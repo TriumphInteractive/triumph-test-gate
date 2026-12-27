@@ -12,7 +12,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -30,8 +29,14 @@ public final class ImpactGraph {
     /** @param coverage may be {@code null} */
     public ImpactGraph(List<DependencyGraph> graphs, CoverageBaseline coverage) {
         Set<String> tests = new TreeSet<>();
+        Set<String> dispatch = new HashSet<>();
         for (DependencyGraph graph : graphs) {
             graph.tests().values().forEach(tests::addAll);
+            for (Edge edge : graph.edges()) {
+                if (edge.source().startsWith(NodeIds.DISPATCH)) {
+                    dispatch.add(edge.source());
+                }
+            }
         }
         if (coverage != null) {
             coverage.inventory().values().forEach(classes -> tests.addAll(classes.keySet()));
@@ -40,6 +45,11 @@ public final class ImpactGraph {
         }
         for (DependencyGraph graph : graphs) {
             for (Edge edge : graph.edges()) {
+                // A caller in one graph may need an implementation that exists only in the other.
+                if (edge.kind().equals(EdgeKinds.DISPATCH) && edge.target().startsWith(NodeIds.DISPATCH)
+                        && !dispatch.contains(edge.target())) {
+                    continue;
+                }
                 // Views do not depend on their controller, but the tests of the controller see the views. For this
                 // walk, the controller depends on its views.
                 edges.add(edge.kind().equals(EdgeKinds.ROUTE_OWNER)
@@ -88,9 +98,18 @@ public final class ImpactGraph {
             return List.of();
         }
         String controller = controllerNode.substring(NodeIds.CLASS.length());
-        return coverage.bootMethods().entrySet().stream()
-                .filter(ran -> ran.getKey().equals(controller) || ran.getKey().startsWith(controller + "$"))
-                .filter(ran -> BootRules.moreThanWiring(ran.getValue())).map(Map.Entry::getKey).toList();
+        var boot = coverage.bootMethods();
+        List<String> active = new ArrayList<>();
+        if (boot.containsKey(controller) && BootRules.moreThanWiring(boot.get(controller))) {
+            active.add(controller);
+        }
+        // '%' immediately follows '$' in the sorted map, so this range contains exactly the nested classes.
+        boot.subMap(controller + "$", controller + "%").forEach((name, methods) -> {
+            if (BootRules.moreThanWiring(methods)) {
+                active.add(name);
+            }
+        });
+        return active;
     }
 
     /**

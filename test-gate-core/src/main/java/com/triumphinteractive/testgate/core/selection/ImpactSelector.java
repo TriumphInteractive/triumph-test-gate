@@ -445,6 +445,9 @@ public final class ImpactSelector {
         Set<String> pages = ImpactGraph.pageClasses(List.of(base, head));
         List<ChangedClass> changedClasses = ChangedClass.between(base, head).stream()
                 .filter(changed -> !pages.contains(changed.name())).toList();
+        if (changes.isEmpty() && changedClasses.isEmpty()) {
+            return;
+        }
         Set<String> fileNodes = changedFileNodes(changes, changedClasses, base);
         Set<String> starts = new TreeSet<>(fileNodes);
         changedClasses.forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
