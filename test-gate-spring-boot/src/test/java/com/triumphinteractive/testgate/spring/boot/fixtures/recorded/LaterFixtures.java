@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.spring.boot.fixtures.recorded;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -16,6 +17,7 @@ import com.github.benmanes.caffeine.cache.AsyncCacheLoader;
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -23,6 +25,7 @@ import reactor.core.publisher.Mono;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.cache.interceptor.KeyGenerator;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -37,6 +40,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerCodecConfigurer;
+import org.springframework.jdbc.support.SQLErrorCodesFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
@@ -583,14 +587,58 @@ class RememberedRecorded {
     }
 }
 
-/** A bean factory that a test makes for itself and never destroys. Nothing tells the recorder that it is gone. */
+/** A bean factory that a test never destroys, in a static field: any later test class may read it. */
 class LeftFactoryRecorded {
+
+    static DefaultListableBeanFactory factory;
+
+    @Test
+    void test() {
+        factory = new DefaultListableBeanFactory();
+        factory.registerSingleton("value", "ok");
+        assertEquals(true, factory.isSingleton("value"));
+    }
+}
+
+/** Makes Spring read its own table with a bean factory. */
+class ErrorCodesRecorded {
+
+    @Test
+    void test() {
+        assertNotNull(SQLErrorCodesFactory.getInstance().getErrorCodes("H2").getDuplicateKeyCodes());
+    }
+}
+
+class LeftBean {
+}
+
+/** Leaves a bean in a static field, and not the bean factory that made it. */
+class LeftBeanRecorded {
+
+    static Object bean;
 
     @Test
     void test() {
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
-        factory.registerSingleton("value", "ok");
-        assertEquals(true, factory.isSingleton("value"));
+        factory.registerBeanDefinition("used", new RootBeanDefinition(LeftBean.class));
+        bean = factory.getBean("used");
+        assertNotNull(bean);
+    }
+}
+
+/** Leaves two bean factories that nothing outside of the class reaches. The first one makes a bean of the project. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class OwnFactoryRecorded {
+
+    private final DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+
+    @Test
+    void test() {
+        factory.registerBeanDefinition("used", new RootBeanDefinition(LeftBean.class));
+        assertNotNull(factory.getBean("used"));
+        DefaultListableBeanFactory local = new DefaultListableBeanFactory();
+        local.registerSingleton("value", "ok");
+        assertEquals(true, local.isSingleton("value"));
     }
 }
 

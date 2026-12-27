@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,9 +10,13 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -215,6 +220,126 @@ class CallbacksTest {
 
         assertEquals(1, problems.size(), problems.toString());
         assertTrue(problems.getFirst().contains("Broken.class"), problems.toString());
+    }
+
+    /**
+     * The test JVMs of a task start with the same class files. One of them reads them, and the others read what it
+     * wrote. The content that nobody notices here shows that they do not open a class file.
+     */
+    @Test
+    void theTestJvmsOfATaskReadTheClassFilesOnce(@TempDir Path directory) throws Exception {
+        Path list = projectWithLoader(directory);
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+
+        overwriteUnnoticed(directory.resolve("classes/a/Loader.class"));
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+    }
+
+    /** Another size or time of a class file, another class file, or a list that was written anew: all are read again. */
+    @Test
+    void whatAnotherStateOfTheProjectLeftIsNotUsed(@TempDir Path directory) throws Exception {
+        Path list = projectWithLoader(directory);
+        Path loader = directory.resolve("classes/a/Loader.class");
+        sharedCallbacks(list, List.of());
+
+        FileTime time = Files.getLastModifiedTime(loader);
+        Files.setLastModifiedTime(loader, FileTime.fromMillis(time.toMillis() + 2_000));
+        overwriteUnnoticed(loader);
+        assertEquals(Set.of(), sharedCallbacks(list, List.of("Loader.class")));
+
+        Files.write(loader, subclass("a/Loader", "java/lang/Object"));
+        assertEquals(Set.of(), sharedCallbacks(list, List.of()));
+        Files.write(directory.resolve("classes/a/Other.class"), subclass("a/Other", "a/Lookup",
+                Type.getInternalName(ParameterResolver.class)));
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+
+        overwriteUnnoticed(directory.resolve("classes/a/Other.class"));
+        Files.setLastModifiedTime(list, FileTime.fromMillis(Files.getLastModifiedTime(list).toMillis() + 2_000));
+        assertEquals(Set.of(), sharedCallbacks(list, List.of("Other.class")));
+    }
+
+    /** The file is only a shortcut: with damage, or where it cannot be written or locked, a JVM reads the classes. */
+    @Test
+    void aSharedFileThatCannotBeUsedChangesNothing(@TempDir Path directory) throws Exception {
+        Path list = projectWithLoader(directory);
+        sharedCallbacks(list, List.of());
+        Path shared = directory.resolve("classes.txt.supertypes");
+        byte[] good = Files.readAllBytes(shared);
+
+        for (int length : new int[] {0, 10, good.length - 1}) {
+            Files.write(shared, Arrays.copyOf(good, length));
+            assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+        }
+        byte[] damaged = good.clone();
+        damaged[good.length / 2] ^= 1;
+        Files.write(shared, damaged);
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+        assertArrayEquals(good, Files.readAllBytes(shared));
+
+        Files.delete(shared);
+        Path lock = directory.resolve("classes.txt.supertypes.lock");
+        try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.WRITE)) {
+            channel.lock();
+            assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+        }
+        Files.delete(lock);
+        Files.createDirectory(lock);
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of()));
+        assertFalse(Files.exists(shared));
+    }
+
+    /** The recording of each JVM says it, so none of them gets the rest from another one. */
+    @Test
+    void aClassFileThatCannotBeReadIsReportedByEachJvm(@TempDir Path directory) throws Exception {
+        Path list = projectWithLoader(directory);
+        Files.write(directory.resolve("classes/a/Broken.class"), new byte[] {1, 2, 3});
+
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of("Broken.class")));
+        assertEquals(Set.of(SUPPORTS, RESOLVE), sharedCallbacks(list, List.of("Broken.class")));
+    }
+
+    /** The class {@code Lookup} of this test under another name, and a subclass that gives its methods to the library. */
+    private static Path projectWithLoader(Path directory) throws Exception {
+        Path classes = Files.createDirectories(directory.resolve("classes/a"));
+        Files.write(classes.resolve("Lookup.class"), lookup());
+        Files.write(classes.resolve("Loader.class"), subclass("a/Loader", "a/Lookup",
+                Type.getInternalName(ParameterResolver.class)));
+        return Files.writeString(directory.resolve("classes.txt"), directory.resolve("classes") + "\n");
+    }
+
+    private static byte[] lookup() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "a/Lookup", null, "java/lang/Object", null);
+        for (String method : List.of(SUPPORTS, RESOLVE)) {
+            declare(writer, Opcodes.ACC_PUBLIC, method.substring(0, method.indexOf('(')),
+                    method.substring(method.indexOf('(')));
+        }
+        return writer.toByteArray();
+    }
+
+    private static byte[] subclass(String name, String superName, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, superName, interfaces);
+        return writer.toByteArray();
+    }
+
+    /** With the size and the time that the file had. */
+    private static void overwriteUnnoticed(Path file) throws Exception {
+        FileTime time = Files.getLastModifiedTime(file);
+        Files.write(file, new byte[(int) Files.size(file)]);
+        Files.setLastModifiedTime(file, time);
+    }
+
+    /** As a new JVM finds them. */
+    private Set<String> sharedCallbacks(Path list, List<String> unreadable) throws Exception {
+        List<String> problems = new ArrayList<>();
+        Set<String> result = new Callbacks(ProjectClasses.read(list), List.of(), problems::add).of(lookup(),
+                getClass().getClassLoader());
+        assertEquals(unreadable.size(), problems.size(), problems.toString());
+        for (int i = 0; i < unreadable.size(); i++) {
+            assertTrue(problems.get(i).contains(unreadable.get(i)), problems.toString());
+        }
+        return result;
     }
 
     /** It may declare anything, so every method that could be a callback is one. */

@@ -838,8 +838,8 @@ class RecordedBootTest {
     }
 
     /**
-     * Nothing tells the recorder that a bean factory which a test made and did not destroy is gone, and nothing says
-     * who reads it. So the test classes after it count as its users, and their callbacks are in the boot set.
+     * Nothing says who reads a bean factory that a test made, did not destroy, and left in a static field. So the test
+     * classes after it count as its users, and their callbacks are in the boot set.
      */
     @Test
     void aBeanFactoryThatATestLeavesMakesTheLaterTestClassesItsUsers() throws Exception {
@@ -847,6 +847,42 @@ class RecordedBootTest {
 
         assertEquals(List.of("AfterFactoryRecorded", "LeftFactoryRecorded"), strings(shard.get("contextTests")));
         assertTrue(names(members(shard, "boot").get("PlainKeys")).contains("generate"), shard::toString);
+    }
+
+    /**
+     * The same in a field of a test instance that lives as long as its class, and in a local variable: when the next
+     * test class starts, nothing reaches the bean factory any more, so nobody can read it.
+     */
+    @Test
+    void aBeanFactoryThatNothingReachesAfterItsTestClassHasNoOtherUsers() throws Exception {
+        Map<String, Object> shard = record(List.of(), "OwnFactoryRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
+        assertUses(shard, "OwnFactoryRecorded", List.of("LeftBean"), List.of());
+        assertUses(shard, "AfterFactoryRecorded", List.of("PlainKeys"), List.of("LeftBean"));
+    }
+
+    /** Nothing reaches the bean factory, but a static field has a bean that it made. */
+    @Test
+    void aBeanThatOutlivesItsBeanFactoryBelongsToTheBootSet() throws Exception {
+        Map<String, Object> shard = record(List.of(), "LeftBeanRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of("AfterFactoryRecorded", "LeftBeanRecorded"), strings(shard.get("contextTests")));
+        assertEquals(List.of("<init>()V"), members(shard, "boot").get("LeftBean"), shard::toString);
+    }
+
+    /**
+     * Spring reads its table of SQL error codes with a bean factory that it drops, and keeps the codes in a static
+     * field. That happens in the first test class that meets an error of a database, and has nothing to do with the
+     * project.
+     */
+    @Test
+    void theErrorCodesOfSpringJdbcMakeNoUsers() throws Exception {
+        Map<String, Object> shard = record(List.of(), "ErrorCodesRecorded", "AfterFactoryRecorded");
+
+        assertEquals(List.of(), strings(shard.get("contextTests")), shard::toString);
+        assertEquals(Map.of(), members(shard, "boot"), shard::toString);
     }
 
     /** Hibernate Validator makes and initializes the validator of a constraint once. It asks it each time. */

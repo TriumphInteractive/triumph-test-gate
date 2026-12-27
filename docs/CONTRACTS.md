@@ -687,6 +687,23 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    destroyed (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`,
    `aCallbackInAClassThatOnlyReadsASharedContextBelongsToTheBootSet`). A container that was made inside of such a load
    belongs to the context of that load, whose users Spring names with each `loadContext`.
+   One that is left without being destroyed is not kept if **nothing reaches it** any more (**Changed**: a single test
+   class that forgot to close a context made every later one of its JVM a context user). It is decided when the next
+   test class starts, or when the test plan ends, because the engine still holds the test instance when it reports the
+   end of a class. The recorder then runs the garbage collector, only if something was left, and asks weak references.
+   The container counts as destroyed in its test class if they show that nothing reaches it, nor any object that one of
+   its windows returned (strings, numbers, enum constants, classes, and class loaders aside): then no later test class
+   can get anything of it. The returned objects count only if project code ran in the windows: Spring reads its SQL
+   error codes with a bean factory of its own and keeps them in a static field, which concerns no project
+   (`whatAContainerMadeWithoutCodeOfTheProjectDoesNotKeepIt`, `theErrorCodesOfSpringJdbcMakeNoUsers`). If anything is
+   still reached, through a static field, a thread, a cache, or a shutdown hook, it is kept as before, and so is a
+   container with an open window, and all of them in a JVM that ignores the question (`-XX:+DisableExplicitGC`). What
+   ran for it is in the coverage of its test class in each case. A container that is kept for all test classes ends in
+   the same way at a later decision (`aContainerThatNothingReachesWhenTheNextTestClassStartsBelongsToItsTestClass`,
+   `aContainerThatIsStillReachedWhenTheNextTestClassStartsIsKept`, `aContainerIsKeptWhileSomethingReachesWhatItMade`,
+   `aWindowThatIsStillOpenKeepsAContainerThatNothingReaches`,
+   `aBeanFactoryThatNothingReachesAfterItsTestClassHasNoOtherUsers`,
+   `aBeanThatOutlivesItsBeanFactoryBelongsToTheBootSet`).
 4. The window of an **object that nothing sees end** (a conversion service, an event multicaster, a proxy, a cache, an
    object mapper, a validator factory, a servlet, the URL mappings) is always in the boot set, also if the object
    belongs to a context that ends with its test class. A test class of such a window is a context user if project code
@@ -882,6 +899,17 @@ library above any subclass in the project declares it (`aMethodThatASubclassGive
 file of the project whose supertypes cannot be read makes the recording uncertain. Class loaders are told apart by
 identity, since a loader can define `equals` (`loadersAreToldApartByIdentity`).
 
+The test JVMs of a task read these class files once between them (**Changed**: each JVM read all of them). The first one
+that needs the supertypes takes a file lock, reads the class files, and writes the supertypes to
+`<testgate.classes>.supertypes`, beside the list of the class directories; the others wait for the lock and read that
+file (`theTestJvmsOfATaskReadTheClassFilesOnce`). The file names the state that it was made from, a SHA-256 of the path,
+the size, and the time of each class file and of the time of the list, and it ends with a SHA-256 of its content. The
+plugin writes the list anew for each recording, so nothing from an earlier one is used. With another state, with damage,
+or where the file cannot be read, locked, or written, a JVM reads the class files itself
+(`whatAnotherStateOfTheProjectLeftIsNotUsed`, `aSharedFileThatCannotBeUsedChangesNothing`). If a class file cannot be
+read, nothing is shared, and each JVM reports it (`aClassFileThatCannotBeReadIsReportedByEachJvm`). A class that is
+loaded is compared with its own class file as before, so this file decides only which methods are callbacks.
+
 A callback window goes to the boot set if a test class of the window, or any test class that opened the window before
 it outlived its class, is a context user at the end of the recording. A callback window that is still open when the
 next test class starts (on another thread, or because it returned a `CompletableFuture` that completes later) is
@@ -1039,7 +1067,8 @@ No callbacks are:
 Cost, which is precision only:
 
 - An edit of code that makes something that is kept, including a constructor, is a full run, as for every bean of a boot.
-- A test that makes a context and leaves it open when its class ends puts the making of it into the boot set. Close it.
+- A test that makes a context and leaves it open when its class ends puts the making of it into the boot set if anything
+  still reaches the context or what it made (rule 3), a shutdown hook for example. Close it.
 - While a window of something that is kept is open, code that tests run on other threads is in the boot set too. A slow
   lazy bean that a background thread creates can therefore add methods that have nothing to do with it, and two
   recordings of such a suite may differ. That can only escalate more.
@@ -1053,16 +1082,19 @@ Cost, which is precision only:
   same holds for a singleton that is itself a publisher or such a future, for
   example a `FluxMessageChannel`; there is no setting for that.
 - A project with a context in a static field, or with an application that a test starts and leaves open, has every
-  later test class as a context user, so the callbacks of all of them are in the boot set. The same holds for a bean
-  factory or a context that a test makes for itself and does not destroy, also one in a local variable
-  (`aBeanFactoryThatATestLeavesMakesTheLaterTestClassesItsUsers`). Nothing tells the recorder that such a container is
-  gone. It could see that the garbage collector has taken it, but then the context users, and with them the boot set,
-  would depend on when the collector runs, and two recordings of one suite could differ. So the container stays
-  kept, and the recorder names the cost: when a test class ends and leaves such a container, it writes a line to the
-  standard error stream that names the class (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`), after it has
+  later test class as a context user, so the callbacks of all of them are in the boot set
+  (`aBeanFactoryThatATestLeavesMakesTheLaterTestClassesItsUsers`). The recorder names the cost: when such a container
+  is kept, it writes a line to the standard error stream of the test JVM that names the test class that left it and the
+  class of the object that is still reached (`aTestClassThatRunsWhileAKeptContainerLivesUsesIt`), after it has
   left the lock of the recorder (`theNoteAboutAContainerThatIsLeftIsWrittenWithoutTheLockOfTheRecorder`; the note
-  about a shard that cannot be written does the same). Destroying the
+  about a shard that cannot be written does the same). At the end of the test plan, one more line says how many classes of
+  that JVM are in the boot set, what put the most of them there, and how many test classes count as users because of which
+  container (**New**, `theEndOfTheTestPlanNamesWhatPutClassesIntoTheBootSet`). Neither is in the shard. Destroying the
   container in the test, for example with try-with-resources for a context, removes the cost.
+- Each decision about a container that was left costs one full garbage collection, between two test classes. The recorder
+  asks at that fixed point, so the result does not depend on when the collector runs by itself. What only a soft
+  reference reaches is kept or not as the JVM decides, by the free memory: there, two recordings of one suite can
+  differ, and both are safe.
 - A lookup condition and a lookup key of a cached method run for every call and are in the boot set all the same,
   because the window of the cache aspect is one.
 - A callback window that outlives its test class carries its opening test classes as a conservative union until the
@@ -1078,6 +1110,10 @@ Known limits:
   a lambda, a method reference, or a closure that the project handed to it, where no row of the table observes it.
 - A library that keeps what a method without a result did, where no row observes it. `Servlet.init`, `Filter.init`, and
   `ConstraintValidator.initialize` have rows.
+- An object that code of a bean factory or a context put into a static field on its own, for example in the constructor of
+  a bean, where nothing reaches the container or what its windows returned any more. It is the same as with a container that
+  is destroyed, and as with any object that a test class leaves in a static field: later test classes do not show what
+  made it.
 - Test classes that share a library object in a static field, without a container that is kept and without a row of
   the table: their callbacks are not in the boot set. The same holds for a test class that reaches a context of the
   TestContext framework through a static field without loading it, where the test classes that load it do not use
@@ -1176,7 +1212,13 @@ Verified on Grails 8.0.2, 8.1.1, and 9.0.0-M1: test JVMs compile pages from sour
 on the class path. The class name is the absolute path of the file without one leading `/` and with every `[^\w\d]` replaced
 by `_`; the code source is `file:/groovy/script`.
 
-- Recorder: instruments these classes (`*_gsp` and their nested classes with that code source), not only `gsp_*`.
+- Recorder: instruments these classes (`*_gsp` and `gsp_*` with that code source, and their nested classes). A precompiled
+  `gsp_*` class that is in no class directory of the project is one of a library if it comes from an archive that can be
+  read and that has no class of the project in a package (**Changed**: Grails loads all pages of a plugin, and each of them
+  failed the merge). It never changes with the project, so it is not recorded
+  (`aPrecompiledPageOfALibraryIsNoPageOfTheProject`). From anywhere else, also from a jar of the project, it is recorded
+  as before, and the merge fails if it belongs to no declared file
+  (`aPrecompiledPageThatMayBelongToTheProjectIsRecorded`).
 - Merger: translates each such name to the precompiled class of the declared `.gsp` file (edge kind `gsp-class`), so that a baseline
   contains no machine paths. A page class that matches no declared file fails the merge, except inline test templates
   (`test_<millis>`).
@@ -1289,6 +1331,8 @@ public final class TestGateRecorder {
     public void bootFinished(String contextId);    // the window goes to the boot set; also call it after a failed boot
     public void containerStarted(String container);   // before its first keep window
     public void containerStarted(String container, boolean handedOut); // true: part of a context that a load hands out
+    public void containerStarted(String container, boolean handedOut, WeakReference<Object> object); // with the container
+    public void containerMade(String container, Object object); // what one of its windows returned
     public void containerDestroyed(String container); // before a test class ended: it served that class only
     public void containerFollows(String container, String other); // shares the fate of the other one; null: kept
     public void keepStarted(String container);     // a window that also stays with the running test classes
