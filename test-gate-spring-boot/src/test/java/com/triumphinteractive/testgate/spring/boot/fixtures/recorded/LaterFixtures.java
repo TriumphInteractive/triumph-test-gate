@@ -767,6 +767,36 @@ class ErrorCodesOfTheProjectRecorded {
     }
 }
 
+/** The table of the project names this class. */
+class OwnTranslator implements org.springframework.jdbc.support.SQLExceptionTranslator {
+
+    @Override
+    public org.springframework.dao.DataAccessException translate(String task, String sql, java.sql.SQLException e) {
+        return new org.springframework.dao.DataRetrievalFailureException(task);
+    }
+
+    static void use() {
+        assertNotNull(SQLErrorCodesFactory.getInstance().getErrorCodes("Own").getCustomSqlExceptionTranslator()
+                .translate("task", "sql", new java.sql.SQLException()));
+    }
+}
+
+class OwnTranslatorRecorded {
+
+    @Test
+    void test() {
+        OwnTranslator.use();
+    }
+}
+
+class OwnTranslatorAgainRecorded {
+
+    @Test
+    void test() {
+        OwnTranslator.use();
+    }
+}
+
 /** Leaves the same kind of object, but from a bean factory of its own with a method of the project. */
 class OwnErrorCodesRecorded {
 

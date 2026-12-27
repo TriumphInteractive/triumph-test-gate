@@ -639,6 +639,20 @@ class GraphBuilderTest {
                         class Handed {
                             Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
                             Object resolver() { return new PathMatchingResourcePatternResolver(); }
+                        }
+                        @interface With { Class<?> value(); }
+                        @With(PathMatchingResourcePatternResolver.class)
+                        class Annotated {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
+                        }
+                        class Named {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
+                            Object other() throws Exception {
+                                return Class.forName("org.springframework.core.io.support.PathMatchingResourcePatternResolver"); }
+                        }
+                        class Typed {
+                            java.util.List<PathMatchingResourcePatternResolver> list;
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
                         }""")
                 .write("src/test/groovy/p/Pages.groovy", """
                         package p
@@ -648,7 +662,7 @@ class GraphBuilderTest {
                             for (Object page : new PathMatchingResourcePatternResolver().getResources('classpath*:gsp/views.properties')) { n++ }
                             n } }""")
                 .compile();
-        assertEquals(Stream.of("NamesTest", "Everything", "Variable", "Both", "Handed")
+        assertEquals(Stream.of("NamesTest", "Everything", "Variable", "Both", "Handed", "Annotated", "Named", "Typed")
                 .map(name -> new Edge("class:p/" + name, NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS))
                 .collect(Collectors.toSet()), ofKind(project.graph(), EdgeKinds.SCANS));
     }

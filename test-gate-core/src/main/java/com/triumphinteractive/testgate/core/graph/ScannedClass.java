@@ -162,7 +162,7 @@ final class ScannedClass {
         this.strings = references.strings;
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
-        this.findsOtherFilesOnly = ResourcePatterns.onlyOtherFiles(node);
+        this.findsOtherFilesOnly = ResourcePatterns.onlyOtherFiles(node, references.resolverMentions);
         this.inspectsTypes = references.inspectsTypes;
         this.listingNames = references.listingNames;
         GroovyTables tables = new GroovyTables(node);
@@ -276,6 +276,8 @@ final class ScannedClass {
         private boolean listsClasses;
         private boolean inspectsTypes;
         private boolean startsProcess;
+        /** Of {@link ResourcePatterns#RESOLVER}, as a type or as a text. */
+        private int resolverMentions;
 
         References() {
             super(API);
@@ -284,6 +286,9 @@ final class ScannedClass {
         @Override
         public String map(String internalName) {
             uses.add(internalName);
+            if (internalName.equals(ResourcePatterns.RESOLVER)) {
+                resolverMentions++;
+            }
             return internalName;
         }
 
@@ -291,6 +296,9 @@ final class ScannedClass {
         public Object mapValue(Object value) {
             if (value instanceof String string) {
                 strings.add(string);
+                if (string.replace('.', '/').contains(ResourcePatterns.RESOLVER)) {
+                    resolverMentions++;
+                }
                 inspectsTypes |= TypeInspectors.isInspectionName(string);
                 if (ClassReaders.mayBeListing(string)) {
                     listingNames.add(string);
@@ -358,6 +366,7 @@ final class ScannedClass {
             }
             header.uses.removeAll(Set.of(interfaces));
             references.uses.addAll(header.uses);
+            references.resolverMentions += header.resolverMentions;
             cv.visit(version, access, name, signature, superName, interfaces);
         }
 

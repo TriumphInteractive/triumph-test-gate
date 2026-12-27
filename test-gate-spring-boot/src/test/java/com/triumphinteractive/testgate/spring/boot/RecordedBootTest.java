@@ -925,7 +925,28 @@ class RecordedBootTest {
         assertUses(shard, "ErrorCodesWithOwnCodeRecorded", List.of("CountedLog"), List.of());
     }
 
-    /** They stay in the JVM, but the factory that read them has ended, so later test classes use no container. */
+    /** The translator stays in the JVM, but the factory that read the table has ended, and it computed nothing. */
+    @Test
+    void aTranslatorInATableOfTheProjectMakesNoUsers() throws Exception {
+        Path resources = Files.createDirectories(directory.resolve("resources"));
+        Files.writeString(resources.resolve("sql-error-codes.xml"), """
+                <beans xmlns="http://www.springframework.org/schema/beans"
+                       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                       xsi:schemaLocation="http://www.springframework.org/schema/beans
+                               https://www.springframework.org/schema/beans/spring-beans.xsd">
+                    <bean id="Own" class="org.springframework.jdbc.support.SQLErrorCodes">
+                        <property name="customSqlExceptionTranslatorClass" value="%s.OwnTranslator"/>
+                    </bean>
+                </beans>
+                """.formatted(RunRecorded.class.getPackageName()));
+        Map<String, Object> shard = record(List.of("-Xbootclasspath/a:" + resources), "OwnTranslatorRecorded",
+                "AfterFactoryRecorded", "OwnTranslatorAgainRecorded");
+
+        assertEquals(List.of("OwnTranslatorRecorded"), strings(shard.get("contextTests")), shard::toString);
+        assertTrue(members(shard, "boot").get("OwnTranslator").contains("<init>()V"), shard::toString);
+        assertUses(shard, "OwnTranslatorAgainRecorded", List.of("OwnTranslator"), List.of());
+    }
+
     @Test
     void errorCodesFromATableOfTheProjectBelongToTheBootSet() throws Exception {
         Path resources = Files.createDirectories(directory.resolve("resources"));
@@ -940,7 +961,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of("-Xbootclasspath/a:" + resources), "ErrorCodesOfTheProjectRecorded",
                 "AfterFactoryRecorded");
 
-        assertEquals(List.of("ErrorCodesOfTheProjectRecorded"), strings(shard.get("contextTests")), shard::toString);
+        assertTrue(strings(shard.get("contextTests")).contains("AfterFactoryRecorded"), shard::toString);
         assertNotNull(members(shard, "boot").get("LeftBean"), shard::toString);
     }
 

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.lang.ref.WeakReference;
+import java.net.URL;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,10 +37,6 @@ final class RecorderState {
     private static final String CALLBACKS = "callbacks in test classes that use something that is kept";
     private static final String BEFORE = "what ran before the first test class";
     private static final int CAUSES = 5;
-    /** The table that a project can add to the one of Spring. */
-    private static final String OWN_ERROR_CODES = "sql-error-codes.xml";
-    /** A row of the table of SQL error codes. */
-    private static final String ERROR_CODES = "org.springframework.jdbc.support.SQLErrorCodes";
     /** A context that a whole test run uses can make any number of objects. */
     private static final int OBJECTS_OF_A_CONTAINER = 10_000;
     /** From here on, the time that the questions to the collector take is worth a word. */
@@ -104,8 +101,8 @@ final class RecorderState {
     private final Set<String> ranProjectCode = new HashSet<>();
     /** Of these, the ones with which Spring reads its table of SQL error codes. */
     private final Set<String> ofErrorCodes = new HashSet<>();
-    /** The same if the project adds a table to it, so that code of the project may have made some of the codes. */
-    private final Set<String> ofOwnErrorCodes = new HashSet<>();
+    /** The same if the project adds a table to it that names translators, see {@link ErrorCodeTable#hasOnlyRows}. */
+    private final Set<String> withOwnTranslators = new HashSet<>();
     /** Of these, the ones that belong together, see {@link #relate}: each one has the same set. */
     private final Map<String, Set<String>> related = new HashMap<>();
     /** Asks the JVM to collect its garbage. Another one only for a test. */
@@ -412,7 +409,7 @@ final class RecorderState {
         objects.remove(container);
         ranProjectCode.remove(container);
         ofErrorCodes.remove(container);
-        ofOwnErrorCodes.remove(container);
+        withOwnTranslators.remove(container);
         Set<String> group = related.remove(container);
         if (group != null) {
             group.remove(container);
@@ -426,7 +423,7 @@ final class RecorderState {
 
     /** The container is kept, and if it costs the later test classes their precision, a note says so. */
     private void keep(String container, String state, String testClass, List<String> notes) {
-        boolean readByAll = freshForAll.contains(container) && !ofOwnErrorCodes.contains(container);
+        boolean readByAll = freshForAll.contains(container) && !withOwnTranslators.contains(container);
         settle(container, true);
         // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set. One note is enough.
         if (readByAll && notes.isEmpty()) {
@@ -536,8 +533,12 @@ final class RecorderState {
             objects.put(container, new ArrayList<>(List.of(object)));
             if (known != null && isReadingErrorCodes()) {
                 ClassLoader spring = known.getClass().getClassLoader();
-                (spring != null && spring.getResource(OWN_ERROR_CODES) == null ? ofErrorCodes : ofOwnErrorCodes)
-                        .add(container);
+                URL own = spring == null ? null : spring.getResource(ErrorCodeTable.FILE);
+                if (spring != null && own == null) {
+                    ofErrorCodes.add(container);
+                } else if (own != null && ErrorCodeTable.hasOnlyRows(own)) {
+                    withOwnTranslators.add(container);
+                }
             }
         }
     }
@@ -545,11 +546,11 @@ final class RecorderState {
     /**
      * Whether Spring reads its own table of SQL error codes on this thread. It does so once in a JVM, with a bean factory
      * for it, and keeps the codes in a static field. They are data of Spring, whatever code of the project runs at the
-     * same time, for example a filter of the log. With a table of the project, that code may have made them.
+     * same time, for example a filter of the log. With a table of the project, that code may have made some of them.
      */
     private static boolean isReadingErrorCodes() {
         return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
-                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")));
+                frame.getClassName().equals(ErrorCodeTable.ROW + "Factory") && frame.getMethodName().equals("<init>")));
     }
 
     synchronized void containerMade(String container, Object object) {
@@ -558,7 +559,7 @@ final class RecorderState {
         if (known != null && !(object instanceof String || object instanceof Number || object instanceof Boolean
                 || object instanceof Character || object instanceof Enum || object instanceof Class
                 || object instanceof ClassLoader
-                || ofErrorCodes.contains(container) && object.getClass().getName().equals(ERROR_CODES))) {
+                || ofErrorCodes.contains(container) && object.getClass().getName().equals(ErrorCodeTable.ROW))) {
             known.add(new WeakReference<>(object));
             if (known.size() > OBJECTS_OF_A_CONTAINER) {
                 neverGone(container);
@@ -835,9 +836,9 @@ final class RecorderState {
         Arrays.fill(known, null);
         left.remove(container);
         if (freshForAll.remove(container) && kept) {
-            // Spring never asks the factory of its error codes again. What ran for it is in the boot set, and code of the
-            // project in a translator of the table is in the recording of each test class that runs it.
-            if (!ofOwnErrorCodes.contains(container)) {
+            // Spring never asks the factory of its error codes again. The constructor of a translator is in the boot set, and
+            // its other methods are in the recording of each test class that runs them.
+            if (!withOwnTranslators.contains(container)) {
                 keptForAll.add(container);
             }
             contextTests.addAll(openTests.keySet());
