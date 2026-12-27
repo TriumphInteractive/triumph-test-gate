@@ -40,8 +40,7 @@ final class ClassReaders {
      * Count only in a test source set. Production code mostly looks for other resources with them, often while a context
      * boots, and every changed class would then be a change at boot.
      */
-    private static final List<String> TYPES_IN_TESTS = List.of(
-            "org/springframework/core/io/support/PathMatchingResourcePatternResolver");
+    private static final List<String> TYPES_IN_TESTS = List.of(ResourcePatterns.RESOLVER);
 
     /**
      * Methods that list the classes of a package, in types that mostly do other things.
@@ -86,7 +85,8 @@ final class ClassReaders {
      * @param inTestSourceSet whether the class comes from a class directory of a test task
      */
     static boolean usedBy(ScannedClass type, Set<String> named, boolean inTestSourceSet) {
-        return isAmong(named, TYPES) || inTestSourceSet && isAmong(named, TYPES_IN_TESTS) || type.listsClasses
+        return isAmong(named, TYPES) || inTestSourceSet && isAmong(named, TYPES_IN_TESTS)
+                && !type.findsOtherFilesOnly || type.listsClasses
                 // A call by name has no owner: reflection, and the dynamic calls and method pointers of Groovy. The
                 // class must also name the type.
                 || CALLS.stream().anyMatch(call -> isAmong(named, List.of(call.owner))

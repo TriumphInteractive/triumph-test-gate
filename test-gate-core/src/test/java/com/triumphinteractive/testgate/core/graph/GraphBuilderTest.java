@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -619,9 +620,37 @@ class GraphBuilderTest {
                                         .getResources("classpath*:p/**/*.class");
                             }
                         }""")
+                .write("src/test/java/p/Uses.java", """
+                        package p;
+                        import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+                        class Properties {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.properties"); }
+                        }
+                        class Everything {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:p/**"); }
+                        }
+                        class Variable {
+                            Object[] all(String pattern) throws Exception { return new PathMatchingResourcePatternResolver().getResources(pattern); }
+                        }
+                        class Both {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
+                            Object[] more() throws Exception { return new PathMatchingResourcePatternResolver().getResources("p/*.class"); }
+                        }
+                        class Handed {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:a.xml"); }
+                            Object resolver() { return new PathMatchingResourcePatternResolver(); }
+                        }""")
+                .write("src/test/groovy/p/Pages.groovy", """
+                        package p
+                        import org.springframework.core.io.support.PathMatchingResourcePatternResolver
+                        @groovy.transform.CompileStatic
+                        class Pages { int all() { int n = 0
+                            for (Object page : new PathMatchingResourcePatternResolver().getResources('classpath*:gsp/views.properties')) { n++ }
+                            n } }""")
                 .compile();
-        assertEquals(Set.of(new Edge("class:p/NamesTest", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS)),
-                ofKind(project.graph(), EdgeKinds.SCANS));
+        assertEquals(Stream.of("NamesTest", "Everything", "Variable", "Both", "Handed")
+                .map(name -> new Edge("class:p/" + name, NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS))
+                .collect(Collectors.toSet()), ofKind(project.graph(), EdgeKinds.SCANS));
     }
 
     @Test

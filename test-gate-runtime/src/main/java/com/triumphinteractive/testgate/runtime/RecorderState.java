@@ -104,6 +104,8 @@ final class RecorderState {
     private final Set<String> ranProjectCode = new HashSet<>();
     /** Of these, the ones with which Spring reads its table of SQL error codes. */
     private final Set<String> ofErrorCodes = new HashSet<>();
+    /** The same if the project adds a table to it, so that code of the project may have made some of the codes. */
+    private final Set<String> ofOwnErrorCodes = new HashSet<>();
     /** Of these, the ones that belong together, see {@link #relate}: each one has the same set. */
     private final Map<String, Set<String>> related = new HashMap<>();
     /** Asks the JVM to collect its garbage. Another one only for a test. */
@@ -410,6 +412,7 @@ final class RecorderState {
         objects.remove(container);
         ranProjectCode.remove(container);
         ofErrorCodes.remove(container);
+        ofOwnErrorCodes.remove(container);
         Set<String> group = related.remove(container);
         if (group != null) {
             group.remove(container);
@@ -423,7 +426,7 @@ final class RecorderState {
 
     /** The container is kept, and if it costs the later test classes their precision, a note says so. */
     private void keep(String container, String state, String testClass, List<String> notes) {
-        boolean readByAll = freshForAll.contains(container);
+        boolean readByAll = freshForAll.contains(container) && !ofOwnErrorCodes.contains(container);
         settle(container, true);
         // Not uncertain, but it costs: the callbacks of the later test classes go to the boot set. One note is enough.
         if (readByAll && notes.isEmpty()) {
@@ -531,8 +534,10 @@ final class RecorderState {
         // The context cache reaches what it hands out, and it says when that ends.
         if (!handedOut) {
             objects.put(container, new ArrayList<>(List.of(object)));
-            if (known != null && isReadingErrorCodes(known.getClass().getClassLoader())) {
-                ofErrorCodes.add(container);
+            if (known != null && isReadingErrorCodes()) {
+                ClassLoader spring = known.getClass().getClassLoader();
+                (spring != null && spring.getResource(OWN_ERROR_CODES) == null ? ofErrorCodes : ofOwnErrorCodes)
+                        .add(container);
             }
         }
     }
@@ -542,10 +547,9 @@ final class RecorderState {
      * for it, and keeps the codes in a static field. They are data of Spring, whatever code of the project runs at the
      * same time, for example a filter of the log. With a table of the project, that code may have made them.
      */
-    private static boolean isReadingErrorCodes(ClassLoader spring) {
+    private static boolean isReadingErrorCodes() {
         return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
-                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")))
-                && spring != null && spring.getResource(OWN_ERROR_CODES) == null;
+                frame.getClassName().equals(ERROR_CODES + "Factory") && frame.getMethodName().equals("<init>")));
     }
 
     synchronized void containerMade(String container, Object object) {
@@ -831,7 +835,11 @@ final class RecorderState {
         Arrays.fill(known, null);
         left.remove(container);
         if (freshForAll.remove(container) && kept) {
-            keptForAll.add(container);
+            // Spring never asks the factory of its error codes again. What ran for it is in the boot set, and code of the
+            // project in a translator of the table is in the recording of each test class that runs it.
+            if (!ofOwnErrorCodes.contains(container)) {
+                keptForAll.add(container);
+            }
             contextTests.addAll(openTests.keySet());
         }
         String origin = origin(container);

@@ -76,6 +76,8 @@ final class ScannedClass {
     final SortedSet<String> implemented;
     /** A typed call or a method reference lists the classes of a package, see {@link ClassReaders}. */
     final boolean listsClasses;
+    /** See {@link ResourcePatterns}. */
+    final boolean findsOtherFilesOnly;
     /** A call or a method reference looks at the members of a type, see {@link TypeInspectors}. */
     final boolean inspectsTypes;
     /** Names by which the class may call such a method without a typed reference to it. */
@@ -160,6 +162,7 @@ final class ScannedClass {
         this.strings = references.strings;
         this.implemented = references.implemented;
         this.listsClasses = references.listsClasses;
+        this.findsOtherFilesOnly = ResourcePatterns.onlyOtherFiles(node);
         this.inspectsTypes = references.inspectsTypes;
         this.listingNames = references.listingNames;
         GroovyTables tables = new GroovyTables(node);

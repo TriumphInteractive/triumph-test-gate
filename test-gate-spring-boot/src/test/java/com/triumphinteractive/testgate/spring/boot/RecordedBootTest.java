@@ -925,6 +925,7 @@ class RecordedBootTest {
         assertUses(shard, "ErrorCodesWithOwnCodeRecorded", List.of("CountedLog"), List.of());
     }
 
+    /** They stay in the JVM, but the factory that read them has ended, so later test classes use no container. */
     @Test
     void errorCodesFromATableOfTheProjectBelongToTheBootSet() throws Exception {
         Path resources = Files.createDirectories(directory.resolve("resources"));
@@ -939,7 +940,7 @@ class RecordedBootTest {
         Map<String, Object> shard = record(List.of("-Xbootclasspath/a:" + resources), "ErrorCodesOfTheProjectRecorded",
                 "AfterFactoryRecorded");
 
-        assertTrue(strings(shard.get("contextTests")).contains("AfterFactoryRecorded"), shard::toString);
+        assertEquals(List.of("ErrorCodesOfTheProjectRecorded"), strings(shard.get("contextTests")), shard::toString);
         assertNotNull(members(shard, "boot").get("LeftBean"), shard::toString);
     }
 

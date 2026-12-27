@@ -83,7 +83,9 @@ unless the owner did more at boot than being created (section 6).
   a call of a method `forPackage*` of EqualsVerifier (`nl/jqno/equalsverifier/`), a call of `findAllClassesIn*` or
   `streamAllClassesIn*` of `ReflectionSupport` or `ReflectionUtils` of the JUnit Platform, and any use of Spring's
   `PathMatchingResourcePatternResolver` in a class of a test source set. Production code mostly uses that resolver for
-  other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. A call is every
+  other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. In a test source
+  set it does not count either if each use is `new PathMatchingResourcePatternResolver().getResources("...")` with a constant
+  that ends in a type of file without classes, such as `.properties` or `.xml` (**Changed**, `ResourcePatterns`). A call is every
   way in which bytecode names the method with its owner (**Changed**): an invocation, a method reference
   (`ReflectionSupport::findAllClassesInPackage`), a method handle as a constant, and the bootstrap method of a dynamic
   call or constant with its arguments. A name without an owner counts if the class also names the type: a string
@@ -721,7 +723,10 @@ A keep window is one call, on any thread, of a method of the table. The rules:
    `theErrorCodesOfSpringJdbcMakeNoUsers`). These codes do not count either if project code ran meanwhile, for example a
    filter of the log, unless the class path has a table of the project, `sql-error-codes.xml` (**Changed**: one database error made
    hundreds of later unit tests context users, `theErrorCodesMakeNoUsersIfCodeOfTheProjectRunsMeanwhile`,
-   `errorCodesFromATableOfTheProjectBelongToTheBootSet`, `errorCodesThatTheProjectMakesBelongToTheBootSet`). If one of these is still reached, through a static field, a thread, a cache,
+   `errorCodesThatTheProjectMakesBelongToTheBootSet`). With such a table, what ran while Spring read it is in the boot set,
+   but later test classes are no context users for it, because Spring never asks that factory again (**Changed**,
+   `errorCodesFromATableOfTheProjectBelongToTheBootSet`). With `escalateOnBootSetTouch = false`, a change of what made an
+   object for the table, such as the constructor of an own translator, selects only the test class that read it first. If one of these is still reached, through a static field, a thread, a cache,
    or a shutdown hook, the container is kept as before, and so is one with an open window, one with more than 10,000
    such objects, and every one in a JVM that does not collect on request (`-XX:+DisableExplicitGC`,
    `aJvmThatDoesNotCollectOnRequestKeepsEverything`). What ran for it is in the coverage of its test class in each case.
