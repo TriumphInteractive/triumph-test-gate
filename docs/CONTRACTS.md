@@ -1156,7 +1156,13 @@ Verified on Grails 8.0.2, 8.1.1, and 9.0.0-M1: test JVMs compile pages from sour
 on the class path. The class name is the absolute path of the file without one leading `/` and with every `[^\w\d]` replaced
 by `_`; the code source is `file:/groovy/script`.
 
-- Recorder: instruments these classes (`*_gsp` and their nested classes with that code source), not only `gsp_*`.
+- Recorder: instruments these classes (`*_gsp` and `gsp_*` with that code source, and their nested classes). A precompiled
+  `gsp_*` class that is in no class directory of the project is one of a library if it comes from an archive that can be
+  read and that has no class of the project in a package (**Changed**: Grails loads all pages of a plugin, and each of them
+  failed the merge). It never changes with the project, so it is not recorded
+  (`aPrecompiledPageOfALibraryIsNoPageOfTheProject`). From anywhere else, also from a jar of the project, it is recorded
+  as before, and the merge fails if it belongs to no declared file
+  (`aPrecompiledPageThatMayBelongToTheProjectIsRecorded`).
 - Merger: translates each such name to the precompiled class of the declared `.gsp` file (edge kind `gsp-class`), so that a baseline
   contains no machine paths. A page class that matches no declared file fails the merge, except inline test templates
   (`test_<millis>`).

@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URL;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -14,6 +15,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /** The class files of the project, by internal class name. */
 final class ProjectClasses {
@@ -21,6 +25,8 @@ final class ProjectClasses {
     private static final String EXTENSION = ".class";
 
     private final Map<String, List<Path>> files = new HashMap<>();
+    /** Whether a page class from this location is one of a library. */
+    private final Map<String, Boolean> libraries = new ConcurrentHashMap<>();
 
     /** @param directories class directories; one that does not exist has no classes */
     ProjectClasses(List<Path> directories) throws IOException {
@@ -53,22 +59,58 @@ final class ProjectClasses {
 
     /**
      * A Groovy server page that was compiled by the running application. Grails makes its name from the absolute path of
-     * the file; {@code gsp_} is the prefix of generated names.
+     * the file, or counts with the prefix {@code gsp_script_} if there is none.
+     *
+     * <p>{@code gsp_} is also the prefix of the pages that a build compiles. Those of the project are in {@link #files},
+     * and one from the archive of a library, which Grails loads with its plugin, never changes with the project. One
+     * from anywhere else counts, so that the merge hears of a page of the project that no class directory has.
      *
      * @param domain protection domain of the class, or {@code null}
      */
     boolean isRuntimePage(String className, ProtectionDomain domain) {
         int nested = className.indexOf('$');
         String page = nested < 0 ? className : className.substring(0, nested);
-        return !files.containsKey(className) && page.indexOf('/') < 0
-                && (page.startsWith("gsp_") || page.endsWith("_gsp") && isScript(domain));
+        if (files.containsKey(className) || page.indexOf('/') >= 0) {
+            return false;
+        }
+        boolean prefix = page.startsWith("gsp_");
+        return isScript(domain) ? prefix || page.endsWith("_gsp") : prefix && !isOfLibrary(domain);
+    }
+
+    private boolean isOfLibrary(ProtectionDomain domain) {
+        URL location = location(domain);
+        return location != null && libraries.computeIfAbsent(location.toString(), this::isLibrary);
+    }
+
+    /**
+     * An archive that can be read and has no class of the project, for one can be the jar of a project. Classes without
+     * a package do not count: a plugin and an application can both have their own {@code UrlMappings}.
+     */
+    private boolean isLibrary(String location) {
+        try {
+            Path archive = Path.of(URI.create(location));
+            if (!Files.isRegularFile(archive)) {
+                return false;
+            }
+            try (ZipFile zip = new ZipFile(archive.toFile())) {
+                return zip.stream().map(ZipEntry::getName).filter(name -> name.endsWith(EXTENSION)
+                        && name.indexOf('/') >= 0).noneMatch(
+                                name -> files.containsKey(name.substring(0, name.length() - EXTENSION.length())));
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /** Defined by a {@code GroovyClassLoader} from text. */
     private static boolean isScript(ProtectionDomain domain) {
-        CodeSource source = domain == null ? null : domain.getCodeSource();
-        URL location = source == null ? null : source.getLocation();
+        URL location = location(domain);
         return location != null && location.getProtocol().equals("file") && location.getPath().equals("/groovy/script");
+    }
+
+    private static URL location(ProtectionDomain domain) {
+        CodeSource source = domain == null ? null : domain.getCodeSource();
+        return source == null ? null : source.getLocation();
     }
 
     private void add(Path directory) throws IOException {

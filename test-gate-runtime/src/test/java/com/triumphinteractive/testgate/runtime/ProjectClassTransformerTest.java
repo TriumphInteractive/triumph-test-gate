@@ -16,6 +16,9 @@ import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +31,8 @@ class ProjectClassTransformerTest {
 
     @TempDir
     Path classes;
+    @TempDir
+    Path jars;
 
     private final List<String> uncertain = new ArrayList<>();
     private final HitStore store = new HitStore();
@@ -71,6 +76,43 @@ class ProjectClassTransformerTest {
         assertNull(transform(page, null, classFile(page, 1)));
         assertNull(transform("Script1", script, classFile("Script1", 1)));
         assertEquals(List.of(), uncertain);
+    }
+
+    /** The build precompiles the pages of a plugin with the prefix, and Grails loads them all with the plugin. */
+    @Test
+    void aPrecompiledPageOfALibraryIsNoPageOfTheProject() throws Exception {
+        Path library = jar("library.jar", "p/Other.class", "gsp_library_login_auth_gsp.class");
+        for (String name : List.of("gsp_library_login_auth_gsp", "gsp_library_login_auth_gsp$_run_closure1")) {
+            assertNull(transform(name, domain(library.toUri().toString()), classFile(name, 1)));
+        }
+        assertEquals(Map.of(), store.digests());
+        assertEquals(List.of(), uncertain);
+    }
+
+    /** Then the list of the class directories lacks one of the project: the merge must hear of the page. */
+    @Test
+    void aPrecompiledPageThatMayBelongToTheProjectIsRecorded() throws Exception {
+        Path own = jar("own.jar", "p/Small.class", "gsp_shop_a_gsp.class");
+        Path broken = Files.writeString(jars.resolve("broken.jar"), "no archive");
+        List<ProtectionDomain> domains = new ArrayList<>();
+        for (String location : List.of(own.toUri().toString(), broken.toUri().toString(), jars.toUri().toString(),
+                jars.resolve("missing.jar").toUri().toString(), "http://example.com/library.jar")) {
+            domains.add(domain(location));
+        }
+        domains.add(null);
+        for (int i = 0; i < domains.size(); i++) {
+            String name = "gsp_shop_" + i + "_gsp";
+            assertNotNull(transform(name, domains.get(i), classFile(name, 1)), String.valueOf(domains.get(i)));
+            assertTrue(store.digests().containsKey(name));
+        }
+        assertEquals(List.of(), uncertain);
+    }
+
+    /** On Linux, the first directory of the path of a page can have a name with the prefix of a precompiled one. */
+    @Test
+    void aPageCompiledAtRunTimeMayHaveThePrefixOfAPrecompiledOne() throws Exception {
+        String page = "gsp_work_grails_app_views_a_gsp";
+        assertNotNull(transform(page, domain("file:/groovy/script"), classFile(page, 1)));
     }
 
     @Test
@@ -119,6 +161,17 @@ class ProjectClassTransformerTest {
 
     private byte[] transform(String name, ProtectionDomain domain, byte[] bytes) {
         return transformer.transform(getClass().getClassLoader(), name, null, domain, bytes);
+    }
+
+    private Path jar(String name, String... entries) throws Exception {
+        Path file = jars.resolve(name);
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+            for (String entry : entries) {
+                zip.putNextEntry(new ZipEntry(entry));
+                zip.closeEntry();
+            }
+        }
+        return file;
     }
 
     private static ProtectionDomain domain(String location) throws Exception {
