@@ -101,20 +101,8 @@ public final class RecordedWalk {
         changed.clear();
         changedUnits.clear();
         changed.addAll(starts);
-        Deque<String> open = new ArrayDeque<>();
         if (structural) {
-            // Code that names only a nested class can ask it for the class around it, and the other way round.
-            starts.stream().filter(start -> start.startsWith(NodeIds.CLASS)).forEach(start -> {
-                open.add(start.substring(NodeIds.CLASS.length()));
-                members.getOrDefault(unitOf(start), Set.of()).forEach(name -> changed.add(NodeIds.classNode(name)));
-            });
-        }
-        while (!open.isEmpty()) {
-            for (String heir : heirs.getOrDefault(open.remove(), Set.of())) {
-                if (changed.add(NodeIds.classNode(heir))) {
-                    open.add(heir);
-                }
-            }
+            addRelated(starts);
         }
         for (String start : starts) {
             if (start.startsWith(NodeIds.FILE)) {
@@ -131,6 +119,25 @@ public final class RecordedWalk {
         return new TreeMap<>(found);
     }
 
+    /**
+     * Adds everything that inherits from these classes or carries them, over any number of steps. Code that names only a
+     * nested class can ask it for the class around it, and the other way round, so each class counts with its unit.
+     */
+    private void addRelated(Collection<String> classNodes) {
+        Set<String> related = new HashSet<>();
+        Deque<String> open = new ArrayDeque<>();
+        classNodes.stream().filter(node -> node.startsWith(NodeIds.CLASS))
+                .forEach(node -> open.add(node.substring(NodeIds.CLASS.length())));
+        while (!open.isEmpty()) {
+            String name = open.remove();
+            if (related.add(name)) {
+                open.addAll(heirs.getOrDefault(name, Set.of()));
+                open.addAll(members.getOrDefault(ImpactGraph.topLevel(name), Set.of()));
+            }
+        }
+        related.forEach(name -> changed.add(NodeIds.classNode(name)));
+    }
+
     private void visit(String node) {
         if (node.startsWith(NodeIds.TEST)) {
             found.putIfAbsent(node.substring(NodeIds.TEST.length()), new Found(pathTo(node), null));
@@ -143,14 +150,14 @@ public final class RecordedWalk {
             takeTestsThatRan(unitOf(node), node);
         } else if (unit != null) {
             takeTestsThatRan(unit, node);
-            if (!isChanged(node)) {
-                stop(node, unit);
-                return;
-            }
-            if (structural && steps.get(node) != null) {
-                // The boot rules check what changed itself and what inherits from it, not the classes around and in it.
-                takeContextTestsIfAtBoot(node, unit);
-            }
+        }
+        if (steps.get(node) != null && !(isClass && changedUnits.contains(unitOf(node)))) {
+            // The boot rules check what changed itself, and the classes that hold or read a changed file.
+            takeContextTestsIfAtBoot(node);
+        }
+        if (unit != null && !isChanged(node)) {
+            stop(node, unit);
+            return;
         }
         for (Edge edge : graph.dependents(node)) {
             if (!isClass || !edge.source().startsWith(NodeIds.DISPATCH) || !everyHolderIsKnown(node)) {
@@ -201,7 +208,6 @@ public final class RecordedWalk {
 
     private void stop(String node, String unit) {
         String name = node.startsWith(NodeIds.FILE) ? NodeIds.describe(node) : unit;
-        takeContextTestsIfAtBoot(node, unit);
         List<Edge> dependents = graph.dependents(node);
         for (Edge edge : dependents) {
             if (edge.source().startsWith(NodeIds.TEST)) {
@@ -256,10 +262,19 @@ public final class RecordedWalk {
         }
     }
 
-    private void takeContextTestsIfAtBoot(String node, String unit) {
-        boolean page = node.startsWith(NodeIds.FILE);
-        if (page ? BootRules.pageRanAtBoot(baseline, unit) : BootRules.ranAtBoot(baseline, unit)) {
-            String name = page ? NodeIds.describe(node) : unit;
+    /** This also counts for a class that never ends the walk, such as an interface of which a static method ran. */
+    private void takeContextTestsIfAtBoot(String node) {
+        String name;
+        boolean atBoot;
+        if (node.startsWith(NodeIds.CLASS)) {
+            name = unitOf(node);
+            atBoot = recording.hasTrace(node.substring(NodeIds.CLASS.length())) && BootRules.ranAtBoot(baseline, name);
+        } else {
+            String page = recording.renderedPage(node);
+            name = NodeIds.describe(node);
+            atBoot = page != null && BootRules.pageRanAtBoot(baseline, page);
+        }
+        if (atBoot) {
             for (String test : baseline.contextTests()) {
                 take(test, node, "It uses a shared context. " + name + " ran at the start of one and depends on ", false);
             }

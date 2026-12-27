@@ -144,7 +144,7 @@ Classes can also notice a change without running anything of the changed class. 
 Every reference counts, however long the chain is, if:
 
 * a file cannot be analyzed
-* the shape of a class changed or it got or lost a method that the compiler makes for a lambda, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
+* a class changed, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
 * the recording skipped a test of the test class
 * the test class can <<other-processes,start another process>>
 

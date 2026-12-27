@@ -53,14 +53,6 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head) {
     }
 
     /**
-     * Whether reflection lists other methods, although only bodies changed. The shape leaves out what the compiler adds
-     * for a body, such as the method of a lambda.
-     */
-    boolean methodsDiffer() {
-        return !addedOrDeleted() && !base.methodDigests().keySet().equals(head.methodDigests().keySet());
-    }
-
-    /**
      * A class that the compiler made for an expression in a body: a Groovy closure, or an added or deleted anonymous
      * class. Only the code around it can create it, and that code is part of the unit. Closures have numbers through the
      * whole class, so a new one gives its name to another one, with other parameters and variables.

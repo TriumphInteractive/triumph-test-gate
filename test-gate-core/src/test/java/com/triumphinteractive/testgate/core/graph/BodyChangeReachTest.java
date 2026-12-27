@@ -321,8 +321,61 @@ class BodyChangeReachTest {
         // Also if the recording decides about the class.
         ran("p.ChildTest", "p/ChildTest", "p/Child");
         assertEquals(Set.of("p.ChildTest", "p.CountTest"), afterEdit("Child", edited));
-        // Without a new method there is nothing to see.
-        assertEquals(Set.of("p.ChildTest"), afterEdit("Child", source.replace("trim", "strip")));
+        // The method of the lambda has the same name in both, but only the first one is static.
+        base = project.graph();
+        assertEquals(Set.of("p.ChildTest", "p.CountTest"),
+                afterEdit("Child", edited.replace("line.trim()", "line.trim() + size(line)")));
+    }
+
+    /** A closure is a class of its own in the nest of the class around it. */
+    @Test
+    void newClosureReachesTestsThatInspectTypes() throws Exception {
+        String unit = "src/main/groovy/p/Unit.groovy";
+        project.write(unit, "package p; class Unit { def one() { [1] } }")
+                .write("src/main/groovy/p/User.groovy", "package p; class User { public Unit unit }")
+                .write("src/test/java/q/CountTest.java", """
+                        package q;
+                        class CountTest { @org.junit.jupiter.api.Test void test() throws Exception {
+                            Class<?> unit = p.User.class.getField("unit").getType();
+                            for (Class<?> type : unit.getNestMembers()) { type.getDeclaredMethods(); } } }""");
+        tests("class UnitTest { @Test void test() { new Unit(); } }");
+        ran("p.UnitTest", "p/UnitTest", "p/Unit");
+        ran("q.CountTest", "q/CountTest");
+        project.write(unit, "package p; class Unit { def one() { [1].collect { it + 1 } } }").compile();
+        assertEquals(coverage.keySet(), selected(unit));
+    }
+
+    /** Mid belongs to the unit of the changed class and inherits from it, and the class below it is in another file. */
+    @Test
+    void newStaticMethodReachesCallersThroughANestedSubclass() throws Exception {
+        project("Original", "public class Original { public static int code() { return 1; } }",
+                "Base", "public class Base extends Original { public static class Mid extends Base { } }",
+                "Marker", "public class Marker extends Base.Mid { }",
+                "Policy", "public class Policy { static int count() { return Marker.code(); } }");
+        tests("""
+                class UseTest { @Test void test() { new Marker(); } }
+                class CheckTest { @Test void test() { Policy.count(); } }""");
+        ran("p.UseTest", "p/UseTest", "p/Marker", "p/Base$Mid", "p/Base", "p/Original");
+        ran("p.CheckTest", "p/CheckTest", "p/Policy", "p/Original");
+        assertEquals(coverage.keySet(), afterEdit("Base", "public class Base extends Original { "
+                + "public static int code() { return 2; } public static class Mid extends Base { } }"));
+    }
+
+    /** The changed annotation is on Marker, and CheckTest names only the class in it. */
+    @Test
+    void changedAnnotationTypeReachesReadersThroughNestedClassesOfItsCarriers() throws Exception {
+        String flag = "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) "
+                + "public @interface Flag { String value() default \"1\"; }";
+        project("Flag", flag, "Marker", "@Flag public class Marker { public static class Inner { } }",
+                "Policy", """
+                        public class Policy { static String read() {
+                            return Marker.Inner.class.getEnclosingClass().getAnnotations()[0].toString(); } }""");
+        tests("""
+                class UseTest { @Test void test() { new Marker.Inner(); } }
+                class CheckTest { @Test void test() { Policy.read(); } }""");
+        ran("p.UseTest", "p/UseTest", "p/Marker$Inner");
+        ran("p.CheckTest", "p/CheckTest", "p/Policy");
+        assertEquals(coverage.keySet(), afterEdit("Flag", flag.replace("1", "2")));
     }
 
     /** CheckTest reads the annotation of the package through a class that it does not run. */
@@ -362,9 +415,10 @@ class BodyChangeReachTest {
     }
 
     /** The nested class ran at the start of a context and can have read the annotation there. */
-    @Test
-    void changedAnnotationOfAClassReachesContextsThatStartedItsNestedClass() throws Exception {
-        project("Outer", "@Deprecated(since = \"1\") public class Outer { public static class Inner { } }",
+    @ParameterizedTest
+    @ValueSource(strings = {"static class Inner { }", "interface Inner { static void warm() { } }"})
+    void changedAnnotationOfAClassReachesContextsThatStartedItsNestedClass(String inner) throws Exception {
+        project("Outer", "@Deprecated(since = \"1\") public class Outer { public " + inner + " }",
                 "Reader", "public class Reader { public Outer.Inner inner; }",
                 "Page", "public class Page { public Reader reader; }");
         tests("""
@@ -377,7 +431,7 @@ class BodyChangeReachTest {
         bootMethods.put("p/Outer$Inner", new TreeSet<>(Set.of("<init>()V")));
         contextTests.add("p.ContextTest");
         assertEquals(Set.of("p.ReaderTest", "p.ContextTest"), afterEdit("Outer",
-                "@Deprecated(since = \"2\") public class Outer { public static class Inner { } }"));
+                "@Deprecated(since = \"2\") public class Outer { public " + inner + " }"));
     }
 
     /** Only the dispatch node leads from the sealed type to its subtypes. BTest makes no object of them. */

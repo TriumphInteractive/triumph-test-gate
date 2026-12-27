@@ -545,11 +545,9 @@ public final class ImpactSelector {
             RecordedWalk recorded = new RecordedWalk(graph, recording, baseline, List.of(base, head));
             reached.putAll(recorded.fromBodies(bodies));
             recorded.fromStructure(starts).forEach(reached::putIfAbsent);
-            starts.retainAll(classNodes);
-            // Whoever lists the members of a type also sees the method of a new lambda.
-            changedClasses.stream().filter(changed -> changed.methodsDiffer() && !changed.partOfABody())
-                    .forEach(changed -> starts.add(NodeIds.classNode(changed.name())));
-            inspected = graph.withOwners(starts);
+            // Whoever lists the members of types also sees what the compiler makes for a body: the methods of lambdas with
+            // their modifiers, and the classes of closures. So here every changed class counts.
+            inspected = graph.withOwners(classNodes);
         }
         Set<String> changedNames = changedTypes.keySet();
         for (SortedSet<String> tests : known.values()) {
