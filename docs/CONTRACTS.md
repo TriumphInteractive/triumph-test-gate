@@ -85,7 +85,7 @@ unless the owner did more at boot than being created (section 6).
   `PathMatchingResourcePatternResolver` in a class of a test source set. Production code mostly uses that resolver for
   other resources and at boot, where the edge would turn every changed class into `BOOT_READS_CLASSES`. In a test source
   set it does not count either if each use is `new PathMatchingResourcePatternResolver().getResources("...")` with a constant
-  that ends in a type of file without classes, such as `.properties` or `.xml`, and nothing else in the class names the
+  path that ends in a type of file without classes, such as `.properties` or `.xml`, and nothing else in the class names the
   resolver (**Changed**, `ResourcePatterns`). A call is every
   way in which bytecode names the method with its owner (**Changed**): an invocation, a method reference
   (`ReflectionSupport::findAllClassesInPackage`), a method handle as a constant, and the bootstrap method of a dynamic

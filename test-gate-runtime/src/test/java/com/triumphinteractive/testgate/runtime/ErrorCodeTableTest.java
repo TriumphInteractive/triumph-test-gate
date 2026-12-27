@@ -38,11 +38,21 @@ class ErrorCodeTableTest {
             "<bean class=\"org.springframework.jdbc.support.SQLErrorCodes\"><property name=\"a\" value=\"#{p.A.b()}\"/></bean>",
             "<bean class=\"org.springframework.jdbc.support.SQLErrorCodes\"><property name=\"a\"><bean class=\"p.A\"/></property></bean>",
             "<bean class=\"org.springframework.jdbc.support.SQLErrorCodes\" lazy-init=true/>",
+            "<bean class=\"org.springframework.jdbc.support.SQLErrorCodes\"><property name=\"customSqlExceptionTranslator.rule\" value=\"a\"/></bean>",
+            "<bean class=\"org.springframework.jdbc.support.SQLErrorCodes\"><property name=\"customTranslations\" value=\"a\"/></bean>",
+            "<bean xmlns=\"http://example.com/own\" class=\"org.springframework.jdbc.support.SQLErrorCodes\"/>",
             ""})
     void everythingElseCanComputeCodes(String definition) {
         assertFalse(ErrorCodeTable.hasOnlyRows("<beans>" + definition + "</beans>"));
         assertFalse(ErrorCodeTable.hasOnlyRows("<beans>" + definition + (definition.isEmpty() ? "" : ROW.formatted(""))
                 + "</beans>"));
+    }
+
+    @Test
+    void anotherNamespaceCanHaveAHandlerOfItsOwn() {
+        String xml = "<beans xmlns=\"%s\">" + ROW.formatted("") + "</beans>";
+        assertTrue(ErrorCodeTable.hasOnlyRows(xml.replace("%s", "http://www.springframework.org/schema/beans")));
+        assertFalse(ErrorCodeTable.hasOnlyRows(xml.replace("%s", "http://example.com/own")));
     }
 
     @Test

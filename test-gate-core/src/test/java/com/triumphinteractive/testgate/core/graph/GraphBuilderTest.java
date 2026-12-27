@@ -629,6 +629,9 @@ class GraphBuilderTest {
                         class Everything {
                             Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("classpath*:p/**"); }
                         }
+                        class Url {
+                            Object[] all() throws Exception { return new PathMatchingResourcePatternResolver().getResources("file:/p/A.class#a.xml"); }
+                        }
                         class Variable {
                             Object[] all(String pattern) throws Exception { return new PathMatchingResourcePatternResolver().getResources(pattern); }
                         }
@@ -662,7 +665,7 @@ class GraphBuilderTest {
                             for (Object page : new PathMatchingResourcePatternResolver().getResources('classpath*:gsp/views.properties')) { n++ }
                             n } }""")
                 .compile();
-        assertEquals(Stream.of("NamesTest", "Everything", "Variable", "Both", "Handed", "Annotated", "Named", "Typed")
+        assertEquals(Stream.of("NamesTest", "Everything", "Url", "Variable", "Both", "Handed", "Annotated", "Named", "Typed")
                 .map(name -> new Edge("class:p/" + name, NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS))
                 .collect(Collectors.toSet()), ofKind(project.graph(), EdgeKinds.SCANS));
     }

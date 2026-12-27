@@ -19,9 +19,9 @@ final class ResourcePatterns {
 
     /** The creation of the resolver and the owner of the call. */
     private static final int MENTIONS_OF_A_SEARCH = 2;
-    /** Nothing in here contains classes or sources of classes. */
+    /** Nothing in here contains classes or sources of classes. Only a URL can have a part after the name of the file. */
     private static final Pattern OTHER_FILES = Pattern.compile(
-            ".*[.](properties|xml|ya?ml|json|sql|csv|txt|md|html|css|js)");
+            "(classpath[*]?:)?[\\w/*.-]+[.](properties|xml|ya?ml|json|sql|csv|txt|md|html|css|js)");
 
     private ResourcePatterns() {
     }

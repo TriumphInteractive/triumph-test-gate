@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -20,9 +21,19 @@ final class ErrorCodeTable {
     private static final Pattern TAG = Pattern.compile(
             "<(/?)([\\w:.-]+)((?:\\s+[\\w:.-]+\\s*=\\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\\s*/?>");
     private static final Pattern ATTRIBUTE = Pattern.compile("([\\w:.-]+)\\s*=\\s*[\"']([^\"']*)[\"']");
-    private static final Set<String> TAGS = Set.of("beans", "bean", "property", "list", "value", "description");
-    private static final Set<String> ATTRIBUTES = Set.of("id", "name", "class", "value", "xmlns", "xmlns:xsi",
-            "xsi:schemaLocation");
+    /** The elements with their attributes. */
+    private static final Map<String, Set<String>> TAGS = Map.of(
+            "beans", Set.of("xmlns", "xmlns:xsi", "xsi:schemaLocation"),
+            "bean", Set.of("id", "name", "class"),
+            "property", Set.of("name", "value"),
+            "list", Set.of(),
+            "value", Set.of(),
+            "description", Set.of());
+    /** Properties of a row that hold texts, and the class of a translator. A nested property would call its setters. */
+    private static final Pattern PROPERTIES = Pattern.compile("[a-zA-Z]+Codes|databaseProductNames?"
+            + "|useSqlStateForTranslation|customSqlExceptionTranslatorClass");
+    /** Another one can have a handler that makes beans from the same elements. */
+    private static final String BEANS = "http://www.springframework.org/schema/beans";
 
     private ErrorCodeTable() {
     }
@@ -50,16 +61,19 @@ final class ErrorCodeTable {
         Matcher tags = TAG.matcher(text);
         while (tags.find()) {
             String tag = tags.group(2);
-            if (!TAGS.contains(tag)) {
+            if (!TAGS.containsKey(tag)) {
                 return false;
             }
             boolean row = false;
             Matcher attributes = ATTRIBUTE.matcher(tags.group(3));
             while (attributes.find()) {
-                if (!ATTRIBUTES.contains(attributes.group(1))) {
+                String name = attributes.group(1);
+                String value = attributes.group(2);
+                if (!TAGS.get(tag).contains(name) || name.equals("xmlns") && !value.equals(BEANS)
+                        || tag.equals("property") && name.equals("name") && !PROPERTIES.matcher(value).matches()) {
                     return false;
                 }
-                row |= attributes.group(1).equals("class") && attributes.group(2).equals(ROW);
+                row |= name.equals("class") && value.equals(ROW);
             }
             if (tag.equals("bean") && tags.group(1).isEmpty() && !row) {
                 return false;
