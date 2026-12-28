@@ -129,6 +129,7 @@ The diff starts at the baseline commit and ends at the working tree, untracked f
 - tests that reach a changed node in either graph or in the recording
 - changed and new tests, and tests that the baseline does not know
 - canaries and matching `sourceReadingTests`
+- tests that compiled another version of a project class in the recording, in every run
 
 A consequence: a change that escalates, such as a migration, keeps escalating until there is a baseline that contains it. Refresh the baseline often.
 

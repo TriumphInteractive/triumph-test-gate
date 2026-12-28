@@ -44,6 +44,11 @@ Dynamic calls::
 Untyped Groovy calls, reflection, and names that are computed at run time have no static edge. They count if the recording saw them. A call that only a changed condition would reach is not known. +
 *What to do:* add the path of such code to xref:configuration.adoc#policy[`alwaysFullRun`], or replace the call with a typed one.
 
+[#compiled-names]
+Classes that a test compiles under a new name::
+A test class that compiles another version of a project class with `GroovyClassLoader` xref:escalations.adoc#COMPILES_PROJECT_CLASS[runs each time]. That holds only for a name that a class of the project has. If the text has another name, the gate does not see the class. It records the project classes that the compiled code runs, but not those that it only refers to, for example as the type of a field. +
+*What to do:* make such a test a xref:configuration.adoc#policy[canary].
+
 Results that a library keeps::
 The gate treats xref:escalations.adoc#kept[code whose result a framework keeps] like startup code. It does not see every such case: a lambda, a method reference, or a closure that you hand to a library which keeps its result; a method without a result whose effect a library keeps; test classes that share a library object in a static field; an object in a static field that a test took out of a bean, such as `context.getBean(Bar.class).getFoo()`, when nothing holds the context or its beans any more; the cache of an actuator operation; the second-level and query caches of Hibernate; and a `Scope` object that several application contexts share, because each context counts on its own. +
 *What to do:* add the path of such code to `alwaysFullRun`.

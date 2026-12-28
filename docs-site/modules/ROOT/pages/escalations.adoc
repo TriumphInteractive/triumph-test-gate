@@ -79,7 +79,7 @@ A file can't be read, its content doesn't match the seal, the files come from di
 
 [source,text]
 ----
-FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported schemaVersion 1 of the coverage, this version of the gate reads 3. Record a new one with testGateMergeCoverage -PtestGateCollect=true.
+FULL: BASELINE_INVALID: The baseline cannot be read: Unsupported schemaVersion 1 of the coverage, this version of the gate reads 4. Record a new one with testGateMergeCoverage -PtestGateCollect=true.
 ----
 
 *What to do:* restore the files or record again. After an update of the gate, record again. If nobody can explain it, find out who can write to the storage.
@@ -451,6 +451,7 @@ In a `SCOPED` run, `testReasons` in `selection.json` says for each test class wh
 |`DEPENDENCY_CHANGED` |The test class ran something that changed in the recording, refers to it, or reaches it in a graph. `message` says which, and why xref:configuration.adoc#body-changes[every connection counts] if the graph decided. `path` is the chain
 |`SOURCE_READING_TEST` |A changed file matches the test's entry in `sourceReadingTests`
 |`CANARY` |The test class is a configured canary
+|[[COMPILES_PROJECT_CLASS]]`COMPILES_PROJECT_CLASS` |In the recording, the test class compiled another version of a project class with `GroovyClassLoader`, or ran one that an earlier test class compiled. The gate does not know what that version depends on, so the test class runs each time, also if nothing changed. A version under a name that no class of the project has xref:known-limitations.adoc#compiled-names[is not seen]
 |`NO_COVERAGE` |The baseline has a result of the test class, but does not say what it depends on. That includes a class whose tests were all skipped in the recording: it is selected whenever any file differs
 |A <<startup-code,startup code>> |All tests of the test task run because its startup code changed, or `escalateOnBootSetTouch` is off and the test class uses a shared context
 |===

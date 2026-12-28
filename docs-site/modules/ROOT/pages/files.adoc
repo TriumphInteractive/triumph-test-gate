@@ -9,7 +9,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 [cols="2,3,1",options="header"]
 |===
 |File |Content |Keep it?
-|`.test-gate/baseline/coverage.json` |The recording: which project classes each test class entered, the startup methods per test task, and the tests of each task |Yes, with the other two
+|`.test-gate/baseline/coverage.json` |The recording: which project classes each test class entered, the startup methods per test task, the test classes that run each time because they compiled a version of a project class, and the tests of each task |Yes, with the other two
 |`.test-gate/baseline/graph.json` |The static graph at the baseline commit |Yes
 |`.test-gate/baseline/receipt.json` |The <<baseline-receipt,receipt of the baseline>>, which seals the other two |Yes
 |`.test-gate/killswitch.json` |The <<kill-switch,kill-switch>>. It exists only while the switch is active |Yes, xref:ci-setup.adoc#kill-switch[it must reach later runs]
@@ -25,7 +25,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-`graph.json` has `schemaVersion` 5, `coverage.json` has 3, the results in `executions/` have 3, `selection.json` has 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
+`graph.json` has `schemaVersion` 5, `coverage.json` has 4, the results in `executions/` have 3, `selection.json` has 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran. Since version 4, `compilingTests` lists the test classes that xref:escalations.adoc#COMPILES_PROJECT_CLASS[compiled another version of a project class].
 
 WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 

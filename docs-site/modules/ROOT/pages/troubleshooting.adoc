@@ -366,6 +366,8 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |A message about the test owners of a task, with a file `....owners.json` |See <<test-owners>>
 |`... failed before it passed. A retry also repeats tests that passed ...` |Record again. See <<flaky>>
 |`Class ... differs from its class file`, `Class ... has no class file`, `Class ... was loaded with other code than its class file has`, or `Class ... was loaded before the recording agent` |Another Java agent, load-time weaving, a JaCoCo version with other probes than the tested ones, or a class that is generated at run time changed, added, or loaded project classes. If the message goes on with `which could not observe it afterwards`, the class is not one of the project: another agent loaded it early. See xref:known-limitations.adoc#not-supported[what is not supported]
+|`Another version of class ... was compiled at run time, and a library can call ... of it` |A test compiles its own version of a project class, and that version has a method through which a library can get a result and keep it for later tests, or a supertype that the gate cannot read and that may declare such a method. Leave that supertype out of the text, or run that test in a task that is not recorded
+|`Another version of class ... was compiled at run time, and it was defined or ran before the first test class or in what a shared context or a library can keep` |Any later test can use what is made there. Compile the version in the test method, not in a listener, in a bean, or while a context starts
 |`Page class ... belongs to no known .gsp file` |A test rendered a GSP that is not among the pages of the project, for example one that the test wrote itself. Put the page into the views of the project, or run that test in a task that is not recorded
 |`Page class ... can belong to each of ...` |The paths of the named pages differ only in characters that are no letters or digits, such as `a-b.gsp` and `a_b.gsp`, so their classes have the same name at run time. Rename one of them
 |`The page ... does not have exactly one precompiled class` |The compiled pages do not match the sources. Run `./gradlew clean`, and record again
@@ -555,7 +557,7 @@ The reverse also happens: if Gradle refuses a call before the gate starts, for e
 [#explain]
 == Ask the Gate Why
 
-Open xref:files.adoc#selection[`build/test-gate/selection.json`] first. In a `SCOPED` run, `testReasons` has the reason for every test class that ran, including canaries and `sourceReadingTests`. In a `FULL` run, `escalations` says why everything ran. A class that ran only for that reason has no entry in `testReasons`.
+Open xref:files.adoc#selection[`build/test-gate/selection.json`] first. In a `SCOPED` run, `testReasons` has the reason for every test class that ran, including canaries, `sourceReadingTests`, and tests that run each time because they xref:escalations.adoc#COMPILES_PROJECT_CLASS[compile a version of a project class]. In a `FULL` run, `escalations` says why everything ran. A class that ran only for that reason has no entry in `testReasons`.
 
 `testGateExplain` answers a narrower question: how are a file and a test connected in the graph and the recording?
 
@@ -594,6 +596,7 @@ The answer can have more lines:
 
 * `Without recorded coverage: ...` means that the baseline is missing or not usable, and says why. The answer then comes from the graph of the current code alone and can lack connections.
 * `... depends on a library, so it may contain no test` means that the graph can't tell whether the class is a test. The gate treats it as one.
+* `... compiled another version of a class of the project in the recording` means that the test runs each time, whatever changed.
 * `... also reads the classes of the project` means that every changed class selects this test. See xref:configuration.adoc#class-readers[tests that read classes].
 
 == Still Stuck

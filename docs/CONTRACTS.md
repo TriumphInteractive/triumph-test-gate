@@ -488,9 +488,11 @@ sequential recording run on a **clean** commit `B`. The receipt seals the SHA-25
 - Defaults: `.test-gate/baseline/`. The kill-switch defaults to `.test-gate/killswitch.json` (**Changed**: the build
   directory is not durable, `clean` would clear a tripped switch silently).
 
-- `coverage.json` (`schemaVersion` 3, **Changed**) stores `bootMethods` per test task: test task path to class internal
+- `coverage.json` (`schemaVersion` 4, **Changed**) stores `bootMethods` per test task: test task path to class internal
   name to sorted method list (`name + descriptor`, or `*` if unknown), for every task that ran a test JVM in the
   recording. A task in which no code ran at startup has an empty object (`{}`).
+- `coverage.json` also stores `compilingTests` (**New**): the test classes that compiled another version of a project class
+  at run time, or ran one (section 7). Each must be a recorded test class, or the merge is refused.
 - `coverage.json` also stores `testTasks`: what decides, apart from the code of the project, which tests a task finds and
   what they run against. `discovery` has the include and exclude patterns, the filter patterns, tags, engines, test
   framework, `scanForTestClasses`, `enableAssertions`, `modularity.inferModulePath`, `defaultCharacterEncoding`,
@@ -525,7 +527,7 @@ Never call the plain seal a signature.
 
 Spring creates every bean at boot, so a class-level boot set would turn each service or controller edit into a full run.
 The boot set therefore stores the **methods** that were entered in a boot window, recorded **per test task** (**Changed**,
-`coverage.json` `schemaVersion` 3). In `coverage.json`, `bootMethods` maps each test task path to class internal name to
+`coverage.json`, since `schemaVersion` 3). In `coverage.json`, `bootMethods` maps each test task path to class internal name to
 sorted method names (`name + descriptor`, or `*`), with an empty object for a task in which no code ran at startup. Each
 test task runs in JVMs of its own, so what ran at boot in one task has no effect on the tests of another. The boot set
 can also contain code that computes a result a framework keeps for later callers, for example through `@Cacheable`. The
@@ -1382,12 +1384,30 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   apart from the moved jumps and local variables. No instruction is accepted because it seems to have no effect. Tested with
   the agents 0.8.13 and 0.8.16, and with the instrumentation of 0.8.16 on libraries, including interfaces from before Java 8.
   Another version of JaCoCo that writes something else makes the recording uncertain.
-  Accepted as well (**Changed**): another version of a project class that a test compiles from a text with Groovy, for example the
-  one of an earlier release for a test of an upgrade (class loader `GroovyClassLoader$InnerLoader`). Its hits count under the name of the
-  class, so the test depends on the class file. Defined while a context starts, it makes the recording uncertain
-  (`anOldVersionThatATestCompilesCountsAsTheClass`, `aVersionOfAClassThatATestCompilesIsUncertainOnlyIfItIsKept`).
+  Another version of a project class that a test compiles from a text with Groovy does not refuse the recording either (next
+  item).
   Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
   Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
+- **Compiled versions (New).** A test of an upgrade compiles the class of an earlier release from a text (class loader
+  `GroovyClassLoader$InnerLoader`). Its code is that of no class file, and nothing says which classes of the project the
+  text depends on, for example by the type of a field that is only read by reflection. So the recorder does not try to
+  tell: the test class is listed in `compilingTests` and runs each time (section 7).
+  - Listed are the test classes to which the hits of that moment belong: the open one, and between two test classes both
+    neighbors. The methods of a version have ids of their own, so a test class that only runs a version which an earlier one
+    left behind is listed too (`whoCompilesAVersionOfAClassOrRunsItIsListed`). The hits count under the name of the class.
+  - The recording is uncertain if the version was defined or ran before the first test class of the JVM or in a window that
+    ends up in the boot set, because any test class can use what is made there
+    (`aVersionBeforeTheFirstTestClassIsUncertain`, `aVersionAtTheStartOfAContextIsUncertain`).
+  - It is uncertain as well if a library can call a method of the loaded bytes and keep the result ("Callbacks" in section 6),
+    whatever the class file has. That counts methods which the version inherits, also from versions of its supertypes
+    (`aVersionWithACallbackIsUncertain`, `aVersionInheritsWhatOtherVersionsHave`). A supertype that is neither a class of
+    the project nor on the class path can declare anything, so every method that returns a value is one then.
+  - A nested class that only the version has counts for the class around it. A class whose code is that of its class file
+    is a version too if one of its supertypes is.
+  - Defining a version takes the lock of `HitStore` and not that of `RecorderState`, like every other class
+    (`aVersionIsNotedWithoutTheLockOfTheState`).
+  - Other bytes from any other loader are uncertain without a condition. A compiled class with a name that no class file
+    of the project has is not seen (`aCompiledClassWithANameThatTheProjectDoesNotHaveIsNotSeen`): a known gap.
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
   written, so a late write of another thread is credited to the segment that it began in. No hit is lost.
   A segment that runs again gets its own array back (**Changed**), so a window allocates nothing: in
@@ -1474,7 +1494,7 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test 
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "task": ":test",
   "complete": true,
   "uncertain": [],
@@ -1483,6 +1503,7 @@ Shard `worker-<pid>-<seq>.json` (canonical JSON, written at the end of the test 
   "initialized": ["com/example/A"],
   "tests":   {"com.example.ASpec": ["com/example/A"]},
   "contextTests": ["com.example.ASpec"],
+  "compilingTests": [],
   "stats": {"boots": 1, "evictions": 0, "gapFlushes": 0, "millis": 1234}
 }
 ```
@@ -1505,8 +1526,8 @@ XML (section 9, **Changed**), and requires, per task, that every executed test c
 class of a shard has a result, and that there is a shard for each test JVM that the task started (`testJvms`, section 9).
 The recorder writes one as soon as a test JVM starts, so a missing one was lost, also if every test was skipped. A directory
 of shards that is not there is an empty one, and one that cannot be read fails the merge.
-The graph uses version 5, coverage uses version 3 (with `bootMethods` keyed by task path,
-and an empty object for a task with none), and test owners use version 3. A baseline of another version cannot be
+The graph uses version 5, coverage uses version 4 (with `bootMethods` keyed by task path,
+and an empty object for a task with none, and with `compilingTests`), and test owners use version 3. A baseline of another version cannot be
 read: `BASELINE_INVALID`, with a message that names both versions and the command that records a new one
 (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
 
@@ -1553,7 +1574,9 @@ whose classes all have equal digests (comments, formatting) affects nothing but 
 `FULL` if every task is affected; without evidence about the page, its references decide (section 6). Selected tests: backwards closure over base
 edges, head edges, and `test -> class` edges from coverage, starting at the changed classes, the changed declared files, and
 `route:project-classes` if a class or a source file of a class changed (section 4); plus changed and added tests; plus tests of the head graph that
-are not in the baseline inventory; plus tests without recorded coverage; plus canaries. Deleted tests are not selected. A canary that does not exist is an error.
+are not in the baseline inventory; plus tests without recorded coverage; plus canaries; plus the
+`compilingTests` of the baseline (`COMPILES_PROJECT_CLASS`, **New**), also if nothing changed. These are no reason for `FULL`: like
+with canaries, a plan that has nothing else is `SCOPED` with these tests. Deleted tests are not selected. A canary that does not exist is an error.
 For a class of which only method bodies changed, and for a changed GSP file, `policy.bodyChanges` can replace the walk
 over the static edges, and it shortens the walk from every other change (next paragraphs).
 
@@ -2984,7 +3007,7 @@ no test, and refuses unless all of this holds:
    inventory for the second one, also a factory that made no test.
 
 The baseline is the union, with the task as part of every key that has it today: `bootMethods` by task and class, `initialized`,
-`contextTests`, and the coverage over all parts, and each class of the inventory from its one part. It is written as
+`contextTests`, `compilingTests`, and the coverage over all parts, and each class of the inventory from its one part. It is written as
 `merge` writes it, in the same format.
 
 **The kinds of run exclude each other.** `testGateVerify`, a recording with `testGateMergeCoverage`, `testGateRecordPart`, and `testGateMergeParts` do not

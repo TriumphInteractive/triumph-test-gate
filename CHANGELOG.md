@@ -4,7 +4,7 @@ This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`,
 
 ## Unreleased
 
-**After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The graph file now has `schemaVersion` 5, the coverage file has 3, and the test owners file has 3, so this holds for baselines of earlier snapshots.
+**After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The graph file now has `schemaVersion` 5, the coverage file has 4, and the test owners file has 3, so this holds for baselines of earlier snapshots.
 
 **The plan (`selection.json`) now has `schemaVersion` 2.** `testGateVerify` refuses a plan that an earlier snapshot made. In a full run, a test task that has classes but no test that the gate knows must now finish too: if an action ends it before its tests, the gate fails with `TASK_NOT_EXECUTED`. A task whose patterns leave out all of its class files, although classes are selected for it, no longer fails for that.
 
@@ -12,6 +12,7 @@ Nothing has been released yet. The first planned version is `0.1.0`:
 
 - Test selection from a static bytecode graph and method-entry recordings per test class. `policy.bodyChanges` chooses how far a change reaches: with `'recorded'` the recording alone decides about changed method bodies and pages, and the walk from other changes ends at the first classes and pages that ran in the recording. With `'graph'` every connection counts.
 - Spring Boot adapter: method-level boot isolation with shared contexts, observed by the recorder without a Spring test listener or context customizer, and view graphs.
+- A test class that compiles its own version of a project class with Groovy, as a test of an upgrade does, no longer refuses the recording. It runs in every gate run, with the reason `COMPILES_PROJECT_CLASS`. The recording is still refused if a shared context or a library can keep what such a version computed.
 - Split recordings: `testGateListTests`, `testGateRecordPart`, and `testGateMergeParts` make one baseline from a recording that is divided over several builds.
 - Gate runs in parts: `testGateStartParts`, `testGateRunPart`, and `testGateVerifyParts` divide the tests of one plan over several builds and give one verdict.
 - Grails adapter: GSP, layout, tag library, and URL mapping graphs.
