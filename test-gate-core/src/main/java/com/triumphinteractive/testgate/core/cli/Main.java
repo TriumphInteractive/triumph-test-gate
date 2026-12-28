@@ -33,8 +33,9 @@ public final class Main {
     static final int CONFIGURATION = 4;
 
     private static final List<String> COMMANDS =
-            List.of("graph", "plan", "merge", "verify", "check-receipt", "explain", "clear-killswitch");
-    private static final Set<String> WRITE_ONE_OUTPUT = Set.of("graph", "plan", "verify");
+            List.of("graph", "plan", "merge", "list-tests", "start-part", "merge-parts", "verify", "check-receipt",
+                    "explain", "clear-killswitch");
+    private static final Set<String> WRITE_ONE_OUTPUT = Set.of("graph", "plan", "verify", "list-tests", "start-part");
 
     private Main() {
     }
@@ -62,6 +63,9 @@ public final class Main {
                 case "graph" -> commands.graph(request);
                 case "plan" -> commands.plan(request);
                 case "merge" -> commands.merge(request);
+                case "list-tests" -> commands.listTests(request);
+                case "start-part" -> commands.startPart(request);
+                case "merge-parts" -> commands.mergeParts(request);
                 case "verify" -> commands.verify(request);
                 case "check-receipt" -> commands.checkReceipt(request);
                 case "explain" -> commands.explain(request);
@@ -84,8 +88,8 @@ public final class Main {
     /**
      * Removes what the command is going to write, before anything else of the request is looked at: whatever fails
      * later, a wrong member of the request included, the selection or receipt of an earlier run must not remain and
-     * pass for the result of this one. A baseline is different: {@code merge} keeps the old one until the new one is
-     * complete.
+     * pass for the result of this one. A baseline is different: {@code merge} and {@code merge-parts} keep the old one
+     * until the new one is complete.
      *
      * <p>Only what can be such a result is deleted: a regular file at an absolute path. The request is not checked
      * yet, so a mistake in it must not cost anything else, least of all a file that the command is going to read.

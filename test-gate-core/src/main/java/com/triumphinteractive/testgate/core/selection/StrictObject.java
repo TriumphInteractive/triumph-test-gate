@@ -99,6 +99,17 @@ public final class StrictObject {
         return List.copyOf(result);
     }
 
+    /** An array in which nothing may be twice. {@link #set} collapses such an element without a word. */
+    public static SortedSet<String> distinct(Object value, String name) {
+        SortedSet<String> result = new TreeSet<>();
+        for (String element : CanonicalJson.strings(value, name)) {
+            if (!result.add(element)) {
+                throw new JsonException("'" + name + "' has " + element + " twice");
+            }
+        }
+        return result;
+    }
+
     /** Call last: fails if there is a member that nobody asked for. */
     public void end() {
         if (!remaining.isEmpty()) {

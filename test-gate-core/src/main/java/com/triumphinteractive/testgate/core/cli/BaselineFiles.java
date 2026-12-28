@@ -140,7 +140,8 @@ record BaselineFiles(Path coverage, Path graph, Path receipt, boolean requireSea
         return Optional.empty();
     }
 
-    private static String differences(SortedMap<String, String> before, SortedMap<String, String> now) {
+    /** What two toolchains differ in, for a message. */
+    static String differences(SortedMap<String, String> before, SortedMap<String, String> now) {
         TreeSet<String> names = new TreeSet<>(before.keySet());
         names.addAll(now.keySet());
         names.removeIf(name -> Objects.equals(before.get(name), now.get(name)));

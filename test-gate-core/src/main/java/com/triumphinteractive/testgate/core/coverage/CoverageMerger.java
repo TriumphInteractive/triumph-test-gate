@@ -40,6 +40,8 @@ public final class CoverageMerger {
     /** Test task to its test owners file, or {@code null} for a caller that has none. */
     private final Map<String, Path> testOwners;
     private final String recordingId;
+    /** What this part of a split recording was given, or {@code null} for a complete recording. */
+    private final Assignment part;
     private final List<Path> classDirs = new ArrayList<>();
     private final Map<String, Map<Path, String>> fileDigests = new HashMap<>();
     private final Map<Recording, String> recordedDigests = new HashMap<>();
@@ -55,7 +57,7 @@ public final class CoverageMerger {
     }
 
     private CoverageMerger(ProjectLayout layout, SortedMap<String, TestTaskSetup> testTasks, Set<String> finished,
-            DependencyGraph graph, Map<String, Path> testOwners, String recordingId) {
+            DependencyGraph graph, Map<String, Path> testOwners, String recordingId, Assignment part) {
         this.layout = layout;
         this.graph = graph;
         this.testTasks = testTasks;
@@ -63,6 +65,7 @@ public final class CoverageMerger {
         this.pages = new RuntimePages(graph, layout.repoRoot().toString());
         this.testOwners = testOwners;
         this.recordingId = recordingId;
+        this.part = part;
         classDirs.addAll(layout.mainClassDirs());
         layout.testClassDirs().values().forEach(classDirs::addAll);
     }
@@ -82,11 +85,25 @@ public final class CoverageMerger {
             Map<String, Path> junitXml, Map<String, Path> testOwners, String recordingId,
             SortedMap<String, TestTaskSetup> testTasks, Set<String> finished, String commitSha,
             SortedMap<String, String> toolchain) throws IOException {
+        return merge(layout, graph, shards, junitXml, testOwners, recordingId, testTasks, finished, commitSha,
+                toolchain, null);
+    }
+
+    /**
+     * The same for one part of a split recording: every check, for the tests that the part was given.
+     *
+     * @param part what the part was given, or {@code null} for a complete recording. The result has every task, and
+     *             nothing of a task that the part was not given
+     */
+    public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
+            Map<String, Path> junitXml, Map<String, Path> testOwners, String recordingId,
+            SortedMap<String, TestTaskSetup> testTasks, Set<String> finished, String commitSha,
+            SortedMap<String, String> toolchain, Assignment part) throws IOException {
         if (!testOwners.keySet().containsAll(junitXml.keySet())) {
             throw new IllegalArgumentException("testOwners must name every test task of junitXml");
         }
         return new CoverageMerger(layout, testTasks, finished, graph,
-                testOwners, recordingId).merge(shards, junitXml, commitSha, toolchain);
+                testOwners, recordingId, part).merge(shards, junitXml, commitSha, toolchain);
     }
 
     private CoverageBaseline merge(Path shards, Map<String, Path> junitXml, String commitSha,
@@ -129,6 +146,8 @@ public final class CoverageMerger {
         String task = CanonicalJson.string(shard.get("task"), "task");
         if (!tasks.contains(task)) {
             problems.add(file + " belongs to the unknown test task '" + task + "'");
+        } else if (!isGiven(task)) {
+            problems.add(file + " belongs to " + task + ", of which this part has no test");
         }
         if (!CanonicalJson.bool(shard.get("complete"), "complete")) {
             problems.add(file + " is incomplete: the test JVM of " + task + " did not finish its tests");
@@ -224,6 +243,10 @@ public final class CoverageMerger {
                 && files.values().stream().allMatch(digest::equals);
     }
 
+    private boolean isGiven(String task) {
+        return part == null || part.has(task);
+    }
+
     /** Gradle does not run a test task without classes to look at. */
     private boolean hasClasses(String task) throws IOException {
         SortedSet<String> excluded = testTasks.get(task).excluded();
@@ -240,6 +263,12 @@ public final class CoverageMerger {
     }
 
     private SortedMap<String, TestCounts> inventory(String task, Path reports) throws IOException {
+        if (!isGiven(task)) {
+            if (finished.contains(task) || Files.isDirectory(reports) && JunitXmlReports.read(reports).files() > 0) {
+                problems.add(task + " ran, but this part has no test of it");
+            }
+            return new TreeMap<>();
+        }
         if (!finished.contains(task)) {
             if (hasClasses(task)) {
                 problems.add(task + " did not run in this recording. Take a task that can be skipped out of "
@@ -261,6 +290,11 @@ public final class CoverageMerger {
         }
         Set<String> recorded = recordedTests.getOrDefault(task, Set.of());
         result.forEach((test, counts) -> {
+            if (part != null && !part.has(task, test)) {
+                problems.add("Test class " + test + " of " + task + " ran, but it was not given to this part. A class "
+                        + "that is not in the list of the tests runs in every part of its task, because the gate "
+                        + "knows no test in it. Give the whole task to one part (\"" + Assignment.ALL + "\").");
+            }
             if (counts.failed() > 0) {
                 problems.add("Test class " + test + " of " + task + " failed");
             }

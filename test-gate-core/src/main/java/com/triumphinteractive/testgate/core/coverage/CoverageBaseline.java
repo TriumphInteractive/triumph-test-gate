@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.core.coverage;
 
+import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -71,6 +72,43 @@ public record CoverageBaseline(
         taskBoot.values().forEach(boot -> boot.forEach((name, methods) ->
                 result.computeIfAbsent(name, key -> new TreeSet<>()).addAll(methods)));
         return result;
+    }
+
+    /**
+     * What the parts of a split recording have together, with the task in every key that has it in a recording in one
+     * build.
+     *
+     * @param parts recordings that agree on the commit, the toolchain, the setups, and the files, and of which no two
+     *              have a result of the same test class of a task
+     */
+    public static CoverageBaseline unite(List<CoverageBaseline> parts) {
+        SortedMap<String, SortedMap<String, SortedSet<String>>> boot = new TreeMap<>();
+        SortedSet<String> initialized = new TreeSet<>();
+        SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
+        SortedSet<String> contextTests = new TreeSet<>();
+        SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+        for (CoverageBaseline part : parts) {
+            part.taskBoot.forEach((task, classes) -> {
+                SortedMap<String, SortedSet<String>> ofTask = boot.computeIfAbsent(task, key -> new TreeMap<>());
+                classes.forEach((name, methods) ->
+                        ofTask.computeIfAbsent(name, key -> new TreeSet<>()).addAll(methods));
+            });
+            initialized.addAll(part.initialized);
+            part.testCoverage.forEach((test, classes) ->
+                    coverage.computeIfAbsent(test, key -> new TreeSet<>()).addAll(classes));
+            contextTests.addAll(part.contextTests);
+            part.inventory.forEach((task, tests) -> {
+                SortedMap<String, TestCounts> ofTask = inventory.computeIfAbsent(task, key -> new TreeMap<>());
+                tests.forEach((test, counts) -> {
+                    if (ofTask.put(test, counts) != null) {
+                        throw new IllegalArgumentException("Two parts have a result of " + test + " in " + task);
+                    }
+                });
+            });
+        }
+        CoverageBaseline first = parts.getFirst();
+        return new CoverageBaseline(first.commitSha, first.toolchain, union(boot), initialized, coverage, contextTests,
+                inventory, first.testTasks, first.sourceFiles, boot);
     }
 
     public CoverageBaseline withSourceFiles(SortedMap<String, String> files) {

@@ -1,11 +1,13 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import com.triumphinteractive.testgate.core.coverage.Assignment;
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.CoverageException;
 import com.triumphinteractive.testgate.core.coverage.CoverageJson;
 import com.triumphinteractive.testgate.core.coverage.CoverageMerger;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestList;
 import com.triumphinteractive.testgate.core.coverage.TestOwners;
 import com.triumphinteractive.testgate.core.coverage.TestOwnersException;
 import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
@@ -18,6 +20,7 @@ import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
 import com.triumphinteractive.testgate.core.receipt.KillSwitch;
+import com.triumphinteractive.testgate.core.receipt.PartReceipt;
 import com.triumphinteractive.testgate.core.receipt.ReceiptCheck;
 import com.triumphinteractive.testgate.core.receipt.RunInput;
 import com.triumphinteractive.testgate.core.receipt.RunReceipt;
@@ -63,8 +66,9 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
-/** The six commands. Each one reads its whole request before it does anything. */
+/** The commands. Each one reads its whole request before it does anything. */
 final class Commands {
 
     /** Problems of a run that still shows whether the selection would have been right. */
@@ -267,37 +271,229 @@ final class Commands {
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
+        Object partMember = request.takeOptional("part");
+        PartRequest part = partMember == null ? null : PartRequest.parse(partMember);
+        SortedMap<String, SortedSet<String>> candidates = part == null ? null : candidates(request, testTasks);
         Path outputCoverage = Request.path(request, "outputCoverage");
-        Path outputGraph = Request.path(request, "outputGraph");
-        Path outputReceipt = Request.path(request, "outputReceipt");
+        BaselineOutputs outputs = part == null ? BaselineOutputs.parse(request, outputCoverage) : null;
         request.end();
 
+        if (part != null) {
+            // An old one must not stand beside a new coverage file, nor for a part that fails.
+            Files.deleteIfExists(part.output());
+        }
+        Checkout checkout = checkout(layout, headGraph, gateFiles, part == null ? "A baseline" : "A part");
+        DependencyGraph head = checkout.graph();
+        if (part != null) {
+            requirePart(part.tests().problems(TestList.of(head, testTasks)));
+        }
+        SortedMap<String, String> finished = markers(executions);
+        finished.values().removeIf(id -> !id.equals(recordingId));
+        Recorded recorded = recorded(checkout);
+        CoverageBaseline coverage;
+        try {
+            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
+                    finished.keySet(), checkout.commitSha(), toolchain, part == null ? null : part.tests())
+                    .withSourceFiles(recorded.files());
+        } catch (CoverageException e) {
+            throw new GateFailedException(e.problems());
+        }
+        if (part == null) {
+            writeBaseline(checkout, recorded, coverage, headGraph, outputs);
+            return;
+        }
+        CoverageJson.writeFile(outputCoverage, coverage);
+        // Last: without it the coverage of a part is nothing.
+        new PartReceipt(part.recordingId(), recordingId, checkout.commitSha(), GraphJson.digest(recorded.graph()),
+                toolchain, digests(candidates), part.tests(), Digests.sha256(CoverageJson.write(coverage)))
+                .write(part.output(), seal);
+        out.accept("Part: " + Summary.number(coverage.inventory().values().stream().mapToInt(SortedMap::size).sum(),
+                "test class") + " at " + coverage.commitSha());
+        warnAboutLineEndings(checkout.sourceFiles(), recorded.checkedOut());
+        printClassesWithoutTests(coverage, head, TestList.of(head, testTasks).entrySet().stream()
+                .flatMap(tests -> tests.getValue().stream().filter(test -> part.tests().has(tests.getKey(), test))));
+    }
+
+    /** What a {@code merge} of one part of a split recording has in addition. */
+    private record PartRequest(String recordingId, Assignment tests, Path output) {
+
+        static PartRequest parse(Object value) {
+            StrictObject in = new StrictObject(value, "part");
+            PartRequest part = new PartRequest(in.string("recordingId"), Assignment.parse(in.take("tests"), "tests"),
+                    Request.path(in, "output"));
+            in.end();
+            return part;
+        }
+    }
+
+    private record BaselineOutputs(Path coverage, Path graph, Path receipt) {
+
+        static BaselineOutputs parse(StrictObject request, Path coverage) {
+            return new BaselineOutputs(coverage, Request.path(request, "outputGraph"),
+                    Request.path(request, "outputReceipt"));
+        }
+    }
+
+    /** The class files that each test task looks at, as the build saw them before any test. */
+    private static SortedMap<String, SortedSet<String>> candidates(StrictObject request,
+            SortedMap<String, TestTaskSetup> testTasks) {
+        SortedMap<String, SortedSet<String>> candidates = request.map("candidates", StrictObject::distinct);
+        if (!candidates.keySet().equals(testTasks.keySet())) {
+            throw new JsonException("'candidates' has " + candidates.keySet() + ", but the project has "
+                    + testTasks.keySet());
+        }
+        return candidates;
+    }
+
+    private static SortedMap<String, String> digests(SortedMap<String, SortedSet<String>> candidates) {
+        SortedMap<String, String> digests = new TreeMap<>();
+        candidates.forEach((task, files) -> digests.put(task, Digests.sha256(CanonicalJson.write(files))));
+        return digests;
+    }
+
+    private static void requirePart(List<String> problems) {
+        if (!problems.isEmpty()) {
+            throw new ConfigurationException("testGatePart", String.join(". ", problems) + ".");
+        }
+    }
+
+    /** Writes what a split recording has to run. */
+    void listTests(StrictObject request) throws IOException {
+        ProjectLayout layout = Request.project(request);
+        Path headGraph = Request.path(request, "headGraph");
+        List<Path> gateFiles = Request.paths(request, "gateFiles");
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
+        Path output = Request.path(request, "output");
+        request.end();
+
+        Checkout checkout = checkout(layout, headGraph, gateFiles, "The list of the tests");
+        TestList list = new TestList(UUID.randomUUID().toString(), checkout.commitSha(),
+                TestList.of(checkout.graph(), testTasks));
+        list.write(output);
+        out.accept("Tests: " + Summary.number(count(list.tests()), "possible test class") + " at " + list.commitSha());
+    }
+
+    /**
+     * Reads the part file, once, before the tests of the part run. What it says goes to the build, which keeps it: for
+     * each test task whether the part has all of it, the classes that it has, and the others of the list.
+     */
+    void startPart(StrictObject request) throws IOException {
+        ProjectLayout layout = Request.project(request);
+        Path headGraph = Request.path(request, "headGraph");
+        List<Path> gateFiles = Request.paths(request, "gateFiles");
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
+        Path partFile = Request.path(request, "part");
+        Path output = Request.path(request, "output");
+        request.end();
+
+        String recordingId;
+        Assignment part;
+        try {
+            StrictObject in = new StrictObject(Snapshot.read(partFile).json(), "the part file");
+            in.schemaVersion(Request.SCHEMA_VERSION);
+            recordingId = in.string("recordingId");
+            part = Assignment.parse(in.take("tests"), "tests");
+            in.end();
+        } catch (IOException | JsonException e) {
+            throw new ConfigurationException("testGatePart", partFile + " cannot be used: " + e.getMessage());
+        }
+        // Before the tests: the result of a dirty working tree would be refused after them.
+        Checkout checkout = checkout(layout, headGraph, gateFiles, "A part");
+        SortedMap<String, SortedSet<String>> lists = TestList.of(checkout.graph(), testTasks);
+        requirePart(part.problems(lists));
+        SortedMap<String, Object> tasks = new TreeMap<>();
+        lists.forEach((task, tests) -> {
+            SortedSet<String> given = part.classes().getOrDefault(task, new TreeSet<>());
+            SortedSet<String> others = new TreeSet<>(tests);
+            others.removeAll(given);
+            boolean all = part.whole().contains(task);
+            tasks.put(task, Map.of("all", all, "given", given, "others", all ? List.of() : others));
+        });
+        CanonicalJson.writeFile(output, new TreeMap<>(Map.of("recordingId", recordingId, "tests", tasks)));
+    }
+
+    /** Makes a baseline from all parts of a split recording. No test runs for it. */
+    void mergeParts(StrictObject request) throws IOException {
+        ProjectLayout layout = Request.project(request);
+        Path headGraph = Request.path(request, "headGraph");
+        List<Path> gateFiles = Request.paths(request, "gateFiles");
+        Path testsFile = Request.path(request, "tests");
+        Path parts = Request.path(request, "parts");
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
+        SortedMap<String, SortedSet<String>> candidates = candidates(request, testTasks);
+        SortedSet<String> failWithoutTests = request.set("failWithoutTests");
+        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
+        BaselineOutputs outputs = BaselineOutputs.parse(request, Request.path(request, "outputCoverage"));
+        request.end();
+
+        Checkout checkout = checkout(layout, headGraph, gateFiles, "A baseline");
+        TestList list;
+        try {
+            list = TestList.read(testsFile);
+        } catch (IOException | JsonException e) {
+            throw new GateFailedException(List.of("The list of the tests " + testsFile + " cannot be used: "
+                    + e.getMessage()));
+        }
+        Recorded recorded = recorded(checkout);
+        CoverageBaseline coverage = new Parts(seal, list, new Parts.Here(checkout.commitSha(),
+                GraphJson.digest(recorded.graph()), toolchain, testTasks, digests(candidates), recorded.files(),
+                TestList.of(checkout.graph(), testTasks), tasksWith(candidates), failWithoutTests)).unite(parts);
+        writeBaseline(checkout, recorded, coverage, headGraph, outputs);
+    }
+
+    private static SortedSet<String> tasksWith(SortedMap<String, SortedSet<String>> candidates) {
+        SortedSet<String> tasks = new TreeSet<>(candidates.keySet());
+        tasks.removeIf(task -> candidates.get(task).isEmpty());
+        return tasks;
+    }
+
+    /** A clean working tree at the commit of the graph. */
+    private record Checkout(GitRepository git, String commitSha, DependencyGraph graph,
+            SortedMap<String, FileContent> sourceFiles) {
+    }
+
+    /** @param what the result that needs this, for the message */
+    private static Checkout checkout(ProjectLayout layout, Path headGraph, List<Path> gateFiles, String what)
+            throws IOException {
         RepositoryPaths paths = new RepositoryPaths(layout);
         GitRepository git = GitRepository.open(layout.repoRoot());
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         WorkingTree tree = WorkingTree.capture(git, null, sourceFiles, path -> false, paths.files(gateFiles));
         DependencyGraph head = GraphJson.readFile(headGraph);
         if (tree.dirty() || !tree.headCommit().equals(head.commitSha())) {
-            throw new GateFailedException(List.of("A baseline needs a clean working tree at one commit. HEAD is "
+            throw new GateFailedException(List.of(what + " needs a clean working tree at one commit. HEAD is "
                     + tree.headCommit() + (tree.dirty() ? " with uncommitted changes" : "") + ", and the graph is from "
                     + (head.commitSha() == null ? "a dirty working tree" : head.commitSha()) + "."));
         }
         requireCurrent(head, sourceFiles);
-        SortedMap<String, String> finished = markers(executions);
-        finished.values().removeIf(id -> !id.equals(recordingId));
+        return new Checkout(git, tree.headCommit(), head, sourceFiles);
+    }
+
+    /**
+     * What a baseline of a checkout has of the files in it.
+     *
+     * @param files      path to the content as {@code FileContent.recorded} names it
+     * @param graph      the graph of the checkout, which names the sources by a digest of {@code files}
+     * @param checkedOut path to the line ending with which a checkout writes the file here
+     */
+    private record Recorded(SortedMap<String, String> files, DependencyGraph graph,
+            Map<String, LineEnding> checkedOut) {
+    }
+
+    private Recorded recorded(Checkout checkout) throws IOException {
         // A later checkout on another system writes the same text with the other line ending. That is no change
         // only for a file that has the ending with which a checkout writes it here.
-        Map<String, LineEnding> checkedOut = git.checkoutEndings(tree.headCommit());
-        SortedMap<String, String> recorded = new TreeMap<>();
-        sourceFiles.forEach((path, content) -> recorded.put(path, content.recorded(
+        Map<String, LineEnding> checkedOut = checkout.git().checkoutEndings(checkout.commitSha());
+        SortedMap<String, String> files = new TreeMap<>();
+        checkout.sourceFiles().forEach((path, content) -> files.put(path, content.recorded(
                 content.ending() != null && content.ending() == checkedOut.get(path), seal::fileDigest)));
-        CoverageBaseline coverage;
-        try {
-            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
-                    finished.keySet(), tree.headCommit(), toolchain).withSourceFiles(recorded);
-        } catch (CoverageException e) {
-            throw new GateFailedException(e.problems());
-        }
+        // The graph of the build names the sources by a digest of their bytes. The baseline is committed, and
+        // such a digest confirms a guess of a file that Git ignores, so its graph names what the coverage has.
+        return new Recorded(files, checkout.graph().withSourcesDigest(SourcesDigest.of(files)), checkedOut);
+    }
+
+    private void writeBaseline(Checkout checkout, Recorded recorded, CoverageBaseline coverage, Path headGraph,
+            BaselineOutputs outputs) throws IOException {
         if (coverage.inventory().values().stream().allMatch(SortedMap::isEmpty)) {
             throw new GateFailedException(List.of("The recording has no tests."));
         }
@@ -308,18 +504,15 @@ final class Commands {
         BaselineReceipt receipt;
         try {
             CoverageJson.writeFile(newCoverage, coverage);
-            // The graph of the build names the sources by a digest of their bytes. The baseline is committed, and
-            // such a digest confirms a guess of a file that Git ignores, so its graph names what the coverage has.
-            DependencyGraph committed = head.withSourcesDigest(SourcesDigest.of(recorded));
-            String graphDigest = GraphJson.writeAndDigest(newGraph, committed);
+            String graphDigest = GraphJson.writeAndDigest(newGraph, recorded.graph());
             // Of what was written, and not of what is in the files by now.
             receipt = BaselineReceipt.of(coverage, Digests.sha256(CoverageJson.write(coverage)), graphDigest);
             receipt.write(newReceipt, seal);
             // The receipt is last: until then, an old receipt does not match the new files.
             SequencedMap<Path, Path> contents = new LinkedHashMap<>();
-            contents.put(outputCoverage, newCoverage);
-            contents.put(outputGraph, newGraph);
-            contents.put(outputReceipt, newReceipt);
+            contents.put(outputs.coverage(), newCoverage);
+            contents.put(outputs.graph(), newGraph);
+            contents.put(outputs.receipt(), newReceipt);
             Replacement.replaceAll(contents);
         } finally {
             for (Path file : List.of(newCoverage, newGraph, newReceipt)) {
@@ -327,10 +520,14 @@ final class Commands {
             }
         }
         out.accept("Baseline: " + Summary.number(receipt.testClasses(), "test class") + " at " + coverage.commitSha());
-        warnAboutLineEndings(sourceFiles, checkedOut);
-        List<String> withoutTests = head.tests().values().stream().flatMap(SortedSet::stream).distinct().sorted()
-                .filter(test -> !coverage.inventory().values().stream()
-                        .anyMatch(tests -> tests.containsKey(test))).toList();
+        warnAboutLineEndings(checkout.sourceFiles(), recorded.checkedOut());
+        printClassesWithoutTests(coverage, checkout.graph(),
+                checkout.graph().tests().values().stream().flatMap(SortedSet::stream));
+    }
+
+    private void printClassesWithoutTests(CoverageBaseline coverage, DependencyGraph head, Stream<String> classes) {
+        List<String> withoutTests = classes.distinct().sorted().filter(test -> !coverage.inventory().values().stream()
+                .anyMatch(tests -> tests.containsKey(test))).toList();
         printWithoutTests(withoutTests.stream().filter(head.undecidedTests()::contains).toList(),
                 "class that depends on a library and may be a test",
                 "classes that depend on a library and may be tests");

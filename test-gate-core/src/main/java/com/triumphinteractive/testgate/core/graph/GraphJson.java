@@ -72,6 +72,15 @@ public final class GraphJson {
         }
     }
 
+    /** The digest that {@link #writeAndDigest} gives, without a file. */
+    public static String digest(DependencyGraph graph) throws IOException {
+        MessageDigest digest = Digests.sha256Digest();
+        try (var stream = new DigestOutputStream(OutputStream.nullOutputStream(), digest)) {
+            write(stream, graph);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
     private static void write(OutputStream stream, DependencyGraph graph) throws IOException {
         try (JsonGenerator out = JSON.createGenerator(stream)) {
             out.writeStartObject();
