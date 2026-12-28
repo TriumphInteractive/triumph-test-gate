@@ -67,14 +67,17 @@ final class ProcessStarters {
 
     /**
      * Names of a variable or a property of unknown type that say that it is no command and no runtime: a connection to a
-     * database, or a text for one, and the browser of Geb.
+     * database, a text or a statement for one, and the browser of Geb.
      */
-    private static final Pattern DATABASE = Pattern.compile("(?i).*sql");
+    private static final Pattern DATABASE = Pattern.compile("(?i).*(sql|statement|stmt)");
     private static final String BROWSER = "js";
 
-    /** Receivers of a dynamic call that can be the runtime. A closure passes the call on to its delegate. */
+    /**
+     * Receivers of a dynamic call that can be the runtime, with at least one argument. A closure passes the call on to
+     * its delegate.
+     */
     private static final Pattern EXEC_CALL = Pattern.compile(
-            "\\((Ljava/lang/(Object|Runtime);|Lgroovy/lang/Closure;|L[^;]+[$]_[^;]*closure\\d+;).*");
+            "\\((Ljava/lang/(Object|Runtime);|Lgroovy/lang/Closure;|L[^;]+[$]_[^;]*closure\\d+;).+\\).*");
 
     private ProcessStarters() {
     }

@@ -18,13 +18,14 @@ import org.objectweb.asm.tree.analysis.AnalyzerException;
  * method itself, and in a part of one such as {@code js.exec('x') == 1} Groovy does, with the receiver and the arguments. In an interaction such as
  * {@code 1 * service.execute(_)} the name only says which calls of the mock are meant. Geb does it too: for
  * {@code waitFor { js.exec('x') }} it asks first whether the method has a result, and then makes an ordinary call.
+ * Groovy itself does it for a call of a method of the superclass.
  */
 final class SpockNames {
 
     private static final String CONDITIONS = "org/spockframework/runtime/SpockRuntime";
     private static final String GROOVY = "org/codehaus/groovy/runtime/ScriptBytecodeAdapter";
     private static final Set<String> OF_GROOVY = Set.of("invokeMethodN", "invokeMethodNSafe", "invokeMethod0",
-            "invokeMethod0Safe");
+            "invokeMethod0Safe", "invokeMethodOnSuperN", "invokeMethodOnSuper0");
     private static final String INTERACTIONS = "org/spockframework/mock/runtime/InteractionBuilder";
 
     /** Has only {@code isVoidMethod(receiver, name, arguments)}. */

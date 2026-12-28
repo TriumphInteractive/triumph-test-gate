@@ -464,6 +464,8 @@ class GraphBuilderTest {
                         class Spread { def run() { ['ls', 'pwd']*.execute() } }
                         class Pointer { def run() { 'ls'.&execute } }
                         class Several { def run() { ['ls', 'wc'].pipeline() } }
+                        class CreatedCommand { def run(a) { new ArrayList(a).execute() + new String(a).execute(a) } }
+                        class SpreadExec { def run(runtime, List a) { runtime.exec(*a) } }
                         class ByBuilder { def run() { 'ls'.toProcessBuilder() } }
                         class DynamicExec { def run() { Runtime.runtime.exec('ls') } }
                         class UntypedExec { def runtime; def run(args) { runtime.exec(args) } }
@@ -502,6 +504,16 @@ class GraphBuilderTest {
                         package typed
                         class InClosure { def command; def run() { [1].each { command.execute() } } }
                         class Statement { def sql; def run() { sql.execute('select 1') } }
+                        class Created {
+                            def run(a) { new Query(a).execute(a) + new Query().execute { 1 } + new Query(a).execute() }
+                            def command(a) { a.container(a).exec() + a?.exec() }
+                            def statement(connection, a) { connection.with { statement -> statement.execute(a) } }
+                        }
+                        class OfSuperclass extends Query {
+                            def execute() { super.execute() }
+                            def execute(a) { super.execute(a) }
+                            def exec(a) { super.exec(a) }
+                        }
                         class Tasks { def run(java.util.concurrent.Executor pool) { pool.execute { 1 } } }
                         class OtherExec { def run(no.Jobs jobs) { jobs.exec('x') } }
                         class DelegateExec { def run(runtime) { runtime.with { exec('ls') } } }
@@ -532,7 +544,12 @@ class GraphBuilderTest {
                         }
                         class Casts { def run(db, a, b) { db.execute((String) a, (Map) b) + db.execute((String) a) } }
                         class Texts { def run(sql, b) { sql.execute("select ${b}") + sql.execute { b } } }
-                        class Query { def execute(String text) { text } }
+                        class Query {
+                            Query() { }
+                            Query(a) { }
+                            def execute(text) { text }
+                            def exec(text) { text }
+                        }
                         class Own { def execute() { 1 } }
                         class Self { def run() { execute() }; def execute() { 1 } }""")
                 .compile();

@@ -65,8 +65,8 @@ final class Operands {
     /**
      * The receiver and the arguments of a call through a classic call site or {@code invokedynamic}.
      *
-     * @return only the receiver if the arguments are in an array that the code makes in another way, and nothing for
-     *         code that never runs
+     * @return the receiver and one array of objects if the code makes the array of the arguments in another way, and
+     *         nothing for code that never runs
      */
     List<Operand> of(AbstractInsnNode call) {
         Frame<SourceValue> frame = frames[positions.get(call)];
@@ -82,6 +82,8 @@ final class Operands {
             if (arrays.size() == 1 && arrays.iterator().next() instanceof MethodInsnNode array
                     && array.owner.endsWith("/ArrayUtil") && frames[positions.get(array)] != null) {
                 result.addAll(operands(frames[positions.get(array)], Type.getArgumentTypes(array.desc)));
+            } else {
+                result.add(new Operand(OBJECTS.getDescriptor(), null));
             }
         }
         return result;
@@ -202,6 +204,7 @@ final class Operands {
             case VarInsnNode variable when variable.getOpcode() == Opcodes.ALOAD -> variable(variable);
             case FieldInsnNode field when field.getOpcode() == Opcodes.GETFIELD
                     || field.getOpcode() == Opcodes.GETSTATIC -> new Operand(field.desc, field.name);
+            case InvokeDynamicInsnNode dynamic when dynamic.name.equals("init") -> created(dynamic, dynamic.desc);
             case InvokeDynamicInsnNode dynamic -> new Operand(objectType(dynamic.desc),
                     dynamic.name.equals("getProperty") && dynamic.bsmArgs.length > 0
                             && dynamic.bsmArgs[0] instanceof String property ? property : null);
@@ -226,6 +229,9 @@ final class Operands {
         if (frame == null || Type.getArgumentCount(call.desc) >= frame.getStackSize()) {
             return new Operand(type, null);
         }
+        if (call.owner.equals(CALL_SITE) && call.name.equals("callConstructor")) {
+            return created(call, call.desc);
+        }
         SourceValue owner = frame.getStack(frame.getStackSize() - 1 - Type.getArgumentCount(call.desc));
         // A variable that a closure shares with the code around it.
         if (call.owner.equals("groovy/lang/Reference") && call.name.equals("get")) {
@@ -236,6 +242,15 @@ final class Operands {
             return new Operand(OBJECT, sites.get(owner.insns.iterator().next().getPrevious()));
         }
         return new Operand(type, null);
+    }
+
+    /** The new object of a dynamic call of a constructor, whose first argument is the class. */
+    private Operand created(AbstractInsnNode call, String descriptor) {
+        Frame<SourceValue> frame = frames[positions.get(call)];
+        Set<AbstractInsnNode> types = frame == null ? Set.of()
+                : frame.getStack(frame.getStackSize() - Type.getArgumentCount(descriptor)).insns;
+        return types.size() == 1 && types.iterator().next() instanceof LdcInsnNode constant
+                && constant.cst instanceof Type type ? new Operand(type.getDescriptor(), null) : Operand.UNKNOWN;
     }
 
     private static String objectType(String descriptor) {
