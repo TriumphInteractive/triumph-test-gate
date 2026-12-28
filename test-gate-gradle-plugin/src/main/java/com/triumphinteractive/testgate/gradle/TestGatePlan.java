@@ -175,14 +175,14 @@ public abstract class TestGatePlan extends ProjectEngineTask {
                 getRequireSealed()));
         request.put("toolchain", toolchain());
         request.put("testTasks", run.testTasks());
+        request.put("candidates", run.candidates());
         request.put("testClasspath", testClasspath());
         request.put("policy", policy);
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
         request.put("otherGateFiles", otherGateFiles());
         if (getStartedRun().isPresent()) {
-            request.put("startRun", new TreeMap<>(Map.of("directory", Json.path(getStartedRun().get().getAsFile()),
-                    "candidates", run.candidates())));
+            request.put("startRun", Map.of("directory", Json.path(getStartedRun().get().getAsFile())));
         }
         if (getRepeatedRun().isPresent()) {
             request.put("repeatRun", Json.path(getRepeatedRun().get().getAsFile()));

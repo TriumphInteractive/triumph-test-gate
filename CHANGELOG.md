@@ -4,7 +4,9 @@ This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`,
 
 ## Unreleased
 
-**After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The graph file now has `schemaVersion` 5, the coverage file has 3, and the test owners file has 2, so this holds for baselines of earlier snapshots.
+**After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The graph file now has `schemaVersion` 5, the coverage file has 3, and the test owners file has 3, so this holds for baselines of earlier snapshots.
+
+**The plan (`selection.json`) now has `schemaVersion` 2.** `testGateVerify` refuses a plan that an earlier snapshot made. In a full run, a test task that has classes but no test that the gate knows must now finish too: if an action ends it before its tests, the gate fails with `TASK_NOT_EXECUTED`. A task whose patterns leave out all of its class files, although classes are selected for it, no longer fails for that.
 
 Nothing has been released yet. The first planned version is `0.1.0`:
 

@@ -617,7 +617,7 @@ final class EngineProject {
         return request;
     }
 
-    Map<String, Object> planRequest() {
+    Map<String, Object> planRequest() throws IOException {
         Map<String, Object> request = with("mode", "authoritative");
         request.put("forceFull", false);
         request.put("baseRef", "origin/main");
@@ -627,6 +627,7 @@ final class EngineProject {
                 "requireSealed", true)));
         request.put("toolchain", toolchain);
         request.put("testTasks", testTasks());
+        request.put("candidates", candidates());
         request.put("policy", policy);
         request.put("killSwitch", path(".test-gate/killswitch.json"));
         request.put("auditLog", path(".test-gate/killswitch-audit.log"));

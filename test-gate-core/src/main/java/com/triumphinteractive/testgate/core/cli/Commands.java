@@ -39,6 +39,7 @@ import com.triumphinteractive.testgate.core.graph.SourcesDigest;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.RunnableTests;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.SelectionInput;
@@ -116,6 +117,7 @@ final class Commands {
         List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
         SortedMap<String, String> toolchain = request.stringMap("toolchain");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
+        SortedMap<String, SortedSet<String>> candidates = candidates(request, testTasks);
         SortedMap<String, List<Path>> testClasspath = testClasspath(request.takeOptional("testClasspath"), layout);
         StrictObject policy = request.object("policy");
         RecordingPolicy.bind(policy, toolchain);
@@ -132,8 +134,7 @@ final class Commands {
         policy.end();
         Path killSwitchFile = Request.path(request, "killSwitch");
         Path auditLog = Request.path(request, "auditLog");
-        StartedRun startedRun = request.has("startRun")
-                ? StartedRun.parse(request.object("startRun"), testTasks) : null;
+        StartedRun startedRun = request.has("startRun") ? StartedRun.parse(request.object("startRun")) : null;
         Path repeatedRun = request.has("repeatRun") ? Request.path(request, "repeatRun") : null;
         Path output = Request.path(request, "output");
         request.end();
@@ -179,22 +180,23 @@ final class Commands {
                             escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles),
                     switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
-        SelectionDocument plan = new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef,
-                headGraphFile.sha256(), baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly,
-                bodyChanges, toolchain, tree.digests(), paths.project(), tree.sourceFilesDigest(seal::fileDigest),
+        SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),
+                UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(), baseline.coverageSha256(),
+                baseline.graphSha256(), enforceAppendOnly, bodyChanges, toolchain, tree.digests(), paths.project(),
+                tree.sourceFilesDigest(seal::fileDigest),
                 tree.localFileDigests(seal::fileDigest), seal.policy());
         if (startedRun != null) {
-            startedRun.write(new GatePlan(plan, testTasks, startedRun.candidates()), seal);
+            startedRun.write(new GatePlan(plan, testTasks, digests(candidates)), seal);
         }
         plan.write(output);
         Summary.print(selection, Summary.known(selection, head, baseline.recorded()), output, out);
     }
 
     /** What a plan has in addition that several builds are going to run in parts. */
-    private record StartedRun(Path directory, SortedMap<String, String> candidates) {
+    private record StartedRun(Path directory) {
 
-        static StartedRun parse(StrictObject in, SortedMap<String, TestTaskSetup> testTasks) throws IOException {
-            StartedRun run = new StartedRun(Request.path(in, "directory"), digests(Commands.candidates(in, testTasks)));
+        static StartedRun parse(StrictObject in) throws IOException {
+            StartedRun run = new StartedRun(Request.path(in, "directory"));
             in.end();
             RunDirectory.empty(run.directory());
             return run;
@@ -813,8 +815,7 @@ final class Commands {
         if (in.tripOnMissedFailure() && !missed.isEmpty()) {
             killSwitch.trip(selection, missed);
         }
-        SortedSet<String> withCandidates = tasksWith(candidates);
-        List<String> problems = new ArrayList<>(parts.check(unfinished, withCandidates));
+        List<String> problems = new ArrayList<>(parts.check(unfinished, tasksWith(candidates)));
         if (!problems.isEmpty()) {
             missed.forEach((task, tests) -> tests.forEach(test -> problems.add("MISSED_FAILURE: " + test + " failed in "
                     + task + ", but the selector would not have chosen it.")));
@@ -824,7 +825,7 @@ final class Commands {
         // A switch that this step tripped itself changes nothing here: only a full run has missed failures, and only a
         // scoped one fails because of the switch.
         RunInput input = in.input(started.plan(), parts.executions(), parts.results(), seal, killSwitch);
-        RunVerifier.Result verdict = RunVerifier.verify(input, missed, parts.tasksToFinish(withCandidates));
+        RunVerifier.Result verdict = RunVerifier.verify(input, missed);
         List<String> notices = new ArrayList<>(verdict.notices());
         notices.addAll(parts.notices());
         RunVerifier.Result result = new RunVerifier.Result(verdict.problems(), missed, notices);

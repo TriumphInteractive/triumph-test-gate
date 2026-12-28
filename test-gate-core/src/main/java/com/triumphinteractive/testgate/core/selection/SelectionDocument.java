@@ -16,6 +16,7 @@ import java.util.TreeMap;
 /**
  * Content of {@code selection.json}: the selection and what it was computed from.
  *
+ * @param runnable               what the test tasks can run of the selection
  * @param planId                 unique for each plan, so that results of another run cannot be mixed in
  * @param baselineCoverageSha256 of the baseline whose tests the run has to show, also if it may not narrow the
  *                               run; {@code null} if there is no baseline that can be read
@@ -37,6 +38,7 @@ import java.util.TreeMap;
  */
 public record SelectionDocument(
         Selection selection,
+        RunnableTests runnable,
         String planId,
         String mode,
         String baseRef,
@@ -100,8 +102,9 @@ public record SelectionDocument(
                 in.map("testReasons", SelectionDocument::reason),
                 in.setMap("mayNotRun"),
                 in.strings("ignoredChanges"));
-        SelectionDocument document = new SelectionDocument(selection, in.string("planId"), in.string("mode"),
-                in.nullableString("baseRef"), in.string("headGraphSha256"),
+        SelectionDocument document = new SelectionDocument(selection,
+                new RunnableTests(in.set("tasksToFinish"), in.setMap("notLookedAt")), in.string("planId"),
+                in.string("mode"), in.nullableString("baseRef"), in.string("headGraphSha256"),
                 in.nullableString("baselineCoverageSha256"), in.nullableString("baselineGraphSha256"),
                 in.bool("appendOnlyEnforced"), bodyChanges(in.string("bodyChanges")), in.stringMap("toolchain"),
                 in.map("changedFileDigests", (value, key) -> value == null ? null : CanonicalJson.string(value, key)),
@@ -127,6 +130,8 @@ public record SelectionDocument(
         json.put("testReasons", reasons);
         json.put("mayNotRun", selection.mayNotRun());
         json.put("ignoredChanges", selection.ignoredChanges());
+        json.put("tasksToFinish", runnable.tasksToFinish());
+        json.put("notLookedAt", runnable.notLookedAt());
         json.put("planId", planId);
         json.put("mode", mode);
         json.put("baseRef", baseRef);

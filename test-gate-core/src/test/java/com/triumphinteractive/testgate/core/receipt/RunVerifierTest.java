@@ -14,6 +14,7 @@ import com.triumphinteractive.testgate.core.selection.BodyChanges;
 import com.triumphinteractive.testgate.core.selection.Decision;
 import com.triumphinteractive.testgate.core.selection.GraphFixture;
 import com.triumphinteractive.testgate.core.selection.Reason;
+import com.triumphinteractive.testgate.core.selection.RunnableTests;
 import com.triumphinteractive.testgate.core.selection.Selection;
 import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
@@ -29,6 +30,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -105,12 +107,20 @@ class RunVerifierTest {
         report("p.BTest", counts(0, "x()"));
     }
 
+    /** Every task looks at the classes that are selected for it. */
+    static RunnableTests runnable(Selection selection) {
+        SortedMap<String, SortedSet<String>> candidates = new TreeMap<>();
+        selection.selectedTests().forEach((task, tests) -> candidates.put(task, tests.stream()
+                .map(test -> test.replace('.', '/') + ".class").collect(Collectors.toCollection(TreeSet::new))));
+        return RunnableTests.of(selection, candidates);
+    }
+
     private RunVerifier.Result verify() {
         Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun, List.of());
-        SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                appendOnly, BodyChanges.RECORDED, new TreeMap<>(Map.of("java", "21")), plannedFiles, "app",
-                digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
+        SelectionDocument plan = new SelectionDocument(selection, runnable(selection), "plan", "authoritative", null,
+                "g", "c", "bg", appendOnly, BodyChanges.RECORDED, new TreeMap<>(Map.of("java", "21")), plannedFiles,
+                "app", digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
         return RunVerifier.verify(new RunInput(plan, project, new WorkingTree(head, false, List.of(), files),

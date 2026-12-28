@@ -35,15 +35,15 @@ public record GatePlan(SelectionDocument plan, SortedMap<String, TestTaskSetup> 
     }
 
     /**
-     * What the parts have to share: the selected tests, without the classes that the patterns of their task leave out.
+     * What the parts have to share: the selected tests, without the classes that their task does not look at.
      * No part could run one of those, and the last step judges them as a run in one build does.
      */
     public SortedMap<String, SortedSet<String>> tests() {
         SortedMap<String, SortedSet<String>> tests = new TreeMap<>();
-        testTasks.forEach((task, setup) -> {
+        testTasks.keySet().forEach(task -> {
             SortedSet<String> selected = new TreeSet<>(plan.selection().selectedTests().getOrDefault(task,
                     new TreeSet<>()));
-            selected.removeAll(setup.excluded());
+            selected.removeAll(plan.runnable().notLookedAt().getOrDefault(task, new TreeSet<>()));
             tests.put(task, selected);
         });
         return tests;

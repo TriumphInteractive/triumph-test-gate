@@ -241,7 +241,7 @@ public final class Main {
         Set<String> members = switch (command) {
             case "graph" -> Set.of("gateFiles", "output");
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "testTasks",
-                    "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
+                    "candidates", "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
             case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "testOwners", "recordingId",
                     "executions", "testTasks", "candidates", "toolchain", "outputCoverage", "outputGraph",
                     "outputReceipt");

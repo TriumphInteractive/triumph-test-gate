@@ -101,26 +101,8 @@ final class GateParts {
             problems.add("No part has finished.");
         }
         plan.tests().forEach((task, tests) -> problems.addAll(Parts.assignmentProblems(task, tests,
-                needsWholeTask(task, withCandidates), assignments)));
+                plan.full() && withCandidates.contains(task), assignments)));
         return List.copyOf(problems);
-    }
-
-    private boolean needsWholeTask(String task, SortedSet<String> withCandidates) {
-        return plan.full() && withCandidates.contains(task);
-    }
-
-    /**
-     * The test tasks of which some part had to run something. Not one whose patterns leave out all of its selected
-     * classes, but one without a known test: only a task that finished shows that it has none.
-     */
-    SortedSet<String> tasksToFinish(SortedSet<String> withCandidates) {
-        SortedSet<String> tasks = new TreeSet<>();
-        plan.tests().forEach((task, tests) -> {
-            if (!tests.isEmpty() || needsWholeTask(task, withCandidates)) {
-                tasks.add(task);
-            }
-        });
-        return tasks;
     }
 
     /** Finished tries with the same assignment are tries of one part. */

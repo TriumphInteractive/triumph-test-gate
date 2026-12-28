@@ -25,7 +25,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-`graph.json` has `schemaVersion` 5, `coverage.json` has 3, the results in `executions/` have 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
+`graph.json` has `schemaVersion` 5, `coverage.json` has 3, the results in `executions/` have 3, `selection.json` has 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
 
 WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 
@@ -47,6 +47,8 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`wouldSelect` |The test classes that a scoped run would execute. In a scoped run it equals `selectedTests`. If `baseCommit` is `null`, it has every test class
 |`testReasons` |Why a test class is in `wouldSelect`: a xref:escalations.adoc#test-reasons[`code`], a `message`, and the `path` from the changed thing to the test. If `baseCommit` is `null`, it has only the canaries. Tests that run only because the run is a full one have no entry
 |`mayNotRun` |Selected classes in which a test task may find no test, by test task. The check accepts that such a class does not run there
+|`tasksToFinish` |The test tasks that had a class file to run when the plan was made. The check fails with `TASK_NOT_EXECUTED` for each of them that did not finish
+|`notLookedAt` |Selected classes that the include and exclude patterns of a test task leave out, by test task. The task cannot run them
 |`changedFiles` |The files that differ from the baseline, including uncommitted and untracked ones, and files in the source directories that Git ignores
 |`changedFileDigests` |The SHA-256 of each file that Git reports as changed, and `null` for a deleted one. The check compares them after the tests
 |`ignoredChanges` |The changed files that are no reason for a full run only because xref:configuration.adoc#ignored[`policy.ignored`] names them

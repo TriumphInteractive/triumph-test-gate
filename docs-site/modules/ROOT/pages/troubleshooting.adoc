@@ -60,7 +60,7 @@ While the gate is active, a `Test` task with failing tests does not fail by itse
 |===
 |Code |Meaning |What to do
 |`TEST_FAILED` |A test class has a failed test. Gradle names the test under the heading of the test task, and its report is in `build/reports/tests` |Fix the code or the test. This is the gate doing its job. If a retry plugin repeated the test and it passed then, see <<flaky>>
-|`TASK_NOT_EXECUTED` |A test task with selected tests did not run, or did not finish |Look for the failure that stopped it, above in the output
+|`TASK_NOT_EXECUTED` |A test task that had a class to run did not run, or did not finish. In a full run this is also a task in which the gate knows no test: only a task that finished shows that it has none |Look for the failure that stopped it, above in the output. An action that ends the task early (`StopExecutionException`) has the same effect. Leave a task that should not take part out of `testGate.testTasks`
 |`TEST_NOT_EXECUTED`, `FEWER_TESTS`, `NEW_SKIP` |A test that the plan or the baseline expects has no result, ran less often, or was skipped |See <<missing-tests>>
 |`TEST_OWNERS` |The gate could not match the reported results to the test classes that ran them. This failure writes no receipt |See <<test-owners>>
 |`UNSELECTED_TEST_EXECUTED` |In a scoped run, a test class has a result in a test task although the plan did not select it. Or a result belongs to a test task that the plan does not know |Look for something that starts test classes apart from the filter of the task, or that writes JUnit XML into the report directory of the task while its tests run. If nothing does, report it

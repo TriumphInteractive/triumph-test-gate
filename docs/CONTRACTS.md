@@ -1876,8 +1876,8 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
-| `plan` with the optional `startRun` {`directory`, `candidates` {task: [class files]}} | the same | also `plan.json` in the directory, before `output` (section 13) |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `candidates` {task: [class files]} (what each task looks at, **Changed**), `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `plan` with the optional `startRun` {`directory`} | the same | also `plan.json` in the directory, before `output` (section 13) |
 | `plan` with the optional `repeatRun` (directory) | the same; the kill-switch is the one of `plan.json` there | `selection.json` |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `candidates` {task: [class files]} (what each task looked at before the tests), `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `merge` with the optional `part` {`recordingId`, `tests` {task: [classes] or `"*"`}, `output`} | the same without `outputGraph` and `outputReceipt` | one part of a split recording: `outputCoverage` and the receipt `part.output` (section 12) |
@@ -1939,10 +1939,31 @@ directories that the tasks write to.
 
 `selection.json` contains the content digest of every changed file (`null` if deleted) and the SHA-256 of `headGraph`, and a
 unique `planId`. `verify` recomputes them and fails on any difference: a receipt must describe the sources that were tested.
-It also needs one execution marker per `Test` task with selected tests (`"executions": {task: file}` in the request; the file
+It also needs the execution marker of each `Test` task in `tasksToFinish` (`"executions": {task: file}` in the request; the file
 holds the `planId`), so that reports of an earlier run cannot be used. The receipt names the digest of the change set.
 The plan also names the seal that it was made with, and `verify` fails with `SEAL_CHANGED` if it runs with another
 key, with a key where the plan had none, or without the key of the plan (**Changed**, section 5, "Key").
+
+**Tasks that must finish (Changed).** The plan has `tasksToFinish`: the tasks that have a class file to run, by the `candidates` of the
+`plan` request. With `FULL` that is each task with any candidate, also one in which the graph knows no test: only the marker shows
+that no other test engine found one. With `SCOPED` it is each task with a candidate that is a selected class, or whose name says that it
+is nested in one. `notLookedAt` maps a task to its selected classes without such a candidate. A listed task without a marker is
+`TASK_NOT_EXECUTED`, for example after a `StopExecutionException` of a `doFirst` action. `verify` does not look at the class files
+again, so what changes after the plan hides no task. `selection.json` has `schemaVersion` 2 for this, and `verify` refuses a plan of
+version 1 or without the two members (exit code 3). For a task that runs no test this means the following. Gradle shows a task without a class file as `NO-SOURCE`, or as
+executed if it removed the reports of an earlier build. Its actions do not run in either case.
+
+| Task | Verdict |
+|---|---|
+| is disabled, or a condition of the build script skips it | `testGateVerify` fails before the engine starts, because the task did not compare its setup with the plan. There is no receipt |
+| `NO-SOURCE`, without selected tests | it compared its setup, and no marker is needed |
+| `NO-SOURCE`, because its patterns leave out all of its class files, and it has selected classes | no marker is needed. The other rules for a selected class stay: it is `TEST_NOT_EXECUTED`, unless it is in `mayNotRun`, or the baseline has no result of it in this task and another task with the class ran it |
+| starts, but its patterns leave out all of its selected classes | it runs none and normally leaves its marker, but no marker is needed. The other rules are those of the row above |
+| ended before its tests, with a class file to run | `TASK_NOT_EXECUTED` |
+
+Known limit: if the patterns leave out a selected class but not a class nested in it, the task must finish, although the nested class may
+have no test. Gradle gives the task that class file, so the task normally runs and leaves its marker.
+Tested by `TasksToFinishTest` (engine) and `RealEngineUnfinishedTaskTest` (plugin, engine, and real builds).
 
 **One plan, one project (Changed).** `selection.json` and the receipt have `project`: the directory of the project
 relative to the repository root, with forward slashes, empty for the root directory. It comes from `project.projectDir`
@@ -3066,7 +3087,7 @@ try exists. So `start-part` with the id of an earlier try never replaces its res
 
 **`plan.json`**, sealed: `schemaVersion`, `type` `GATE_PLAN`, `recordingId` (the `planId`; the name is the one of the part file), `commitSha`,
 `tests` (what has to be given), `selection` (the complete `selection.json`), `testTasks` (the setups), and `candidates` (a digest for each task, as in `part.json`).
-`tests` are the `selectedTests` without the classes that the patterns of their task leave out: no part could run one of those, and the last step judges
+`tests` are the `selectedTests` without `notLookedAt` (section 9): no part could run one of those, and the last step judges
 them as a run in one build does. Reading the file fails unless `recordingId`, `commitSha`, and `tests` agree with `selection`.
 
 **`part-<uuid>.json`**, one for each try, sealed. The name is its `attemptId`.
@@ -3132,9 +3153,8 @@ nothing with accepts them if another project uses them. A run is for one project
    advice to give the whole task to one part (`"*"`), as in a recording.
 
 An assigned task without a marker is no problem **here**. It is missing in `executed`, and the last step says `TASK_NOT_EXECUTED`: a task counts as
-executed only if every counted try that has something of it has it in `executed`. The last step demands that of each task that has a class in `tests`, and, with a
-`FULL` plan, of each task that has candidates: without the marker nobody knows whether another test engine finds a test there. It does not demand
-it of a task whose patterns leave out all of its selected classes. The rules for those classes stay the ones of section 9.
+executed only if every counted try that has something of it has it in `executed`. The last step demands that of each task in `tasksToFinish` of the plan, as
+`verify` does (section 9).
 
 **C. The last step.** It refuses without a receipt, and names everything that is wrong:
 

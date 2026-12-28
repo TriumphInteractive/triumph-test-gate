@@ -133,7 +133,7 @@ class SplitGateRunTest {
 
     // The three steps.
 
-    private Map<String, Object> planRequest() {
+    private Map<String, Object> planRequest() throws IOException {
         Map<String, Object> request = project.planRequest();
         request.put("mode", mode);
         request.put("forceFull", forceFull);
@@ -142,7 +142,7 @@ class SplitGateRunTest {
 
     private Map<String, Object> startRequest() throws IOException {
         Map<String, Object> request = planRequest();
-        request.put("startRun", Map.of("directory", run.toString(), "candidates", project.candidates()));
+        request.put("startRun", Map.of("directory", run.toString()));
         return request;
     }
 

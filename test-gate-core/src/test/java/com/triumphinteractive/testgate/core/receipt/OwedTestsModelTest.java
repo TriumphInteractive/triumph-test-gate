@@ -277,8 +277,9 @@ class OwedTestsModelTest {
                 changedFiles.stream().sorted().toList(), escalations, expected, expected, new TreeMap<>(),
                 new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
-        SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg", true,
-                BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
+        SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
+                "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), counts(project, before, "p.ATest"), new TreeMap<>());
         SortedMap<String, String> markers = new TreeMap<>();
@@ -581,9 +582,9 @@ class OwedTestsModelTest {
                 List.of(new Reason("TEST_WEAKENED", "file:" + FIRST_SOURCE, "edit", List.of())),
                 selected, selected, new TreeMap<>(), new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
-        SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                true, BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(),
-                "sha256");
+        SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
+                "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(Map.of(":test", new TreeMap<>(Map.of("p.ATest", recorded)))), new TreeMap<>());
@@ -652,9 +653,9 @@ class OwedTestsModelTest {
                         selection.selectedTests());
             }
             String sources = SourcesDigest.of(new TreeMap<>());
-            SelectionDocument plan = new SelectionDocument(selection, "plan", "authoritative", null, "g", "c", "bg",
-                    true, BodyChanges.RECORDED, new TreeMap<>(), new TreeMap<>(), "app", sources, new TreeMap<>(),
-                    "sha256");
+            SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
+                    "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                    new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
             SortedMap<String, String> markers = new TreeMap<>();
             head.tests.keySet().forEach(task -> markers.put(task, "plan"));
             for (Calls first : changed) {
