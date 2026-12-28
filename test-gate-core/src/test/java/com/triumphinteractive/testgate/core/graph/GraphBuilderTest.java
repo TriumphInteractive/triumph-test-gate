@@ -567,7 +567,7 @@ class GraphBuilderTest {
                             def "runs"() { expect: command.execute() } }
                         class AntSpec extends spock.lang.Specification {
                             private groovy.ant.AntBuilder ant
-                            def "runs"() { expect: ant.exec(executable: 'java') { arg(value: 'x') } } }
+                            def "runs"() { expect: ant.exec(executable: 'java') } }
                         class AntJavaSpec extends spock.lang.Specification {
                             private groovy.ant.AntBuilder ant
                             def "runs"() { when: ant.java(classname: 'x'); then: true } }
