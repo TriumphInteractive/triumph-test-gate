@@ -18,13 +18,14 @@ import java.util.List;
  * @param sample     number of mutants to keep, or 0 for all
  * @param shard      one-based number of the part to run
  * @param shards     number of parts
+ * @param recordingParts number of builds that record the baseline together
  * @param archive    directory of complete runs, or null to run everything here and now
  */
 record Options(Path root, String version, String app, String lane, int workers, List<String> only, Path work,
-        boolean crossCheck, boolean generated, int sample, int shard, int shards, Path archive) {
+        boolean crossCheck, boolean generated, int sample, int shard, int shards, Path archive, int recordingParts) {
 
     static Options parse(String[] args) {
-        if (args.length != 12) {
+        if (args.length != 13) {
             throw new IllegalArgumentException("Run the task proveMutations");
         }
         int workers = Integer.parseInt(args[4]);
@@ -35,14 +36,16 @@ record Options(Path root, String version, String app, String lane, int workers, 
         }
         int part = Integer.parseInt(shard[0]);
         int parts = Integer.parseInt(shard[1]);
-        if (workers < 1 || sample < 0 || !args[9].isEmpty() && sample == 0 || part < 1 || part > parts) {
+        int recordingParts = Integer.parseInt(args[12]);
+        if (workers < 1 || sample < 0 || !args[9].isEmpty() && sample == 0 || part < 1 || part > parts
+                || recordingParts < 1) {
             throw new IllegalArgumentException("Out of range: workers " + workers + ", sample " + args[9]
-                    + ", shard " + args[10]);
+                    + ", shard " + args[10] + ", recordingParts " + recordingParts);
         }
         return new Options(Path.of(args[0]), args[1], args[2], args[3], workers,
                 args[5].isEmpty() ? List.of() : List.of(args[5].split(",")), Path.of(args[6]),
                 flag(args[7]), flag(args[8]), sample, part, parts,
-                args[11].isEmpty() ? null : Path.of(args[11]).toAbsolutePath());
+                args[11].isEmpty() ? null : Path.of(args[11]).toAbsolutePath(), recordingParts);
     }
 
     private static boolean flag(String value) {

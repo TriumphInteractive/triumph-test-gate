@@ -48,13 +48,14 @@ def sample = providers.gradleProperty('sample').orElse('')
 def shard = providers.gradleProperty('shard').orElse('')
 // Outside of the checkout, so that other checkouts and versions find what is in it.
 def archive = providers.gradleProperty('proofArchive').orElse('')
+def recordingParts = providers.gradleProperty('recordingParts').orElse('1')
 def proofDir = layout.buildDirectory.dir(app.zip(lane) { a, l -> "proof/${a}-${l}".toString() })
 
 tasks.register('proveMutations', JavaExec) {
     group = 'verification'
     description = 'Proves selection on a fixture: -Papp=spring-boot-app|grails-app -Plane=grails8|grails9 ' +
             '[-Pmutants=id,id] [-PcrossCheck=true] [-Pgenerated=true] [-Psample=N] [-Pshard=i/n] ' +
-            '[-PproofArchive=directory].'
+            '[-PproofArchive=directory] [-PrecordingParts=n].'
     // Not part of check: it publishes to the local test repository and takes minutes.
     dependsOn rootProject.tasks.matching { it.name == 'publishToTestMavenRepo' }
     classpath = sourceSets.main.runtimeClasspath
@@ -64,7 +65,8 @@ tasks.register('proveMutations', JavaExec) {
     def version = project.version.toString()
     argumentProviders.add({
         [root, version, app.get(), lane.get(), workers.get(), only.get(), proofDir.get().asFile.path,
-         crossCheck.get(), generated.get(), sample.get(), shard.get(), archive.get()]
+         crossCheck.get(), generated.get(), sample.get(), shard.get(), archive.get(),
+         recordingParts.get()]
     } as CommandLineArgumentProvider)
 }
 

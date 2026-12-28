@@ -127,8 +127,12 @@ public final class ProveMutations {
         System.out.printf("%d of %d mutants chosen%n", mutants.size(), all.size());
 
         long start = System.nanoTime();
-        require(template.gradle(logs.resolve("baseline.log"), "-PtestGateCollect=true", "testGateMergeCoverage"),
-                "baseline.log");
+        if (options.recordingParts() > 1) {
+            new SplitRecording(template, work, logs).record(options.recordingParts());
+        } else {
+            require(template.gradle(logs.resolve("baseline.log"), "-PtestGateCollect=true", "testGateMergeCoverage"),
+                    "baseline.log");
+        }
         System.out.printf("Baseline of %s on %s recorded in %d s%n", app, lane, seconds(start));
 
         // An unchanged tree must select nothing. Everything after this relies on it.
@@ -152,6 +156,7 @@ public final class ProveMutations {
         revision.addTo(document);
         document.put("generated", options.generated());
         document.put("crossCheck", options.crossCheck());
+        document.put("recordingParts", options.recordingParts());
         document.put("available", all.size());
         document.put("workers", workers);
         document.put("controls", controls);
