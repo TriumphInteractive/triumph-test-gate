@@ -15,7 +15,7 @@ On this page: <<steps,the three steps>>, <<example,a complete example>>, <<divid
 . *Run the parts.* The orchestrator writes one <<part-file,part file>> for each build. Each build runs `testGateRunPart`, which checks that its checkout is the one of the plan, runs its tests, and adds one file to the directory.
 . *Verify.* `testGateVerifyParts` makes the plan once more, compares it, reads the files of all parts, and writes `build/test-gate/receipt.json`. No test runs.
 
-The first and the last step need the baseline and the Git history, like `testGateVerify`. The parts need neither: a shallow clone of the commit is enough. All steps need a clean working tree. For uncommitted changes, make a temporary commit.
+The first and the last step need the baseline and the Git history, like `testGateVerify`. The parts need neither: a shallow clone of the commit is enough. If a task of your build writes an argument file for the test JVM, `testGatePreparePart` must xref:configuration.adoc#argument-files[depend on it]. All steps need a clean working tree. For uncommitted changes, make a temporary commit.
 
 [#example]
 == A Complete Example
@@ -80,8 +80,10 @@ A green part is no verdict. When all builds have ended, verify in the main check
 ----
 ./gradlew testGateVerifyParts -PtestGateMode=shadow -PtestGateRun=/work/run \
     -PtestGateRunId=0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e
-./gradlew testGateCheckReceipt -PtestGateMode=shadow
+./gradlew testGateCheckReceipt --accept-mode shadow
 ----
+
+Without `--accept-mode`, `testGateCheckReceipt` refuses the receipt of a run in shadow mode.
 
 If a part runs on another machine, copy `plan.json` there first, into an empty directory. After its builds have ended, copy *all* files `part-*.json` back, also those of failed and of broken builds.
 

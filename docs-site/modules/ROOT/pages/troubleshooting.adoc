@@ -253,7 +253,7 @@ The plan is made for one state of the build: the compiled classes, and the filte
 [cols="3,3",options="header"]
 |===
 |The message says |What to do
-|`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan` and `testGatePrepareRecording` depend on that task
+|`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan`, `testGatePrepareRecording`, `testGatePreparePart`, `testGateListTests`, and `testGateMergeParts` depend on that task. See xref:configuration.adoc#argument-files[Generated argument files]
 |`The classes that ... looks at changed while the build ran` |An action changed which class files the task takes, for example with an exclude that is a closure, or something deleted class files of the tests. The message names the classes
 |`The class path of ... changed while the build ran` |A library of the task has another content or position than at the start. A task that writes a file of the class path must run before the plan: xref:configuration.adoc#producers[declare it with `builtBy`]. Tests may write into the class and resource directories of the project, but not into another directory on their class path
 |`.../run.json changed while the build ran, or it is not the file that the test gate wrote for this run`, or the same with `.../selection.json` |A task, a test, or another build in the same directory wrote to that file in `build/test-gate/`, or the build script gives a task of the plugin another file. Leave it alone, and run one build at a time in a checkout
@@ -432,11 +432,11 @@ These messages are about a xref:split-gate-runs.adoc[gate run in parts]. Failure
 |`part-... is not finished` |Wait until its build has ended, and copy the file again. If the build broke off, repeat the part and add the option that the message names
 |`-PtestGateUnfinished names ..., which is no unfinished try of this run` |Name only tries that the last step reports as not finished
 |`part-... is missing. It was there when part-... started` |Copy the files of all tries, also of those that failed
-|`part-... cannot be used: ...` |The file is damaged, or from another run. Copy it again, and never edit it
+|`part-... cannot be used: ...` |The file is damaged, locked by another program, or from another run. Copy it again, and never edit it
 |`... does not belong into ...` |Remove everything from the directory that the gate did not write
 |`No part has these test classes of ...`, or `... is in more than one part` |Correct the division, and run what is missing. For a class that is in two parts, start a new run
 |`No part has ... The gate knows no test in its classes` |Give that task to one part with `"*"`
-|`TASK_NOT_EXECUTED` |A part was given tests of the task, and the task did not run or did not finish there
+|`TASK_NOT_EXECUTED` |A part was given the task or tests of it, and the task did not run or did not finish there. An action that ends the task early (`StopExecutionException`) has the same effect. Repeat the part
 |`TEST_FAILED` although a repeat was green |A `Note` says why the repeat does not count: it ran the failed test less often, or the failure was outside of a test. In the second case, start a new run
 |===
 
@@ -527,7 +527,7 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`The test gate needs every result in the JUnit XML report of ...`, or `The value for property 'mergeReruns' is final and cannot be changed any further` |The gate turns `reports.junitXml.mergeReruns` off. Remove the action or the plugin that turns it on again
 |`... is a dry run and would not execute any test` |Remove `dryRun = true` from the task
 |`The test gate does not support tests that are not classes. ... has testDefinitionDirs` |Leave that task out of `testGate.testTasks`
-|`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]
+|`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]. A file that a task writes needs xref:configuration.adoc#argument-files[a dependency]
 |`The test gate cannot follow ...: ... the classes in that jar are not the compiled classes of the project` |See xref:configuration.adoc#project-jar[the jar of the project]
 |`The test gate cannot find the one action of Gradle that runs the tests of ...`, `The test gate did not look at the reports of ... before its tests`, or `The test gate did not listen to the tests of ...` |A plugin replaces or removes actions of the test task, or this version of Gradle is not supported. Leave the task out of `testTasks`, and report it
 |`The test gate cannot tell whether --tests narrows ...`, or `The test gate cannot inspect ...` |This version of Gradle is not one that the gate knows. Report it with the version of Gradle and of the gate

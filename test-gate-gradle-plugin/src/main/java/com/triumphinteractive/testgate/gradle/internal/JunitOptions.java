@@ -146,8 +146,8 @@ public final class JunitOptions {
         if (!file.isFile()) {
             throw new GradleException("The test gate cannot read the argument file " + file + ", which " + source
                     + " of " + task + " names: there is no such file. It must know the junit.* options in that "
-                    + "file before the tests are planned. If a task writes the file, let testGatePlan and "
-                    + "testGatePrepareRecording depend on that task. Otherwise use systemProperty.");
+                    + "file before the tests are planned. If a task writes the file, let " + RunState.READERS
+                    + " depend on that task. Otherwise use systemProperty.");
         }
         String content;
         try {

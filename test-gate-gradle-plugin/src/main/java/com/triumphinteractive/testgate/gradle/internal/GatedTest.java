@@ -15,7 +15,7 @@ public final class GatedTest {
     /** @param selection the plan of this build, or {@code null} if it runs a part of the plan of another build */
     public static void configure(Test test, File selection, TaskRun run, Provider<CurrentBuild> build) {
         String path = test.getPath();
-        ChosenTests.Source chosen = selection == null ? new ChosenTests.OfPart(run, path)
+        ChosenTests.Source chosen = selection == null ? new OfStartedPart(run, path)
                 : new OfPlan(selection, path, build);
         // A later plain run has the same inputs otherwise, and would count as up to date after a partial run.
         test.getInputs().property("testGate", "gate");
@@ -51,6 +51,34 @@ public final class GatedTest {
         @Override
         public String id() {
             return PlannedTests.planId(selection, build.get());
+        }
+    }
+
+    /**
+     * The state can be of an earlier part. Its tests would run without the file that says that they started, and nobody
+     * would hear of a failure.
+     */
+    private static final class OfStartedPart implements ChosenTests.Source {
+
+        private final TaskRun run;
+        private final String path;
+        private final ChosenTests.OfPart part;
+
+        OfStartedPart(TaskRun run, String path) {
+            this.run = run;
+            this.path = path;
+            this.part = new ChosenTests.OfPart(run, path);
+        }
+
+        @Override
+        public ChosenTests read() {
+            run.requireStarted(path, "testGatePreparePart");
+            return part.read();
+        }
+
+        @Override
+        public String id() {
+            return part.id();
         }
     }
 

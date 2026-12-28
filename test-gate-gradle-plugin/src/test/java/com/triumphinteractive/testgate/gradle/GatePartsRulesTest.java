@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import static org.gradle.testkit.runner.TaskOutcome.FAILED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -72,6 +73,34 @@ class GatePartsRulesTest {
                 List.of("testGateRunPart", RUN, PART, "-x", "test"));
         refused(project, "The test gate needs :testGatePlan, which -x excludes.",
                 List.of("testGateVerifyParts", RUN, ID, "-x", "testGatePlan"));
+    }
+
+    /**
+     * A receipt that a build script puts next to the one of testGateVerify. The compiler fails, so no task of the gate
+     * comes to delete it, and a build from the configuration cache does not come to the plugin either.
+     */
+    @Test
+    void aSeparateReceiptOfAnEarlierVerdictIsRemovedAtOnce() {
+        TestProject project = TestProject.java(directory, """
+                testGateVerifyParts { receiptFile = layout.buildDirectory.file('parts/receipt.json') }
+                """);
+        project.write("src/main/java/demo/Broken.java", "no Java");
+        STEPS.forEach((step, needed) -> {
+            for (boolean stored : List.of(false, true)) {
+                project.write("build/parts/receipt.json", "{}");
+                project.write("build/test-gate/receipt.json", "{}");
+                BuildResult result = project.fail(Stream.concat(Stream.of(step), needed.stream())
+                        .toArray(String[]::new));
+                assertEquals(stored, result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+                assertEquals(FAILED, result.task(":compileJava").getOutcome());
+                assertFalse(project.exists("build/parts/receipt.json"), step);
+                assertFalse(project.exists("build/test-gate/receipt.json"), step);
+            }
+        });
+        // A run in one build has nothing to do with it.
+        project.write("build/parts/receipt.json", "{}");
+        project.fail("testGateVerify");
+        assertTrue(project.exists("build/parts/receipt.json"));
     }
 
     /** Without this the build would run all tests, or give a verdict on something else than its author thinks. */

@@ -685,10 +685,13 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         /** Where the tasks write, also if a build script moves it. The receipt first: a part is nothing without it. */
-        private List<RegularFile> resultFiles(boolean recordingPart) {
-            return recordingPart
-                    ? List.of(recordPart.get().getReceiptFile().get(), recordPart.get().getCoverageFile().get())
-                    : List.of(verify.get().getReceiptFile().get());
+        private List<RegularFile> resultFiles(boolean recordingPart, boolean inParts) {
+            if (recordingPart) {
+                return List.of(recordPart.get().getReceiptFile().get(), recordPart.get().getCoverageFile().get());
+            }
+            RegularFile receipt = verify.get().getReceiptFile().get();
+            // Mostly both are the same file, but a build script can give each a place of its own.
+            return inParts ? List.of(receipt, verifyParts.get().getReceiptFile().get()) : List.of(receipt);
         }
 
         private RegularFile selectionFile() {
@@ -716,7 +719,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             boolean verifyingParts = isPlanned(taskGraph, verifyParts);
             boolean hasResult = gating || part || starting || runningPart || verifyingParts;
             if (hasResult) {
-                startRun(part);
+                startRun(part, !gating);
             }
             if (!(gating || starting || verifyingParts) && isPlanned(taskGraph, plan)) {
                 plan.get().getPreview().set(true);
@@ -801,8 +804,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
          * follow can fail the build, and again when the first task ends, because a build from the configuration cache
          * does not come here. A dry run is no run: it ends no task, and so it deletes nothing here either.
          */
-        private void startRun(boolean recordingPart) {
-            earlierResult = resultFiles(recordingPart);
+        private void startRun(boolean recordingPart, boolean inParts) {
+            earlierResult = resultFiles(recordingPart, inParts);
             if (!project.getGradle().getStartParameter().isDryRun()) {
                 earlierResult.forEach(file -> RunFiles.delete(file.getAsFile()));
             }

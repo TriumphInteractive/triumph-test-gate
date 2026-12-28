@@ -2492,8 +2492,9 @@ named as limits in this section.
   A class file that was not there when the run started does not count: tests may add files to the class and
   resource directories of the project, and no pattern can have hidden a file that did not exist. A directory on the
   class path that the project does not build must stay as it is. A task that writes a file of the class path must
-  run before the plan: the collection says that the task builds the file (`builtBy`), or `testGatePlan` and
-  `testGatePrepareRecording` depend on the task; the failure says so.
+  run before the plan: the collection says that the task builds the file (`builtBy`), or every task that
+  describes the tests depends on the task: `testGatePlan`, `testGatePrepareRecording`, `testGatePreparePart`,
+  `testGateListTests`, and `testGateMergeParts`. The failure says so.
 - The class path of a task, as the engine gets it and as the two checks compare it, is one ordered list of entries
   (**Changed**). One model in the plugin (`TestClassPaths`) makes it for the plan, for the recording, and for the
   checks. The engine shows an entry without its last word and compares the whole list, so another order alone is
@@ -2634,11 +2635,12 @@ named as limits in this section.
   options has no `junitOptions` member. The plugin suppresses the engine JVM's startup echoes of the option
   variables. The Java launcher can also print them outside the plugin, for example when starting a test worker.
 - Everything in that list that comes from a file or from the environment is read when the tasks run, never when the
-  build is configured (**Changed**): `testGatePlan` and the start of a recording read it in their task action, after
+  build is configured (**Changed**): `testGatePlan`, the start of a recording, and the other tasks that
+  describe the tests (`testGatePreparePart`, `testGateListTests`, `testGateMergeParts`) read it in their task action, after
   the tasks that they depend on, and each participating task reads it again when Gradle asks its conditions and
   directly before and after its tests. So a build from the configuration cache reads the files of that build, and an
-  argument file that a task writes is read after its task if `testGatePlan` and `testGatePrepareRecording` depend on
-  it. A file that the JVM would read and that is not there fails the step with that advice; a file that changed
+  argument file that a task writes is read after its task if these tasks depend on it. In the new checkout of a part the file is
+  not there before. A file that the JVM would read and that is not there fails the step with that advice; a file that changed
   after the plan fails the test task. The variables are those of the environment of the build, which the test JVM
   inherits; they are also read through Gradle when the build is configured, so that a build from the configuration
   cache starts anew when one changes.
@@ -3046,6 +3048,9 @@ The directory has these files and nothing else. A link is none of them. Each fil
 in one step. There is no other way: a file system that cannot do that is refused, at the start of a part and not after its
 tests. What a killed build left in `staging/` is never read.
 
+A try takes its name before it writes: it creates `staging/<name>.reserved`, which only one build can do, and refuses if that file or the file of the
+try exists. So `start-part` with the id of an earlier try never replaces its result. The plugin gives each try a new UUID.
+
 **`plan.json`**, sealed: `schemaVersion`, `type` `GATE_PLAN`, `recordingId` (the `planId`; the name is the one of the part file), `commitSha`,
 `tests` (what has to be given), `selection` (the complete `selection.json`), `testTasks` (the setups), and `candidates` (a digest for each task, as in `part.json`).
 `tests` are the `selectedTests` without the classes that the patterns of their task leave out: no part could run one of those, and the last step judges
@@ -3076,6 +3081,8 @@ build, which still lets every task compare its setup.
 `run`). The engine writes the `STARTED` file, and what the part has goes into the state of the run. From there on it is a gate run without a
 recorder: failures do not stop the tests, and every task compares its setup, also one that the part gives nothing.
 The markers and the test owners have the `attemptId`, so `testGateVerify` refuses them as `STALE_EXECUTION`.
+A test task runs only if the state of the run has the `attemptId` that `testGatePreparePart` started in this build. The state of an earlier part, which a disabled
+`testGatePreparePart` leaves, stops it before its tests.
 
 - With a `SCOPED` plan the part runs its classes and no other one. `"*"` stands for the selected classes of the task, and the file of the
   try names them. If the plan selected none in all tasks of the part file, there is nothing to run, which is a configuration error.
@@ -3084,7 +3091,7 @@ The markers and the test owners have the `attemptId`, so `testGateVerify` refuse
 - If `testGateRunPart` itself does not run, the build fails, as a gate run does without `testGateVerify` (section 10).
 
 **`testGateVerifyParts`** depends on `testGatePlan`, which makes the plan **again** (`repeatRun`), and writes the receipt of `testGateVerify`, at the
-same place. It needs the baseline and the history of Git, as the start does. The clones of the parts need neither: a part is
+same place. If a build script gives it a `receiptFile` of its own, every build of a run in parts deletes both at its start (section 10). It needs the baseline and the history of Git, as the start does. The clones of the parts need neither: a part is
 compared with `HEAD` only, so a shallow clone is enough.
 
 **What excludes what.** These three and the four kinds of section 12 exclude each other for one project in one build, and all three exclude
@@ -3112,7 +3119,9 @@ nothing with accepts them if another project uses them. A run is for one project
    advice to give the whole task to one part (`"*"`), as in a recording.
 
 An assigned task without a marker is no problem **here**. It is missing in `executed`, and the last step says `TASK_NOT_EXECUTED`: a task counts as
-executed only if every counted try that has something of it has it in `executed`.
+executed only if every counted try that has something of it has it in `executed`. The last step demands that of each task that has a class in `tests`, and, with a
+`FULL` plan, of each task that has candidates: without the marker nobody knows whether another test engine finds a test there. It does not demand
+it of a task whose patterns leave out all of its selected classes. The rules for those classes stay the ones of section 9.
 
 **C. The last step.** It refuses without a receipt, and names everything that is wrong:
 
@@ -3122,7 +3131,7 @@ executed only if every counted try that has something of it has it in `executed`
    without a key, and a forgotten property or a new baseline is noticed. The kill-switch in this second plan is the one of the
    first (the reason `KILLSWITCH_ACTIVE` in `plan.json`), and not the one of now.
 3. The directory has only its files. Each seal is right, each file has the name of its `attemptId`, and belongs to this `plan.json` by `recordingId`
-   and `planSha256`. List B, no. 3 and 4, holds for what is in it.
+   and `planSha256`. List B, no. 3 and 4, holds for what is in it. A file that cannot be read is one of the problems, and the other files are still looked at.
 4. Every name in an `earlier` is there. A missing one is a try that somebody left out.
 5. No try is `STARTED`. Its build may still run, or the file was copied too early. For a build that broke off, the user says so with
    `-PtestGateUnfinished=<attemptId>`. An id that is no unfinished try of this directory is refused.
@@ -3131,7 +3140,8 @@ executed only if every counted try that has something of it has it in `executed`
 
 Then it takes one try of each part (below), unites the results, and calls the `RunVerifier` with the original plan. `HEAD_CHANGED`,
 `BASELINE_CHANGED`, `TEST_NOT_EXECUTED`, `FEWER_TESTS`, `TEST_FAILED`, and the rest have their meaning of section 9.
-A kill-switch that somebody else tripped since the start fails a `SCOPED` run with `KILLSWITCH_ACTIVE`, as in one build.
+A kill-switch that somebody else tripped since the start fails a `SCOPED` run with `KILLSWITCH_ACTIVE`, as in one build. Both ways to a
+verdict look at the switch after they have read everything else, so one that trips meanwhile counts.
 
 The **receipt** has the type `RUN`, the `planId` of the start, and one more member, `parts`: each try with `attemptId`, `state`, `counted`,
 `tests`, and `failed` (its classes with a failure). `selection.json` becomes the original plan, so `testGateCheckReceipt` works as after a run in one build. It prints the number of parts, and
@@ -3149,7 +3159,7 @@ that the last step trips makes the next plan `FULL`.
 | `infrastructureFailures` | as in one build: such a class trips nothing |
 
 - **When a repeat counts.** A try makes good for the others of its part if it has no failed test **and**, for each class that failed in another
-  finished try, ran each method of that class at least as often as that try did, skipped ones not counted. Of several such tries the one with the most executed tests counts. Without one, a try with a failure counts, and the run fails.
+  finished try, ran each method of that class at least as often as that try did, skipped ones not counted. Of several such tries the one with the most finished test tasks counts, and among those the one with the most executed tests. Without one, a try with a failure counts, and the run fails.
 - **A failure outside of a test cannot be made good.** Nothing shows that the repeat executed what failed. That is a failure in the setup of a class, for example.
   The run needs a new start. A build that repeats failed tests itself has a failed and a passed execution in one try, and the repeat of the part needs as many.
 - **A missed failure trips the switch before the last step refuses for another reason**, such as a missing part. The try must be finished, sealed, and of this plan, and no. 1 and 2 of list C must hold. If they do not, nothing trips, the files stay, and the
@@ -3188,8 +3198,12 @@ Shown:
   a changed, and an additional file, a link to a directory, and a link to a file (this test is skipped where the user cannot create symbolic links): refused (engine).
 - A test taken out of `plan.json`, other properties, another library, Java, commit, or a dirty tree in the last step, and another id of the run (engine; a forgotten property and the id also plugin).
 - A repeat makes a chosen test green, and does not if it ran the test less often or if the failure was outside of a test. A missed failure trips the
-  switch although the repeat passed (engine, plugin), and although the last step refuses for something else (engine).
-- A `SCOPED` part runs no other test. The configuration cache gives a second part its own tests. A disabled `testGatePreparePart`, `testGateRunPart`, `testGatePlan`, or `testGateVerifyParts` leaves no green build. A compiler error leaves no old receipt (plugin).
+  switch although the repeat passed (engine, plugin), and although the last step refuses for something else, such as a file that it cannot read (engine).
+- An id that a try already has is refused, and so is one that is only reserved (engine).
+- A task without a known test that ends before its tests is `TASK_NOT_EXECUTED` in a `FULL` run (engine, plugin). A task whose patterns leave out all of its selected classes needs no marker (engine).
+- A kill-switch that trips while the last step or `testGateVerify` reads the working tree fails a `SCOPED` run (engine).
+- An argument file that a task writes is there in a new checkout if `testGatePreparePart` depends on that task (plugin).
+- A `SCOPED` part runs no other test. The configuration cache gives a second part its own tests. A disabled `testGatePreparePart`, `testGateRunPart`, `testGatePlan`, or `testGateVerifyParts` leaves no green build, and without the first one no test runs. A compiler error leaves no old receipt, also not one with a place of its own (plugin).
 
 Open:
 

@@ -68,6 +68,15 @@ public final class TaskRun {
         return RunState.read(state, build.get()).id();
     }
 
+    /**
+     * Fails unless the state is of a run that this build started.
+     *
+     * @param start the task that starts it
+     */
+    void requireStarted(String taskPath, String start) {
+        build.get().requireRun(id(), taskPath, start);
+    }
+
     /** What this part has of a task. */
     ChosenTests assigned(String taskPath) {
         return RunState.read(state, build.get()).assigned(taskPath);

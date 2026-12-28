@@ -401,6 +401,20 @@ The gate also reads the other places from which a test JVM gets its options. The
 
 The values are stored <<clear-text,as clear text>>, so don't put a secret into one.
 
+[#argument-files]
+==== Generated Argument Files
+
+If a task of your build writes an argument file, every task of the gate that describes the tests must depend on it. Otherwise the file is missing in a new checkout, or it is the one of an earlier build:
+
+[source,groovy]
+----
+['testGatePlan', 'testGatePrepareRecording', 'testGatePreparePart', 'testGateListTests', 'testGateMergeParts'].each {
+    tasks.named(it) { dependsOn 'writeTestOptions' }
+}
+----
+
+`testGatePreparePart` belongs to a xref:split-gate-runs.adoc[gate run in parts], and the last two belong to a xref:split-recordings.adoc[split recording].
+
 [#compared-properties]
 === Other System Properties
 

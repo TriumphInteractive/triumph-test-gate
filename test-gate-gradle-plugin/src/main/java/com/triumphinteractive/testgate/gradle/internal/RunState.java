@@ -34,6 +34,10 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     private static final String ADVICE = " The test gate reads this before the tests start. Set it while the build is "
             + "configured, not in doFirst or in another task action.";
 
+    /** For a message: whatever writes a file that decides about the tests must run before each of these. */
+    static final String READERS = "testGatePlan, testGatePrepareRecording, testGatePreparePart, testGateListTests, and "
+            + "testGateMergeParts";
+
     /** The id gets the form by which the engine knows a part. What the tests leave has it, too. */
     public RunState asPart() {
         return new RunState("part-" + id, testTasks, candidates, classFiles, part);
@@ -169,9 +173,9 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
             throw new GradleException("The class path of " + path + " changed while the build ran: "
                     + (changes.isEmpty() ? "its order is different" : String.join(", ", changes)) + "." + ADVICE
                     + " A task that writes a file of the class path must run before the plan: say that it builds the "
-                    + "file (builtBy), or let testGatePlan and testGatePrepareRecording depend on it. Tests may write "
-                    + "into the class and resource directories of the project, but not into another directory on "
-                    + "their class path: let them write below the build directory instead.");
+                    + "file (builtBy), or let the tasks that describe the tests depend on it: " + READERS + ". Tests "
+                    + "may write into the class and resource directories of the project, but not into another "
+                    + "directory on their class path: let them write below the build directory instead.");
         }
     }
 
@@ -200,8 +204,8 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
         throw new GradleException("The filters or the options of " + path + " changed while the build ran: "
                 + String.join("; ", changes) + "." + ADVICE + (names.contains(JunitOptions.NAME)
                         && !Objects.equals(planDiscovery.get(JunitOptions.NAME), discovery.get(JunitOptions.NAME))
-                        ? " A task that writes an argument file of the tests must run before testGatePlan and "
-                                + "testGatePrepareRecording: let them depend on it." : ""));
+                        ? " A task that writes an argument file of the tests must run before the tasks that describe "
+                                + "the tests: let " + READERS + " depend on it." : ""));
     }
 
     private static String shown(Object value) {

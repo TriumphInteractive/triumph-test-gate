@@ -85,8 +85,12 @@ class RealEngineGatePartsTest {
     }
 
     private void recorded(String script, String howTest) throws Exception {
+        recorded(script, Map.of("src/test/java/demo/HowTest.java", howTest));
+    }
+
+    private void recorded(String script, Map<String, String> files) throws Exception {
         main = RealEngineSplitRecordingTest.project(directory, script);
-        main.write("src/test/java/demo/HowTest.java", howTest);
+        files.forEach(main::write);
         main.append(".gitignore", ".test-gate/\n");
         RealEngineClassPathTest.commit(main.directory);
         main.run("testGateMergeCoverage", COLLECT);
@@ -298,8 +302,11 @@ class RealEngineGatePartsTest {
         Map<String, Object> tests = Map.of(":test", "*");
         one.run(part(tests));
         assertEquals(List.of("FINISHED"), states());
-        String prepare = TestProject.failure(one.fail(part(tests, "-Poff=testGatePreparePart")));
-        assertTrue(prepare.contains("testGateRunPart needs the work of testGatePreparePart in this build"), prepare);
+        // Before the tests, because nothing says that they started.
+        BuildResult unprepared = one.fail(part(tests, "-Poff=testGatePreparePart"));
+        assertEquals(FAILED, unprepared.task(":test").getOutcome());
+        String prepare = TestProject.failure(unprepared);
+        assertTrue(prepare.contains(":test needs the work of testGatePreparePart in this build"), prepare);
         assertEquals(List.of("FINISHED"), states());
         String last = TestProject.failure(one.fail(part(tests, "-Poff=testGateRunPart")));
         assertTrue(last.contains(" for testGateRunPart, but that task did not run"), last);
@@ -316,6 +323,74 @@ class RealEngineGatePartsTest {
         String verdict = TestProject.failure(main.fail(verify(option.group(), "-Poff=testGateVerifyParts")));
         assertTrue(verdict.contains(" for testGateVerifyParts, but that task did not run"), verdict);
         assertFalse(main.exists(RECEIPT));
+    }
+
+    /** An action that ends the task early leaves no result and no failure. The gate knows no test of the task. */
+    @Test
+    void aTaskWithoutAKnownTestThatEndsBeforeItsTestsIsNoGreenRun() throws Exception {
+        recorded("""
+                test { useJUnitPlatform() }
+                sourceSets { scripts }
+                tasks.register('scriptTest', Test) {
+                    testClassesDirs = sourceSets.scripts.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath + sourceSets.scripts.output
+                    useJUnitPlatform()
+                    failOnNoDiscoveredTests = false
+                    if (providers.gradleProperty('stop').present) {
+                        doFirst { throw new StopExecutionException() }
+                    }
+                }
+                """, Map.of("src/scripts/java/demo/Script.java", "package demo;\nclass Script { }\n"));
+        start(FULL);
+        TestProject one = checkout("one");
+        one.run(part(Map.of(":test", "*")));
+        Map<String, Object> script = Map.of(":scriptTest", "*");
+        BuildResult stopped = one.run(part(script, "-Pstop"));
+        assertEquals(SUCCESS, stopped.task(":scriptTest").getOutcome());
+        String failure = TestProject.failure(main.fail(verify(FULL)));
+        assertTrue(failure.contains("TASK_NOT_EXECUTED: :scriptTest did not run, or did not finish."), failure);
+        assertEquals("FAILED", main.json(RECEIPT).get("outcome"));
+
+        // The repeat looks for tests and finds none.
+        one.run(part(script));
+        main.run(verify(FULL));
+        assertTrue(main.passed());
+    }
+
+    /** Nothing of the build directory is there in a new checkout, so the start of the part has to wait for the file. */
+    @Test
+    void anArgumentFileThatATaskWritesIsThereInANewCheckout() throws Exception {
+        recorded("""
+                def options = layout.buildDirectory.file('junit.args')
+                def writeOptions = tasks.register('writeOptions') {
+                    outputs.file(options)
+                    doLast { options.get().asFile.text = '-Djunit.jupiter.conditions.deactivate=*' }
+                }
+                test {
+                    useJUnitPlatform()
+                    dependsOn writeOptions
+                    jvmArgs '@build/junit.args'
+                }
+                ['testGatePlan', 'testGatePrepareRecording'].each { tasks.named(it) { dependsOn writeOptions } }
+                // Without a dependency Gradle may choose this order, or the other one.
+                if (providers.gradleProperty('late').present) {
+                    writeOptions.configure { mustRunAfter 'testGatePreparePart' }
+                } else {
+                    testGatePreparePart.dependsOn writeOptions
+                }
+                """);
+        start(FULL);
+        TestProject one = checkout("one");
+        assertFalse(one.exists("build/junit.args"));
+        String early = TestProject.failure(one.fail(part(Map.of(":test", "*"), "-Plate")));
+        assertTrue(early.contains("there is no such file"), early);
+        assertTrue(early.contains("If a task writes the file, let testGatePlan, testGatePrepareRecording, "
+                + "testGatePreparePart, testGateListTests, and testGateMergeParts depend on that task."), early);
+        assertEquals(List.of(), states());
+        one = checkout("two");
+        one.run(part(Map.of(":test", "*")));
+        main.run(verify(FULL));
+        assertTrue(main.passed());
     }
 
     /** No task of the gate runs, and a build from the configuration cache does not come to the plugin. */
