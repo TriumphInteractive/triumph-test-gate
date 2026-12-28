@@ -42,7 +42,7 @@ jobs:
           key: test-gate-${{ runner.os }}-${{ runner.arch }}-java21-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 ----
 
-* Record all test tasks in one job. If that takes too long, xref:split-recordings.adoc[divide the recording over several builds].
+* Record all test tasks in one job. If that takes too long, xref:split-recordings.adoc[divide the recording over several builds]. The gate itself can xref:split-gate-runs.adoc[run in parts] too.
 * `maxParallelForks` can stay as it is. JUnit's parallel execution within one JVM must be off while recording.
 * The checkout must be clean. If an earlier step changes tracked files or creates files that Git doesn't ignore, there is no baseline.
 * A cache entry can't be replaced. The run id and the attempt at the end of the key make every recording a new entry, also a second one for the same commit.

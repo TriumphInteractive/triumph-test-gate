@@ -157,6 +157,9 @@ Every full run also computes what a selection would have chosen. If a test outsi
 | `testGateListTests` | Lists the test classes of a recording that is split over several builds |
 | `testGateRecordPart` | Records one part of it, with `-PtestGateCollect=true` and `-PtestGatePart=<file>` |
 | `testGateMergeParts` | Creates a baseline from all parts, and runs no test |
+| `testGateStartParts` | Plans a gate run that is split over several builds, with `-PtestGateRun=<directory>` |
+| `testGateRunPart` | Runs one part of it, with `-PtestGatePart=<file>` |
+| `testGateVerifyParts` | Checks all parts and writes the receipt, with `-PtestGateRunId=<id>`, and runs no test |
 | `testGateCheckReceipt` | Checks that the receipt of a run covers the commit that is released |
 | `testGateExplain` | Explains how a file (`--file`) and a test (`--test`) are connected |
 | `testGateClearKillSwitch` | Clears the kill-switch, with `--reason`, and writes the audit log |

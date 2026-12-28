@@ -312,6 +312,9 @@ These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
 |`testGateListTests` |Writes the test classes of a xref:split-recordings.adoc[split recording] to `build/test-gate/tests.json`. Runs no test
 |`testGateRecordPart` |With `-PtestGateCollect=true` and `-PtestGatePart=<file>`: records one part of a split recording into `build/test-gate/part/`
 |`testGateMergeParts` |With `-PtestGateTests=<file>` and `-PtestGateParts=<directory>`: writes a new baseline from all parts. Runs no test
+|`testGateStartParts` |With `-PtestGateRun=<directory>`: plans a xref:split-gate-runs.adoc[gate run in parts] and prints its id. Runs no test
+|`testGateRunPart` |With `-PtestGateRun=<directory>` and `-PtestGatePart=<file>`: runs the tests of one part. Its result is no verdict
+|`testGateVerifyParts` |With `-PtestGateRun=<directory>` and `-PtestGateRunId=<id>`: checks all parts like `testGateVerify` and writes the receipt. Runs no test
 |`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `build/test-gate/receipt.json`
 |`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision. Alone it is a preview: it runs no test and deletes nothing else. As a part of `testGateVerify` it first xref:troubleshooting.adoc#deleted[deletes the receipt and the JUnit XML reports] of the run before it
 |`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
@@ -329,17 +332,20 @@ All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[F
 |===
 |Name |Effect
 |`-PtestGateMode=...` |The <<mode-property,mode>>. Default `authoritative`
-|`-PtestGateCollect=true` |Records. `testGateMergeCoverage` and `testGateRecordPart` need it, and `testGateVerify` and `testGateMergeParts` reject it
-|`-PtestGatePart=<file>` |The xref:split-recordings.adoc#part-file[part file] for `testGateRecordPart`. No other task accepts it
+|`-PtestGateCollect=true` |Records. `testGateMergeCoverage` and `testGateRecordPart` need it, and `testGateVerify`, `testGateMergeParts`, and the three tasks of a gate run in parts reject it
+|`-PtestGatePart=<file>` |The xref:split-recordings.adoc#part-file[part file] for `testGateRecordPart` or `testGateRunPart`. No other task accepts it
 |`-PtestGateTests=<file>` |The `tests.json` for `testGateMergeParts`
 |`-PtestGateParts=<directory>` |For `testGateMergeParts`: has one directory for each part, and nothing else
+|`-PtestGateRun=<directory>` |The directory of a xref:split-gate-runs.adoc[gate run in parts], for its three tasks
+|`-PtestGateRunId=<id>` |For `testGateVerifyParts`: the id that `testGateStartParts` printed
+|`-PtestGateUnfinished=<id>,...` |For `testGateVerifyParts`: the xref:split-gate-runs.adoc#repeat[parts whose builds broke off]
 |`-PtestGateForceFull=true` |Requests a full run, with the reason `FORCED`
 |`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. A recording, a gate run, and the check of a receipt need the same value. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
 `testGateCollect` and `testGateForceFull` are `false` if they are absent. One of them without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
 
-A relative path in `testGatePart`, `testGateTests`, or `testGateParts` starts at the directory of the Gradle project that has the gate, and not at the current directory.
+A relative path in `testGatePart`, `testGateTests`, `testGateParts`, or `testGateRun` starts at the directory of the Gradle project that has the gate, and not at the current directory.
 
 [#test-tasks]
 == What the Gate Expects of the Build
