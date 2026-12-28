@@ -3,19 +3,25 @@ package com.triumphinteractive.testgate.core.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.triumphinteractive.testgate.core.graph.Links;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.json.Digests;
 import com.triumphinteractive.testgate.core.receipt.Seal;
+import java.io.Closeable;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -570,6 +576,7 @@ class SplitGateRunTest {
             EngineProject other = copy("other" + ++number);
             clear(other);
             Files.deleteIfExists(run.resolve("part-x.json"));
+            Files.deleteIfExists(run.resolve("staging/part-x.json.reserved"));
             other.expect(0, "start-part", startPartRequest(other, "part-x", FIRST));
             run(other, "part-x", ":test AdderTest one()");
             change.getValue().accept(other);
@@ -589,6 +596,28 @@ class SplitGateRunTest {
         one.expect(0, "finish-part", finishRequest(one, attempt, FIRST));
         one.expect(2, "finish-part", finishRequest(one, attempt, FIRST));
         assertTrue(one.errors.contains("is not the file that this build started"), one.errors);
+    }
+
+    @Test
+    void aTryNeverReplacesAnother() throws Exception {
+        start();
+        String red = part(two, SECOND, ":test UpperTest !one()", ":it AdderTest one()", ":it FlowTest one()");
+        String content = Files.readString(run.resolve(red + ".json"));
+        for (boolean copied : List.of(false, true)) {
+            if (copied) {
+                // Another machine gets the files of the run, and has no use for this directory.
+                delete(run.resolve("staging"));
+            }
+            two.expect(2, "start-part", startPartRequest(two, red, SECOND));
+            assertTrue(two.errors.contains(red + ".json is the file of a try that has already started"), two.errors);
+            assertEquals(content, Files.readString(run.resolve(red + ".json")));
+            assertFalse(Files.exists(two.root.resolve("build/given.json")));
+        }
+        // A build that has the name and has not written the file yet.
+        Files.writeString(run.resolve("staging/part-y.json.reserved"), "");
+        one.expect(2, "start-part", startPartRequest(one, "part-y", FIRST));
+        assertTrue(one.errors.contains("part-y.json is the file of a try that has already started"), one.errors);
+        assertFalse(Files.exists(run.resolve("part-y.json")));
     }
 
     // Nothing gets lost.
@@ -629,6 +658,47 @@ class SplitGateRunTest {
                 .get("tests"));
         part(one, Map.of(UNIT, "*"), UNIT);
         refused("No part has :it. The gate knows no test in its classes");
+
+        // It was given, and it left no marker: an action of the task ended it before its tests, for example. So
+        // nobody knows whether it has a test after all.
+        part(two, Map.of(FLOW, "*"));
+        failed("TASK_NOT_EXECUTED: :it did not run, or did not finish.");
+        assertFalse(project.errors.contains("TASK_NOT_EXECUTED: :test"), project.errors);
+        part(two, Map.of(FLOW, "*"), FLOW);
+        verify(2);
+        assertFalse(project.errors.contains("TASK_NOT_EXECUTED"), project.errors);
+    }
+
+    /** Both tasks have the new class in their class directories, and only one of them looks at it. */
+    @Test
+    void aTaskWhosePatternsLeaveOutAllOfItsTestsHasNothingToFinish() throws Exception {
+        mode = "authoritative";
+        project = new EngineProject(temp.toRealPath().resolve("shared"));
+        project.secondTask = FLOW;
+        project.splitByTag = true;
+        project.repo.write(".gitignore", "build/\n");
+        project.repo.write("src/main/java/p/Adder.java", EngineProject.adder("a + b"));
+        project.repo.write("src/main/java/p/Upper.java",
+                "package p;\npublic class Upper { public String of(String s) { return s.toUpperCase(); } }\n");
+        project.repo.write("src/test/java/p/AdderTest.java",
+                EngineProject.test("Adder", "one", "new Adder().add(1, 2);"));
+        project.repo.commit();
+        project.graph();
+        project.shards(List.of(ran("AdderTest")), List.of(ran("AdderTest")));
+        project.report("AdderTest", "one()");
+        project.reportSecond("AdderTest", "one()");
+        project.expect(0, "merge", project.mergeRequest());
+        project.repo.write("src/test/java/p/NewTest.java",
+                EngineProject.test("New", "one", "new Adder().add(1, 2);"));
+        project.repo.commit();
+        project.graph();
+        clear(project);
+        project.excludedFromSecond.add("p.NewTest");
+        assertEquals(Map.of(UNIT, List.of("p.NewTest"), FLOW, List.of()), start().get("tests"));
+        assertEquals(Map.of(UNIT, List.of("p.NewTest"), FLOW, List.of("p.NewTest")),
+                project.json("build/selection.json").get("selectedTests"));
+        part(project, Map.of(UNIT, "*"), ":test NewTest one()");
+        passed();
     }
 
     // A try that did not finish.
@@ -751,6 +821,66 @@ class SplitGateRunTest {
         refused("MISSED_FAILURE: p.UpperTest failed in :test", broken + ".json is not finished",
                 "part-damaged.json cannot be used", "No part has these test classes of :test: p.AdderTest.");
         assertTrue(tripped());
+    }
+
+    @Test
+    void aFileThatCannotBeReadHidesNoMissedFailure() throws Exception {
+        start();
+        // Before and after the other one in the order of the names.
+        String first = part(one, FIRST, ":test AdderTest one()");
+        part(two, SECOND, ":test UpperTest !one()", ":it AdderTest one()", ":it FlowTest one()");
+        try (Closeable locked = unreadable(run.resolve(first + ".json"))) {
+            refused("MISSED_FAILURE: p.UpperTest failed in :test", first + ".json cannot be used: it cannot be read: ",
+                    "No part has these test classes of :test: p.AdderTest.");
+        }
+        assertTrue(tripped());
+    }
+
+    /** Windows refuses to read a part of a file that somebody locked, and elsewhere the permissions decide. */
+    private static Closeable unreadable(Path file) throws IOException {
+        if (Files.getFileStore(file).supportsFileAttributeView("posix")) {
+            Set<PosixFilePermission> before = Files.getPosixFilePermissions(file);
+            Files.setPosixFilePermissions(file, Set.of());
+            assumeFalse(Files.isReadable(file), "This user can read every file");
+            return () -> Files.setPosixFilePermissions(file, before);
+        }
+        FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        channel.lock();
+        return channel;
+    }
+
+    /** Both ways to a verdict look at the switch after everything else that they read. */
+    @Test
+    void aSwitchThatTripsDuringTheVerificationCounts() throws Exception {
+        mode = "authoritative";
+        start();
+        part(one, FIRST, ":test AdderTest one()");
+        part(two, Map.of(FLOW, "*"), ":it AdderTest one()");
+        Map<String, Object> again = planRequest();
+        again.put("repeatRun", run.toString());
+        project.expect(0, "plan", again);
+        tripWhenGitReadsTheTree();
+        project.expect(2, "verify-parts", verifyPartsRequest());
+        assertTrue(project.errors.contains("KILLSWITCH_ACTIVE: The kill-switch was tripped after"), project.errors);
+    }
+
+    @Test
+    void aSwitchThatTripsDuringTheVerificationOfOneBuildCounts() throws Exception {
+        mode = "authoritative";
+        project.expect(0, "plan", planRequest());
+        run(project, (String) project.json("build/selection.json").get("planId"), ":test AdderTest one()",
+                ":it AdderTest one()");
+        project.expect(0, "verify", project.verifyRequest());
+        tripWhenGitReadsTheTree();
+        project.expect(2, "verify", project.verifyRequest());
+        assertTrue(project.errors.contains("KILLSWITCH_ACTIVE: The kill-switch was tripped after"), project.errors);
+    }
+
+    /** Another build does it at that moment. Here a filter does, which Git runs when it compares the file. */
+    private void tripWhenGitReadsTheTree() throws Exception {
+        assertFalse(tripped());
+        project.repo.git("config", "filter.trip.clean", "echo {} > .test-gate/killswitch.json; cat");
+        project.repo.write(".git/info/attributes", "src/main/resources/names.txt filter=trip\n");
     }
 
     @Test

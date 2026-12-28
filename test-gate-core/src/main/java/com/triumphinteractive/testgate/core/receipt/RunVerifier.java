@@ -48,21 +48,29 @@ public final class RunVerifier {
     }
 
     public static Result verify(RunInput input) {
-        return new RunVerifier(input).run(null);
+        SortedSet<String> tasks = new TreeSet<>();
+        input.plan().selection().selectedTests().forEach((task, tests) -> {
+            if (!tests.isEmpty()) {
+                tasks.add(task);
+            }
+        });
+        return new RunVerifier(input).run(null, tasks);
     }
 
     /**
      * For a run in parts, of which a part can have several tries.
      *
      * @param missed what the selector missed in any try, and not only in the results of the input
+     * @param tasks  the test tasks of which a part had to run something, so that they must have finished
      */
-    public static Result verify(RunInput input, SortedMap<String, SortedSet<String>> missed) {
-        return new RunVerifier(input).run(missed);
+    public static Result verify(RunInput input, SortedMap<String, SortedSet<String>> missed,
+            SortedSet<String> tasks) {
+        return new RunVerifier(input).run(missed, tasks);
     }
 
-    private Result run(SortedMap<String, SortedSet<String>> missedInParts) {
+    private Result run(SortedMap<String, SortedSet<String>> missedInParts, SortedSet<String> tasksToFinish) {
         boolean sameSources = checkInputs();
-        checkMarkers();
+        checkMarkers(tasksToFinish);
         checkExecution();
         reports.forEach((task, tests) -> tests.forEach((test, counts) -> {
             if (counts.failed() > 0) {
@@ -143,10 +151,9 @@ public final class RunVerifier {
         return paths;
     }
 
-    private void checkMarkers() {
-        selection.selectedTests().forEach((task, tests) -> {
-            String planId = input.executions().get(task);
-            if (!tests.isEmpty() && planId == null) {
+    private void checkMarkers(SortedSet<String> tasksToFinish) {
+        tasksToFinish.forEach(task -> {
+            if (!input.executions().containsKey(task)) {
                 problem("TASK_NOT_EXECUTED", task, task + " did not run, or did not finish.");
             }
         });

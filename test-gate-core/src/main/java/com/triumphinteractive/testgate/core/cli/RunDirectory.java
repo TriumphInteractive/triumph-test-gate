@@ -5,6 +5,7 @@ import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -65,15 +66,20 @@ final class RunDirectory {
         List<String> problems = new ArrayList<>();
         for (Path entry : Unlinked.list(directory)) {
             String name = entry.getFileName().toString();
-            if (name.equals(STAGING) && Unlinked.isDirectory(entry)) {
-                // What a build that was killed left there has never been a file of the run.
-                continue;
-            }
-            if (!Unlinked.isFile(entry) || !name.equals(PLAN) && !PART.matcher(name).matches()) {
-                problems.add(name + " does not belong into " + directory + ": it has only " + PLAN + ", the files "
-                        + "part-<id>.json, and the directory " + STAGING + ". A link is not followed.");
-            } else if (!name.equals(PLAN)) {
-                parts.add(name);
+            try {
+                if (name.equals(STAGING) && Unlinked.isDirectory(entry)) {
+                    // What a build that was killed left there has never been a file of the run.
+                    continue;
+                }
+                if (!Unlinked.isFile(entry) || !name.equals(PLAN) && !PART.matcher(name).matches()) {
+                    problems.add(name + " does not belong into " + directory + ": it has only " + PLAN + ", the files "
+                            + "part-<id>.json, and the directory " + STAGING + ". A link is not followed.");
+                } else if (!name.equals(PLAN)) {
+                    parts.add(name);
+                }
+            } catch (IOException e) {
+                // One that is gone by now, for example. It must not hide the other ones.
+                problems.add("Cannot look at " + entry + " (" + e + ").");
             }
         }
         return new Content(parts, problems);
@@ -85,6 +91,24 @@ final class RunDirectory {
 
     Snapshot read(String name) throws IOException {
         return Snapshot.read(file(name));
+    }
+
+    /**
+     * Takes a name for a new file. Only one build can get it, also if two ask at the same time: writing the file itself
+     * replaces what is there, and the result of an earlier try would be gone.
+     */
+    void reserve(String name) throws IOException {
+        Path staging = Files.createDirectories(directory.resolve(STAGING));
+        boolean taken = Unlinked.exists(file(name));
+        try {
+            Files.createFile(staging.resolve(name + ".reserved"));
+        } catch (FileAlreadyExistsException e) {
+            taken = true;
+        }
+        if (taken) {
+            throw new GateFailedException(List.of(file(name) + " is the file of a try that has already started. Each "
+                    + "try has an id of its own, so that it never replaces the result of another one."));
+        }
     }
 
     /**

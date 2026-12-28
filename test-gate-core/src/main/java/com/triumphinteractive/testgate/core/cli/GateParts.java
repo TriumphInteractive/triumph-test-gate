@@ -67,7 +67,7 @@ final class GateParts {
                     (part.finished() ? parts.finished : parts.unfinished).put(name, part);
                     earlier.put(name, part.earlier());
                 }
-            } catch (JsonException e) {
+            } catch (IOException | JsonException e) {
                 parts.wrong(name, "it cannot be read: " + e.getMessage());
             }
         }
@@ -101,8 +101,26 @@ final class GateParts {
             problems.add("No part has finished.");
         }
         plan.tests().forEach((task, tests) -> problems.addAll(Parts.assignmentProblems(task, tests,
-                plan.full() && withCandidates.contains(task), assignments)));
+                needsWholeTask(task, withCandidates), assignments)));
         return List.copyOf(problems);
+    }
+
+    private boolean needsWholeTask(String task, SortedSet<String> withCandidates) {
+        return plan.full() && withCandidates.contains(task);
+    }
+
+    /**
+     * The test tasks of which some part had to run something. Not one whose patterns leave out all of its selected
+     * classes, but one without a known test: only a task that finished shows that it has none.
+     */
+    SortedSet<String> tasksToFinish(SortedSet<String> withCandidates) {
+        SortedSet<String> tasks = new TreeSet<>();
+        plan.tests().forEach((task, tests) -> {
+            if (!tests.isEmpty() || needsWholeTask(task, withCandidates)) {
+                tasks.add(task);
+            }
+        });
+        return tasks;
     }
 
     /** Finished tries with the same assignment are tries of one part. */
@@ -131,13 +149,15 @@ final class GateParts {
 
     /**
      * Takes one try of each part. A failure counts until a try without any failure ran at least the tests of the class
-     * that failed: a repeat that skipped them says nothing. Of several such tries the one with the most tests counts.
+     * that failed: a repeat that skipped them says nothing. Of several such tries the one with the most finished
+     * tasks counts, and then the one with the most tests.
      */
     void choose() {
         for (List<GatePart> tries : tries().values()) {
             Optional<GatePart> green = tries.stream().filter(part -> part.result().failed().isEmpty())
                     .filter(part -> tries.stream().allMatch(other -> notRepeated(other, part).isEmpty()))
-                    .max(Comparator.comparingInt((GatePart part) -> part.result().executions())
+                    .max(Comparator.comparingInt((GatePart part) -> part.result().executed().size())
+                            .thenComparingInt(part -> part.result().executions())
                             .thenComparing(Comparator.comparing(GatePart::attemptId).reversed()));
             GatePart chosen = green.orElseGet(() -> tries.stream()
                     .filter(part -> !part.result().failed().isEmpty()).findFirst().orElseThrow());

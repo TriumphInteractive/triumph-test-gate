@@ -204,6 +204,7 @@ final class GateRun {
         GatePart part = new GatePart(plan.recordingId(), run.attemptId(), planFile.sha256(), given, content.parts(),
                 null);
         String name = GatePart.fileName(run.attemptId());
+        directory.reserve(name);
         directory.publish(name, seal.seal(part.toJson()));
         // Once more: the end of the part has to replace this file, and a file system that cannot must say so now.
         directory.publish(name, seal.seal(part.toJson()));

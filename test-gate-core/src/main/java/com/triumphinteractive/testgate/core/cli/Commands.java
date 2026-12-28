@@ -669,12 +669,13 @@ final class Commands {
         }
 
         /**
-         * Each file is read once.
+         * Each file is read once, and the kill-switch is looked at last: reading takes a while, and another build can
+         * trip it meanwhile.
          *
          * @param markers test task to the id in its execution marker
          */
         RunInput input(SelectionDocument plan, SortedMap<String, String> markers,
-                SortedMap<String, SortedMap<String, TestCounts>> reports, Seal seal, boolean killSwitchActive)
+                SortedMap<String, SortedMap<String, TestCounts>> reports, Seal seal, KillSwitch killSwitch)
                 throws IOException {
             RepositoryPaths paths = new RepositoryPaths(layout);
             Snapshot headGraphFile = Snapshot.read(headGraph);
@@ -701,7 +702,7 @@ final class Commands {
             return new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
                     tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.read(headGraphFile.reader()),
                     headGraphFile.sha256(), base, coverage, coverageSha256, toolchain, markers, reports,
-                    infrastructureFailures, killSwitchActive);
+                    infrastructureFailures, killSwitch.active());
         }
     }
 
@@ -723,7 +724,7 @@ final class Commands {
             }
         });
         KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
-        RunInput input = in.input(plan, markers, reports, seal, killSwitch.active());
+        RunInput input = in.input(plan, markers, reports, seal, killSwitch);
         RunVerifier.Result result = RunVerifier.verify(input);
         if (in.tripOnMissedFailure() && !result.missedFailures().isEmpty()) {
             killSwitch.trip(plan.selection(), result.missedFailures());
@@ -808,20 +809,22 @@ final class Commands {
         Selection selection = started.plan().selection();
         SortedMap<String, SortedSet<String>> missed = parts.missedFailures(in.infrastructureFailures());
         KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
-        boolean active = killSwitch.active();
         // Before anything else can end this: a missing part does not make the selection right.
         if (in.tripOnMissedFailure() && !missed.isEmpty()) {
             killSwitch.trip(selection, missed);
         }
-        List<String> problems = new ArrayList<>(parts.check(unfinished, tasksWith(candidates)));
+        SortedSet<String> withCandidates = tasksWith(candidates);
+        List<String> problems = new ArrayList<>(parts.check(unfinished, withCandidates));
         if (!problems.isEmpty()) {
             missed.forEach((task, tests) -> tests.forEach(test -> problems.add("MISSED_FAILURE: " + test + " failed in "
                     + task + ", but the selector would not have chosen it.")));
             throw new GateFailedException(problems);
         }
         parts.choose();
-        RunInput input = in.input(started.plan(), parts.executions(), parts.results(), seal, active);
-        RunVerifier.Result verdict = RunVerifier.verify(input, missed);
+        // A switch that this step tripped itself changes nothing here: only a full run has missed failures, and only a
+        // scoped one fails because of the switch.
+        RunInput input = in.input(started.plan(), parts.executions(), parts.results(), seal, killSwitch);
+        RunVerifier.Result verdict = RunVerifier.verify(input, missed, parts.tasksToFinish(withCandidates));
         List<String> notices = new ArrayList<>(verdict.notices());
         notices.addAll(parts.notices());
         RunVerifier.Result result = new RunVerifier.Result(verdict.problems(), missed, notices);
