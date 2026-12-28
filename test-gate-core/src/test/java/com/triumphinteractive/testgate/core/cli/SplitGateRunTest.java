@@ -829,9 +829,12 @@ class SplitGateRunTest {
         // Before and after the other one in the order of the names.
         String first = part(one, FIRST, ":test AdderTest one()");
         part(two, SECOND, ":test UpperTest !one()", ":it AdderTest one()", ":it FlowTest one()");
-        try (Closeable locked = unreadable(run.resolve(first + ".json"))) {
+        Closeable locked = unreadable(run.resolve(first + ".json"));
+        try {
             refused("MISSED_FAILURE: p.UpperTest failed in :test", first + ".json cannot be used: it cannot be read: ",
                     "No part has these test classes of :test: p.AdderTest.");
+        } finally {
+            locked.close();
         }
         assertTrue(tripped());
     }
