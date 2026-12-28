@@ -1501,7 +1501,7 @@ XML (section 9, **Changed**), and requires, per task, that every executed test c
 class of a shard has a result, and that there is a shard for each test JVM that the task started (`testJvms`, section 9).
 The recorder writes one as soon as a test JVM starts, so a missing one was lost, also if every test was skipped. A directory
 of shards that is not there is an empty one, and one that cannot be read fails the merge.
-The graph uses version 4, coverage uses version 3 (with `bootMethods` keyed by task path,
+The graph uses version 5, coverage uses version 3 (with `bootMethods` keyed by task path,
 and an empty object for a task with none), and test owners use version 3. A baseline of another version cannot be
 read: `BASELINE_INVALID`, with a message that names both versions and the command that records a new one
 (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
