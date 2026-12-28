@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 
 /**
@@ -18,6 +19,7 @@ import java.util.TreeMap;
  * @param attemptId   new each time a part is recorded, also if the same part is recorded again
  * @param graphSha256 digest of the graph as a baseline of this commit would have it
  * @param candidates  test task path to a digest of the class files that the task looked at
+ * @param testsFound  the test tasks in which any test of this part had a result
  */
 public record PartReceipt(
         String recordingId,
@@ -27,6 +29,7 @@ public record PartReceipt(
         SortedMap<String, String> toolchain,
         SortedMap<String, String> candidates,
         Assignment tests,
+        SortedSet<String> testsFound,
         String coverageSha256) {
 
     public static final String TYPE = "PART";
@@ -52,6 +55,7 @@ public record PartReceipt(
         json.put("toolchain", toolchain);
         json.put("candidates", candidates);
         json.put("tests", tests.toJson());
+        json.put("testsFound", testsFound);
         json.put("coverageSha256", coverageSha256);
         CanonicalJson.writeFile(file, seal.seal(json));
     }
@@ -68,7 +72,7 @@ public record PartReceipt(
         in.take("seal");
         PartReceipt part = new PartReceipt(in.string("recordingId"), in.string("attemptId"), in.string("commitSha"),
                 in.string("graphSha256"), in.stringMap("toolchain"), in.stringMap("candidates"),
-                Assignment.parse(in.take("tests"), "tests"), in.string("coverageSha256"));
+                Assignment.parse(in.take("tests"), "tests"), in.set("testsFound"), in.string("coverageSha256"));
         in.end();
         if (!isAttempt(part.attemptId())) {
             throw new JsonException("Its attemptId " + part.attemptId() + " is not one of a part");

@@ -458,7 +458,7 @@ class EndToEndTest {
                 Map.of(":test", owners), "recording",
                 new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), new TreeSet<>(), List.of()))),
                 Set.of(":test"), Set.of(":test"),
-                "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null);
+                "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null).coverage();
     }
 
     /** The test owners that the plugin would write: here each class runs its own tests, as the reports say. */
@@ -470,8 +470,8 @@ class EndToEndTest {
                     "skipped", tally.skipped() > 0 ? Map.of(name, tally.skipped()) : Map.of(),
                     "failed", Map.of(), "childless", List.of())));
         });
-        CanonicalJson.writeFile(file, Map.of("schemaVersion", 2, "task", ":test", "run", "recording", "results",
-                results));
+        CanonicalJson.writeFile(file, Map.of("schemaVersion", 3, "task", ":test", "run", "recording", "results",
+                results, "testJvms", 1));
     }
 
     private static Path jacoco(String version) {

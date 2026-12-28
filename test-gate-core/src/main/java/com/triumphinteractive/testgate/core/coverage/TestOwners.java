@@ -27,7 +27,7 @@ import java.util.TreeSet;
  */
 public final class TestOwners {
 
-    private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "run", "results");
+    private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "run", "results", "testJvms");
     private static final Set<String> ENTRY = Set.of("classes", "method", "executed", "skipped", "failed", "childless");
     private static final Set<String> CHILDLESS = Set.of("name", "descriptor", "executed", "skipped", "failed");
     private static final Tally NONE = new Tally(0, 0, 0);
@@ -74,6 +74,20 @@ public final class TestOwners {
     private record Childless(String name, String descriptor, Tally tally) {
     }
 
+    private record Content(List<Entry> entries, int testJvms) {
+    }
+
+    /**
+     * What a test task did in a recording.
+     *
+     * @param counts    by top-level test class
+     * @param foundTest whether any test had a result, a skipped one included. A container without a child is no test,
+     *                  as Gradle counts them for {@code failOnNoMatchingTests}
+     * @param testJvms  how many test JVMs the task started
+     */
+    public record Recorded(SortedMap<String, TestCounts> counts, boolean foundTest, int testJvms) {
+    }
+
     /**
      * @param task    path of the test task
      * @param reports its report directory, which need not exist
@@ -88,7 +102,7 @@ public final class TestOwners {
             throws IOException {
         Reports found = Files.isDirectory(reports) ? JunitXmlReports.read(reports)
                 : new Reports(0, false, new TreeMap<>());
-        return new TestOwners(task, reports, file).results(found, marker, false);
+        return new TestOwners(task, reports, file).results(found, marker, false).counts();
     }
 
     /**
@@ -97,8 +111,7 @@ public final class TestOwners {
      * without a failure. A gate run ignores failures, to report them all: there two results of one name can be an
      * attempt and its retry, or two tests of which one is broken, and nothing in the file tells them apart.
      */
-    public static SortedMap<String, TestCounts> recorded(String task, Path reports, Path file, String marker)
-            throws IOException {
+    public static Recorded recorded(String task, Path reports, Path file, String marker) throws IOException {
         return new TestOwners(task, reports, file).results(JunitXmlReports.read(reports), marker, true);
     }
 
@@ -111,24 +124,26 @@ public final class TestOwners {
         return nested < 0 ? className : className.substring(0, nested);
     }
 
-    private SortedMap<String, TestCounts> results(Reports found, String marker, boolean green) throws IOException {
+    private Recorded results(Reports found, String marker, boolean green) throws IOException {
         if (marker == null) {
             if (found.files() > 0) {
                 throw refused("has test reports in " + reports + " and no execution marker, so it did not finish, and "
                         + "nothing says which test classes these results belong to. " + AGAIN);
             }
-            return new TreeMap<>();
+            return new Recorded(new TreeMap<>(), false, 0);
         }
         if (!Files.exists(file)) {
             throw refused("has no test owners (" + file + "). The task writes them each time it runs for the gate or "
                     + "for a recording. " + AGAIN);
         }
         try {
-            List<Entry> entries = entries(marker);
+            Content content = content(marker);
+            List<Entry> entries = content.entries();
             requireTestsInSuites(entries, found);
             requireClasses(entries);
             requireAgreement(entries, found);
-            return counts(byTest(green ? withoutAttempts(entries) : entries, found));
+            return new Recorded(counts(byTest(green ? withoutAttempts(entries) : entries, found)),
+                    entries.stream().anyMatch(entry -> !entry.tests().isEmpty()), content.testJvms());
         } catch (JsonException e) {
             throw refused("has test owners that are not usable (" + file + "): " + e.getMessage() + ". " + AGAIN);
         } catch (ArithmeticException e) {
@@ -140,11 +155,12 @@ public final class TestOwners {
         return new TestOwnersException(List.of(task + " " + what));
     }
 
-    private List<Entry> entries(String marker) throws IOException {
+    private Content content(String marker) throws IOException {
         Map<String, Object> json = CanonicalJson.readFile(file);
         CoverageJson.requireMembers(json, MEMBERS, "test owners");
-        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != 2) {
-            throw new JsonException("unsupported schemaVersion, expected test owners version 2 with method identities");
+        if (CanonicalJson.number(json.get("schemaVersion"), "schemaVersion") != 3) {
+            throw new JsonException("unsupported schemaVersion, expected test owners version 3 with the number of test "
+                    + "JVMs");
         }
         String ofTask = CanonicalJson.string(json.get("task"), "task");
         if (!ofTask.equals(task)) {
@@ -171,7 +187,11 @@ public final class TestOwners {
             }
             entries.add(new Entry(classes, method, tests(entry), childless(entry)));
         }
-        return entries;
+        int testJvms = CoverageJson.count(json.get("testJvms"), "testJvms");
+        if (testJvms == 0 && !entries.isEmpty()) {
+            throw new JsonException("they have results and no test JVM");
+        }
+        return new Content(entries, testJvms);
     }
 
     private static SortedMap<String, Tally> tests(Map<String, Object> entry) {

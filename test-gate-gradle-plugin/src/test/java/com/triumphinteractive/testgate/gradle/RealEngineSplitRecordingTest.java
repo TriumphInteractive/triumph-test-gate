@@ -263,6 +263,7 @@ class RealEngineSplitRecordingTest {
     @CsvSource({
         "filter.includeTestsMatching '*.nothing',filter.failOnNoMatchingTests",
         "filter.excludeTestsMatching '*',filter.failOnNoMatchingTests",
+        "filter.includeTestsMatching 'demo.EmptyFactoryTest',filter.failOnNoMatchingTests",
         "options.excludeEngines 'junit-jupiter',failOnNoDiscoveredTests"})
     void aTaskInWhichNoPartFindsATestGivesNoBaseline(String filter, String setting) throws Exception {
         TestProject main = project(directory, """
@@ -277,12 +278,20 @@ class RealEngineSplitRecordingTest {
                     useJUnitPlatform()
                 }
                 """.formatted(filter, setting));
+        // A result, and no test.
+        main.write("src/test/java/demo/EmptyFactoryTest.java", """
+                package demo;
+                class EmptyFactoryTest {
+                    @org.junit.jupiter.api.TestFactory
+                    java.util.List<org.junit.jupiter.api.DynamicTest> none() { return java.util.List.of(); }
+                }
+                """);
         RealEngineClassPathTest.commit(main.directory);
         TestProject one = copy(main, directory.resolve("one"));
         main.run(LIST);
         one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.CountTest"))));
         keep(one, "a");
-        one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.WordTest"),
+        one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.EmptyFactoryTest", "demo.WordTest"),
                 ":againTest", "*")));
         keep(one, "b");
         String failure = TestProject.failure(main.fail(mergeParts()));

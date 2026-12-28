@@ -176,15 +176,19 @@ public final class Main {
         if (!CanonicalJson.write(owners).equals(text)) {
             problems.add("test owners of " + task + " are not canonical");
         }
-        if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "results"))) {
+        if (!owners.keySet().equals(Set.of("schemaVersion", "task", "run", "results", "testJvms"))) {
             problems.add("test owners of " + task + " have the members " + owners.keySet());
         }
-        if (CanonicalJson.number(owners.get("schemaVersion"), "schemaVersion") != 2) {
-            problems.add("test owners need schemaVersion 2");
+        if (CanonicalJson.number(owners.get("schemaVersion"), "schemaVersion") != 3) {
+            problems.add("test owners need schemaVersion 3");
         }
         if (!task.equals(owners.get("task")) || !run.equals(owners.get("run"))) {
             problems.add("test owners of " + task + " and " + run + " are those of " + owners.get("task") + " and "
                     + owners.get("run"));
+        }
+        if (CanonicalJson.number(owners.get("testJvms"), "testJvms") == 0
+                && !CanonicalJson.array(owners.get("results"), "results").isEmpty()) {
+            problems.add("test owners of " + task + " have results and no test JVM");
         }
         for (Object entry : CanonicalJson.array(owners.get("results"), "results")) {
             if (!object(entry).keySet().equals(Set.of("classes", "method", "executed", "skipped", "failed", "childless"))) {

@@ -36,10 +36,14 @@ final class TestOwners implements TestListener {
     /** The composites that have a child, until they end. By identity: Gradle passes the same object each time. */
     private final Set<TestDescriptor> parents = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<Chain, Results> results = new TreeMap<>();
+    private int testJvms;
 
     @Override
     public synchronized void beforeSuite(TestDescriptor suite) {
         noteParent(suite);
+        if (suite.getParent() != null && isRunOrJvm(suite)) {
+            testJvms++;
+        }
     }
 
     @Override
@@ -135,8 +139,9 @@ final class TestOwners implements TestListener {
             json.object(() -> {
                 json.member("results").array(results.entrySet(), each -> entry(json, each.getKey(), each.getValue()));
                 json.member("run").string(run);
-                json.member("schemaVersion").number(2);
+                json.member("schemaVersion").number(3);
                 json.member("task").string(task);
+                json.member("testJvms").number(testJvms);
             });
             json.end();
         });

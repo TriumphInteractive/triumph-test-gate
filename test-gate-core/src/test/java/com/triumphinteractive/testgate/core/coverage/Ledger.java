@@ -35,6 +35,14 @@ public final class Ledger {
         return Integer.compare(one.size(), other.size());
     });
 
+    private int testJvms = 1;
+
+    /** How many test JVMs the task started; one unless a test says so. */
+    public Ledger testJvms(int number) {
+        testJvms = number;
+        return this;
+    }
+
     private Entry entry(List<String> classes, String method) {
         List<String> keyParts = new ArrayList<>(classes);
         keyParts.add(method);
@@ -100,7 +108,8 @@ public final class Ledger {
             json.put("childless", childless);
             results.add(json);
         });
-        return new TreeMap<>(Map.of("schemaVersion", 2, "task", task, "run", run, "results", results));
+        return new TreeMap<>(Map.of("schemaVersion", 3, "task", task, "run", run, "results", results, "testJvms",
+                testJvms));
     }
 
     public void write(Path file, String task, String run) throws IOException {

@@ -35,6 +35,12 @@ final class Parts {
 
     private static final String COVERAGE = "coverage.json";
     private static final String RECEIPT = "part.json";
+    /** Gradle looks for a test that it reported. */
+    private static final String NO_MATCHING_TESTS = "filter.failOnNoMatchingTests";
+    /** Gradle looks for anything that a test engine found, also a factory without tests. */
+    private static final String NO_DISCOVERED_TESTS = "failOnNoDiscoveredTests";
+    /** For these settings Gradle fails a test task without tests. */
+    static final Set<String> SETTINGS = Set.of(NO_MATCHING_TESTS, NO_DISCOVERED_TESTS);
 
     /**
      * The checkout that makes the baseline.
@@ -92,7 +98,10 @@ final class Parts {
         failIfWrong();
         CoverageBaseline united = CoverageBaseline.unite(parts.stream().map(Part::coverage).toList());
         here.failWithoutTests().forEach((task, setting) -> {
-            if (here.withCandidates().contains(task) && united.inventory().get(task).isEmpty()) {
+            boolean found = setting.equals(NO_MATCHING_TESTS)
+                    ? parts.stream().anyMatch(part -> part.receipt().testsFound().contains(task))
+                    : !united.inventory().get(task).isEmpty();
+            if (here.withCandidates().contains(task) && !found) {
                 problems.add("No part found a test in " + task + ". In a recording in one build, Gradle fails such a "
                         + "task. If it is right, set " + setting + " = false on the task.");
             }

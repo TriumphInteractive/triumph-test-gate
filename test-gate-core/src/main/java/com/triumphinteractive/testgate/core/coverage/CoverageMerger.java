@@ -52,6 +52,15 @@ public final class CoverageMerger {
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> contextTests = new TreeSet<>();
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
+    private final Map<String, Integer> shardsOfTask = new HashMap<>();
+    private final SortedSet<String> testsFound = new TreeSet<>();
+
+    /**
+     * @param testsFound the test tasks in which any test had a result. A task can have a class in the inventory without
+     *                   one: a factory that made no test
+     */
+    public record Merged(CoverageBaseline coverage, SortedSet<String> testsFound) {
+    }
 
     private record Recording(String task, String name) {
     }
@@ -86,22 +95,24 @@ public final class CoverageMerger {
      * @throws CoverageException if the recording is incomplete, uncertain, not green, or does not belong to the class
      *                           files of the project
      */
-    public static CoverageBaseline merge(ProjectLayout layout, DependencyGraph graph, Path shards,
+    public static Merged merge(ProjectLayout layout, DependencyGraph graph, Path shards,
             Map<String, Path> junitXml, Map<String, Path> testOwners, String recordingId,
             SortedMap<String, TestTaskSetup> testTasks, Set<String> withClasses, Set<String> finished, String commitSha,
             SortedMap<String, String> toolchain, Assignment part) throws IOException {
         if (!testOwners.keySet().containsAll(junitXml.keySet())) {
             throw new IllegalArgumentException("testOwners must name every test task of junitXml");
         }
-        return new CoverageMerger(layout, testTasks, withClasses, finished, graph,
-                testOwners, recordingId, part).merge(shards, junitXml, commitSha, toolchain);
+        CoverageMerger merger = new CoverageMerger(layout, testTasks, withClasses, finished, graph,
+                testOwners, recordingId, part);
+        return new Merged(merger.merge(shards, junitXml, commitSha, toolchain), merger.testsFound);
     }
 
     private CoverageBaseline merge(Path shards, Map<String, Path> junitXml, String commitSha,
             SortedMap<String, String> toolchain) throws IOException {
         List<Path> files = List.of();
-        // Only a test JVM makes the directory, and a part may have none. A result without a shard is refused below.
-        if (Files.exists(shards)) {
+        // Only a test JVM makes the directory, and a part may have none. Each task says how many JVMs it started. A
+        // directory of which nobody can tell whether it is there is none that is missing.
+        if (!Files.notExists(shards)) {
             try (Stream<Path> entries = Files.list(shards)) {
                 files = entries.filter(file -> {
                     String name = file.getFileName().toString();
@@ -138,6 +149,7 @@ public final class CoverageMerger {
             throw new JsonException("Unsupported schemaVersion");
         }
         String task = CanonicalJson.string(shard.get("task"), "task");
+        shardsOfTask.merge(task, 1, Integer::sum);
         if (!tasks.contains(task)) {
             problems.add(file + " belongs to the unknown test task '" + task + "'");
         } else if (!isGiven(task)) {
@@ -260,13 +272,24 @@ public final class CoverageMerger {
             problems.add("The test reports of " + task + " are missing");
             return new TreeMap<>();
         }
-        SortedMap<String, TestCounts> result;
+        TestOwners.Recorded ran;
         try {
-            result = TestOwners.recorded(task, reports, testOwners.get(task), recordingId);
+            ran = TestOwners.recorded(task, reports, testOwners.get(task), recordingId);
         } catch (TestOwnersException e) {
             // Without them nothing says which class ran what, so no other problem of these results is one.
             problems.addAll(e.problems());
             return new TreeMap<>();
+        }
+        SortedMap<String, TestCounts> result = ran.counts();
+        if (ran.foundTest()) {
+            testsFound.add(task);
+        }
+        // Also if no test ran in it: a lost shard could have said that something is uncertain, or ran at startup.
+        int found = shardsOfTask.getOrDefault(task, 0);
+        if (found < ran.testJvms()) {
+            problems.add(task + " started " + ran.testJvms() + " test JVMs, and only " + found + " of them left a "
+                    + "usable shard. Nothing says what ran in the others. Do not delete the files of the test gate "
+                    + "while the build runs, and record again");
         }
         Set<String> recorded = recordedTests.getOrDefault(task, Set.of());
         result.forEach((test, counts) -> {

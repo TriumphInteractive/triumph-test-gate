@@ -335,13 +335,15 @@ class TestOwnersTest {
     @ValueSource(strings = {
         "",
         "[]",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\"}",
-        "{\"schemaVersion\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
-        "{\"schemaVersion\": 2, \"task\": \":other\", \"run\": \"plan\", \"results\": []}",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": 1, \"results\": []}",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": {}}",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [], \"more\": 1}",
-        "{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"owners\": []}"})
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\"}",
+        "{\"schemaVersion\": 2, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":other\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": 1, \"results\": []}",
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": {}}",
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [], \"more\": 1}",
+        "{\"schemaVersion\": 3, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 3, \"testJvms\": -1, \"task\": \":test\", \"run\": \"plan\", \"results\": []}",
+        "{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"owners\": []}"})
     void malformedFileIsRefused(String content) throws IOException {
         requireUnusable(content);
     }
@@ -360,7 +362,7 @@ class TestOwnersTest {
         "{\"method\": \"a\", \"classes\": [\"p.ATest\"], \"executed\": {}, \"skipped\": {\"a\": 1}, \"failed\": {\"a\": 1},"
                 + " \"childless\": []}"})
     void malformedEntryIsRefused(String entries) throws IOException {
-        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [" + entries
+        requireUnusable("{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [" + entries
                 + "]}");
     }
 
@@ -372,14 +374,25 @@ class TestOwnersTest {
         "{\"name\": \"a\", \"descriptor\": \"a()\", \"executed\": 1, \"skipped\": 0, \"failed\": 0}, "
                 + "{\"name\": \"a\", \"descriptor\": \"a()\", \"executed\": 0, \"skipped\": 1, \"failed\": 0}"})
     void malformedChildlessRowIsRefused(String rows) throws IOException {
-        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
+        requireUnusable("{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
                 + "[\"p.ATest\"], \"executed\": {}, \"skipped\": {}, \"failed\": {}, \"childless\": [" + rows + "]}]}");
+    }
+
+    /** Only a test JVM has results. */
+    @Test
+    void resultsWithoutATestJvmAreRefused() throws IOException {
+        report("p.ATest", "p.ATest", "one()");
+        ledger.tests(List.of("p.ATest"), "one()", 1, 0, 0);
+        assertEquals(1, results().size());
+        ledger.testJvms(0).write(file, ":test", "plan");
+        assertEquals(List.of(":test has test owners that are not usable (" + file + "): they have results and no test "
+                + "JVM. Run the build again."), refused("plan"));
     }
 
     /** Two names that become one, whose sum is more than an int. */
     @Test
     void sumsThatAreTooLargeAreRefused() throws IOException {
-        requireUnusable("{\"schemaVersion\": 2, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
+        requireUnusable("{\"schemaVersion\": 3, \"testJvms\": 1, \"task\": \":test\", \"run\": \"plan\", \"results\": [{\"method\": \"a\", \"classes\": "
                 + "[\"p.ATest\"], \"executed\": {\"p.Row@1fa3c9\": 2147483647, \"p.Row@1fa3ca\": 2147483647}, "
                 + "\"skipped\": {}, \"failed\": {}, \"childless\": []}]}");
     }
@@ -402,7 +415,7 @@ class TestOwnersTest {
 
     private SortedMap<String, TestCounts> recorded() throws IOException {
         ledger.write(file, ":test", "plan");
-        return TestOwners.recorded(":test", reports, file, "plan");
+        return TestOwners.recorded(":test", reports, file, "plan").counts();
     }
 
     /** A recording ends only if no test failed for good, so what failed has passed in a retry. */

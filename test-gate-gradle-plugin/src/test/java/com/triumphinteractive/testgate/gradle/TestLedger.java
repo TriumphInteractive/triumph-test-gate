@@ -34,8 +34,8 @@ final class TestLedger {
         reports = project.directory.resolve(base + "build/test-gate/reports/" + task);
         String path = (base.isEmpty() ? "" : ":" + base.replace("/", "")) + ":" + task;
         Map<String, Object> document = project.json(executions + ".owners.json");
-        assertEquals(Set.of("schemaVersion", "task", "run", "results"), document.keySet());
-        assertEquals(2, ((Number) document.get("schemaVersion")).intValue());
+        assertEquals(Set.of("schemaVersion", "task", "run", "results", "testJvms"), document.keySet());
+        assertEquals(3, ((Number) document.get("schemaVersion")).intValue());
         assertEquals(path, document.get("task"));
         assertEquals(project.read(executions + ".txt"), document.get("run"));
         for (Object element : (List<?>) document.get("results")) {

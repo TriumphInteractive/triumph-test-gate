@@ -88,7 +88,7 @@ class TestOwnersTest {
             String text = Files.readString(file);
             Map<String, Object> document = CanonicalJson.parseObject(text);
             assertEquals(CanonicalJson.write(document), text);
-            assertEquals(Set.of("results", "run", "schemaVersion", "task"), document.keySet());
+            assertEquals(Set.of("results", "run", "schemaVersion", "task", "testJvms"), document.keySet());
             return document;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -153,6 +153,8 @@ class TestOwnersTest {
 
         assertEquals(List.of("p.LowerTest [1] executed=1", "p.LowerTest childless hollow (hollow) 0/1/0",
                 "p.OffTest childless p.OffTest (p.OffTest) 1/0/1"), lines(owners));
+        // The run itself is none of them.
+        assertEquals(2, ((Number) document(owners).get("testJvms")).intValue());
     }
 
     @Test
@@ -201,7 +203,7 @@ class TestOwnersTest {
         Path file = directory.resolve("owners/test.json");
         new TestOwners().write(file.toFile(), ":test", "run-2");
         assertEquals("{\n  \"results\": [],\n"
-                + "  \"run\": \"run-2\",\n  \"schemaVersion\": 2,\n  \"task\": \":test\"\n}\n",
+                + "  \"run\": \"run-2\",\n  \"schemaVersion\": 3,\n  \"task\": \":test\",\n  \"testJvms\": 0\n}\n",
                 Files.readString(file));
         try (var files = Files.list(file.getParent())) {
             assertEquals(List.of(file), files.toList());

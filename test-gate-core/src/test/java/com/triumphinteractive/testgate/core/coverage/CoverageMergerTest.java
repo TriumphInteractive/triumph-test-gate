@@ -117,7 +117,7 @@ class CoverageMergerTest {
         write(1, shard);
         Files.writeString(shards.resolve("worker-2-1.json"), "");
         List<String> problems = problems();
-        assertEquals(5, problems.size(), problems.toString());
+        assertEquals(6, problems.size(), problems.toString());
         assertTrue(problems.contains(":other: Test classes overlapped: a, b"));
         assertTrue(problems.contains("Test class p.ATest of :test ran but is in no shard"));
     }
@@ -145,7 +145,7 @@ class CoverageMergerTest {
                         ":other", List.of(directory.resolve("alternate")))), List.of(), List.of(), List.of(),
                 List.of(), new TreeSet<>());
         TestTaskSetup setup = new TestTaskSetup(new TreeMap<>(), excluded, List.of());
-        java.util.concurrent.Callable<CoverageBaseline> merge = () -> CoverageMerger.merge(layout, graph, shards,
+        java.util.concurrent.Callable<CoverageMerger.Merged> merge = () -> CoverageMerger.merge(layout, graph, shards,
                 Map.of(":test", reports, ":other", reports), Map.of(":test", owners, ":other", otherOwners),
                 "recording", new TreeMap<>(Map.of(":test", setup, ":other", setup)), Set.of(":test", ":other"),
                 Set.of(":test", ":other"), "0".repeat(40), new TreeMap<>(), null);
@@ -156,7 +156,7 @@ class CoverageMergerTest {
         assertTrue(assertThrows(CoverageException.class, merge::call).problems().toString().contains("p/ATest"));
         other.put("classes", Map.of("p/A", Digests.sha256("A"), "p/ATest", Digests.sha256("alternate")));
         write(2, other);
-        assertEquals(Set.of(":test", ":other"), merge.call().inventory().keySet());
+        assertEquals(Set.of(":test", ":other"), merge.call().coverage().inventory().keySet());
         Files.writeString(alternate, "stale");
         assertTrue(assertThrows(CoverageException.class, merge::call).problems().toString().contains("p/ATest"));
         Files.delete(alternate);
@@ -267,6 +267,34 @@ class CoverageMergerTest {
         assertEquals(new TreeMap<>(Map.of(":test", new TreeMap<>())), merge().inventory());
     }
 
+    /** A shard is there from the start of its test JVM, whatever ran in it. */
+    @Test
+    void everyTestJvmMustHaveLeftAShard() throws IOException {
+        report("p.ATest", "<skipped/>");
+        Map<String, Object> withoutTests = shard();
+        withoutTests.put("tests", Map.of());
+        withoutTests.put("contextTests", List.of());
+        write(1, withoutTests);
+        write(2, withoutTests);
+        Ledger ledger = new Ledger().testJvms(2);
+        owners(ledger);
+        assertEquals(1, merge().inventory().get(":test").get("p.ATest").skipped());
+
+        String lost = ":test started 2 test JVMs, and only %d of them left a usable shard. Nothing says what ran in "
+                + "the others. Do not delete the files of the test gate while the build runs, and record again";
+        Files.delete(shards.resolve("worker-1-1.json"));
+        assertEquals(List.of(lost.formatted(1)), problems());
+        Files.delete(shards.resolve("worker-2-1.json"));
+        assertEquals(List.of(lost.formatted(0)), problems());
+        Files.delete(shards);
+        assertEquals(List.of(lost.formatted(0)), problems());
+
+        // A filter of Gradle can leave out every class before a test JVM starts.
+        Files.delete(reports.resolve("TEST-p.ATest.xml"));
+        new Ledger().testJvms(0).write(owners, ":test", "recording");
+        assertEquals(new TreeMap<>(Map.of(":test", new TreeMap<>())), merge().inventory());
+    }
+
     private List<String> problems() {
         return assertThrows(CoverageException.class, this::merge).problems();
     }
@@ -296,7 +324,7 @@ class CoverageMergerTest {
         }
         return CoverageMerger.merge(layout, graph, shards, results, ledgers,
                 "recording", setups, withClasses == null ? Set.of(tasks) : withClasses,
-                finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null);
+                finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null).coverage();
     }
 
     private void write(int pid, Map<String, Object> shard) throws IOException {

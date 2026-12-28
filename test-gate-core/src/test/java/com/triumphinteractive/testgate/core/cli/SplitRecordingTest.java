@@ -481,6 +481,124 @@ class SplitRecordingTest {
         project.expect(0, "merge-parts", request);
     }
 
+    /** Gradle counts a factory that made no test as discovered, and not as a test that a filter matches. */
+    @Test
+    void aFactoryWithoutTestsIsNoTestThatAFilterMatches() throws Exception {
+        clear(one);
+        ranPart(one, UNIT, "1", "AdderTest", "UpperTest");
+        one.expect(0, "merge", partRequest(one, ID, "1", Map.of(UNIT, "*")));
+        keep(one, "a");
+        Map<String, Object> request = mergeRequest();
+        for (boolean skippedTest : List.of(false, true)) {
+            clear(two);
+            ranPart(two, FLOW, "2", "FlowTest");
+            Files.delete(two.root.resolve("build/itresults/TEST-p.FlowTest.xml"));
+            two.report("build/itresults", List.of(new EngineProject.Ran(List.of("p.FlowTest"), "one()",
+                    skippedTest ? null : "one()", skippedTest, false)), true);
+            two.expect(0, "merge", partRequest(two, ID, "2", Map.of(FLOW, "*")));
+            if (skippedTest) {
+                delete("b");
+            }
+            keep(two, "b");
+            request.put("failWithoutTests", Map.of(FLOW, "failOnNoDiscoveredTests"));
+            project.expect(0, "merge-parts", request);
+            request.put("failWithoutTests", Map.of(FLOW, "filter.failOnNoMatchingTests"));
+            project.expect(skippedTest ? 0 : 2, "merge-parts", request);
+            assertEquals(!skippedTest, project.errors.contains("No part found a test in :it."), project.errors);
+        }
+        request.put("failWithoutTests", Map.of(FLOW, "failOnNothing"));
+        project.expect(3, "merge-parts", request);
+        assertTrue(project.errors.contains("'failWithoutTests' has [failOnNothing]"), project.errors);
+    }
+
+    /** No test ran, so no result asks for a shard. The lost one could have said that something is uncertain. */
+    @Test
+    void aLostShardIsMissedAlsoIfEveryTestWasSkipped() throws Exception {
+        String lost = "%s started 1 test JVMs, and only 0 of them left a usable shard.";
+        for (boolean directory : List.of(true, false)) {
+            clear(one);
+            ranPart(one, UNIT, "1");
+            one.report("AdderTest", "?one()");
+            Map<String, Object> part = partRequest(one, ID, "1", Map.of(UNIT, List.of("p.AdderTest")));
+            one.expect(0, "merge", part);
+            deleteTree(one.root.resolve("build/shards"));
+            if (directory) {
+                Files.createDirectories(one.root.resolve("build/shards"));
+            }
+            one.expect(2, "merge", part);
+            assertTrue(one.errors.contains(lost.formatted(UNIT)), one.errors);
+
+            clear(one);
+            ran(one, UNIT, "recording");
+            ran(one, FLOW, "recording");
+            one.report("AdderTest", "?one()");
+            Map<String, Object> complete = one.mergeRequest();
+            one.expect(0, "merge", complete);
+            deleteTree(one.root.resolve("build/shards"));
+            if (directory) {
+                Files.createDirectories(one.root.resolve("build/shards"));
+            }
+            one.expect(2, "merge", complete);
+            assertTrue(one.errors.contains(lost.formatted(UNIT)), one.errors);
+            assertTrue(one.errors.contains(lost.formatted(FLOW)), one.errors);
+        }
+    }
+
+    /** The second task has a test and did not run. A request that leaves it out must not hide that. */
+    @Test
+    void aRequestThatLeavesOutATaskIsRefused() throws Exception {
+        clear(one);
+        ran(one, UNIT, "recording", "AdderTest", "UpperTest");
+        Map<String, Object> complete = one.mergeRequest();
+        one.expect(2, "merge", complete);
+        assertTrue(one.errors.contains(":it did not run in this recording"), one.errors);
+        String keys = " has [:test], but the project has [:it, :test]";
+        refusesWithoutFlow(complete, "'junitXml'" + keys, "junitXml", "testOwners");
+        refusesWithoutFlow(complete, "'junitXml'" + keys, "junitXml", "testOwners", "executions");
+        refusesWithoutFlow(complete, "'executions'" + keys, "executions");
+        refusesWithoutFlow(complete, "'candidates'" + keys, "candidates");
+        refusesWithoutFlow(complete, "testTasks", "testTasks");
+
+        String empty = "'candidates' has no class file of :it, but the graph has p.AdderTest, p.FlowTest there";
+        Map<String, Object> candidates = new TreeMap<>(one.candidates());
+        candidates.put(FLOW, List.of());
+        complete.put("candidates", candidates);
+        one.expect(3, "merge", complete);
+        assertTrue(one.errors.contains(empty), one.errors);
+        clear(one);
+        Map<String, Object> part = partRequest(one, ID, "1", Map.of(FLOW, "*"));
+        part.put("candidates", candidates);
+        one.expect(3, "merge", part);
+        assertTrue(one.errors.contains(empty), one.errors);
+        Map<String, Object> parts = mergeRequest();
+        parts.put("candidates", candidates);
+        project.expect(3, "merge-parts", parts);
+        assertTrue(project.errors.contains(empty), project.errors);
+    }
+
+    private void refusesWithoutFlow(Map<String, Object> request, String reason, String... members) throws Exception {
+        Map<String, Object> less = new TreeMap<>(request);
+        for (String member : members) {
+            Map<String, Object> tasks = new TreeMap<>(CanonicalJson.object(less.get(member), member));
+            tasks.remove(FLOW);
+            less.put(member, tasks);
+        }
+        one.expect(3, "merge", less);
+        assertTrue(one.errors.contains(reason), one.errors);
+        assertFalse(Files.exists(one.root.resolve(".test-gate")));
+    }
+
+    /** Both markers are there, and only one of them belongs to the part. */
+    @Test
+    void aPartTakesNoMarkerOfACompleteRecording() throws Exception {
+        clear(one);
+        ranPart(one, UNIT, "1", "AdderTest");
+        one.repo.write("build/itrecorded", "recording");
+        failsAsAPart(Map.of(UNIT, List.of("p.AdderTest")), "The recording recording is a complete one, and no part.");
+        Files.delete(one.root.resolve("build/itrecorded"));
+        one.expect(0, "merge", partRequest(one, ID, "1", Map.of(UNIT, List.of("p.AdderTest"))));
+    }
+
     /** The checks of a recording in one build, where only the part can make them. Nothing is left of a bad part. */
     @Test
     void aPartIsCheckedWhereItRan() throws Exception {

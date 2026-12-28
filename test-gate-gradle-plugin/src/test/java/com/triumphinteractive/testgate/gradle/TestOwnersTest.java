@@ -168,8 +168,9 @@ class TestOwnersTest {
                     }
                   ],
                   "run": "%s",
-                  "schemaVersion": 2,
-                  "task": ":test"
+                  "schemaVersion": 3,
+                  "task": ":test",
+                  "testJvms": 1
                 }
                 """.formatted(project.json("build/test-gate/selection.json").get("planId")), project.read(OWNERS));
     }

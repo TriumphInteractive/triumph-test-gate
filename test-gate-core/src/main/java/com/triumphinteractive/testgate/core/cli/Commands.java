@@ -276,26 +276,31 @@ final class Commands {
         Path outputCoverage = Request.path(request, "outputCoverage");
         BaselineOutputs outputs = part == null ? BaselineOutputs.parse(request, outputCoverage) : null;
         request.end();
+        // Nobody asks for the results of a task that is missing in one of them.
+        requireTasks("junitXml", junitXml.keySet(), testTasks.keySet());
+        requireTasks("executions", executions.keySet(), testTasks.keySet());
 
         SortedMap<String, String> markers = markers(executions);
         requireKind(part, recordingId, markers);
         Checkout checkout = checkout(layout, headGraph, gateFiles, part == null ? "A baseline" : "A part");
         DependencyGraph head = checkout.graph();
+        SortedMap<String, SortedSet<String>> lists = TestList.of(head, testTasks);
+        requireCandidates(candidates, lists);
         if (part != null) {
-            requirePart(part.tests().problems(TestList.of(head, testTasks)));
+            requirePart(part.tests().problems(lists));
         }
         SortedMap<String, String> finished = new TreeMap<>(markers);
         finished.values().removeIf(id -> !id.equals(recordingId));
         Recorded recorded = recorded(checkout);
-        CoverageBaseline coverage;
+        CoverageMerger.Merged merged;
         try {
-            coverage = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
+            merged = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
                     tasksWith(candidates), finished.keySet(), checkout.commitSha(), toolchain,
-                    part == null ? null : part.tests())
-                    .withSourceFiles(recorded.files());
+                    part == null ? null : part.tests());
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
         }
+        CoverageBaseline coverage = merged.coverage().withSourceFiles(recorded.files());
         if (part == null) {
             writeBaseline(checkout, recorded, coverage, headGraph, outputs);
             return;
@@ -303,12 +308,12 @@ final class Commands {
         CoverageJson.writeFile(outputCoverage, coverage);
         // Last: without it the coverage of a part is nothing.
         new PartReceipt(part.recordingId(), recordingId, checkout.commitSha(), GraphJson.digest(recorded.graph()),
-                toolchain, digests(candidates), part.tests(), Digests.sha256(CoverageJson.write(coverage)))
-                .write(part.output(), seal);
+                toolchain, digests(candidates), part.tests(), merged.testsFound(),
+                Digests.sha256(CoverageJson.write(coverage))).write(part.output(), seal);
         out.accept("Part: " + Summary.number(coverage.inventory().values().stream().mapToInt(SortedMap::size).sum(),
                 "test class") + " at " + coverage.commitSha());
         warnAboutLineEndings(checkout.sourceFiles(), recorded.checkedOut());
-        printClassesWithoutTests(coverage, head, TestList.of(head, testTasks).entrySet().stream()
+        printClassesWithoutTests(coverage, head, lists.entrySet().stream()
                 .flatMap(tests -> tests.getValue().stream().filter(test -> part.tests().has(tests.getKey(), test))));
     }
 
@@ -317,16 +322,30 @@ final class Commands {
      * the part, in which the tests of the other parts are missing.
      */
     private static void requireKind(PartRequest part, String recordingId, SortedMap<String, String> markers) {
-        if (part != null && !PartReceipt.isAttempt(recordingId)) {
-            throw new GateFailedException(List.of("The recording " + recordingId + " is a complete one, and no part."));
+        Stream.concat(Stream.of(recordingId), markers.values().stream())
+                .filter(id -> PartReceipt.isAttempt(id) != (part != null)).findFirst().ifPresent(id -> {
+                    throw new GateFailedException(List.of("The recording " + id + (part != null
+                            ? " is a complete one, and no part."
+                            : " is one part of a split recording, and no baseline. testGateMergeParts makes one of "
+                                    + "all parts.")));
+                });
+    }
+
+    private static void requireTasks(String member, Set<String> tasks, Set<String> expected) {
+        if (!tasks.equals(expected)) {
+            throw new JsonException("'" + member + "' has " + tasks + ", but the project has " + expected);
         }
-        if (part == null) {
-            Stream.concat(Stream.of(recordingId), markers.values().stream()).filter(PartReceipt::isAttempt).findFirst()
-                    .ifPresent(id -> {
-                        throw new GateFailedException(List.of("The recording " + id + " is one part of a split "
-                                + "recording, and no baseline. testGateMergeParts makes one of all parts."));
-                    });
-        }
+    }
+
+    /** A task that looked at no class file may be without results, so the graph must not know a test in it. */
+    private static void requireCandidates(SortedMap<String, SortedSet<String>> candidates,
+            SortedMap<String, SortedSet<String>> lists) {
+        lists.forEach((task, tests) -> {
+            if (!tests.isEmpty() && candidates.get(task).isEmpty()) {
+                throw new JsonException("'candidates' has no class file of " + task + ", but the graph has "
+                        + Summary.some(List.copyOf(tests)) + " there");
+            }
+        });
     }
 
     /** What a {@code merge} of one part of a split recording has in addition. */
@@ -353,10 +372,7 @@ final class Commands {
     private static SortedMap<String, SortedSet<String>> candidates(StrictObject request,
             SortedMap<String, TestTaskSetup> testTasks) {
         SortedMap<String, SortedSet<String>> candidates = request.map("candidates", StrictObject::distinct);
-        if (!candidates.keySet().equals(testTasks.keySet())) {
-            throw new JsonException("'candidates' has " + candidates.keySet() + ", but the project has "
-                    + testTasks.keySet());
-        }
+        requireTasks("candidates", candidates.keySet(), testTasks.keySet());
         return candidates;
     }
 
@@ -440,8 +456,14 @@ final class Commands {
         SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         BaselineOutputs outputs = BaselineOutputs.parse(request, Request.path(request, "outputCoverage"));
         request.end();
+        if (!Parts.SETTINGS.containsAll(failWithoutTests.values())) {
+            throw new JsonException("'failWithoutTests' has " + failWithoutTests.values() + ", expected only "
+                    + new TreeSet<>(Parts.SETTINGS));
+        }
 
         Checkout checkout = checkout(layout, headGraph, gateFiles, "A baseline");
+        SortedMap<String, SortedSet<String>> lists = TestList.of(checkout.graph(), testTasks);
+        requireCandidates(candidates, lists);
         TestList list;
         try {
             list = TestList.read(testsFile);
@@ -452,7 +474,7 @@ final class Commands {
         Recorded recorded = recorded(checkout);
         CoverageBaseline coverage = new Parts(seal, list, new Parts.Here(checkout.commitSha(),
                 GraphJson.digest(recorded.graph()), toolchain, testTasks, digests(candidates), recorded.files(),
-                TestList.of(checkout.graph(), testTasks), tasksWith(candidates), failWithoutTests)).unite(parts);
+                lists, tasksWith(candidates), failWithoutTests)).unite(parts);
         writeBaseline(checkout, recorded, coverage, headGraph, outputs);
     }
 
