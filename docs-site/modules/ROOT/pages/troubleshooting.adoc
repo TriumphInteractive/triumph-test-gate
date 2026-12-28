@@ -256,6 +256,7 @@ The plan is made for one state of the build: the compiled classes, and the filte
 |`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan` and `testGatePrepareRecording` depend on that task
 |`The classes that ... looks at changed while the build ran` |An action changed which class files the task takes, for example with an exclude that is a closure, or something deleted class files of the tests. The message names the classes
 |`The class path of ... changed while the build ran` |A library of the task has another content or position than at the start. A task that writes a file of the class path must run before the plan: xref:configuration.adoc#producers[declare it with `builtBy`]. Tests may write into the class and resource directories of the project, but not into another directory on their class path
+|`.../run.json changed while the build ran`, or `.../selection.json changed ...` |A task, a test, or another build in the same directory wrote to that file in `build/test-gate/`. Leave it alone, and run one build at a time in a checkout
 |`The compiled classes of the project changed after testGateGraph had read them`, or `The test classes changed after ...` |A task wrote, changed, or deleted class files after the `classes` task of its source set. Let it run before that task ends. Tests may add class files, but must not change or delete one of the project
 |===
 
@@ -402,7 +403,8 @@ A part of a xref:split-recordings.adoc[split recording] can fail with each messa
 |`Part ... cannot be used: its graph is not the one of this checkout`, or `... looked at other class files there` |The compiled classes differ although the sources are the same. Run `./gradlew clean` in both checkouts, and look for a compiler or a generator whose output depends on the machine
 |`No part has these test classes of ...`, or `... is in more than one part` |Correct the division: each class belongs to exactly one part
 |`No part has ... The gate knows no test in its classes` |Give that task to one part with `"*"`
-|`No part found a test in ...` |Every test of that task was missing or left out. Gradle fails such a task in one build too. If it is right, set `failOnNoDiscoveredTests = false` on the task
+|`The recording ... is one part of a split recording, and no baseline` |The files of a part can't make a baseline by themselves. Run `testGateMergeParts` with all parts
+|`No part found a test in ...` |Every test of that task was missing or left out. Gradle fails such a task in one build too. If it is right, set what the message names to `false` on the task: `filter.failOnNoMatchingTests` if its filter has an include or exclude pattern, otherwise `failOnNoDiscoveredTests`
 |===
 
 [#uncertain-async]

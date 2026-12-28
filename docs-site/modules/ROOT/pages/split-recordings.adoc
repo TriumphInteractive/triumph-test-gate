@@ -136,7 +136,7 @@ A part checks everything that a complete recording checks. If a test fails, or a
 
 xref:troubleshooting.adoc#split[Troubleshooting] lists the messages.
 
-A build does only one kind of run: `testGateVerify`, `testGateMergeCoverage`, `testGateRecordPart`, or `testGateMergeParts`.
+A project does only one kind of run in a build: `testGateVerify`, `testGateMergeCoverage`, `testGateRecordPart`, or `testGateMergeParts`. In a build with several projects, one project can run `testGateVerify` while another one runs `testGateMergeParts`: they use different directories. Any other mix is refused there too.
 
 [#limits]
 == Limits
