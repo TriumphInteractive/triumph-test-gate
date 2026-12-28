@@ -726,7 +726,8 @@ final class RecorderState {
             } else if (!versions.isEmpty()) {
                 compiling.addAll(users(segment));
             }
-            segment.entered.stream().mapToObj(store::method).forEach(method -> {
+            // A version is not the class of the project. Whoever ran it is listed as compiling, or the recording is uncertain.
+            segment.entered.stream().mapToObj(store::method).filter(method -> !method.version()).forEach(method -> {
                 String className = method.className();
                 if (method.signature().equals(INITIALIZER)) {
                     initialized.add(className);

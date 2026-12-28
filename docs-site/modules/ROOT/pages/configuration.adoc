@@ -161,11 +161,11 @@ A test of a command line application often starts it in a JVM of its own, and th
 
 * the JDK: `ProcessBuilder`, `Runtime.exec`, and every class that uses the type `Process`
 * Groovy: `execute()`, `toProcessBuilder()`, and `pipeline()` on strings, arrays, and lists. Where the compiled code does not tell the type of the receiver, a call with one of these names, or of `exec`, counts too. Exceptions by the name: `execute` on a variable or property whose name ends in `sql`, and `exec` on `js`, the JavaScript interface of Geb. A command in a variable with such a name is not recognized. If your calls still count, declare the type, for example `Sql db` instead of `def db`
-* Apache Commons Exec, ZT Process Executor, NuProcess, Pty4J, the command line classes of Plexus, the `java`, `exec`, and `execute` tasks of Ant, Maven Invoker and Verifier, Gradle TestKit, and the Gradle Tooling API
+* Apache Commons Exec, ZT Process Executor, NuProcess, Pty4J, the command line classes of Plexus, the `java`, `exec`, and `execute` tasks of Ant (every use of `AntBuilder` counts), Maven Invoker and Verifier, Gradle TestKit, and the Gradle Tooling API
 
 The JDK and Groovy are tested with the real classes, the libraries only with stand-ins of the same names.
 
-It does not recognize other launchers, `AntBuilder`, containers, processes that a shared context starts, a process that an earlier test started and that still runs, or a remote machine. Name such a test in <<policy,`canaries`>>, or set `bodyChanges = 'graph'` if there are many of them. With `'graph'` too, the code of the test has to be connected with the changed class. If the test names the started program only in a script, a build file, or a path to a JAR, only `canaries` helps.
+It does not recognize other launchers, containers, processes that a shared context starts, a process that an earlier test started and that still runs, or a remote machine. Name such a test in <<policy,`canaries`>>, or set `bodyChanges = 'graph'` if there are many of them. With `'graph'` too, the code of the test has to be connected with the changed class. If the test names the started program only in a script, a build file, or a path to a JAR, only `canaries` helps.
 
 [#globs]
 === Globs

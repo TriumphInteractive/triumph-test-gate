@@ -1728,8 +1728,22 @@ class RecorderStateTest {
 
         assertEquals(Set.of("a.One", "a.Three"), shard().get("compilingTests"));
         assertEquals(Set.of(), uncertain());
-        assertEquals(Map.of("a.One", Set.of(), "a.Two", Set.of("a/Old"), "a.Three", Set.of("a/Old")),
+        assertEquals(Map.of("a.One", Set.of(), "a.Two", Set.of("a/Old"), "a.Three", Set.of()),
                 shard().get("tests"));
+    }
+
+    /** Otherwise a class that never ran counts as covered, and an edit of it would select only this test. */
+    @Test
+    void whatAVersionRunsIsNoHitOfTheClass() {
+        recorder.testStarted("a.One");
+        Map<String, Integer> ids = state.store().registerVersion("a/Old", "digest", List.of("<clinit>()V", "run()V"));
+        ids.values().forEach(MethodEntry::hit);
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a.One"), shard().get("compilingTests"));
+        assertEquals(Map.of("a.One", Set.of()), shard().get("tests"));
+        assertEquals(Set.of(), shard().get("initialized"));
+        assertEquals(Map.of(), shard().get("boot"));
     }
 
     @Test

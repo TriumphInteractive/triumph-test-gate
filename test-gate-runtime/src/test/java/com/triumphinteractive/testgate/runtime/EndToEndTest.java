@@ -356,13 +356,14 @@ class EndToEndTest {
                 shard().get("uncertain"));
     }
 
-    /** The test depends on the class of the project, although only the old version ran. */
+    /** Only the old version ran, so the test is no evidence that the class of the project did. */
     @Test
-    void anOldVersionThatATestCompilesCountsAsTheClass() throws Exception {
+    void anOldVersionThatATestCompilesIsNoCoverageOfTheClass() throws Exception {
         run("OldVersionTest,SecondTest");
 
         assertComplete(shard());
-        assertEquals(Set.of("OldVersionTest", "InSecond"), covered(shard(), "OldVersionTest"));
+        assertEquals(Set.of("OldVersionTest"), covered(shard(), "OldVersionTest"));
+        assertTrue(covered(shard(), "SecondTest").contains("InSecond"));
         assertEquals(List.of("sample.OldVersionTest"), shard().get("compilingTests"));
         assertEquals(Set.of("sample.OldVersionTest"), merge().compilingTests());
     }

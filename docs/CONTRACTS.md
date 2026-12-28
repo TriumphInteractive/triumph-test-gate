@@ -1394,7 +1394,10 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   tell: the test class is listed in `compilingTests` and runs each time (section 7).
   - Listed are the test classes to which the hits of that moment belong: the open one, and between two test classes both
     neighbors. The methods of a version have ids of their own, so a test class that only runs a version which an earlier one
-    left behind is listed too (`whoCompilesAVersionOfAClassOrRunsItIsListed`). The hits count under the name of the class.
+    left behind is listed too (`whoCompilesAVersionOfAClassOrRunsItIsListed`). What a version runs is no
+    hit and no initialization of the class of the project (`whatAVersionRunsIsNoHitOfTheClass`).
+  - A test class that finds a class which an earlier one compiled, for example in the cache of a shared class loader, and
+    only looks at it by reflection runs no method of it and is not listed: a known gap.
   - The recording is uncertain if the version was defined or ran before the first test class of the JVM or in a window that
     ends up in the boot set, because any test class can use what is made there
     (`aVersionBeforeTheFirstTestClassIsUncertain`, `aVersionAtTheStartOfAContextIsUncertain`).

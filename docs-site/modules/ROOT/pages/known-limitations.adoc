@@ -46,7 +46,7 @@ Untyped Groovy calls, reflection, and names that are computed at run time have n
 
 [#compiled-names]
 Classes that a test compiles under a new name::
-A test class that compiles another version of a project class with `GroovyClassLoader` xref:escalations.adoc#COMPILES_PROJECT_CLASS[runs each time]. That holds only for a name that a class of the project has. If the text has another name, the gate does not see the class. It records the project classes that the compiled code runs, but not those that it only refers to, for example as the type of a field. +
+A test class that compiles another version of a project class with `GroovyClassLoader` xref:escalations.adoc#COMPILES_PROJECT_CLASS[runs each time]. That holds only for a name that a class of the project has. If the text has another name, the gate does not see the class. It records the project classes that the compiled code runs, but not those that it only refers to, for example as the type of a field. A test class is also not found if it only looks by reflection at a class that an earlier test class compiled and left in a shared class loader. +
 *What to do:* make such a test a xref:configuration.adoc#policy[canary].
 
 Results that a library keeps::
