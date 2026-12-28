@@ -257,7 +257,7 @@ Most of these stop the build or the recording with a message. xref:troubleshooti
 * Compilers with `failOnError = false`.
 * Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested, but a flaky test that passes in its retry xref:troubleshooting.adoc#flaky[still fails a gate run]. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
 * Gradle's isolated projects, for the checks of skipped tasks in other projects.
-* A gate run that is divided over several builds. Only a xref:split-recordings.adoc[recording can be divided], and no test of this project uses several machines for that.
+* Several machines. A xref:split-recordings.adoc[recording] and a xref:split-gate-runs.adoc[gate run] can be divided over several builds, and all tests of this project do that on one machine.
 * Gradle on a Java older than 21.
 * A project outside a Git repository, a repository without a commit, and a machine without the `git` command.
 * Maven, Android, Kotlin Multiplatform, TestNG, and JUnit 4 without a JUnit Platform engine.

@@ -56,7 +56,7 @@ public final class RecordedTest {
     public static void configure(Test test, Recorder recorder, ObjectFactory objects, Provider<CurrentBuild> build,
             boolean part) {
         String path = test.getPath();
-        ChosenTests.Source chosen = part ? new OfPart(recorder.run, path) : null;
+        ChosenTests.Source chosen = part ? new ChosenTests.OfPart(recorder.run, path) : null;
         test.getInputs().property("testGate", "record");
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is recording", task -> true);
@@ -74,22 +74,6 @@ public final class RecordedTest {
                     new ChosenTests.HasTests(chosen, path, recorder.run, build));
         }
         AroundTests.add(test, new Attach(path, recorder, chosen, build), new Finish(recorder.run, chosen));
-    }
-
-    private static final class OfPart implements ChosenTests.Source {
-
-        private final TaskRun run;
-        private final String path;
-
-        OfPart(TaskRun run, String path) {
-            this.run = run;
-            this.path = path;
-        }
-
-        @Override
-        public ChosenTests read() {
-            return run.assigned(path);
-        }
     }
 
     private static final class Finish implements Action<Task> {

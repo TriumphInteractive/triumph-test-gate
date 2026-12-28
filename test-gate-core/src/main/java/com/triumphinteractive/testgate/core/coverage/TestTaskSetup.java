@@ -28,8 +28,17 @@ public record TestTaskSetup(SortedMap<String, String> discovery, SortedSet<Strin
         return setup;
     }
 
-    Map<String, Object> toJson() {
+    public Map<String, Object> toJson() {
         return Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath);
+    }
+
+    /** Everything in which the other setup differs, for a message; empty if they are equal. */
+    public List<String> differences(TestTaskSetup now) {
+        SortedSet<String> classes = new TreeSet<>(excluded);
+        classes.addAll(now.excluded);
+        List<String> differences = new ArrayList<>(discoveryDifferences(now, classes));
+        classpathDifferences(now).forEach(name -> differences.add("other on the class path: " + name));
+        return differences;
     }
 
     /** What makes the other setup find other tests; empty if nothing does. Added and deleted classes do not count. */

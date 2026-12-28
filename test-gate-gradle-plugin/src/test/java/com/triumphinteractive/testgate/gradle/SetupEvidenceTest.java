@@ -64,7 +64,9 @@ class SetupEvidenceTest {
 
         assertTrue(TestProject.failure(result).contains("The class path of :test changed while the build ran: "
                 + "test-data is new or has other content."), result.getOutput());
-        assertTrue(TestProject.failure(result).contains("let testGatePlan and testGatePrepareRecording depend on"),
+        assertTrue(TestProject.failure(result).contains("let the tasks that describe the tests depend on it: "
+                + "testGatePlan, testGatePrepareRecording, testGatePreparePart, testGateListTests, and "
+                + "testGateMergeParts."),
                 result.getOutput());
         assertNull(result.task(":testGateVerify"));
         assertFalse(project.passed());

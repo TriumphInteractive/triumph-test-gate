@@ -63,12 +63,21 @@ public final class TaskRun {
         build.get().setupCompared(test.getPath());
     }
 
-    /** The id of the recording, or nothing that means something in a gate run. */
+    /** The id of the recording or of the part, or nothing that means something in a gate run in one build. */
     String id() {
         return RunState.read(state, build.get()).id();
     }
 
-    /** What the recording of a part has of a task. */
+    /**
+     * Fails unless the state is of a run that this build started.
+     *
+     * @param start the task that starts it
+     */
+    void requireStarted(String taskPath, String start) {
+        build.get().requireRun(id(), taskPath, start);
+    }
+
+    /** What this part has of a task. */
     ChosenTests assigned(String taskPath) {
         return RunState.read(state, build.get()).assigned(taskPath);
     }

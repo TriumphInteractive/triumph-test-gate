@@ -10,10 +10,7 @@ import com.triumphinteractive.testgate.core.json.Snapshot;
 import com.triumphinteractive.testgate.core.receipt.PartReceipt;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,7 +22,6 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 /**
  * Unites the parts of a split recording. A part was checked where it ran. Here is checked that the parts belong
@@ -94,7 +90,10 @@ final class Parts {
         checkAttempts(parts);
         failIfWrong();
         parts.forEach(this::checkContent);
-        here.tests().forEach((task, tests) -> checkAssignments(task, tests, parts));
+        SortedMap<String, Assignment> assignments = new TreeMap<>();
+        parts.forEach(part -> assignments.put(part.name(), part.receipt().tests()));
+        here.tests().forEach((task, tests) -> problems.addAll(
+                assignmentProblems(task, tests, here.withCandidates().contains(task), assignments)));
         failIfWrong();
         CoverageBaseline united = CoverageBaseline.unite(parts.stream().map(Part::coverage).toList());
         here.failWithoutTests().forEach((task, setting) -> {
@@ -142,29 +141,12 @@ final class Parts {
         }
     }
 
-    /** No link is followed, so that what is checked is what lies in the directory. */
-    private static BasicFileAttributes attributes(Path path) throws IOException {
-        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-    }
-
-    /** A junction of Windows is a directory for Java, and something else as well. */
-    private static boolean isDirectory(Path path) throws IOException {
-        BasicFileAttributes attributes = attributes(path);
-        return attributes.isDirectory() && !attributes.isSymbolicLink() && !attributes.isOther();
-    }
-
-    private static List<Path> list(Path directory) throws IOException {
-        try (Stream<Path> entries = Files.list(directory)) {
-            return entries.sorted().toList();
-        }
-    }
-
     private List<Path> entries(Path directory) throws IOException {
-        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS) || !isDirectory(directory)) {
+        if (!Unlinked.isDirectory(directory)) {
             throw new GateFailedException(List.of("There is no directory " + directory
                     + " with the parts. A link is not followed."));
         }
-        List<Path> entries = list(directory);
+        List<Path> entries = Unlinked.list(directory);
         if (entries.isEmpty()) {
             throw new GateFailedException(List.of("The directory " + directory + " has no part."));
         }
@@ -173,15 +155,15 @@ final class Parts {
 
     private Part read(Path entry) throws IOException {
         String name = entry.getFileName().toString();
-        if (!isDirectory(entry)) {
+        if (!Unlinked.isDirectory(entry)) {
             wrong(name, "it is not a directory. The directory of the parts has one directory for each part, and "
                     + "nothing else");
             return null;
         }
         SortedSet<String> names = new TreeSet<>();
-        for (Path file : list(entry)) {
+        for (Path file : Unlinked.list(entry)) {
             names.add(file.getFileName().toString());
-            if (!attributes(file).isRegularFile()) {
+            if (!Unlinked.isFile(file)) {
                 wrong(name, file.getFileName() + " is not a file");
                 return null;
             }
@@ -253,12 +235,8 @@ final class Parts {
         setups.forEach((task, before) -> {
             TestTaskSetup now = here.testTasks().get(task);
             if (!before.equals(now)) {
-                SortedSet<String> excluded = new TreeSet<>(before.excluded());
-                excluded.addAll(now.excluded());
-                List<String> differences = new ArrayList<>(before.discoveryDifferences(now, excluded));
-                before.classpathDifferences(now).forEach(name -> differences.add("other on the class path: " + name));
                 wrong(part.name(), "the setup of " + task + " was another one there: "
-                        + String.join("; ", differences));
+                        + String.join("; ", before.differences(now)));
             } else if (!Objects.equals(part.receipt().candidates().get(task), here.candidates().get(task))) {
                 wrong(part.name(), task + " looked at other class files there");
             }
@@ -315,24 +293,30 @@ final class Parts {
         }
     }
 
-    /** Whether each class of a task has exactly one part. */
-    private void checkAssignments(String task, SortedSet<String> tests, List<Part> parts) {
-        List<String> whole = parts.stream().filter(part -> part.receipt().tests().whole().contains(task))
-                .map(Part::name).toList();
+    /**
+     * Whether each class of a task has exactly one part.
+     *
+     * @param tests      the classes that the parts have to share
+     * @param candidates whether the task looks at any class file. Then one part needs the task also without a class
+     * @param parts      name of a part to what it was given
+     */
+    static List<String> assignmentProblems(String task, SortedSet<String> tests, boolean candidates,
+            SortedMap<String, Assignment> parts) {
+        List<String> problems = new ArrayList<>();
+        List<String> whole = parts.entrySet().stream().filter(part -> part.getValue().whole().contains(task))
+                .map(Map.Entry::getKey).toList();
         SortedMap<String, List<String>> owners = new TreeMap<>();
-        for (Part part : parts) {
-            part.receipt().tests().classes().getOrDefault(task, Collections.emptySortedSet())
-                    .forEach(test -> owners.computeIfAbsent(test, key -> new ArrayList<>()).add(part.name()));
-        }
+        parts.forEach((name, given) -> given.classes().getOrDefault(task, Collections.emptySortedSet())
+                .forEach(test -> owners.computeIfAbsent(test, key -> new ArrayList<>()).add(name)));
         if (whole.size() > 1) {
             problems.add("More than one part has all of " + task + ": " + String.join(", ", whole) + ".");
         }
         if (!whole.isEmpty()) {
             owners.forEach((test, names) -> problems.add(test + " of " + task + " is in " + String.join(", ", names)
                     + ", and " + whole.getFirst() + " has all of the task."));
-            return;
+            return problems;
         }
-        if (tests.isEmpty() && here.withCandidates().contains(task)) {
+        if (tests.isEmpty() && candidates) {
             problems.add("No part has " + task + ". The gate knows no test in its classes, and another test engine may. "
                     + "Give the whole task to one part (\"" + Assignment.ALL + "\").");
         }
@@ -346,5 +330,6 @@ final class Parts {
         if (!missing.isEmpty()) {
             problems.add("No part has these test classes of " + task + ": " + String.join(", ", missing) + ".");
         }
+        return problems;
     }
 }

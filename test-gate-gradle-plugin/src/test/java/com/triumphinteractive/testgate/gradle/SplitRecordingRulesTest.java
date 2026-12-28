@@ -38,7 +38,7 @@ class SplitRecordingRulesTest {
     }
 
     /** The projects a and b, each with a gate of its own. */
-    private TestProject twoProjects() {
+    static TestProject twoProjects(Path directory) {
         TestProject project = new TestProject(directory);
         project.write("settings.gradle", "rootProject.name = 'sample'\ninclude 'a', 'b'\n");
         for (String name : List.of("a", "b")) {
@@ -84,7 +84,7 @@ class SplitRecordingRulesTest {
         refused(project, merge, List.of("testGateMergeParts"));
         refused(project, merge, List.of("testGateMergeParts", "-PtestGateTests=tests.json"));
         refused(project, merge, List.of("testGateMergeParts", "-PtestGateParts=parts"));
-        String only = "-PtestGatePart works only with testGateRecordPart.";
+        String only = "-PtestGatePart works only with testGateRecordPart or testGateRunPart.";
         refused(project, only, List.of("test", PART));
         refused(project, only, List.of("test", COLLECT, PART));
         refused(project, only, List.of("testGateMergeCoverage", COLLECT, PART));
@@ -107,8 +107,8 @@ class SplitRecordingRulesTest {
     /** One property for the whole build: a project that records nothing of it would run all of its tests. */
     @Test
     void aPartOfOneProjectSaysNothingAboutTheTestsOfAnother() {
-        TestProject project = twoProjects();
-        refused(project, "-PtestGatePart works only with testGateRecordPart.",
+        TestProject project = twoProjects(directory);
+        refused(project, "-PtestGatePart works only with testGateRecordPart or testGateRunPart.",
                 List.of(":a:testGateRecordPart", ":b:test", COLLECT, PART));
         // The other project does nothing here, so the build comes as far as the file, which is not there.
         BuildResult alone = project.fail(":a:testGateRecordPart", COLLECT, PART);
@@ -124,12 +124,12 @@ class SplitRecordingRulesTest {
     @CsvSource(delimiter = '|', textBlock = """
             Verify        | MergeCoverage | testGateVerify and -PtestGateCollect=true do not work in one build
             Verify        | RecordPart    | testGateVerify and -PtestGateCollect=true do not work in one build
-            MergeCoverage | RecordPart    | -PtestGatePart works only with testGateRecordPart.
+            MergeCoverage | RecordPart    | -PtestGatePart works only with testGateRecordPart or testGateRunPart.
             MergeCoverage | MergeParts    | testGateMergeParts and -PtestGateCollect=true do not work in one build
-            RecordPart    | MergeParts    | -PtestGatePart works only with testGateRecordPart.
+            RecordPart    | MergeParts    | -PtestGatePart works only with testGateRecordPart or testGateRunPart.
             """)
     void theOtherKindsOfRunExcludeEachOtherAcrossProjectsToo(String first, String second, String message) {
-        TestProject project = twoProjects();
+        TestProject project = twoProjects(directory);
         for (String order : List.of(":a:testGate%s,:b:testGate%s", ":b:testGate%s,:a:testGate%s")) {
             List<String> arguments = new ArrayList<>(List.of(order.formatted(first, second).split(",")));
             arguments.add(COLLECT);

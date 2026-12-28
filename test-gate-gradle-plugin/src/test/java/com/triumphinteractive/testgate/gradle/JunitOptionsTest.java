@@ -214,7 +214,8 @@ class JunitOptionsTest {
             BuildResult result = project.fail(arguments);
             assertTrue(result.getOutput().contains("later.args, which jvmArgs of :test names: there is no such file. "
                     + "It must know the junit.* options in that file before the tests are planned. If a task writes "
-                    + "the file, let testGatePlan and testGatePrepareRecording depend on that task."),
+                    + "the file, let testGatePlan, testGatePrepareRecording, testGatePreparePart, testGateListTests, "
+                    + "and testGateMergeParts depend on that task."),
                     result.getOutput());
             assertNull(result.task(":test"), result.getOutput());
             assertFalse(project.passed());
@@ -243,7 +244,9 @@ class JunitOptionsTest {
             assertTrue(result.getOutput().contains("The filters or the options of :test changed while the build ran: "
                     + "junitOptions was not set and is [\"file extra.args: " + ALL + "\"]."), result.getOutput());
             assertTrue(result.getOutput().contains("A task that writes an argument file of the tests must run before "
-                    + "testGatePlan and testGatePrepareRecording: let them depend on it."), result.getOutput());
+                    + "the tasks that describe the tests: let testGatePlan, testGatePrepareRecording, "
+                    + "testGatePreparePart, testGateListTests, and testGateMergeParts depend on it."),
+                    result.getOutput());
             assertEquals(java.util.Set.of(), project.reports("test"));
             assertFalse(project.passed());
         }

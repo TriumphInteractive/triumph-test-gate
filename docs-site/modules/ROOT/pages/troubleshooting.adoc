@@ -17,7 +17,7 @@ Start with the last lines of the build output, below `What went wrong`. The gate
 |`Configuration error (...): ...`, or `The test gate engine ended with exit code 3` |<<engine>>
 |`The test gate failed (check-receipt):`, `There is no receipt at ...`, or `Participating test tasks missing from the checked plan` |<<check-receipt>>
 |`> Task :testGateMergeCoverage FAILED`, or a recording that stops earlier |<<recording>>
-|`Part ... cannot be used: ...`, `No part has ...`, or another message about parts |<<split>>
+|`Part ... cannot be used: ...`, `No part has ...`, or another message about parts |<<split>>, or <<gate-parts>> for a gate run
 |`... the recorder cannot follow that` |<<uncertain-async>>
 |Another message about the test gate, mostly before any test runs |<<build>>
 |A report, a receipt, or a plan is gone |<<deleted>>
@@ -253,7 +253,7 @@ The plan is made for one state of the build: the compiled classes, and the filte
 [cols="3,3",options="header"]
 |===
 |The message says |What to do
-|`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan` and `testGatePrepareRecording` depend on that task
+|`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan`, `testGatePrepareRecording`, `testGatePreparePart`, `testGateListTests`, and `testGateMergeParts` depend on that task. See xref:configuration.adoc#argument-files[Generated argument files]
 |`The classes that ... looks at changed while the build ran` |An action changed which class files the task takes, for example with an exclude that is a closure, or something deleted class files of the tests. The message names the classes
 |`The class path of ... changed while the build ran` |A library of the task has another content or position than at the start. A task that writes a file of the class path must run before the plan: xref:configuration.adoc#producers[declare it with `builtBy`]. Tests may write into the class and resource directories of the project, but not into another directory on their class path
 |`.../run.json changed while the build ran, or it is not the file that the test gate wrote for this run`, or the same with `.../selection.json` |A task, a test, or another build in the same directory wrote to that file in `build/test-gate/`, or the build script gives a task of the plugin another file. Leave it alone, and run one build at a time in a checkout
@@ -270,7 +270,8 @@ A controlled task makes this comparison in every run, even if the plan selects n
 [cols="2,3",options="header"]
 |===
 |Option |What to do
-|`testGatePart` |The part file is wrong. See <<split>>
+|`testGatePart` |The part file is wrong. See <<split>>, or <<gate-parts>> for a gate run
+|`testGateRun`, `testGateRunId` |The directory or the id of a gate run in parts is wrong. See <<gate-parts>>
 |`policy.canaries`, `policy.sourceReadingTests` with `... is not a test class of this project` |Give the fully qualified name of a top-level test class of a controlled test task
 |`policy.disabledRules` |Use one of the ids that the message lists. See xref:configuration.adoc#rules[built-in rules]
 |`policy.perCallCallbacks` with `Invalid callback` |Write each entry as `a.b.Type.method` or `a.b.Type.*`, without white space. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
@@ -408,6 +409,37 @@ A part of a xref:split-recordings.adoc[split recording] can fail with each messa
 |`No part found a test in ...` |Every test of that task was missing or left out. Gradle fails such a task in one build too. If it is right, set what the message names to `false` on the task: `filter.failOnNoMatchingTests` if its filter has an include or exclude pattern, otherwise `failOnNoDiscoveredTests`
 |===
 
+[#gate-parts]
+=== A Gate Run in Parts Fails
+
+These messages are about a xref:split-gate-runs.adoc[gate run in parts]. Failures of the tests are the same as xref:escalations.adoc[in one build].
+
+[cols="3,3",options="header"]
+|===
+|The output says |What to do
+|`Configuration error (testGateRun): ... must be missing or an empty directory` |Give each run a new directory
+|`Configuration error (testGateRun): ... must be a directory with the plan.json of the run` |Name the directory that `testGateStartParts` wrote, or copy its `plan.json` first. It can't be a link
+|`... cannot replace a file in one step` |The file system can't be used for the run. Take a local directory
+|`Configuration error (testGateRunId): The run in ... is ..., and not ...` |The directory is from another run, or the id is wrong. Use the id that `testGateStartParts` printed for this run
+|`Configuration error (testGatePart): The part file is for ..., and the run in ... is ...` |Put the id of this run into the part file
+|`The plan does not have ... of ...` |The part file has a class that is not in `tests` of `plan.json`
+|`A run in parts needs a clean working tree`, or `The working tree is not clean: ...` |Commit the changes, a temporary commit is enough. Keep the directory of the run and the part files where Git ignores them
+|`The plan is for the commit ..., and HEAD is ...` |Check out the commit of the plan
+|`These files are not in the commit, and not the same as where the plan was made`, or `The files of the source directories have other bytes` |Use the same ignored files and the same Git settings for line endings in all checkouts
+|`The graph is not the one of the plan`, or `... looks at other class files than in the plan` |The compiled classes differ although the sources are the same. Run `./gradlew clean`, and look for a compiler or a generator whose output depends on the machine
+|`The setup of ... is not the one of the plan`, or `The toolchain is not the one of the plan` |The message names the difference. Use the same environment for all steps
+|`The plan of the run is not the one that this checkout makes now` |Give the last step the same mode, the same `-PtestGateForceFull`, the same commit, and the same baseline as the start
+|`part-... is not finished` |Wait until its build has ended, and copy the file again. If the build broke off, repeat the part and add the option that the message names
+|`-PtestGateUnfinished names ..., which is no unfinished try of this run` |Name only tries that the last step reports as not finished
+|`part-... is missing. It was there when part-... started` |Copy the files of all tries, also of those that failed
+|`part-... cannot be used: ...` |The file is damaged, locked by another program, or from another run. Copy it again, and never edit it
+|`... does not belong into ...` |Remove everything from the directory that the gate did not write
+|`No part has these test classes of ...`, or `... is in more than one part` |Correct the division, and run what is missing. For a class that is in two parts, start a new run
+|`No part has ... The gate knows no test in its classes` |Give that task to one part with `"*"`
+|`TASK_NOT_EXECUTED` |A part was given the task or tests of it, and the task did not run or did not finish there. An action that ends the task early (`StopExecutionException`) has the same effect. Repeat the part
+|`TEST_FAILED` although a repeat was green |A `Note` says why the repeat does not count: it ran the failed test less often, or the failure was outside of a test. In the second case, start a new run
+|===
+
 [#uncertain-async]
 === The Recorder Can't Follow a Result
 
@@ -467,7 +499,8 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`-PtestGateCollect must be true or false`, also for `-PtestGateForceFull` |Pass `true` or `false`
 |`testGateMergeCoverage needs -PtestGateCollect=true` |Add the property
 |`testGateRecordPart needs ...`, `testGateMergeParts needs ...` |Add the properties that the message names. See xref:split-recordings.adoc#example[the example]
-|`-PtestGatePart works only with testGateRecordPart` |Remove the property, or run `testGateRecordPart`
+|`-PtestGatePart works only with testGateRecordPart or testGateRunPart`, or the same with `testGateRun`, `testGateRunId`, or `testGateUnfinished` |Remove the property, or run a task that the message names
+|`testGateStartParts needs ...`, `testGateRunPart needs ...`, `testGateVerifyParts needs ...` |Add the properties that the message names. See xref:split-gate-runs.adoc#example[the example]
 |`testGateVerify and -PtestGateCollect=true do not work in one build` |Record and gate in two builds
 |`... and ... do not work in one build: each of them is a run of its own` |Use one build for each of these tasks
 |`testGateExplain needs --file, --test, or both` |Pass at least one of them. See <<explain>>
@@ -494,7 +527,7 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`The test gate needs every result in the JUnit XML report of ...`, or `The value for property 'mergeReruns' is final and cannot be changed any further` |The gate turns `reports.junitXml.mergeReruns` off. Remove the action or the plugin that turns it on again
 |`... is a dry run and would not execute any test` |Remove `dryRun = true` from the task
 |`The test gate does not support tests that are not classes. ... has testDefinitionDirs` |Leave that task out of `testGate.testTasks`
-|`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]
+|`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]. A file that a task writes needs xref:configuration.adoc#argument-files[a dependency]
 |`The test gate cannot follow ...: ... the classes in that jar are not the compiled classes of the project` |See xref:configuration.adoc#project-jar[the jar of the project]
 |`The test gate cannot find the one action of Gradle that runs the tests of ...`, `The test gate did not look at the reports of ... before its tests`, or `The test gate did not listen to the tests of ...` |A plugin replaces or removes actions of the test task, or this version of Gradle is not supported. Leave the task out of `testTasks`, and report it
 |`The test gate cannot tell whether --tests narrows ...`, or `The test gate cannot inspect ...` |This version of Gradle is not one that the gate knows. Report it with the version of Gradle and of the gate

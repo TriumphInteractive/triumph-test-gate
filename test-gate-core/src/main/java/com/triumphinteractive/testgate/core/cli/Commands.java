@@ -19,6 +19,7 @@ import com.triumphinteractive.testgate.core.policy.ConfigurationException;
 import com.triumphinteractive.testgate.core.policy.Glob;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.receipt.BaselineReceipt;
+import com.triumphinteractive.testgate.core.receipt.GatePlan;
 import com.triumphinteractive.testgate.core.receipt.KillSwitch;
 import com.triumphinteractive.testgate.core.receipt.PartReceipt;
 import com.triumphinteractive.testgate.core.receipt.ReceiptCheck;
@@ -131,6 +132,9 @@ final class Commands {
         policy.end();
         Path killSwitchFile = Request.path(request, "killSwitch");
         Path auditLog = Request.path(request, "auditLog");
+        StartedRun startedRun = request.has("startRun")
+                ? StartedRun.parse(request.object("startRun"), testTasks) : null;
+        Path repeatedRun = request.has("repeatRun") ? Request.path(request, "repeatRun") : null;
         Path output = Request.path(request, "output");
         request.end();
         if (!MODES.contains(mode)) {
@@ -163,6 +167,9 @@ final class Commands {
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
                 : new TreeMap<>();
         KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
+        // The plan of a run that has started is made again as it was, whatever happened to the switch since then.
+        String switchedOn = repeatedRun != null ? GateRun.killSwitchAt(repeatedRun, seal)
+                : killSwitch.active() ? killSwitch.describe() : null;
         Selection selection;
         try (LibraryAnnotations libraries = new LibraryAnnotations(testClasspath)) {
             selection = ImpactSelector.select(new SelectionInput(baseline.recorded(), baseline.recordedGraph(), head,
@@ -170,13 +177,39 @@ final class Commands {
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles),
-                    killSwitch.active() ? killSwitch.describe() : null, forceFull, mode.equals("shadow"), libraries));
+                    switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
-        new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(),
-                baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly, bodyChanges, toolchain,
-                tree.digests(), paths.project(), tree.sourceFilesDigest(seal::fileDigest),
-                tree.localFileDigests(seal::fileDigest), seal.policy()).write(output);
+        SelectionDocument plan = new SelectionDocument(selection, UUID.randomUUID().toString(), mode, baseRef,
+                headGraphFile.sha256(), baseline.coverageSha256(), baseline.graphSha256(), enforceAppendOnly,
+                bodyChanges, toolchain, tree.digests(), paths.project(), tree.sourceFilesDigest(seal::fileDigest),
+                tree.localFileDigests(seal::fileDigest), seal.policy());
+        if (startedRun != null) {
+            startedRun.write(new GatePlan(plan, testTasks, startedRun.candidates()), seal);
+        }
+        plan.write(output);
         Summary.print(selection, Summary.known(selection, head, baseline.recorded()), output, out);
+    }
+
+    /** What a plan has in addition that several builds are going to run in parts. */
+    private record StartedRun(Path directory, SortedMap<String, String> candidates) {
+
+        static StartedRun parse(StrictObject in, SortedMap<String, TestTaskSetup> testTasks) throws IOException {
+            StartedRun run = new StartedRun(Request.path(in, "directory"), digests(Commands.candidates(in, testTasks)));
+            in.end();
+            RunDirectory.empty(run.directory());
+            return run;
+        }
+
+        void write(GatePlan plan, Seal seal) throws IOException {
+            if (plan.plan().selection().dirty()) {
+                throw new GateFailedException(List.of("A run in parts needs a clean working tree, because only the "
+                        + "commit tells the other checkouts what to test. A temporary commit is enough."));
+            }
+            // Nothing to give, so nothing to wait for. A run in one build still lets every task compare its setup.
+            if (plan.full() || count(plan.tests()) > 0) {
+                RunDirectory.empty(directory).publish(RunDirectory.PLAN, seal.seal(plan.toJson()));
+            }
+        }
     }
 
     private static SortedMap<String, String> withoutFiles(SortedMap<String, String> files, Predicate<String> left) {
@@ -195,7 +228,7 @@ final class Commands {
         }
     }
 
-    private static SortedMap<String, TestTaskSetup> testTasks(StrictObject request, ProjectLayout layout) {
+    static SortedMap<String, TestTaskSetup> testTasks(StrictObject request, ProjectLayout layout) {
         SortedMap<String, TestTaskSetup> testTasks = request.map("testTasks", TestTaskSetup::parse);
         if (!testTasks.keySet().equals(layout.testClassDirs().keySet())) {
             throw new JsonException("'testTasks' has " + testTasks.keySet() + ", but the project has "
@@ -224,7 +257,7 @@ final class Commands {
         return ofTasks;
     }
 
-    private static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {
+    static SortedMap<String, String> markers(SortedMap<String, Path> executions) throws IOException {
         SortedMap<String, String> markers = new TreeMap<>();
         for (var entry : executions.entrySet()) {
             if (Files.exists(entry.getValue())) {
@@ -235,7 +268,7 @@ final class Commands {
     }
 
     /** The test owners file of every task that has a report directory. */
-    private static SortedMap<String, Path> testOwners(StrictObject request, SortedMap<String, Path> junitXml) {
+    static SortedMap<String, Path> testOwners(StrictObject request, SortedMap<String, Path> junitXml) {
         SortedMap<String, Path> testOwners = Request.pathMap(request, "testOwners");
         if (!testOwners.keySet().equals(junitXml.keySet())) {
             throw new IllegalArgumentException("testOwners must name the test tasks of junitXml: "
@@ -331,7 +364,7 @@ final class Commands {
                 });
     }
 
-    private static void requireTasks(String member, Set<String> tasks, Set<String> expected) {
+    static void requireTasks(String member, Set<String> tasks, Set<String> expected) {
         if (!tasks.equals(expected)) {
             throw new JsonException("'" + member + "' has " + tasks + ", but the project has " + expected);
         }
@@ -369,20 +402,20 @@ final class Commands {
     }
 
     /** The class files that each test task looks at, as the build saw them before any test. */
-    private static SortedMap<String, SortedSet<String>> candidates(StrictObject request,
+    static SortedMap<String, SortedSet<String>> candidates(StrictObject request,
             SortedMap<String, TestTaskSetup> testTasks) {
         SortedMap<String, SortedSet<String>> candidates = request.map("candidates", StrictObject::distinct);
         requireTasks("candidates", candidates.keySet(), testTasks.keySet());
         return candidates;
     }
 
-    private static SortedMap<String, String> digests(SortedMap<String, SortedSet<String>> candidates) {
+    static SortedMap<String, String> digests(SortedMap<String, SortedSet<String>> candidates) {
         SortedMap<String, String> digests = new TreeMap<>();
         candidates.forEach((task, files) -> digests.put(task, Digests.sha256(CanonicalJson.write(files))));
         return digests;
     }
 
-    private static void requirePart(List<String> problems) {
+    static void requirePart(List<String> problems) {
         if (!problems.isEmpty()) {
             throw new ConfigurationException("testGatePart", String.join(". ", problems) + ".");
         }
@@ -414,20 +447,17 @@ final class Commands {
         List<Path> gateFiles = Request.paths(request, "gateFiles");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         Path partFile = Request.path(request, "part");
+        GateRun.Start run = request.has("run") ? GateRun.Start.parse(request.object("run"), testTasks, gateFiles)
+                : null;
         Path output = Request.path(request, "output");
         request.end();
 
-        String recordingId;
-        Assignment part;
-        try {
-            StrictObject in = new StrictObject(Snapshot.read(partFile).json(), "the part file");
-            in.schemaVersion(Request.SCHEMA_VERSION);
-            recordingId = in.string("recordingId");
-            part = Assignment.parse(in.take("tests"), "tests");
-            in.end();
-        } catch (IOException | JsonException e) {
-            throw new ConfigurationException("testGatePart", partFile + " cannot be used: " + e.getMessage());
+        PartFile file = PartFile.read(partFile);
+        if (run != null) {
+            CanonicalJson.writeFile(output, new GateRun(seal, out).start(layout, headGraph, testTasks, run, file));
+            return;
         }
+        Assignment part = file.tests();
         // Before the tests: the result of a dirty working tree would be refused after them.
         Checkout checkout = checkout(layout, headGraph, gateFiles, "A part");
         SortedMap<String, SortedSet<String>> lists = TestList.of(checkout.graph(), testTasks);
@@ -440,7 +470,28 @@ final class Commands {
             boolean all = part.whole().contains(task);
             tasks.put(task, Map.of("all", all, "given", given, "others", all ? List.of() : others));
         });
-        CanonicalJson.writeFile(output, new TreeMap<>(Map.of("recordingId", recordingId, "tests", tasks)));
+        CanonicalJson.writeFile(output, new TreeMap<>(Map.of("recordingId", file.recordingId(), "tests", tasks)));
+    }
+
+    /** What the user gives one build of a run or recording in parts. */
+    record PartFile(String recordingId, Assignment tests) {
+
+        static PartFile read(Path path) {
+            try {
+                StrictObject in = new StrictObject(Snapshot.read(path).json(), "the part file");
+                in.schemaVersion(Request.SCHEMA_VERSION);
+                PartFile file = new PartFile(in.string("recordingId"), Assignment.parse(in.take("tests"), "tests"));
+                in.end();
+                return file;
+            } catch (IOException | JsonException e) {
+                throw new ConfigurationException("testGatePart", path + " cannot be used: " + e.getMessage());
+            }
+        }
+    }
+
+    /** Keeps the results of one part of a gate run. */
+    void finishPart(StrictObject request) throws IOException {
+        new GateRun(seal, out).finish(request);
     }
 
     /** Makes a baseline from all parts of a split recording. No test runs for it. */
@@ -478,7 +529,7 @@ final class Commands {
         writeBaseline(checkout, recorded, coverage, headGraph, outputs);
     }
 
-    private static SortedSet<String> tasksWith(SortedMap<String, SortedSet<String>> candidates) {
+    static SortedSet<String> tasksWith(SortedMap<String, SortedSet<String>> candidates) {
         SortedSet<String> tasks = new TreeSet<>(candidates.keySet());
         tasks.removeIf(task -> candidates.get(task).isEmpty());
         return tasks;
@@ -598,96 +649,191 @@ final class Commands {
         }
     }
 
+    /**
+     * What a verdict needs apart from the plan and the results.
+     *
+     * @param selection the plan of this build
+     */
+    private record Verification(ProjectLayout layout, Path selection, Path headGraph, Path baselineGraph,
+            Path baselineCoverage, SortedMap<String, String> toolchain, Path killSwitchFile, Path auditLog,
+            List<Path> otherGateFiles, boolean tripOnMissedFailure, SortedSet<String> infrastructureFailures,
+            Path output) {
+
+        static Verification parse(StrictObject request) {
+            return new Verification(Request.project(request), Request.path(request, "selection"),
+                    Request.path(request, "headGraph"), Request.nullablePath(request, "baselineGraph"),
+                    Request.nullablePath(request, "baselineCoverage"), RecordingPolicy.toolchain(request),
+                    Request.path(request, "killSwitch"), Request.path(request, "auditLog"),
+                    Request.paths(request, "otherGateFiles"), request.bool("tripOnMissedFailure"),
+                    request.set("infrastructureFailures"), Request.path(request, "output"));
+        }
+
+        /**
+         * Each file is read once, and the kill-switch is looked at last: reading takes a while, and another build can
+         * trip it meanwhile.
+         *
+         * @param markers test task to the id in its execution marker
+         */
+        RunInput input(SelectionDocument plan, SortedMap<String, String> markers,
+                SortedMap<String, SortedMap<String, TestCounts>> reports, Seal seal, KillSwitch killSwitch)
+                throws IOException {
+            RepositoryPaths paths = new RepositoryPaths(layout);
+            Snapshot headGraphFile = Snapshot.read(headGraph);
+            DependencyGraph base = null;
+            if (plan.baselineGraphSha256() != null && baselineGraph != null && Files.exists(baselineGraph)) {
+                Snapshot graphFile = Snapshot.read(baselineGraph).withUnixLineEndings();
+                if (plan.baselineGraphSha256().equals(graphFile.sha256())) {
+                    base = GraphJson.read(graphFile.reader());
+                }
+            }
+            CoverageBaseline coverage = null;
+            String coverageSha256 = null;
+            if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
+                Snapshot coverageFile = Snapshot.read(baselineCoverage).withUnixLineEndings();
+                coverageSha256 = coverageFile.sha256();
+                if (plan.baselineCoverageSha256().equals(coverageSha256)) {
+                    coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
+                }
+            }
+            Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog))
+                    .or(paths.files(otherGateFiles));
+            WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
+                    plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
+            return new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
+                    tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.read(headGraphFile.reader()),
+                    headGraphFile.sha256(), base, coverage, coverageSha256, toolchain, markers, reports,
+                    infrastructureFailures, killSwitch.active());
+        }
+    }
+
     void verify(StrictObject request) throws IOException {
-        ProjectLayout layout = Request.project(request);
-        Path selectionFile = Request.path(request, "selection");
-        Path headGraph = Request.path(request, "headGraph");
-        Path baselineGraph = Request.nullablePath(request, "baselineGraph");
-        Path baselineCoverage = Request.nullablePath(request, "baselineCoverage");
+        Verification in = Verification.parse(request);
         SortedMap<String, Path> junitXml = Request.pathMap(request, "junitXml");
         SortedMap<String, Path> testOwners = testOwners(request, junitXml);
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
-        SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
-        Path killSwitchFile = Request.path(request, "killSwitch");
-        Path auditLog = Request.path(request, "auditLog");
-        List<Path> otherGateFiles = Request.paths(request, "otherGateFiles");
-        boolean tripOnMissedFailure = request.bool("tripOnMissedFailure");
-        SortedSet<String> infrastructureFailures = request.set("infrastructureFailures");
-        Path output = Request.path(request, "output");
         request.end();
 
-        RepositoryPaths paths = new RepositoryPaths(layout);
-        // Each file is read once: the receipt is about the plan that was verified, also if another one replaces the
-        // file meanwhile.
-        Snapshot planFile = Snapshot.read(selectionFile);
+        // The receipt is about the plan that was verified, also if another one replaces the file meanwhile.
+        Snapshot planFile = Snapshot.read(in.selection());
         SelectionDocument plan = SelectionDocument.parse(planFile);
-        Snapshot headGraphFile = Snapshot.read(headGraph);
-        DependencyGraph base = null;
-        if (plan.baselineGraphSha256() != null && baselineGraph != null && Files.exists(baselineGraph)) {
-            Snapshot graphFile = Snapshot.read(baselineGraph).withUnixLineEndings();
-            if (plan.baselineGraphSha256().equals(graphFile.sha256())) {
-                base = GraphJson.read(graphFile.reader());
-            }
-        }
-        CoverageBaseline coverage = null;
-        String coverageSha256 = null;
-        if (plan.baselineCoverageSha256() != null && baselineCoverage != null && Files.exists(baselineCoverage)) {
-            Snapshot coverageFile = Snapshot.read(baselineCoverage).withUnixLineEndings();
-            coverageSha256 = coverageFile.sha256();
-            if (plan.baselineCoverageSha256().equals(coverageSha256)) {
-                coverage = CoverageJson.parse(coverageFile.text(), baselineCoverage.toString());
-            }
-        }
         SortedMap<String, String> markers = markers(executions);
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
-        List<String> ownerProblems = new ArrayList<>();
+        results(junitXml, testOwners, markers).forEach((task, found) -> {
+            if (!found.counts().isEmpty()) {
+                reports.put(task, found.counts());
+            }
+        });
+        KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
+        RunInput input = in.input(plan, markers, reports, seal, killSwitch);
+        RunVerifier.Result result = RunVerifier.verify(input);
+        if (in.tripOnMissedFailure() && !result.missedFailures().isEmpty()) {
+            killSwitch.trip(plan.selection(), result.missedFailures());
+        }
+        RunReceipt.write(in.output(), seal, input, result, planFile.sha256(), null);
+        conclude(input, result, failed(reports), "");
+    }
+
+    /** @throws GateFailedException if nothing says which class ran what, so that there is nothing to compare */
+    static SortedMap<String, TestOwners.Recorded> results(SortedMap<String, Path> junitXml,
+            SortedMap<String, Path> testOwners, SortedMap<String, String> markers) throws IOException {
+        SortedMap<String, TestOwners.Recorded> results = new TreeMap<>();
+        List<String> problems = new ArrayList<>();
         for (var entry : junitXml.entrySet()) {
             String task = entry.getKey();
             try {
-                SortedMap<String, TestCounts> found = TestOwners.results(task, entry.getValue(), testOwners.get(task),
-                        markers.get(task));
-                if (!found.isEmpty()) {
-                    reports.put(task, found);
-                }
+                results.put(task, TestOwners.gated(task, entry.getValue(), testOwners.get(task), markers.get(task)));
             } catch (TestOwnersException e) {
-                e.problems().forEach(problem -> ownerProblems.add("TEST_OWNERS: " + problem));
+                e.problems().forEach(problem -> problems.add("TEST_OWNERS: " + problem));
             }
         }
-        if (!ownerProblems.isEmpty()) {
-            // Nothing says which class ran what, so there is nothing to compare, and no receipt.
-            throw new GateFailedException(ownerProblems);
+        if (!problems.isEmpty()) {
+            throw new GateFailedException(problems);
         }
-        KillSwitch killSwitch = new KillSwitch(killSwitchFile, clock);
-        Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
-        WorkingTree tree = WorkingTree.capture(GitRepository.open(layout.repoRoot()),
-                plan.selection().baseCommit(), SourcesDigest.files(layout), switchFiles, path -> false);
-        RunInput input = new RunInput(plan, paths.project(), tree, tree.sourceFilesDigest(seal::fileDigest),
-                tree.localFileDigests(seal::fileDigest), seal.policy(), GraphJson.read(headGraphFile.reader()),
-                headGraphFile.sha256(), base, coverage, coverageSha256, toolchain, markers, reports,
-                infrastructureFailures, killSwitch.active());
-        RunVerifier.Result result = RunVerifier.verify(input);
-        if (tripOnMissedFailure && !result.missedFailures().isEmpty()) {
-            killSwitch.trip(plan.selection(), result.missedFailures());
-        }
-        RunReceipt.write(output, seal, input, result, planFile.sha256());
+        return results;
+    }
+
+    /**
+     * Says how the run ended.
+     *
+     * @param failed test task to its classes with a failure
+     * @param how    what follows the decision in the message about a run that passed
+     */
+    private void conclude(RunInput input, RunVerifier.Result result, SortedMap<String, SortedSet<String>> failed,
+            String how) {
+        SelectionDocument plan = input.plan();
         result.notices().forEach(notice -> out.accept("Note: " + notice));
         // With any other problem the run says nothing about the selection.
         boolean shadow = plan.mode().equals("shadow")
                 && result.problems().stream().allMatch(problem -> ABOUT_FAILURES.contains(problem.code()));
-        String check = shadow ? Summary.shadow(plan.selection(), failed(reports)) : null;
+        String check = shadow ? Summary.shadow(plan.selection(), failed) : null;
         if (!result.passed()) {
             if (check != null) {
                 out.accept(check);
             }
-            throw new GateFailedException(result.problems().stream()
-                    .map(problem -> problem.code() + ": " + problem.message()).toList());
+            throw new GateFailedException(messages(result.problems()));
         }
-        int executed = reports.values().stream().mapToInt(SortedMap::size).sum();
+        int executed = input.reports().values().stream().mapToInt(SortedMap::size).sum();
         out.accept("PASSED: " + Summary.number(executed, "test class") + " ran as planned ("
-                + plan.selection().decision() + ")");
+                + plan.selection().decision() + ")" + how);
         if (check != null) {
             out.accept(check);
         }
+    }
+
+    private static List<String> messages(List<Reason> problems) {
+        return problems.stream().map(problem -> problem.code() + ": " + problem.message()).toList();
+    }
+
+    /** Gives the verdict on a gate run in parts. No test runs for it. */
+    void verifyParts(StrictObject request) throws IOException {
+        Verification in = Verification.parse(request);
+        SortedMap<String, TestTaskSetup> testTasks = testTasks(request, in.layout());
+        SortedMap<String, SortedSet<String>> candidates = candidates(request, testTasks);
+        StrictObject run = request.object("run");
+        Path runDirectory = Request.path(run, "directory");
+        String runId = run.string("id");
+        SortedSet<String> unfinished = StrictObject.distinct(run.take("unfinished"), "unfinished");
+        run.end();
+        request.end();
+
+        RunDirectory directory = RunDirectory.of(runDirectory);
+        Snapshot planFile = directory.read(RunDirectory.PLAN);
+        GatePlan started = GateRun.plan(planFile, seal);
+        if (!started.recordingId().equals(runId)) {
+            throw new ConfigurationException("testGateRunId", "The run in " + runDirectory + " is "
+                    + started.recordingId() + ", and not " + runId + ". Is it the directory of an earlier run?");
+        }
+        GateRun.requireSamePlan(started, SelectionDocument.parse(Snapshot.read(in.selection())), testTasks,
+                digests(candidates));
+        GateParts parts = GateParts.read(directory, seal, started, planFile.sha256());
+        Selection selection = started.plan().selection();
+        SortedMap<String, SortedSet<String>> missed = parts.missedFailures(in.infrastructureFailures());
+        KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
+        // Before anything else can end this: a missing part does not make the selection right.
+        if (in.tripOnMissedFailure() && !missed.isEmpty()) {
+            killSwitch.trip(selection, missed);
+        }
+        SortedSet<String> withCandidates = tasksWith(candidates);
+        List<String> problems = new ArrayList<>(parts.check(unfinished, withCandidates));
+        if (!problems.isEmpty()) {
+            missed.forEach((task, tests) -> tests.forEach(test -> problems.add("MISSED_FAILURE: " + test + " failed in "
+                    + task + ", but the selector would not have chosen it.")));
+            throw new GateFailedException(problems);
+        }
+        parts.choose();
+        // A switch that this step tripped itself changes nothing here: only a full run has missed failures, and only a
+        // scoped one fails because of the switch.
+        RunInput input = in.input(started.plan(), parts.executions(), parts.results(), seal, killSwitch);
+        RunVerifier.Result verdict = RunVerifier.verify(input, missed, parts.tasksToFinish(withCandidates));
+        List<String> notices = new ArrayList<>(verdict.notices());
+        notices.addAll(parts.notices());
+        RunVerifier.Result result = new RunVerifier.Result(verdict.problems(), missed, notices);
+        // The receipt is about the plan that the parts followed, and that one belongs next to it.
+        Map<String, Object> plan = started.plan().document();
+        CanonicalJson.writeFile(in.selection(), plan);
+        RunReceipt.write(in.output(), seal, input, result, Digests.sha256(CanonicalJson.write(plan)),
+                parts.describe());
+        conclude(input, result, parts.failed(), " in " + Summary.number(parts.size(), "part"));
     }
 
     private static SortedMap<String, SortedSet<String>> failed(
@@ -720,8 +866,7 @@ final class Commands {
                 expectedHead, allowDirty != null && CanonicalJson.bool(allowDirty, "allowDirty"), modes,
                 new RepositoryPaths(layout).project()), seal);
         if (!result.accepted()) {
-            throw new GateFailedException(result.problems().stream()
-                    .map(problem -> problem.code() + ": " + problem.message()).toList());
+            throw new GateFailedException(messages(result.problems()));
         }
         out.accept("Receipt accepted: " + result.summary());
         result.notes().forEach(note -> out.accept("Note: " + note));

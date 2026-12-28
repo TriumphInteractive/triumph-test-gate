@@ -33,6 +33,6 @@ class RunStateTest {
     @Test
     void theIdOfAPartSaysThatItIsOne() {
         RunState complete = new RunState("1", Map.of(), Map.of(), Map.of(), null);
-        assertEquals("part-1", complete.withPart(Map.of()).id());
+        assertEquals("part-1", complete.asPart().id());
     }
 }

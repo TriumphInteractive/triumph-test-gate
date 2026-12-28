@@ -101,6 +101,12 @@ The output has `SCOPED: <n> of <m> test classes`, or `FULL: <CODE>: <message>` w
 - A plain `./gradlew test` is not gated.
 - For a release, don't read the receipt yourself. Run `./gradlew testGateCheckReceipt --commit <full commit id> --accept-mode authoritative`, and add `--require-hmac` if the job has `TEST_GATE_SEAL_KEY`. It fails unless `build/test-gate/receipt.json` is a passed run of that commit in that mode, with every test task of the build. It can't tell which job wrote the receipt, so run it only after the gate succeeded in the same job, on a fresh checkout, and never restore `build/test-gate` from a cache.
 
+If the selected tests take too long for one build, the gate can run in parts, each in its own checkout of the commit: `testGateStartParts`, then `testGateRunPart` for each part, then `testGateVerifyParts`, which writes the receipt. Rules for a script that does this:
+
+- Give each run a new directory (`-PtestGateRun`), outside of the checkout or ignored by Git, and keep the id that `testGateStartParts` prints for `-PtestGateRunId`.
+- Give the start and the last step the same mode. Give each class of `tests` in `plan.json` to exactly one part.
+- Never delete the file of a failed or broken try, and copy all of them back from other machines.
+
 ## Step 5: Diagnose
 
 The code after `FULL:` is the reason. The escalations page of the documentation has one entry for each code, with what to do.

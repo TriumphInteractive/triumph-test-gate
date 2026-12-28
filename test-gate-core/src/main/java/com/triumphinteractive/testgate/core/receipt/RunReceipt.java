@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import com.triumphinteractive.testgate.core.selection.WorkingTree;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -18,8 +19,9 @@ public final class RunReceipt {
     private RunReceipt() {
     }
 
-    public static void write(Path file, Seal seal, RunInput input, RunVerifier.Result result, String selectionSha256)
-            throws IOException {
+    /** @param parts the tries of a run in parts, or {@code null} for a run in one build */
+    public static void write(Path file, Seal seal, RunInput input, RunVerifier.Result result, String selectionSha256,
+            List<Map<String, Object>> parts) throws IOException {
         SelectionDocument plan = input.plan();
         Selection selection = plan.selection();
         Map<String, Object> json = new TreeMap<>();
@@ -54,6 +56,9 @@ public final class RunReceipt {
             inventory.put(task, tests);
         });
         json.put("executedInventory", inventory);
+        if (parts != null) {
+            json.put("parts", parts);
+        }
         CanonicalJson.writeFile(file, seal.seal(json));
     }
 }

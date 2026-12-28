@@ -5,7 +5,7 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.testing.Test;
 
-/** Which tests of one test task belong to a run: those of a plan, or those of a part of a split recording. */
+/** Which tests of one test task belong to a run: those of a plan, or those of one part of a run or recording. */
 interface ChosenTests {
 
     /** Everything, also tests that nobody named. */
@@ -29,6 +29,32 @@ interface ChosenTests {
     interface Source {
 
         ChosenTests read();
+
+        /** What the execution marker of the task gets: the id of the plan, of the recording, or of the part. */
+        String id();
+    }
+
+    /** What the state of the run says that this build has. */
+    // A plain class, because the configuration cache of older Gradle versions cannot restore records.
+    final class OfPart implements Source {
+
+        private final TaskRun run;
+        private final String path;
+
+        OfPart(TaskRun run, String path) {
+            this.run = run;
+            this.path = path;
+        }
+
+        @Override
+        public ChosenTests read() {
+            return run.assigned(path);
+        }
+
+        @Override
+        public String id() {
+            return run.id();
+        }
     }
 
     /** Skips a task that the run gives nothing, after the task has compared its complete setup. */

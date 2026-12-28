@@ -1,0 +1,136 @@
+= Run the Gate in Parts
+
+`testGateVerify` runs all selected tests in one build. If that takes too long, you can divide them over several builds, each in its own checkout of the same commit. One plan says what has to run, and one last build gives the verdict and writes the usual receipt.
+
+Your own script or CI pipeline is the orchestrator: it starts the builds, copies files if there are several machines, and decides which part gets which tests. The gate checks that nothing is missing, that nothing is there twice, and that a failure doesn't get lost.
+
+WARNING: This is new. Tests of this project run the gate for a small JUnit project in several parts, in copies of the checkout on one machine. No test uses several machines, or runs a Spring Boot or a Grails application in parts.
+
+On this page: <<steps,the three steps>>, <<example,a complete example>>, <<divide,how to divide>>, <<repeat,when a part fails>>, <<refused,what is refused>>, and <<limits,limits>>. To divide a recording, see xref:split-recordings.adoc[].
+
+[#steps]
+== The Three Steps
+
+. *Start.* `testGateStartParts` makes the plan and writes it to `plan.json` in a directory that you name. It prints the id of the run. No test runs.
+. *Run the parts.* The orchestrator writes one <<part-file,part file>> for each build. Each build runs `testGateRunPart`, which checks that its checkout is the one of the plan, runs its tests, and adds one file to the directory.
+. *Verify.* `testGateVerifyParts` makes the plan once more, compares it, reads the files of all parts, and writes `build/test-gate/receipt.json`. No test runs.
+
+The first and the last step need the baseline and the Git history, like `testGateVerify`. The parts need neither: a shallow clone of the commit is enough. If a task of your build writes an argument file for the test JVM, `testGatePreparePart` must xref:configuration.adoc#argument-files[depend on it]. All steps need a clean working tree. For uncommitted changes, make a temporary commit.
+
+[#example]
+== A Complete Example
+
+The project has the test tasks `test` and `integrationTest`. The directory of the run is `/work/run`. It must be missing or empty, and outside of the checkout or in a directory that Git ignores. Two more checkouts of the same commit are in `/work/a` and `/work/b`.
+
+Start, in the main checkout:
+
+[source,bash]
+----
+./gradlew testGateStartParts -PtestGateMode=shadow -PtestGateRun=/work/run
+----
+
+The build prints the id of the run, for example `0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e`. Keep it in your pipeline, and not only in the directory. With it the last step notices if it gets the directory of an earlier run.
+
+`tests` in `/work/run/plan.json` has what the parts have to run:
+
+[source,json]
+----
+"tests": {
+  ":integrationTest": ["com.example.CheckoutFlowTest"],
+  ":test": ["com.example.CartTest", "com.example.OrderTest", "com.example.PriceTest"]
+}
+----
+
+In shadow mode and in every other full run these are all test classes. In a scoped run they are only the selected ones. If the plan selects nothing, there is no `plan.json`, and the build says so: run `testGateVerify` then.
+
+[#part-file]
+Divide the classes. A part file has the same form as xref:split-recordings.adoc#part-file[in a split recording], and `recordingId` is the id of the run. `/work/a.json`:
+
+[source,json]
+----
+{
+  "schemaVersion": 1,
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "tests": {":test": ["com.example.CartTest", "com.example.OrderTest"]}
+}
+----
+
+`/work/b.json`:
+
+[source,json]
+----
+{
+  "schemaVersion": 1,
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "tests": {":test": ["com.example.PriceTest"], ":integrationTest": "*"}
+}
+----
+
+Run the parts. They can run at the same time, because each has its own checkout:
+
+[source,bash]
+----
+(cd /work/a && ./gradlew testGateRunPart -PtestGateRun=/work/run -PtestGatePart=/work/a.json)
+(cd /work/b && ./gradlew testGateRunPart -PtestGateRun=/work/run -PtestGatePart=/work/b.json)
+----
+
+A green part is no verdict. When all builds have ended, verify in the main checkout, with the same mode as at the start:
+
+[source,bash]
+----
+./gradlew testGateVerifyParts -PtestGateMode=shadow -PtestGateRun=/work/run \
+    -PtestGateRunId=0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e
+./gradlew testGateCheckReceipt --accept-mode shadow
+----
+
+Without `--accept-mode`, `testGateCheckReceipt` refuses the receipt of a run in shadow mode.
+
+If a part runs on another machine, copy `plan.json` there first, into an empty directory. After its builds have ended, copy *all* files `part-*.json` back, also those of failed and of broken builds.
+
+`-PtestGateMode` and `-PtestGateForceFull` belong to the start and to the last step. A part follows the plan and needs neither.
+
+[#divide]
+== How to Divide
+
+* Give each class of `tests` to exactly one part. `"*"` gives the whole task to one part. In a scoped run that means all selected classes of the task.
+* In a full run, a task that has classes in the project but none in `tests` must go to one part with `"*"`. The gate knows no test there, and only a complete run of the task can show that there is none.
+* Divide in the same way as the recording, if you divide that too. Test classes in one test JVM share contexts and static fields.
+
+[#repeat]
+== When a Part Fails
+
+If a test fails, the build of the part fails, and its file stays in the directory with the result. Never delete such a file.
+
+* *Repeat the part* with the same part file. The repeat adds a file. If it is green, and it ran every method of the failed classes at least as often as the failed try did, the run can pass. The receipt says which test failed first, and `testGateCheckReceipt` prints a note about it.
+* *A missed failure stays.* If the selector would not have chosen the test that failed, the last step fails and trips the xref:files.adoc#kill-switch[kill-switch], also if the repeat was green. This is what shadow mode is there to find.
+* *A failure outside of a test stays too*, for example in `@BeforeAll`. Nothing shows that the repeat ran what had failed. Start a new run.
+* *A build that broke off* leaves an unfinished file. The last step refuses it, because the build may still run. If you know that it doesn't, repeat the part and add `-PtestGateUnfinished=<attempt id>` to the last step. The message has the complete option. Separate several ids with commas. The receipt lists them.
+
+If only the last step fails, for example because a file was missing, run it again. The parts stay valid as long as the commit, the baseline, and the build are the same.
+
+[#refused]
+== What Is Refused
+
+A part stops before its tests unless its checkout is the one of the plan: the commit, the source files with their line endings, ignored files in source directories, the libraries, the Java, the options and filters of all test tasks, Gradle, the plugin, and the operating system. After the tests it checks the checkout again.
+
+The last step writes no receipt unless all of this is right:
+
+* The id and the plan are the ones of this run, and this checkout still makes the same plan.
+* The directory has only `plan.json`, the files `part-*.json`, and the directory `staging`, all unchanged. Links are not followed.
+* No file is missing that another part saw when it started.
+* Each class is in exactly one part, and no try is open.
+* `TEST_GATE_SEAL_KEY` is the same in all builds, or is set in none. See xref:ci-setup.adoc#hmac[HMAC].
+
+Then it checks the results like `testGateVerify`. xref:troubleshooting.adoc#gate-parts[Troubleshooting] lists the messages.
+
+A project does only one kind of run in a build. The three tasks don't work together with each other, with `testGateVerify`, or with a recording. One run is for one Gradle project: if several projects have the gate, name the project, as in `:app:testGateStartParts`, and give each a directory of its own.
+
+[#limits]
+== Limits
+
+* The gate can't miss a file that nobody else saw. If a part fails on one machine, its file is not copied, and the repeat runs somewhere else, the first failure is hidden. A key doesn't help against that. Copy the complete directory of each machine.
+* If the last step never runs, no kill-switch trips, whatever the parts found.
+* Tests of different parts never run together, so a failure that needs two classes in one test JVM may not show up.
+* Environment variables, JVM arguments, and services such as databases are not compared. They can differ between the checkouts, and one receipt speaks for all of them.
+* The file system of the directory must be able to replace a file in one step. A part checks this before its tests.
+* A test class can't be divided, and a single class of a part can't be repeated alone.

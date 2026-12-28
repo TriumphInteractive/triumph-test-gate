@@ -62,6 +62,8 @@ final class EngineProject {
     final List<String> otherGateFiles = new ArrayList<>();
     final Map<String, String> discovery = new TreeMap<>(Map.of("excludes", "[]"));
     final List<String> excluded = new ArrayList<>();
+    /** What the patterns of the second task leave out in addition. */
+    final List<String> excludedFromSecond = new ArrayList<>();
     final List<String> classpath = new ArrayList<>(List.of("junit.jar 1", "library.jar 2"));
     /** The path of the only test task. A test can rename it after the baseline was recorded. */
     String task = ":test";
@@ -667,6 +669,7 @@ final class EngineProject {
                 with("project", "").get("project"), "project").get("testClassDirs"), "testClassDirs");
         for (Map.Entry<String, Object> entry : directories.entrySet()) {
             Set<String> names = new TreeSet<>();
+            List<String> excluded = excludedFrom(entry.getKey());
             for (String directory : CanonicalJson.strings(entry.getValue(), entry.getKey())) {
                 if (Files.isDirectory(Path.of(directory))) {
                     Path classes = Path.of(directory).toRealPath();
@@ -683,12 +686,20 @@ final class EngineProject {
         return result;
     }
 
+    private List<String> excludedFrom(String testTask) {
+        List<String> names = new ArrayList<>(excluded);
+        if (testTask.equals(secondTask)) {
+            names.addAll(excludedFromSecond);
+        }
+        return names;
+    }
+
     private Map<String, Object> testTasks() {
-        Map<String, Object> setup = Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath);
-        Map<String, Object> tasks = new TreeMap<>(Map.of(task, setup));
+        Map<String, Object> tasks = new TreeMap<>(Map.of(task,
+                Map.of("discovery", discovery, "excluded", excluded, "classpath", classpath)));
         if (secondTask != null) {
-            tasks.put(secondTask, splitByTag ? Map.of("discovery", Map.of("includeTags", "[slow]"),
-                    "excluded", excluded, "classpath", classpath) : setup);
+            tasks.put(secondTask, Map.of("discovery", splitByTag ? Map.of("includeTags", "[slow]") : discovery,
+                    "excluded", excludedFrom(secondTask), "classpath", classpath));
         }
         return tasks;
     }

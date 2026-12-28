@@ -9,6 +9,7 @@ import com.triumphinteractive.testgate.core.selection.SelectionDocument;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
@@ -47,12 +48,29 @@ public final class RunVerifier {
     }
 
     public static Result verify(RunInput input) {
-        return new RunVerifier(input).verify();
+        SortedSet<String> tasks = new TreeSet<>();
+        input.plan().selection().selectedTests().forEach((task, tests) -> {
+            if (!tests.isEmpty()) {
+                tasks.add(task);
+            }
+        });
+        return new RunVerifier(input).run(null, tasks);
     }
 
-    private Result verify() {
+    /**
+     * For a run in parts, of which a part can have several tries.
+     *
+     * @param missed what the selector missed in any try, and not only in the results of the input
+     * @param tasks  the test tasks of which a part had to run something, so that they must have finished
+     */
+    public static Result verify(RunInput input, SortedMap<String, SortedSet<String>> missed,
+            SortedSet<String> tasks) {
+        return new RunVerifier(input).run(missed, tasks);
+    }
+
+    private Result run(SortedMap<String, SortedSet<String>> missedInParts, SortedSet<String> tasksToFinish) {
         boolean sameSources = checkInputs();
-        checkMarkers();
+        checkMarkers(tasksToFinish);
         checkExecution();
         reports.forEach((task, tests) -> tests.forEach((test, counts) -> {
             if (counts.failed() > 0) {
@@ -62,7 +80,9 @@ public final class RunVerifier {
         account.compare();
         problems.addAll(account.problems());
         notices.addAll(account.notices());
-        SortedMap<String, SortedSet<String>> missed = sameSources ? missedFailures() : new TreeMap<>();
+        SortedMap<String, SortedSet<String>> missed = missedInParts != null ? missedInParts
+                : sameSources ? missedFailures(selection, input.infrastructureFailures(), reports, finishedTasks())
+                : new TreeMap<>();
         missed.forEach((task, tests) -> tests.forEach(test -> problem("MISSED_FAILURE", test, test + " failed in "
                 + task + ", but the selector would not have chosen it.")));
         return new Result(List.copyOf(problems), missed, List.copyOf(notices));
@@ -131,10 +151,9 @@ public final class RunVerifier {
         return paths;
     }
 
-    private void checkMarkers() {
-        selection.selectedTests().forEach((task, tests) -> {
-            String planId = input.executions().get(task);
-            if (!tests.isEmpty() && planId == null) {
+    private void checkMarkers(SortedSet<String> tasksToFinish) {
+        tasksToFinish.forEach(task -> {
+            if (!input.executions().containsKey(task)) {
                 problem("TASK_NOT_EXECUTED", task, task + " did not run, or did not finish.");
             }
         });
@@ -201,7 +220,23 @@ public final class RunVerifier {
         return ofTask != null && ofTask.containsKey(test) && ofTask.get(test).tests() > 0;
     }
 
-    private SortedMap<String, SortedSet<String>> missedFailures() {
+    /** The tasks with the execution marker of this plan. */
+    private SortedSet<String> finishedTasks() {
+        SortedSet<String> tasks = new TreeSet<>(input.executions().keySet());
+        tasks.removeIf(task -> !input.plan().planId().equals(input.executions().get(task)));
+        return tasks;
+    }
+
+    /**
+     * The failures that show that the selector would have left out a test that it needed.
+     *
+     * @param infrastructureFailures test classes whose failures say nothing about the selection
+     * @param finished               test tasks whose results belong to the plan
+     * @return test task to test classes
+     */
+    public static SortedMap<String, SortedSet<String>> missedFailures(Selection selection,
+            Set<String> infrastructureFailures, SortedMap<String, SortedMap<String, TestCounts>> reports,
+            Set<String> finished) {
         SortedMap<String, SortedSet<String>> missed = new TreeMap<>();
         if (selection.naturalDecision() != Decision.SCOPED || selection.decision() != Decision.FULL) {
             return missed;
@@ -214,8 +249,8 @@ public final class RunVerifier {
                 }
             });
             failed.removeAll(selection.wouldSelect().getOrDefault(task, new TreeSet<>()));
-            failed.removeAll(input.infrastructureFailures());
-            if (!failed.isEmpty() && input.plan().planId().equals(input.executions().get(task))) {
+            failed.removeAll(infrastructureFailures);
+            if (!failed.isEmpty() && finished.contains(task)) {
                 missed.put(task, failed);
             }
         });
