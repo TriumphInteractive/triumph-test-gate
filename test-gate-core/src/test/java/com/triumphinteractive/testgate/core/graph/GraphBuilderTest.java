@@ -452,6 +452,10 @@ class GraphBuilderTest {
                         class ListOfBoth { def run(List cmd, List both) { cmd.execute(both) } }
                         class LiteralOfBoth { def run(cmd) { cmd.execute([[], new File('.')]) } }
                         class LibraryList { def run(cmd, lib.FrozenList env, File dir) { cmd.execute(env, dir) } }
+                        class LibraryReceiver { def run(lib.FrozenList cmd) { cmd.execute() } }
+                        class TupleReceiver { def run(Tuple2 cmd) { cmd.pipeline() } }
+                        class TupleOfEnvironment { def run(cmd, Tuple2 env, File dir) { cmd.execute(env, dir) } }
+                        class Settings { def run(cmd, ConfigObject options) { cmd.execute(options) } }
                         class LibraryMap { def run(cmd, lib.FrozenMap options) { cmd.execute(options) } }
                         class Strings { def run(String[] words) { words.execute() } }
                         class Unknown { def command; def run() { command.execute() } }

@@ -46,7 +46,7 @@ final class ProcessStarters {
 
     /** A list, also one of a library, or a type that a list also has. */
     private static final String LIST = "(Ljava/lang/(Object|Iterable|Cloneable);|Ljava/io/Serializable;|Ljava/util/[^;]+;"
-            + "|L[^;]+List;)";
+            + "|L[^;]+List;|Lgroovy/lang/Tuple\\d*;)";
 
     /**
      * Types of a dynamic call, as far as the code shows them, that can be one of these: a receiver that is a command or
@@ -57,8 +57,8 @@ final class ProcessStarters {
     private static final Pattern GROOVY_CALL = Pattern.compile(
             "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
                     + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w+|concurrent/\\w*(List|Queue|Deque)\\w*);"
-                    + "|\\[+(L[^;]+;|[A-Z]))"
-                    + "(|\\[Ljava/lang/Object;|L[^;]+Map;|" + LIST
+                    + "|L[^;]+List;|Lgroovy/lang/Tuple\\d*;|\\[+(L[^;]+;|[A-Z]))"
+                    + "(|\\[Ljava/lang/Object;|L[^;]+Map;|Lgroovy/util/ConfigObject;|" + LIST
                     + "|(\\[+L[^;]+;|" + LIST + ")"
                     + "(Ljava/lang/(Object|Comparable);|Ljava/io/(File|Serializable);))\\).*");
 
