@@ -41,7 +41,8 @@ public abstract class TestGateVerifyParts extends VerdictTask {
         getCurrentBuild().get().removeEarlierResult();
         RunFiles.delete(getReceiptFile().get().getAsFile());
         // A disabled or skipped testGatePlan leaves the plan of an earlier build, which can be the one of the run.
-        
+        getCurrentBuild().get().requireRun(PlannedTests.planId(getSelectionFile().get().getAsFile(),
+                getCurrentBuild().get()), getName(), "testGatePlan");
         RunState now = RunState.read(getRunState().get().getAsFile(), getCurrentBuild().get());
         Map<String, Object> request = request();
         request.put("testTasks", now.testTasks());
