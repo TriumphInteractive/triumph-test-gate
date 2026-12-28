@@ -356,6 +356,16 @@ class EndToEndTest {
                 shard().get("uncertain"));
     }
 
+    /** The test depends on the class of the project, although only the old version ran. */
+    @Test
+    void anOldVersionThatATestCompilesCountsAsTheClass() throws Exception {
+        run("OldVersionTest");
+
+        assertComplete(shard());
+        assertEquals(Set.of("OldVersionTest", "InSecond"), covered(shard(), "OldVersionTest"));
+        merge();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aChangedBodyWithTheOriginalResourceIsUncertain(boolean codeSource) throws Exception {

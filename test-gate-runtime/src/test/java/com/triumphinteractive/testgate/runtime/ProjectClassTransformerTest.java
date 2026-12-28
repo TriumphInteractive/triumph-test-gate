@@ -35,6 +35,7 @@ class ProjectClassTransformerTest {
     Path jars;
 
     private final List<String> uncertain = new ArrayList<>();
+    private final List<String> ifKept = new ArrayList<>();
     private final HitStore store = new HitStore();
     private byte[] small;
     private ProjectClassTransformer transformer;
@@ -46,7 +47,7 @@ class ProjectClassTransformerTest {
         Files.write(classes.resolve("p/Small.class"), small);
         Files.write(classes.resolve("p/Large.class"), classFile("p/Large", 65_535));
         transformer = new ProjectClassTransformer(
-                new ProjectClasses(List.of(classes, classes.resolve("missing"))), store, uncertain::add);
+                new ProjectClasses(List.of(classes, classes.resolve("missing"))), store, uncertain::add, ifKept::add);
     }
 
     @Test
@@ -147,7 +148,7 @@ class ProjectClassTransformerTest {
     @Test
     void aClassWithOtherCodeIsUncertainAndStillInstrumented() throws Exception {
         Files.write(classes.resolve("p/Type.class"), classFile("p/Type", false, "run"));
-        transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
+        transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add, ifKept::add);
 
         for (byte[] loaded : List.of(classFile("p/Type", false, "run", "<clinit>"),
                 classFile("p/Type", false, "run", "woven"), classFile("p/Type", false, "woven", "$jacocoInit"),
@@ -159,6 +160,23 @@ class ProjectClassTransformerTest {
         }
         assertNotNull(transform("p/Small", classFile("p/Small", 2)));
         assertTrue(uncertain.contains("Class p/Small was loaded with other code than its class file has"));
+    }
+
+    /** Only a class that Groovy compiled from a text, and it still matters if the start of a context keeps it. */
+    @Test
+    void aVersionOfAClassThatATestCompilesIsUncertainOnlyIfItIsKept() throws Exception {
+        Class<?> groovy = Class.forName("groovy.lang.GroovyClassLoader");
+        try (URLClassLoader compiler = (URLClassLoader) groovy.getConstructor().newInstance()) {
+            Class<?> compiled = (Class<?>) groovy.getMethod("parseClass", String.class).invoke(compiler, "class Any { }");
+            byte[] other = classFile("p/Small", 2);
+
+            assertNotNull(transformer.transform(compiled.getClassLoader(), "p/Small", null, null, other));
+            assertEquals(List.of(), uncertain);
+            assertEquals(List.of("Class p/Small was loaded with other code than its class file has"), ifKept);
+
+            transformer.transform(compiler, "p/Small", null, null, other);
+            assertEquals(ifKept, uncertain);
+        }
     }
 
     @Test

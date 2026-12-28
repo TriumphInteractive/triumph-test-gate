@@ -24,17 +24,23 @@ import java.util.function.Consumer;
  */
 final class ProjectClassTransformer implements ClassFileTransformer {
 
+    /** Defines what Groovy compiles from a text at run time, and nothing else. */
+    private static final String COMPILED_FROM_TEXT = "groovy.lang.GroovyClassLoader$InnerLoader";
+
     private final ProjectClasses project;
     private final Callbacks callbacks;
     private final HitStore store;
     private final Consumer<String> uncertain;
+    private final Consumer<String> uncertainIfKept;
 
-    ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain) {
+    ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain,
+            Consumer<String> uncertainIfKept) {
         this.project = project;
         this.callbacks = new Callbacks(project, Callbacks.entries(System.getProperty(Callbacks.SETTING), uncertain),
                 uncertain);
         this.store = store;
         this.uncertain = uncertain;
+        this.uncertainIfKept = uncertainIfKept;
     }
 
     @Override
@@ -63,7 +69,11 @@ final class ProjectClassTransformer implements ClassFileTransformer {
             if (original != null) {
                 methods = EntryInstrumenter.methods(original);
             } else {
-                uncertain.accept("Class " + className + " was loaded with other code than its class file has");
+                // A test that compiles an old or another version of a class has its own copy of it. The hits count
+                // under the name, so the test still depends on the class. The boot set has methods, which the class
+                // file may not have.
+                (loader.getClass().getName().equals(COMPILED_FROM_TEXT) ? uncertainIfKept : uncertain)
+                        .accept("Class " + className + " was loaded with other code than its class file has");
                 original = Files.readAllBytes(files.getFirst());
                 methods = EntryInstrumenter.methods(classFile);
             }

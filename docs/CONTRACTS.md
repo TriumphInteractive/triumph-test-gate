@@ -1382,6 +1382,10 @@ neither lines nor branches, only "was this method entered", so the recorder is a
   apart from the moved jumps and local variables. No instruction is accepted because it seems to have no effect. Tested with
   the agents 0.8.13 and 0.8.16, and with the instrumentation of 0.8.16 on libraries, including interfaces from before Java 8.
   Another version of JaCoCo that writes something else makes the recording uncertain.
+  Accepted as well (**Changed**): another version of a project class that a test compiles from a text with Groovy, for example the
+  one of an earlier release for a test of an upgrade (class loader `GroovyClassLoader$InnerLoader`). Its hits count under the name of the
+  class, so the test depends on the class file. Defined while a context starts, it makes the recording uncertain
+  (`anOldVersionThatATestCompilesCountsAsTheClass`, `aVersionOfAClassThatATestCompilesIsUncertainOnlyIfItIsKept`).
   Everything else calls `uncertain`, also load-time weaving and other agents that change project classes before the recorder.
   Inline mocks of Mockito change classes after it and need no exception (tested with 5.23.0).
 - Segments are switched by swapping the hit array, never by clearing it. Old arrays are read again before the shard is
@@ -1760,11 +1764,12 @@ that these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`,
 because a `LinkedList` is a `Deque` too), and there is no argument, one that can be a map, or two. For `exec` the
 receiver is `Runtime`, a closure, which passes the call on, or of unknown type. A receiver with any other static type,
 such as a typed `Sql`, does not count, and neither does a class of the project that extends a list. Where the call has no
-type, the code of the method gives one (**Changed**, `Operands`): the declared type of the variable, parameter, or field, a text, a created object, or
+type, the code of the method gives one (**Changed**, `Operands`): the declared type of the variable, parameter, or field, a text, a created object (also one that a dynamic call creates), or
 a cast. A single argument counts if it can be a map, a list, or an array of objects, because Groovy spreads a list that
 holds the environment and the directory. Two arguments count only if they can be an environment and a directory. A receiver of unknown type that is read from a variable or
-a property with a name that ends in `sql` (`execute`) or that is `js` (`exec`, the browser of Geb) does not count: that is a
-decision by the name, so a command in a variable `sql` is not seen. Of 6,172 Groovy classes in the libraries
+a property with a name that ends in `sql`, `statement`, or `stmt` (`execute`) or that is `js` (`exec`, the browser of Geb) does not count: that is a
+decision by the name, so a command in a variable `sql` is not seen. `exec` without an argument does not count, because every `Runtime.exec` has one, and
+neither does a call of a method of the superclass. Of 6,172 Groovy classes in the libraries
 of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. Classic call sites, which Grails
 uses by default, show less, and the same rule applies to what they show (**Changed**: every call of such a name counted,
 also `service.execute(a, b, c)`): the number of arguments, the declared type of a field that is the receiver, and an
