@@ -10,6 +10,7 @@ Nothing has been released yet. The first planned version is `0.1.0`:
 
 - Test selection from a static bytecode graph and method-entry recordings per test class. `policy.bodyChanges` chooses how far a change reaches: with `'recorded'` the recording alone decides about changed method bodies and pages, and the walk from other changes ends at the first classes and pages that ran in the recording. With `'graph'` every connection counts.
 - Spring Boot adapter: method-level boot isolation with shared contexts, observed by the recorder without a Spring test listener or context customizer, and view graphs.
+- Split recordings: `testGateListTests`, `testGateRecordPart`, and `testGateMergeParts` make one baseline from a recording that is divided over several builds.
 - Grails adapter: GSP, layout, tag library, and URL mapping graphs.
 - Fail-closed policy with reason codes, append-only test verification, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.
 - Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25. See [COMPATIBILITY.md](COMPATIBILITY.md) for what is verified.

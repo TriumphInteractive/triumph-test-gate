@@ -1,6 +1,7 @@
 * xref:index.adoc[Introduction]
 * xref:getting-started.adoc[Getting started]
 * xref:ci-setup.adoc[CI setup]
+* xref:split-recordings.adoc[Split a recording]
 * xref:troubleshooting.adoc[Troubleshooting]
 * xref:escalations.adoc[Escalations]
 * xref:configuration.adoc[Configuration]

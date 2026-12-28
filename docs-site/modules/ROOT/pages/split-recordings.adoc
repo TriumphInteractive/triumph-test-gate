@@ -1,0 +1,147 @@
+= Split a Recording
+
+A recording normally runs in one build. If that takes too long, you can divide it over several builds, each in its own checkout of the same commit. The last build makes one baseline of all parts.
+
+Your own script or CI pipeline is the orchestrator: it starts the builds, and it decides which part gets which tests. The gate checks that nothing is missing and that nothing is there twice.
+
+WARNING: This is new. Tests of this project record a small JUnit project in three parts, in copies of the checkout on one machine, and get the same baseline as in one build. No test records a Spring Boot or a Grails application in parts yet, and none uses several machines.
+
+On this page: <<steps,the four steps>>, <<example,a complete example>>, <<divide,how to divide>>, <<refused,what is refused>>, and <<limits,limits>>.
+
+[#steps]
+== The Four Steps
+
+. *List.* `testGateListTests` writes the test classes of each test task to `build/test-gate/tests.json`. The file also has a new id for this recording.
+. *Divide.* The orchestrator writes one <<part-file,part file>> for each build.
+. *Record.* Each build runs `testGateRecordPart` with its part file, and leaves two files in `build/test-gate/part/`. This is no baseline yet.
+. *Merge.* One build runs `testGateMergeParts` with the list and all parts. It compiles the project, runs no test, and writes the baseline.
+
+Each step needs a clean checkout of the same commit. Keep the list, the part files, and the collected parts outside of the checkout, or in a directory that Git ignores, such as `build/`.
+
+[#part-file]
+=== The Part File
+
+[source,json]
+----
+{
+  "schemaVersion": 1,
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "tests": {
+    ":test": ["com.example.CartTest", "com.example.OrderTest"],
+    ":integrationTest": "*"
+  }
+}
+----
+
+* `recordingId` is the one from `tests.json`.
+* `tests` has the test tasks of this part. Name the classes as `tests.json` does.
+* `"*"` gives the whole task to this part.
+* A task that you don't name runs no test in this build.
+
+One part file is for one Gradle project. If several projects of a build have the gate, divide and record each of them on its own, for example with `:app:testGateRecordPart`.
+
+[#example]
+== A Complete Example
+
+The project has the test tasks `test` and `integrationTest`. The orchestrator uses the directory `/work/recording`, and two more checkouts of the same commit in `/work/a` and `/work/b`.
+
+List the tests, in the main checkout:
+
+[source,bash]
+----
+./gradlew testGateListTests
+mkdir -p /work/recording/parts
+cp build/test-gate/tests.json /work/recording/tests.json
+----
+
+`tests.json` now has for example:
+
+[source,json]
+----
+{
+  "commitSha": "6f1c0c1d5a1f0f0f5d3b7f0e8a5f5f1f4a3c2b1d",
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "schemaVersion": 1,
+  "tests": {
+    ":integrationTest": ["com.example.CheckoutFlowTest"],
+    ":test": ["com.example.CartTest", "com.example.OrderTest", "com.example.PriceTest"]
+  }
+}
+----
+
+Divide them. `/work/recording/a.json`:
+
+[source,json]
+----
+{
+  "schemaVersion": 1,
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "tests": {":test": ["com.example.CartTest", "com.example.OrderTest"]}
+}
+----
+
+`/work/recording/b.json`:
+
+[source,json]
+----
+{
+  "schemaVersion": 1,
+  "recordingId": "0b0f8f0e-5f0e-4c35-9d0b-6f7f4c7c5b0e",
+  "tests": {":test": ["com.example.PriceTest"], ":integrationTest": "*"}
+}
+----
+
+Record both parts. The builds can run at the same time, because each has its own checkout:
+
+[source,bash]
+----
+(cd /work/a && ./gradlew testGateRecordPart -PtestGateCollect=true -PtestGatePart=/work/recording/a.json)
+cp -r /work/a/build/test-gate/part /work/recording/parts/a
+
+(cd /work/b && ./gradlew testGateRecordPart -PtestGateCollect=true -PtestGatePart=/work/recording/b.json)
+cp -r /work/b/build/test-gate/part /work/recording/parts/b
+----
+
+Merge them, in the main checkout:
+
+[source,bash]
+----
+./gradlew testGateMergeParts -PtestGateTests=/work/recording/tests.json -PtestGateParts=/work/recording/parts
+----
+
+The baseline is now in `.test-gate/baseline/`, in the same format as after `testGateMergeCoverage`. xref:ci-setup.adoc#storage[Keep it] in the same way.
+
+If the build of a part fails, repeat that part alone. The other parts stay valid. If the commit changes, start again with the list.
+
+[#divide]
+== How to Divide
+
+* Give each class of the list to exactly one part.
+* A task that has classes in the project, but none in the list, must go to one part with `"*"`. The gate knows no test there, and only a complete run can show that there is none.
+* Divide like the complete run of your tests does. Test classes in one test JVM share its Spring contexts, its static fields, and its caches, so what is recorded depends a little on which classes run together. Record again when the division changes. The same is true for `maxParallelForks`.
+* Give classes that need the same context to the same part. That is also faster.
+
+[#refused]
+== What Is Refused
+
+A part checks everything that a complete recording checks. If a test fails, or a test JVM ends too early, there is no part.
+
+`testGateMergeParts` writes no baseline, and keeps the old one, unless all of this is right:
+
+* Each class of the list is in exactly one part.
+* The list and all parts belong to one recording. A part that an earlier recording left is refused, also at the same commit.
+* The commit, the source files, the libraries, the Java, the options of the test tasks, Gradle, the plugin, and the operating system are the same everywhere.
+* The directory has one directory for each part and nothing else. Each part has exactly `coverage.json` and `part.json`, unchanged. Links are not followed.
+* `TEST_GATE_SEAL_KEY` is the same in all builds, or is set in none. See xref:ci-setup.adoc#hmac[HMAC].
+
+xref:troubleshooting.adoc#split[Troubleshooting] lists the messages.
+
+A build does only one kind of run: `testGateVerify`, `testGateMergeCoverage`, `testGateRecordPart`, or `testGateMergeParts`.
+
+[#limits]
+== Limits
+
+* A test class can't be divided. All of its tests run in one part.
+* A part from another operating system can't be used. A part from a checkout with other line endings can be refused.
+* An absolute path in a JUnit option or in a xref:configuration.adoc#compared-properties[compared system property] differs between two checkouts. Use a relative path.
+* Only the recording can be divided. `testGateVerify` still runs all selected tests in one build.

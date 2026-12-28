@@ -309,6 +309,9 @@ These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
 |===
 |Task |Purpose
 |`testGateMergeCoverage` |With `-PtestGateCollect=true`: runs all controlled tests with the recorder and writes a new baseline
+|`testGateListTests` |Writes the test classes of a xref:split-recordings.adoc[split recording] to `build/test-gate/tests.json`. Runs no test
+|`testGateRecordPart` |With `-PtestGateCollect=true` and `-PtestGatePart=<file>`: records one part of a split recording into `build/test-gate/part/`
+|`testGateMergeParts` |With `-PtestGateTests=<file>` and `-PtestGateParts=<directory>`: writes a new baseline from all parts. Runs no test
 |`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `build/test-gate/receipt.json`
 |`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision. Alone it is a preview: it runs no test and deletes nothing else. As a part of `testGateVerify` it first xref:troubleshooting.adoc#deleted[deletes the receipt and the JUnit XML reports] of the run before it
 |`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
@@ -326,12 +329,17 @@ All of them are in the group `test gate` of `./gradlew tasks`. xref:files.adoc[F
 |===
 |Name |Effect
 |`-PtestGateMode=...` |The <<mode-property,mode>>. Default `authoritative`
-|`-PtestGateCollect=true` |Records. `testGateMergeCoverage` needs it, and `testGateVerify` rejects it
+|`-PtestGateCollect=true` |Records. `testGateMergeCoverage` and `testGateRecordPart` need it, and `testGateVerify` and `testGateMergeParts` reject it
+|`-PtestGatePart=<file>` |The xref:split-recordings.adoc#part-file[part file] for `testGateRecordPart`. No other task accepts it
+|`-PtestGateTests=<file>` |The `tests.json` for `testGateMergeParts`
+|`-PtestGateParts=<directory>` |For `testGateMergeParts`: has one directory for each part, and nothing else
 |`-PtestGateForceFull=true` |Requests a full run, with the reason `FORCED`
 |`TEST_GATE_SEAL_KEY` (environment) |Key for the optional HMAC. An empty value counts as no key. A recording, a gate run, and the check of a receipt need the same value. See xref:ci-setup.adoc#hmac[HMAC]
 |===
 
-The last two properties are `false` if they are absent. A property without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
+`testGateCollect` and `testGateForceFull` are `false` if they are absent. One of them without a value, as in `-PtestGateForceFull`, counts as `true`. Any other value than `true` and `false` fails the build.
+
+A relative path in `testGatePart`, `testGateTests`, or `testGateParts` starts at the directory of the Gradle project that has the gate, and not at the current directory.
 
 [#test-tasks]
 == What the Gate Expects of the Build

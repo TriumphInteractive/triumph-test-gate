@@ -17,6 +17,8 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 |`build/test-gate/selection.json` |The <<selection,plan>> of the last `testGatePlan` |Useful as a CI artifact
 |`build/test-gate/receipt.json` |The <<run-receipt,receipt of the last gate>> |Yes, archive it with the build
 |`build/test-gate/graph.json` |The static graph of the current code |No
+|`build/test-gate/tests.json` |The <<tests-list,list of the tests>> for a xref:split-recordings.adoc[split recording] |Until the parts are merged
+|`build/test-gate/part/coverage.json`, `part.json` |One <<part-receipt,part>> of a split recording. The next recording of a part deletes both |Until the parts are merged
 |`build/test-gate/run.json`, `shards/`, `executions/`, `recording/`, `reports/` |Working files of one build. `reports/` has the gate's own copy of the JUnit XML reports of each test task. `executions/` has a marker for each test task that finished, and xref:troubleshooting.adoc#test-owners[its results with the classes that ran them] |No
 |===
 
@@ -24,7 +26,7 @@ The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#ba
 
 `graph.json` has `schemaVersion` 4, `coverage.json` has 3, the results in `executions/` have 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
 
-WARNING: `coverage.json`, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
+WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 
 The xref:configuration.adoc#rules[rules] do not apply to the baseline, the kill-switch file, and the audit log, wherever they are, and they do not make the working tree count as changed. A committed baseline that differs from the one at the baseline commit still appears in `changedFiles`. The kill-switch file and the audit log never do.
 
@@ -174,6 +176,43 @@ xref:how-it-works.adoc#verification[Verification] says what `PASSED` covers.
 |`commitSha` |The commit that was recorded. The diff of every later plan starts here
 |`coverageSha256`, `graphSha256` |Digests of the other two baseline files
 |`testClasses` |The number of recorded test classes
+|`toolchain` |See <<toolchain>>
+|`sealAlgorithm`, `seal` |See <<seal>>
+|===
+
+[#tests-list]
+== The List of the Tests: `tests.json`
+
+`testGateListTests` writes this file for a xref:split-recordings.adoc[split recording].
+
+[cols="1,3",options="header"]
+|===
+|Member |Meaning
+|`recordingId` |A new random id. All parts of one recording have it
+|`commitSha` |The commit that all parts have to record
+|`tests` |The classes that may be tests, by test task. A class that the patterns of its task leave out is not there. A task without such a class has an empty list
+|===
+
+The file has no seal. `testGateMergeParts` makes the lists itself and refuses a file with others.
+
+The xref:split-recordings.adoc#part-file[part file] has `schemaVersion` 1, `recordingId`, and `tests`. You write it yourself. Every other member is refused.
+
+[#part-receipt]
+== The Receipt of a Part: `part.json`
+
+It stands beside the `coverage.json` of the part, which has the format of a baseline and only the results of this part. Neither file is a baseline.
+
+[cols="1,3",options="header"]
+|===
+|Member |Meaning
+|`type` |`PART`
+|`recordingId` |The one of the part file
+|`attemptId` |A random id of this build. Two copies of one part have the same
+|`commitSha` |The commit that was recorded
+|`tests` |What the part was given, as in the part file
+|`candidates` |A digest of the names of the class files that each test task looked at
+|`graphSha256` |Digest of the graph, as a baseline would have it
+|`coverageSha256` |Digest of the `coverage.json` beside it
 |`toolchain` |See <<toolchain>>
 |`sealAlgorithm`, `seal` |See <<seal>>
 |===

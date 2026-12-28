@@ -1859,6 +1859,10 @@ optional inputs are `null`. All members are required.
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
 | `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
+| `merge` with the optional `part` {`recordingId`, `tests` {task: [classes] or `"*"`}, `output`} | the same without `outputGraph` and `outputReceipt`, and `candidates` {task: [class files]} | one part of a split recording: `outputCoverage` and the receipt `part.output` (section 12) |
+| `list-tests` | `headGraph`, `gateFiles` [paths], `testTasks` as in `plan`, `output` | `tests.json` (section 12) |
+| `start-part` | `headGraph`, `gateFiles` [paths], `testTasks` as in `plan`, `part` (the part file), `output` | what a part has of each task: {`recordingId`, `tests` {task: {`all`, `given` [classes], `others` [classes]}}} |
+| `merge-parts` | `headGraph`, `gateFiles` [paths], `tests` (`tests.json`), `parts` (directory), `testTasks` as in `plan`, `candidates` {task: [class files]}, `failWithoutTests` [tasks], optional recording `policy` (below), `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
 | `explain` | `headGraph`, `baseline`, `file`, `test` | explanation on stdout; a source file of a class also reaches the tests that read class files, shown as `file:... -> route:project-classes -> ...` |
@@ -2257,7 +2261,7 @@ notes, explanation) is one line, for all exit codes. A line break, a tab, or ano
 can come from a glob, a file name, or a setting of a test task, is written as in a Java string (`\n`, `\t`,
 `\u001b`).
 
-**No result of an earlier run (Changed).** `graph`, `plan`, and `verify` delete the file named by `output` as the
+**No result of an earlier run (Changed).** `graph`, `plan`, `verify`, `list-tests`, and `start-part` delete the file named by `output` as the
 first thing after the request was read as JSON, before the schema version or any other member is looked at. So a
 request with a wrong or missing member, and every later failure, leaves no graph, selection, or receipt of an earlier
 run behind. Only what can be such a result is deleted: a regular file at an absolute path (a relative path, a
@@ -2265,8 +2269,8 @@ directory, and a link are left alone; the command then fails where it checks or 
 string of the request, at any depth, is the same path, the command deletes nothing and fails with exit code 3: it
 would read what it has just deleted, or overwrite one of its inputs. If the old file cannot be deleted (on Windows a
 file that another program holds open), the command fails with exit code 3 and names it. A request that is no JSON
-object, or has no usable `output`, names no file to delete. `merge` is the exception on purpose: it keeps the old
-baseline until the new one is complete.
+object, or has no usable `output`, names no file to delete. `merge` and `merge-parts` are the exception on purpose: they
+keep the old baseline until the new one is complete. `merge` with `part` deletes the old receipt of a part before its first check.
 
 **Modes.** `preflight` and `authoritative` are the same to the engine: both select, escalate, and verify in the same way.
 The mode is only written to `selection.json` and to the receipt, so that whoever accepts a receipt as evidence can
@@ -2692,6 +2696,7 @@ named as limits in this section.
   the graph. That an excluded task is among them is only what 9.0.0, 9.4.1, and 9.9.4 do, which a test checks; so the
   plugin asks the task itself as well where Gradle allows it.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
+  The tasks of a split recording and what they exclude are in section 12 (**New**).
 - `testGate.mode` defaults to the Gradle property `testGateMode` (`-PtestGateMode=shadow`, or
   `ORG_GRADLE_PROJECT_testGateMode` in the environment), and without it to `authoritative`. So the mode can change
   without an edit of a build file, which is a reason for a full run. A build script that sets another mode than the
@@ -2822,10 +2827,10 @@ named as limits in this section.
 - Text files LF, JSON canonical, paths with forward slashes and relative to the repository root.
 - Never claim more than what a test in this repository proves.
 
-## 12. Split recordings (**Planned**, nothing of this section is implemented)
+## 12. Split recordings (**Implemented**, proof not complete)
 
-A recording happens in one build today, so a suite that is spread over several Gradle builds, in other checkouts or on
-other machines, cannot be recorded. This section is the target. Reviewed once (2026-12-27); the findings are worked in.
+A recording with `testGateMergeCoverage` happens in one build. A suite that is spread over several Gradle builds, in other
+checkouts, is recorded in parts. The proof list at the end of this section says what tests show and what is open.
 
 - **The gate is told which classes a part has, and applies that itself.** With `--tests` nobody could tell a class without
   tests from one that no build ran. With an assignment, completeness is a comparison of sets.
@@ -2835,7 +2840,9 @@ other machines, cannot be recorded. This section is the target. Reviewed once (2
 
 **1. The list.** `testGateListTests` writes `build/test-gate/tests.json`: a new `recordingId`, the commit, and for each
 participating task the test classes of the head graph, those that may be tests included, without those that the
-patterns leave out. The orchestrator divides the list. How it packs, orders, and dispatches is its own business.
+patterns leave out. The orchestrator divides the list. How it packs, orders, and dispatches is its own business. The working
+tree must be clean. The list has no seal: `testGateMergeParts` makes the lists again and compares them, and only the
+`recordingId` is taken from the file.
 
 **2. A part file** is written by the orchestrator, one for each build:
 
@@ -2844,25 +2851,30 @@ patterns leave out. The orchestrator divides the list. How it packs, orders, and
 ```
 
 `"*"` is all of a task, unfiltered. A task that is not named gets nothing. A class twice, a task that does not take part, a class
-that the list of this checkout does not have, an empty list, and an unknown member are refused.
+that the list of this checkout does not have, an empty list, a file that names no task (`{}`), and an unknown member are refused.
+One file is for one Gradle project. Like `tests.json` and the parts, it must lie outside of the checkout or in a place that Git
+ignores, such as `build/`: another file makes the working tree dirty.
 
 **3. Recording a part:** `testGateRecordPart -PtestGateCollect=true -PtestGatePart=<part file>`, output in
 `build/test-gate/part/`. Rules on top of those of a recording:
 
-- The part file is read once, by `testGatePrepareRecording`. What it says is in the state of the run from then on, and everything later
+- The part file is read once, by the engine (`start-part`) for `testGatePrepareRecording`, before any test. A wrong file and a dirty
+  working tree stop the build there.  What it says is in the state of the run from then on, and everything later
   uses that: the filter, the comparison of the candidates after the tests, and the result. A part file that is replaced meanwhile
   changes nothing.
 - A task runs its assigned classes, and also **every candidate that the list does not have**. Such a class is a helper as far
   as the graph knows, so it has no result and costs nothing. If an engine finds tests in it that the graph does not know, it has a
   result without an assignment, and the part is refused with the advice to give the whole task to one part (`"*"`).
+  A nested class belongs to the longest name of the list that encloses it.
 - A task without an assignment does not run, but compares its setup, as in a gate run. An assigned class may turn out to
-  have no tests, as in a complete recording.
+  have no tests, as in a complete recording. So a part turns `failOnNoDiscoveredTests` off, and `failOnNoMatchingTests` for
+  a task of which it has only some classes. `testGateMergeParts` makes up for it: rule 7 below.
 - `testGateRecordPart` makes the checks of `merge` for the assigned tasks, against the class files, the pages, and the graph of
   this checkout. A failed, uncertain, or incomplete part ends here, so the orchestrator can repeat that part alone.
 - The output is `coverage.json` (the baseline that `merge` would write, for the assigned classes only) and `part.json`: schema version, type
-  `PART`, `recordingId`, an own id for this attempt, commit, the digest of the graph as a baseline would have it, the toolchain with the
+  `PART`, `recordingId`, an own id for this attempt (`attemptId`), commit, the digest of the graph as a baseline would have it, the toolchain with the
   recording policy, the setups of all tasks (they are in `coverage.json`), the candidates of each task as a digest, the assignment, the digest of
-  `coverage.json`, and a seal as a receipt has. `part.json` is written last, after an old one was deleted at the start.
+  `coverage.json`, and a seal as a receipt has. `part.json` is written last, after the old files were deleted at the start.
 
 **4. The baseline:** `testGateMergeParts -PtestGateTests=<tests.json> -PtestGateParts=<directory with one directory for each
 part>`, in a clean checkout of the same commit. It compiles, builds the graph, describes the setup of each task, runs
@@ -2870,15 +2882,18 @@ no test, and refuses unless all of this holds:
 
 1. `tests.json` is for `HEAD`, and its lists are those that this checkout makes itself. The working tree is clean.
 2. Every entry of the directory is a directory with exactly the two files. Each seal and digest is right, and with
-   `TEST_GATE_SEAL_KEY` an unsealed part is refused. No link is followed.
+   `TEST_GATE_SEAL_KEY` a part that is not sealed with this key is refused. No link is followed, and the directory itself is none.
 3. Each part has the `recordingId` of the list. The id is new for each recording, so a part that an earlier one left at the same commit
    is refused. No two parts have the same id of an attempt.
 4. Each part has the commit, the graph digest, the toolchain, the setups, the candidates, and the digests of the source files that this checkout
    has. The graph digests decide what a later plan sees as a change, so equal graphs are enough: the raw bytes of a class may
    differ by what the graph leaves out.
 5. Each class of the list is assigned exactly once for its task. A class in no part or in two is named, and so is `"*"` next to
-   another assignment. A task with candidates but without a test in the list has to be given to one part as `"*"`.
+   another assignment. A task with candidates but without a test in the list has to be given to one part as `"*"`. A task
+   without candidates can be given like that or be left out.
 6. No part has a result of a class that it was not assigned.
+7. A task in which no part found a test is refused if Gradle would fail it for that in a recording in one build
+   (`failOnNoDiscoveredTests`, `failOnNoMatchingTests`).
 
 The baseline is the union, with the task as part of every key that has it today: `bootMethods` by task and class, `initialized`,
 `contextTests`, and the coverage over all parts, and each class of the inventory from its one part. It is written as
@@ -2886,6 +2901,9 @@ The baseline is the union, with the task as part of every key that has it today:
 
 **The kinds of run exclude each other.** `testGateVerify`, a recording with `testGateMergeCoverage`, `testGateRecordPart`, and `testGateMergeParts` do not
 work in one build, `-PtestGatePart` without `testGateRecordPart` fails, and `testGateMergeCoverage` refuses a state of the run that has an assignment.
+`testGateMergeParts` also refuses `-PtestGateCollect=true`. The property `testGatePart` is one for the whole build. A project
+that the build does nothing with accepts it if `testGateRecordPart` of another project is planned. With isolated projects it cannot look
+there and accepts it, and nothing of the gate runs in it then.
 
 **What a split changes in a recording.** The union has what happened in the parts, and nothing else. A test JVM pauses, resumes, or
 evicts a context only if other test classes run in the same JVM, and a static initializer credits the code that it calls to the
@@ -2896,7 +2914,7 @@ is missing if they are apart; and a class that reads a value which another class
 behind it, with `policy.bodyChanges = 'recorded'`.
 
 **Not covered.** Two halves of one test class in different parts. Parts from another operating system, Java, or library version, or from
-checkouts with other line endings: the setups or the graphs differ, and the part is refused with the difference. A setup with
+checkouts with other line endings: the toolchain, the setups, the source files, or the graphs differ, and the part is refused with the difference. A setup with
 an absolute path in a JUnit option or a compared system property differs between directories: use a relative one. Code
 that a test runs in a JVM of its own, which no recording sees: such a test belongs into `policy.canaries`.
 
@@ -2904,10 +2922,28 @@ that a test runs in a JVM of its own, which no recording sees: such a test belon
 binds the setups and candidates that it was made for, dirty working trees, and a repeated part that must not hide the failed first
 try from the shadow check. Until then, an orchestrator can read `selection.json` of a preview (`testGatePlan`), and no receipt vouches for what it runs.
 
-**Proof that is needed before "Planned" goes away:** a recording in one build and one in three parts, from copies of the
-checkout in different directories, give the same inventory; a plan from the parts leaves out no test that catches a mutant of the Spring Boot and
-Grails catalogs; pages that are compiled at run time are translated in each checkout; a suite apart from its member, one class in two
-tasks, a part in which all tests are excluded by tags, a task without classes; and one test for each way to refuse: class
-missing, class twice, class with tests that the graph does not know, another commit, a dirty tree, another library, another
-Java, a changed, a missing, and an additional file in a part, a part of an earlier recording of the same commit, a part file that is replaced
-after the start, a failed test, a killed test JVM, a wrong key, and each pair of kinds of run in one build.
+**Proof that is needed.** "Engine" is `SplitRecordingTest`, which gives the engine the files that a test JVM and Gradle would leave.
+"Plugin" is `RealEngineSplitRecordingTest` and `RealEngineRecordPartTest` (plugin, engine, and recorder on a small JUnit project), and
+`SplitRecordingRulesTest` (command lines). All copies of the checkout were on one machine.
+
+Shown:
+
+- A recording in one build and one in three parts, from copies of the checkout in different directories, give the same three
+  files, byte for byte, also with the jar of the project on the class path of a suite. A plan from the parts selects the test
+  that only the recording connects with the change, and that test fails (engine, plugin).
+- A suite apart from its member, a part in which all tests are excluded by tags, and a task without classes (plugin). One class in two tasks
+  (engine, plugin).
+- Refused by the last step: a class in no part, a class in two, another commit, a dirty tree, another library, another Java, a changed, a
+  missing, and an additional file in a part, a part of an earlier recording of the same commit, the same part twice, a link, and a wrong
+  key (engine). A class in no part, and a task in which no part found a test, also in the plugin.
+- Refused where the part runs: a class with tests that the graph does not know, a failed test, a killed test JVM, and a task that is disabled
+  or gets another class path although the part has nothing of it (plugin).
+- A part file that is replaced after the start changes nothing, and one with other content works from the configuration cache (plugin).
+- Each pair of kinds of run in one build is refused (plugin).
+
+Open:
+
+- A plan from the parts leaves out no test that catches a mutant of the Spring Boot and Grails catalogs. No test records a Spring
+  Boot or a Grails application in parts yet.
+- Pages that are compiled at run time are translated in each checkout.
+- Parts from different machines.

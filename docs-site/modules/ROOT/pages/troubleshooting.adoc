@@ -17,6 +17,7 @@ Start with the last lines of the build output, below `What went wrong`. The gate
 |`Configuration error (...): ...`, or `The test gate engine ended with exit code 3` |<<engine>>
 |`The test gate failed (check-receipt):`, `There is no receipt at ...`, or `Participating test tasks missing from the checked plan` |<<check-receipt>>
 |`> Task :testGateMergeCoverage FAILED`, or a recording that stops earlier |<<recording>>
+|`Part ... cannot be used: ...`, `No part has ...`, or another message about parts |<<split>>
 |`... the recorder cannot follow that` |<<uncertain-async>>
 |Another message about the test gate, mostly before any test runs |<<build>>
 |A report, a receipt, or a plan is gone |<<deleted>>
@@ -268,6 +269,7 @@ A controlled task makes this comparison in every run, even if the plan selects n
 [cols="2,3",options="header"]
 |===
 |Option |What to do
+|`testGatePart` |The part file is wrong. See <<split>>
 |`policy.canaries`, `policy.sourceReadingTests` with `... is not a test class of this project` |Give the fully qualified name of a top-level test class of a controlled test task
 |`policy.disabledRules` |Use one of the ids that the message lists. See xref:configuration.adoc#rules[built-in rules]
 |`policy.perCallCallbacks` with `Invalid callback` |Write each entry as `a.b.Type.method` or `a.b.Type.*`, without white space. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
@@ -377,6 +379,32 @@ A recording must be complete and certain, or there is no baseline. The old basel
 
 `No tests ran in ... test classes` after a successful recording is information, not a failure: those classes had nothing to run, for example because their tags are excluded.
 
+[#split]
+=== A Split Recording Fails
+
+A part of a xref:split-recordings.adoc[split recording] can fail with each message above. Then only this part has to run again. These messages are about the division:
+
+[cols="3,3",options="header"]
+|===
+|The output says |What to do
+|`Configuration error (testGatePart): ... cannot be used` |The part file is not there, or it is no valid JSON of the xref:split-recordings.adoc#part-file[described form]
+|`The list of this checkout does not have ... of ...` |The part file has a class that is no test class of that task. Make the list and the parts from one commit
+|`Test class ... ran, but it was not given to this part` |A test engine found tests in a class that the gate doesn't know as a test. Give the whole task to one part, with `"*"`
+|`The list of the tests is for the commit ...`, or `The list of the tests is not the one of this checkout` |Run `testGateMergeParts` in a checkout of the commit of the list, with the same build
+|`There is no directory ... with the parts`, or `The directory ... has no part` |`-PtestGateParts` must name a directory that has one directory for each part. It can't be a link
+|`Part ... cannot be used: it has the files ...`, or `it is not a directory` |Copy exactly `coverage.json` and `part.json` of each part into a directory of its own, and put nothing else there
+|`Part ... cannot be used: coverage.json is not the one that part.json describes` |The two files are from different builds, or one is damaged. Copy or record the part again
+|`Part ... cannot be used: part.json is not acceptable: ...` |The file was changed, or `TEST_GATE_SEAL_KEY` was not the same in both builds
+|`Part ... cannot be used: it belongs to the recording ...` |The part is from an earlier recording. Empty the directory of the parts before each recording
+|`Part ... cannot be used: it is the same one as ...` |One part was copied twice
+|`Part ... cannot be used: it was recorded with another toolchain`, or `the setup of ... was another one there` |The message names the difference, for example a library or the Java. Use the same environment for all parts and for the merge
+|`Part ... cannot be used: these files were others there, or had other line endings` |Use checkouts of one commit with the same Git settings. A file that Git ignores counts too, if it is in a source directory
+|`Part ... cannot be used: its graph is not the one of this checkout`, or `... looked at other class files there` |The compiled classes differ although the sources are the same. Run `./gradlew clean` in both checkouts, and look for a compiler or a generator whose output depends on the machine
+|`No part has these test classes of ...`, or `... is in more than one part` |Correct the division: each class belongs to exactly one part
+|`No part has ... The gate knows no test in its classes` |Give that task to one part with `"*"`
+|`No part found a test in ...` |Every test of that task was missing or left out. Gradle fails such a task in one build too. If it is right, set `failOnNoDiscoveredTests = false` on the task
+|===
+
 [#uncertain-async]
 === The Recorder Can't Follow a Result
 
@@ -435,12 +463,15 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`Only the test gate may set testgate.perCallCallbacks` |Remove that system property from the test task, and use `testGate.policy.perCallCallbacks`. With the configuration cache, the message can stand below another one about the cache
 |`-PtestGateCollect must be true or false`, also for `-PtestGateForceFull` |Pass `true` or `false`
 |`testGateMergeCoverage needs -PtestGateCollect=true` |Add the property
+|`testGateRecordPart needs ...`, `testGateMergeParts needs ...` |Add the properties that the message names. See xref:split-recordings.adoc#example[the example]
+|`-PtestGatePart works only with testGateRecordPart` |Remove the property, or run `testGateRecordPart`
 |`testGateVerify and -PtestGateCollect=true do not work in one build` |Record and gate in two builds
+|`... and ... do not work in one build: each of them is a run of its own` |Use one build for each of these tasks
 |`testGateExplain needs --file, --test, or both` |Pass at least one of them. See <<explain>>
 |`testGateClearKillSwitch needs --reason "what was wrong and how it was fixed"` |Pass the reason. It goes to the audit log
 |`--tests ... does not work together with the test gate`, or `Unknown command-line option '--tests'` |Remove the option. The plan decides which tests run. For one test, use a plain `./gradlew test --tests ...`
 |`The test gate needs :test, which -x excludes`, also for `:compileJava` and other tasks |Don't exclude tasks that the gate needs. To leave a test task out, xref:ci-setup.adoc#developers[take it out of `testTasks`]
-|`testGateVerify cannot accept this run: :integrationTest did not compare itself with the plan in this build` |The task is disabled, or a condition skipped it. Every task of `testTasks` must take part in every run. Let it run, or take it out of `testTasks`
+|`testGateVerify cannot accept this run: :integrationTest did not compare itself with the plan in this build`, or the same with `testGateRecordPart` and `the recording` |The task is disabled, or a condition skipped it. Every task of `testTasks` must take part in every run. Let it run, or take it out of `testTasks`
 |`The test gate ran ... for testGateVerify, but that task did not run`, or `testGatePlan selected tests for testGateVerify, but that task did not run` |`testGateVerify` is disabled, or a condition skipped it. In a gate run the tests do not fail the build themselves, so nothing checked them. Let it run
 |`... needs the work of ... in this build, but that task did not run`, `... needs the graph of this build, but testGateGraph did not run`, `The test gate has no ... Did a task of it fail or not run?`, or `The test gate is active, but there is no plan at ...` |An earlier task of the gate did not run in this build. Run `testGateVerify`, not single tasks of it, and skip none of them
 |`A condition skipped :compileJava` |A task that writes classes or resources was skipped by `onlyIf` or `enabled = false`. Let it run. A task that is up to date is fine
