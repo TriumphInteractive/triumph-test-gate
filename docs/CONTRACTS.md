@@ -1006,7 +1006,9 @@ No callbacks are:
   nothing that a library declares. The compiler writes methods named `call` into the closures of statically compiled
   code, which do override those of `Closure`: a class that the compiler wrote for a closure (superclass `Closure`,
   interface `GeneratedClosure`) has no callback, and a subclass of `Closure` that is written by hand can have some
-  (**Changed**, `aClosureThatTheCompilerWroteIsNoCallback`);
+  (**Changed**, `aClosureThatTheCompilerWroteIsNoCallback`). So a result that a library keeps, for example a
+  `FutureTask` around a closure, belongs to the test that computed it, as for a lambda. This is one of the known limits
+  below;
 - what the Groovy compiler writes: the methods of `GroovyObject`, `$getStaticMetaClass`, the bridges of a trait
   (`@Traits.TraitBridge`), and the accessors of the fields of a trait (`$Trait$FieldHelper`);
 - three more kinds of methods that the Groovy compiler writes and that have no code of the project (**Changed**): the
@@ -1696,7 +1698,8 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    a difference (**Changed**): if only bodies changed and `memberDigest` in the graph is the same for each class of the unit, it does not.
    That digest has all fields and methods without their bodies, also the private ones and those of the compiler. New and changed closures
    and new and removed anonymous classes count only for a test that also ran a class that lists nested classes (`getNestMembers`,
-   `getDeclaredClasses`, an edge of kind `inspects` to `route:nested-types`): whoever else has such an object ran
+   `getDeclaredClasses`, an edge of kind `inspects` to `route:nested-types`). The members of a closure in an annotation are part of the
+   digest of the annotated class, because the annotation gives its class to everyone (`reflectionSeesTheMembersOfAClosureInAnAnnotation`): whoever else has such an object ran
    the code around it, which the recording shows (`reflectionSeesNothingNewIfTheMembersAreTheSame`). The mark is on a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
    (`TypeInspectors`). That is a call of `getDeclaredFields`, `getFields`, `getDeclaredMethods`, `getMethods`,
    `getRecordComponents`, or `getPermittedSubclasses` of `Class`, in Groovy also one without the type of the receiver and the
@@ -1758,7 +1761,8 @@ because a `LinkedList` is a `Deque` too), and there is no argument, one that can
 receiver is `Runtime`, a closure, which passes the call on, or of unknown type. A receiver with any other static type,
 such as a typed `Sql`, does not count, and neither does a class of the project that extends a list. Where the call has no
 type, the code of the method gives one (**Changed**, `Operands`): the declared type of the variable, parameter, or field, a text, a created object, or
-a cast. Two arguments count only if they can be an environment and a directory. A receiver of unknown type that is read from a variable or
+a cast. A single argument counts if it can be a map, a list, or an array of objects, because Groovy spreads a list that
+holds the environment and the directory. Two arguments count only if they can be an environment and a directory. A receiver of unknown type that is read from a variable or
 a property with a name that ends in `sql` (`execute`) or that is `js` (`exec`, the browser of Geb) does not count: that is a
 decision by the name, so a command in a variable `sql` is not seen. Of 6,172 Groovy classes in the libraries
 of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. Classic call sites, which Grails

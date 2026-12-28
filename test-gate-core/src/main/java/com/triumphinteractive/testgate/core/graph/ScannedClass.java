@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Function;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
@@ -64,7 +65,9 @@ final class ScannedClass {
 
     final String shapeDigest;
     final String concreteShapeDigest;
-    final String memberDigest;
+    private final Set<String> annotationValues;
+    private final String ownMemberDigest;
+    private String memberDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
     final SortedSet<String> fields = new TreeSet<>();
@@ -159,7 +162,9 @@ final class ScannedClass {
         this.shapeDigest = digests.shape(access);
         this.concreteShapeDigest = (access & Opcodes.ACC_ABSTRACT) == 0 ? null
                 : digests.shape(access & ~Opcodes.ACC_ABSTRACT);
-        this.memberDigest = digests.members();
+        this.ownMemberDigest = digests.members();
+        this.memberDigest = ownMemberDigest;
+        this.annotationValues = digests.annotationValues();
         this.methodDigests = digests.methods();
         this.uses = references.uses;
         this.nest = references.nest;
@@ -187,6 +192,26 @@ final class ScannedClass {
         this.privateMember = LocalTestDouble.privateMember(node, self);
         this.plainConstructor = LocalTestDouble.plainConstructor(node, outerName);
         this.localCalls = LocalTestDouble.calls(node, this);
+    }
+
+    /** What reflection shows of the members, see {@link ClassInfo#memberDigest}. */
+    String memberDigest() {
+        return memberDigest;
+    }
+
+    /**
+     * Whoever reads an annotation gets the class of a closure in it, without running or listing anything. So the members
+     * of that class count as members of this one.
+     *
+     * @param sameOutput gives the class with a name from the same output directory, or {@code null}
+     */
+    void addClosuresOfAnnotations(Function<String, ScannedClass> sameOutput) {
+        for (String value : new TreeSet<>(annotationValues)) {
+            ScannedClass closure = sameOutput.apply(value);
+            if (closure != null && "groovy/lang/Closure".equals(closure.superName)) {
+                memberDigest = Digests.sha256(memberDigest + value + closure.ownMemberDigest);
+            }
+        }
     }
 
     /** One byte budget shared by all parallel readers and all class directories of a build. */

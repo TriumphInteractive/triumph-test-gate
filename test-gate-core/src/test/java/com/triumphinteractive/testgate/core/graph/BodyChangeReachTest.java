@@ -377,6 +377,28 @@ class BodyChangeReachTest {
         assertEquals(Set.of("p.UnitTest", "p.NestedTest"), selected(unit));
     }
 
+    /** ContextTest gets the class of the closure from the annotation, without running Unit or listing nested classes. */
+    @Test
+    void reflectionSeesTheMembersOfAClosureInAnAnnotation() throws Exception {
+        String unit = "src/main/groovy/p/Unit.groovy";
+        String code = "package p; @Rule({ String s -> true }) class Unit { def one() { [1] } }";
+        project.write(unit, code)
+                .write("src/main/java/p/Rule.java", "package p; @java.lang.annotation.Retention("
+                        + "java.lang.annotation.RetentionPolicy.RUNTIME) public @interface Rule { Class<?> value(); }")
+                .write("src/main/groovy/p/Processor.groovy", """
+                        package p; class Processor { static int of() {
+                            return Unit.class.getAnnotation(Rule.class).value().getDeclaredMethods().length; } }""");
+        tests("""
+                class UnitTest { @Test void test() { new Unit(); } }
+                class ContextTest { @Test void test() { Processor.of(); } }""");
+        ran("p.UnitTest", "p/UnitTest", "p/Unit");
+        ran("p.ContextTest", "p/ContextTest", "p/Processor");
+        project.write(unit, code.replace("[1]", "[2]")).compile();
+        assertEquals(Set.of("p.UnitTest"), selected(unit));
+        project.write(unit, code.replace("String s", "Integer s")).compile();
+        assertEquals(coverage.keySet(), selected(unit));
+    }
+
     /** Mid belongs to the unit of the changed class and inherits from it, and the class below it is in another file. */
     @Test
     void newStaticMethodReachesCallersThroughANestedSubclass() throws Exception {

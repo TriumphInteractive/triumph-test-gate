@@ -405,7 +405,9 @@ class GraphBuilderTest {
                     + type + " { }").write("src/test/java/yes/" + name.replace('/', '_') + ".java",
                     "package yes; class " + name.replace('/', '_') + " { Object o = new " + name.replace('/', '.') + "(); }");
         }
-        project.library("org/apache/tools/ant/taskdefs/Javac.java",
+        project.library("lib/FrozenList.java", "package lib; public interface FrozenList<T> extends java.util.List<T> { }")
+                .library("lib/FrozenMap.java", "package lib; public interface FrozenMap<K, V> extends java.util.Map<K, V> { }")
+                .library("org/apache/tools/ant/taskdefs/Javac.java",
                         "package org.apache.tools.ant.taskdefs; public class Javac { }")
                 .write("src/main/java/yes/Java.java", """
                         package yes;
@@ -445,6 +447,12 @@ class GraphBuilderTest {
                         class Words { def run() { ['ls', '-l'].execute() } }
                         class Options { def run() { ['ls'].execute(dir: 'x') } }
                         class Environment { def run() { 'ls'.execute([], new File('.')) } }
+                        class NullWithCast { def run(cmd) { cmd.execute((List) null, new File('.')) } }
+                        class UnknownWithCast { def run(cmd, a, b) { cmd.execute((List) a, (File) b) } }
+                        class ListOfBoth { def run(List cmd, List both) { cmd.execute(both) } }
+                        class LiteralOfBoth { def run(cmd) { cmd.execute([[], new File('.')]) } }
+                        class LibraryList { def run(cmd, lib.FrozenList env, File dir) { cmd.execute(env, dir) } }
+                        class LibraryMap { def run(cmd, lib.FrozenMap options) { cmd.execute(options) } }
                         class Strings { def run(String[] words) { words.execute() } }
                         class Unknown { def command; def run() { command.execute() } }
                         class Safe { def command; def run() { command?.execute() } }
@@ -517,6 +525,7 @@ class GraphBuilderTest {
                             def run(db, a, b) { db.execute('select ?', [a]) + db.execute("select ${a}", b) + db.execute(a, [b]) }
                             def later(db, String text) { db.execute(text) }
                         }
+                        class Casts { def run(db, a, b) { db.execute((String) a, (Map) b) + db.execute((String) a) } }
                         class Texts { def run(sql, b) { sql.execute("select ${b}") + sql.execute { b } } }
                         class Query { def execute(String text) { text } }
                         class Own { def execute() { 1 } }

@@ -43,8 +43,8 @@ final class TestDefinitions {
                 Collections.unmodifiableSortedSet(features),
                 abstractType ? digest(definitions, type -> type.concreteShapeDigest) : null,
                 Collections.unmodifiableSortedSet(fields),
-                definitions.values().stream().anyMatch(type -> type.memberDigest == null) ? null
-                        : digest(definitions, type -> type.memberDigest));
+                definitions.values().stream().anyMatch(type -> type.memberDigest() == null) ? null
+                        : digest(definitions, ScannedClass::memberDigest));
     }
 
     /** The output labels make a swap visible. A missing method participates too. */

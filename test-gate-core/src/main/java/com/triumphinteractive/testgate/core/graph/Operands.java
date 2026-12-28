@@ -33,6 +33,8 @@ final class Operands {
 
     static final String OBJECT = "Ljava/lang/Object;";
     static final String CALL_SITE = "org/codehaus/groovy/runtime/callsite/CallSite";
+    /** Groovy puts an argument with a cast into one of these, with the class of the cast. */
+    private static final String WRAPPER = "Lorg/codehaus/groovy/runtime/wrappers/Wrapper;";
     private static final Type OBJECTS = Type.getType("[Ljava/lang/Object;");
     private static final int DEPTH = 4;
 
@@ -91,7 +93,7 @@ final class Operands {
         for (int i = 0; i < types.length; i++) {
             Operand found = operand(frame.getStack(first + i), DEPTH);
             String declared = types[i].getDescriptor();
-            result.add(declared.equals(OBJECT) ? found : new Operand(declared, found.name));
+            result.add(declared.equals(OBJECT) || declared.equals(WRAPPER) ? found : new Operand(declared, found.name));
         }
         return result;
     }
@@ -136,6 +138,11 @@ final class Operands {
     private Operand result(MethodInsnNode call, int depth) {
         Frame<SourceValue> frame = frames[positions.get(call)];
         String type = objectType(call.desc);
+        if (type.equals(WRAPPER)) {
+            Set<AbstractInsnNode> casts = frame == null ? Set.of() : frame.getStack(frame.getStackSize() - 1).insns;
+            return new Operand(casts.size() == 1 && casts.iterator().next() instanceof LdcInsnNode cast
+                    && cast.cst instanceof Type to ? to.getDescriptor() : OBJECT, null);
+        }
         if (frame == null || Type.getArgumentCount(call.desc) >= frame.getStackSize()) {
             return new Operand(type, null);
         }

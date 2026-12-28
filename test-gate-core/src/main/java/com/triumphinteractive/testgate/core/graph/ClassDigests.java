@@ -79,6 +79,8 @@ final class ClassDigests {
     private final Map<String, String> bodies = new HashMap<>();
     private final Set<String> inProgress = new HashSet<>();
     private final boolean page;
+    /** Internal names of the types that the annotations have as values. Groovy puts the class of a closure there. */
+    private final Set<String> annotationValues = new HashSet<>();
     private final GroovyTables tables;
 
     ClassDigests(ClassNode node) {
@@ -90,6 +92,11 @@ final class ClassDigests {
         }
         this.page = isPage(node);
         this.tables = new GroovyTables(node);
+    }
+
+    /** Complete after {@link #shape} and {@link #members}. */
+    Set<String> annotationValues() {
+        return Set.copyOf(annotationValues);
     }
 
     SortedMap<String, String> methods() {
@@ -235,6 +242,9 @@ final class ClassDigests {
     }
 
     private void annotationValue(Text text, Object value) {
+        if (value instanceof Type type && type.getSort() == Type.OBJECT) {
+            annotationValues.add(type.getInternalName());
+        }
         switch (value) {
             case AnnotationNode nested -> annotation(text, nested);
             case List<?> items -> {

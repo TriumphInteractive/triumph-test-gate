@@ -35,7 +35,10 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head, boolean sharesN
                     || !before.methodDigests().equals(after.methodDigests())
                     || !before.supertypes().equals(after.supertypes())
                     || !before.annotations().equals(after.annotations())
-                    || before.testClass() != after.testClass()) {
+                    || before.testClass() != after.testClass()
+                    // Also those of a closure in an annotation. A graph of an older format has no digest.
+                    || before.memberDigest() != null && after.memberDigest() != null
+                            && !before.memberDigest().equals(after.memberDigest())) {
                 changed.add(new ChangedClass(name, before, after,
                         before != null && after != null && relatives.shareAName(before, after)));
             }

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -187,6 +188,13 @@ public final class GraphBuilder {
                 read[i] = e;
             }
         });
+        Map<String, ScannedClass> sameOutput = new HashMap<>();
+        for (Object result : read) {
+            if (result instanceof ScannedClass type) {
+                sameOutput.put(type.name, type);
+            }
+        }
+        sameOutput.values().forEach(type -> type.addClosuresOfAnnotations(sameOutput::get));
         for (int i = 0; i < read.length; i++) {
             if (read[i] instanceof IOException failure) {
                 throw failure;
@@ -237,7 +245,7 @@ public final class GraphBuilder {
                     Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest,
                     testClass || !type.fieldAnnotations.isEmpty()
                             ? Collections.unmodifiableSortedSet(type.fields) : Collections.emptySortedSet(),
-                    type.memberDigest));
+                    type.memberDigest()));
         }
         return names;
     }
