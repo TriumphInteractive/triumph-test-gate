@@ -1003,7 +1003,10 @@ No callbacks are:
 - a method that only a type of the JDK declares (`Supplier.get`, `Comparator.compare`, `toString`);
 - a method without a result;
 - a lambda, a method reference, and a Groovy closure. They are methods of the class that makes them, or override
-  nothing that a library declares;
+  nothing that a library declares. The compiler writes methods named `call` into the closures of statically compiled
+  code, which do override those of `Closure`: a class that the compiler wrote for a closure (superclass `Closure`,
+  interface `GeneratedClosure`) has no callback, and a subclass of `Closure` that is written by hand can have some
+  (**Changed**, `aClosureThatTheCompilerWroteIsNoCallback`);
 - what the Groovy compiler writes: the methods of `GroovyObject`, `$getStaticMetaClass`, the bridges of a trait
   (`@Traits.TraitBridge`), and the accessors of the fields of a trait (`$Trait$FieldHelper`);
 - three more kinds of methods that the Groovy compiler writes and that have no code of the project (**Changed**): the

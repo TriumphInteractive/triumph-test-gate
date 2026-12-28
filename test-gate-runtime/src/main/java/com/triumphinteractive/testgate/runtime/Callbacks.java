@@ -282,6 +282,9 @@ final class Callbacks {
      */
     Set<String> of(byte[] classFile, ClassLoader loader) {
         ClassReader reader = new ClassReader(classFile);
+        if (isGeneratedClosure(reader)) {
+            return Set.of();
+        }
         Set<String> own = candidates(reader);
         if (own.isEmpty()) {
             return Set.of();
@@ -302,6 +305,16 @@ final class Callbacks {
         Set<String> result = new TreeSet<>(own);
         result.retainAll(inherited);
         return result;
+    }
+
+    /**
+     * Whether the Groovy compiler wrote the class for a closure. In statically compiled code such a class has methods
+     * named {@code call}, which override those of {@code Closure}. They only pass the call on, and a closure is often
+     * around a whole request or a whole test. A subclass of {@code Closure} that is written by hand has no such mark.
+     */
+    private static boolean isGeneratedClosure(ClassReader reader) {
+        return "groovy/lang/Closure".equals(reader.getSuperName())
+                && List.of(reader.getInterfaces()).contains("org/codehaus/groovy/runtime/GeneratedClosure");
     }
 
     private final class Walk {

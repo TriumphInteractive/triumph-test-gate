@@ -7,9 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -614,6 +617,38 @@ class CallbacksTest {
         returnNull(writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_BRIDGE | Opcodes.ACC_SYNTHETIC, "save",
                 "()Ljava/lang/Object;", null, null));
         return writer.toByteArray();
+    }
+
+    /**
+     * Compiled Groovy code, because the methods named call are in the closures of statically compiled code only. A
+     * window around such a closure would put everything that runs inside of it into the boot set.
+     */
+    @Test
+    void aClosureThatTheCompilerWroteIsNoCallback() throws Exception {
+        List<Path> roots = new ArrayList<>();
+        for (String root : System.getProperty("sample.classes").split(File.pathSeparator)) {
+            roots.add(Path.of(root));
+        }
+        List<URL> urls = new ArrayList<>();
+        for (String library : System.getProperty("sample.libraries").split(File.pathSeparator)) {
+            urls.add(Path.of(library).toUri().toURL());
+        }
+        ProjectClasses samples = new ProjectClasses(roots);
+        Callbacks callbacks = new Callbacks(samples);
+        int closuresWithCall = 0;
+        try (URLClassLoader libraries = new URLClassLoader(urls.toArray(new URL[0]), getClass().getClassLoader())) {
+            for (String name : samples.names()) {
+                if (name.startsWith("sample/StaticClosures$_")) {
+                    byte[] classFile = Files.readAllBytes(samples.files(name).getFirst());
+                    closuresWithCall += EntryInstrumenter.methods(classFile).stream()
+                            .anyMatch(method -> method.startsWith("call(")) ? 1 : 0;
+                    assertEquals(Set.of(), callbacks.of(classFile, libraries), name);
+                }
+            }
+            byte[] own = Files.readAllBytes(samples.files("sample/StaticClosures$OwnClosure").getFirst());
+            assertEquals(Set.of("call()Ljava/lang/Object;"), callbacks.of(own, libraries));
+        }
+        assertTrue(closuresWithCall > 0, "the compiler writes a method named call into a closure");
     }
 
     /** Such a getter has no code that an edit could change, and it calls nothing. */
