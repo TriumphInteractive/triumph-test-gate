@@ -34,26 +34,40 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
     private static final String ADVICE = " The test gate reads this before the tests start. Set it while the build is "
             + "configured, not in doFirst or in another task action.";
 
+    /** The id gets the form by which the engine knows a part. What the tests leave has it, too. */
     public RunState withPart(Map<?, ?> given) {
-        return new RunState(id, testTasks, candidates, classFiles, given);
+        return new RunState("part-" + id, testTasks, candidates, classFiles, given);
     }
 
-    public void write(File file) {
+    /** Writes what the whole run goes by from now on. */
+    public void write(File file, CurrentBuild build) {
         Map<String, Object> json = new TreeMap<>(Map.of("id", id, "testTasks", testTasks, "candidates", candidates,
                 "classFiles", classFiles));
         if (part != null) {
             json.put("part", part);
         }
-        Json.write(file.toPath(), json);
+        String text = Json.text(json);
+        Json.writeText(file.toPath(), text);
+        build.prepared(file, text);
     }
 
-    public static RunState read(File file) {
+    /** Reads what {@link #write} wrote in this build, and nothing else. */
+    public static RunState read(File file, CurrentBuild build) {
         if (!file.isFile()) {
             throw new GradleException("The test gate has no " + file + ". Did a task of it fail or not run?");
         }
-        Map<?, ?> json = Json.read(file);
+        String text = Json.readText(file);
+        build.requirePrepared(file, text);
+        return parse(file, text);
+    }
+
+    static RunState parse(File file, String text) {
+        Map<?, ?> json = Json.parse(file, text);
+        if (json.containsKey("part") && !(json.get("part") instanceof Map<?, ?>)) {
+            throw new GradleException("The part in " + file + " is not a JSON object.");
+        }
         return new RunState((String) json.get("id"), byTask(json.get("testTasks")), byTask(json.get("candidates")),
-                byTask(json.get("classFiles")), json.get("part") instanceof Map<?, ?> part ? part : null);
+                byTask(json.get("classFiles")), (Map<?, ?>) json.get("part"));
     }
 
     /** What this part of a recording has of a test task. */

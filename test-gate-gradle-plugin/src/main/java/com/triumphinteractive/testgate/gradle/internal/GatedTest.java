@@ -23,7 +23,7 @@ public final class GatedTest {
         TestChecks.check(test);
         test.usesService(build);
         test.onlyIf("the test gate selected tests for this task",
-                new ChosenTests.HasTests(new OfPlan(selection, path), path, run, build));
+                new ChosenTests.HasTests(new OfPlan(selection, path, build), path, run, build));
         AroundTests.add(test, new ApplySelection(selection, path, run, build),
                 new WriteMarker(selection, path, run, build));
     }
@@ -33,15 +33,17 @@ public final class GatedTest {
 
         private final File selection;
         private final String path;
+        private final Provider<CurrentBuild> build;
 
-        OfPlan(File selection, String path) {
+        OfPlan(File selection, String path, Provider<CurrentBuild> build) {
             this.selection = selection;
             this.path = path;
+            this.build = build;
         }
 
         @Override
         public ChosenTests read() {
-            return PlannedTests.read(selection, path);
+            return PlannedTests.read(selection, path, build.get());
         }
     }
 
@@ -68,7 +70,7 @@ public final class GatedTest {
             test.setIgnoreFailures(true);
             // A selected class can turn out to have no tests. testGateVerify knows which ones may.
             test.getFilter().setFailOnNoMatchingTests(false);
-            PlannedTests.read(selection, path).narrow(test);
+            PlannedTests.read(selection, path, build.get()).narrow(test);
         }
     }
 
@@ -90,7 +92,7 @@ public final class GatedTest {
         public void execute(Task task) {
             // From here on the build is green only if testGateVerify has its say: these tests could not fail it.
             build.get().gatedTestsRan(path);
-            PlannedTests planned = PlannedTests.read(selection, path);
+            PlannedTests planned = PlannedTests.read(selection, path, build.get());
             run.afterTests((Test) task, planned::includes, planned.planId());
         }
     }

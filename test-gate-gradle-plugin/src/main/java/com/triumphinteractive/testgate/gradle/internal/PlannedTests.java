@@ -17,17 +17,30 @@ import org.gradle.api.GradleException;
  */
 public record PlannedTests(String planId, boolean full, Set<String> tests) implements ChosenTests {
 
-    /** The id that the engine gave the plan. Each plan has another one. */
-    public static String planId(File selection) {
-        return planId(selection, json(selection));
+    /** The engine has just made the plan of this build. Every later step must find the same one. */
+    public static void planned(File selection, CurrentBuild build) {
+        String text = text(selection);
+        build.prepared(selection, text);
+        build.runStarted(planId(selection, Json.parse(selection, text)));
     }
 
-    private static Map<?, ?> json(File selection) {
+    /** The id that the engine gave the plan. Each plan has another one. */
+    public static String planId(File selection, CurrentBuild build) {
+        return planId(selection, json(selection, build));
+    }
+
+    private static Map<?, ?> json(File selection, CurrentBuild build) {
+        String text = text(selection);
+        build.requirePrepared(selection, text);
+        return Json.parse(selection, text);
+    }
+
+    private static String text(File selection) {
         if (!selection.isFile()) {
             throw new GradleException("The test gate is active, but there is no plan at " + selection
                     + ". Did testGatePlan fail?");
         }
-        return Json.read(selection);
+        return Json.readText(selection);
     }
 
     private static String planId(File selection, Map<?, ?> json) {
@@ -40,7 +53,7 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) imple
     /** What the reasons of the plan with a code say. */
     public static List<String> reasons(File selection, String code) {
         List<String> result = new ArrayList<>();
-        if (json(selection).get("escalations") instanceof Collection<?> reasons) {
+        if (Json.parse(selection, text(selection)).get("escalations") instanceof Collection<?> reasons) {
             for (Object reason : reasons) {
                 if (reason instanceof Map<?, ?> entry && code.equals(entry.get("code"))
                         && entry.get("message") instanceof String message) {
@@ -51,8 +64,11 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) imple
         return result;
     }
 
-    public static PlannedTests read(File selection, String taskPath) {
-        Map<?, ?> json = json(selection);
+    public static PlannedTests read(File selection, String taskPath, CurrentBuild build) {
+        return of(selection, json(selection, build), taskPath);
+    }
+
+    static PlannedTests of(File selection, Map<?, ?> json, String taskPath) {
         String planId = planId(selection, json);
         if (!(json.get("selectedTests") instanceof Map<?, ?> selected)) {
             throw new GradleException("No selectedTests in " + selection);

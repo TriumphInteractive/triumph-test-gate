@@ -18,20 +18,41 @@ public final class Json {
     }
 
     public static void write(Path file, Map<String, ?> document) {
+        writeText(file, text(document));
+    }
+
+    static String text(Map<String, ?> document) {
+        return JsonOutput.prettyPrint(JsonOutput.toJson(document)) + "\n";
+    }
+
+    static void writeText(Path file, String text) {
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, JsonOutput.prettyPrint(JsonOutput.toJson(document)) + "\n");
+            Files.writeString(file, text);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write " + file, e);
         }
     }
 
     public static Map<?, ?> read(File file) {
+        return parse(file, readText(file));
+    }
+
+    static String readText(File file) {
         try {
-            if (new JsonSlurper().parseText(Files.readString(file.toPath())) instanceof Map<?, ?> map) {
+            return Files.readString(file.toPath());
+        } catch (IOException e) {
+            throw new GradleException("The test gate cannot read " + file, e);
+        }
+    }
+
+    /** @param file where the text is from, for the message */
+    static Map<?, ?> parse(File file, String text) {
+        try {
+            if (new JsonSlurper().parseText(text) instanceof Map<?, ?> map) {
                 return map;
             }
-        } catch (IOException | JsonException | IllegalArgumentException e) {
+        } catch (JsonException | IllegalArgumentException e) {
             throw new GradleException("The test gate cannot read " + file, e);
         }
         throw new GradleException("Not a JSON object: " + file);

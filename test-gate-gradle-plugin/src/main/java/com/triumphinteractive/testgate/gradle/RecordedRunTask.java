@@ -20,7 +20,7 @@ public abstract class RecordedRunTask extends ProjectEngineTask {
 
     /** The recording that this build has started. */
     RunState recording() {
-        RunState recording = RunState.read(getRunState().get().getAsFile());
+        RunState recording = RunState.read(getRunState().get().getAsFile(), getCurrentBuild().get());
         // A disabled or skipped start leaves the shards and the reports of an earlier recording.
         getCurrentBuild().get().requireRun(recording.id(), getName(), "testGatePrepareRecording");
         return recording;

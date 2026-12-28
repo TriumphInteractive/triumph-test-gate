@@ -96,6 +96,28 @@ class RealEngineRecordPartTest {
         assertEquals(Map.of(":test", List.of("demo.CountTest")), project.json(RECEIPT).get("tests"));
     }
 
+    /** WordTest never ran. A test class without a test in the reports is accepted, so only the state shows it. */
+    @Test
+    void aStateThatChangesAfterTheTestsLeavesNoPart() throws Exception {
+        listed("""
+                test { useJUnitPlatform() }
+                def state = layout.buildDirectory.file('test-gate/run.json')
+                if (providers.gradleProperty('change').present) {
+                    test.doLast {
+                        def json = new groovy.json.JsonSlurper().parse(state.get().asFile)
+                        json.part.tests[':test'].given << 'demo.WordTest'
+                        json.part.tests[':test'].others = []
+                        state.get().asFile.text = groovy.json.JsonOutput.toJson(json)
+                    }
+                }
+                """);
+        Map<String, Object> tests = Map.of(":test", List.of("demo.CountTest"));
+        project.run(RECORD_PART, COLLECT, part(tests));
+        String failure = refused(tests, "-Pchange");
+        assertTrue(failure.contains("run.json changed while the build ran."), failure);
+        assertEquals(Set.of("demo.CountTest"), project.reports("test"));
+    }
+
     @Test
     void aTaskOfWhichThePartHasNothingStillComparesItsSetup() throws Exception {
         listed(SECOND_TASK);

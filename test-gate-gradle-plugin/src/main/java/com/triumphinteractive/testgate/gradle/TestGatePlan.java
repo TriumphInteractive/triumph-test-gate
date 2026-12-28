@@ -1,5 +1,6 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.CurrentBuild;
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
@@ -139,7 +140,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         requireTests("testGate.policy.canaries", getCanaries().get(), run);
         requireTests("testGate.policy.sourceReadingTests", sourceReadingTests.keySet(), run);
         if (!getPreview().get()) {
-            run.write(getRunState().get().getAsFile());
+            run.write(getRunState().get().getAsFile(), getCurrentBuild().get());
         }
 
         Map<String, Object> policy = recordingPolicy();
@@ -170,10 +171,12 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         runProjectEngine("plan", request);
         if (!getPreview().get()) {
             File selection = getSelectionFile().get().getAsFile();
-            getCurrentBuild().get().runStarted(PlannedTests.planId(selection));
+            CurrentBuild build = getCurrentBuild().get();
+            PlannedTests.planned(selection, build);
             // From here on the build is green only with a verdict, also if a condition skips the tests themselves.
-            if (run.testTasks().keySet().stream().anyMatch(task -> !PlannedTests.read(selection, task).nothingToRun())) {
-                getCurrentBuild().get().plannedWork();
+            if (run.testTasks().keySet().stream()
+                    .anyMatch(task -> !PlannedTests.read(selection, task, build).nothingToRun())) {
+                build.plannedWork();
             }
         }
         adviseOnJarContent();

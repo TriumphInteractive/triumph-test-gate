@@ -1,15 +1,18 @@
 package com.triumphinteractive.testgate.gradle;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.gradle.testkit.runner.BuildResult;
+import org.gradle.testkit.runner.BuildTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Command lines that mix a split recording with something else, or that leave out what it needs. */
 class SplitRecordingRulesTest {
@@ -27,9 +30,27 @@ class SplitRecordingRulesTest {
         arguments.addAll(List.of(more));
         BuildResult result = project.fail(arguments.toArray(String[]::new));
         assertTrue(TestProject.failure(result).contains(message), arguments + "\n" + result.getOutput());
-        for (String task : List.of(":test", ":testGatePlan", ":testGatePrepareRecording")) {
-            assertNull(result.task(task), arguments.toString());
+        // Of each project of the build.
+        for (BuildTask task : result.getTasks()) {
+            assertFalse(Set.of("test", "testGatePlan", "testGatePrepareRecording").contains(
+                    task.getPath().substring(task.getPath().lastIndexOf(':') + 1)), arguments + " ran " + task);
         }
+    }
+
+    /** The projects a and b, each with a gate of its own. */
+    private TestProject twoProjects() {
+        TestProject project = new TestProject(directory);
+        project.write("settings.gradle", "rootProject.name = 'sample'\ninclude 'a', 'b'\n");
+        for (String name : List.of("a", "b")) {
+            project.write(name + "/build.gradle", """
+                    plugins {
+                        id 'java-library'
+                        id 'com.triumphinteractive.test-gate'
+                    }
+                    repositories { maven { url = uri("${rootDir}/stub/repo") } }
+                    """ + TestProject.JUNIT);
+        }
+        return project;
     }
 
     @Test
@@ -86,17 +107,7 @@ class SplitRecordingRulesTest {
     /** One property for the whole build: a project that records nothing of it would run all of its tests. */
     @Test
     void aPartOfOneProjectSaysNothingAboutTheTestsOfAnother() {
-        TestProject project = new TestProject(directory);
-        project.write("settings.gradle", "rootProject.name = 'sample'\ninclude 'a', 'b'\n");
-        for (String name : List.of("a", "b")) {
-            project.write(name + "/build.gradle", """
-                    plugins {
-                        id 'java-library'
-                        id 'com.triumphinteractive.test-gate'
-                    }
-                    repositories { maven { url = uri("${rootDir}/stub/repo") } }
-                    """ + TestProject.JUNIT);
-        }
+        TestProject project = twoProjects();
         refused(project, "-PtestGatePart works only with testGateRecordPart.",
                 List.of(":a:testGateRecordPart", ":b:test", COLLECT, PART));
         // The other project does nothing here, so the build comes as far as the file, which is not there.
@@ -105,7 +116,34 @@ class SplitRecordingRulesTest {
         assertTrue(alone.task(":a:testGatePrepareRecording") != null, alone.getOutput());
     }
 
-    /** The complete recording looks at the state of the run too, and not only at the command line. */
+    /**
+     * Only testGateVerify and testGateMergeParts work together in two projects, see RealEngineSplitRecordingTest: the
+     * properties of all other pairs count for the whole build.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Verify        | MergeCoverage | testGateVerify and -PtestGateCollect=true do not work in one build
+            Verify        | RecordPart    | testGateVerify and -PtestGateCollect=true do not work in one build
+            MergeCoverage | RecordPart    | -PtestGatePart works only with testGateRecordPart.
+            MergeCoverage | MergeParts    | testGateMergeParts and -PtestGateCollect=true do not work in one build
+            RecordPart    | MergeParts    | -PtestGatePart works only with testGateRecordPart.
+            """)
+    void theOtherKindsOfRunExcludeEachOtherAcrossProjectsToo(String first, String second, String message) {
+        TestProject project = twoProjects();
+        for (String order : List.of(":a:testGate%s,:b:testGate%s", ":b:testGate%s,:a:testGate%s")) {
+            List<String> arguments = new ArrayList<>(List.of(order.formatted(first, second).split(",")));
+            arguments.add(COLLECT);
+            if (second.equals("RecordPart") || first.equals("RecordPart")) {
+                arguments.add(PART);
+            }
+            if (second.equals("MergeParts")) {
+                arguments.addAll(MERGE_PARTS.subList(1, MERGE_PARTS.size()));
+            }
+            refused(project, message, arguments);
+        }
+    }
+
+    /** What the preparation of a recording wrote says what is recorded, and nothing else may change it. */
     @Test
     void aCompleteRecordingRefusesTheStateOfAPart() {
         TestProject project = TestProject.java(directory, """
@@ -116,8 +154,7 @@ class SplitRecordingRulesTest {
                 }
                 """);
         String failure = TestProject.failure(project.fail("testGateMergeCoverage", COLLECT));
-        assertTrue(failure.contains("testGateMergeCoverage needs a complete recording, and this build recorded a "
-                + "part of one."), failure);
+        assertTrue(failure.contains("run.json changed while the build ran."), failure);
         assertFalse(project.exists(".test-gate/baseline/receipt.json"));
     }
 }

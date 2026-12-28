@@ -118,6 +118,54 @@ class CurrentBuildTest {
         assertFalse(project.exists(recording ? BASELINE : RECEIPT));
     }
 
+    /** The plan keeps its id and says that a test was never selected, before the tests or after them. */
+    @ParameterizedTest
+    @ValueSource(strings = {"testGatePlan", "test"})
+    void thePlanMustNotChange(String after) {
+        TestProject project = TestProject.java(directory, """
+                def plan = layout.buildDirectory.file('test-gate/selection.json')
+                %s.doLast {
+                    def json = new groovy.json.JsonSlurper().parse(plan.get().asFile)
+                    json.selectedTests[':test'] -= 'demo.BetaTest'
+                    plan.get().asFile.text = groovy.json.JsonOutput.toJson(json)
+                }
+                """.formatted(after));
+        project.plan(Map.of(":test", List.of("demo.AlphaTest", "demo.BetaTest")));
+
+        BuildResult result = project.fail("testGateVerify");
+
+        assertTrue(TestProject.failure(result).contains("selection.json changed while the build ran."),
+                result.getOutput());
+        assertFalse(project.exists(RECEIPT));
+    }
+
+    /**
+     * The id in the file stays the same. A gate run reads the state for the last time when its tests have run, a
+     * recording once more at its end.
+     */
+    @ParameterizedTest
+    @CsvSource({"testGateVerify,testGatePlan", "testGateMergeCoverage,testGatePrepareRecording",
+        "testGateMergeCoverage,test"})
+    void theStateOfTheRunMustNotChange(String task, String after) {
+        TestProject project = TestProject.java(directory, """
+                def state = layout.buildDirectory.file('test-gate/run.json')
+                %s.doLast {
+                    def json = new groovy.json.JsonSlurper().parse(state.get().asFile)
+                    json.candidates[':test'] -= 'demo/BetaTest.class'
+                    state.get().asFile.text = groovy.json.JsonOutput.toJson(json)
+                }
+                """.formatted(after));
+        boolean recording = task.equals("testGateMergeCoverage");
+
+        BuildResult result = project.fail(task, "-PtestGateCollect=" + recording);
+
+        assertTrue(TestProject.failure(result).contains("run.json changed while the build ran. The test gate wrote "
+                + "there what this run goes by"), result.getOutput());
+        assertEquals(after.equals("test") ? Set.of("demo.AlphaTest", "demo.BetaTest") : Set.of(),
+                project.reports("test"));
+        assertFalse(project.exists(recording ? BASELINE : RECEIPT));
+    }
+
     @Test
     void aPreviewIsNoStartOfARun() {
         TestProject project = TestProject.java(directory, SKIP);

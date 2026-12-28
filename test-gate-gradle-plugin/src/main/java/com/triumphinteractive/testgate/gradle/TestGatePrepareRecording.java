@@ -36,7 +36,7 @@ public abstract class TestGatePrepareRecording extends ProjectEngineTask {
         if (getPartFile().isPresent()) {
             recording = recording.withPart(readPart(recording));
         }
-        recording.write(getRunState().get().getAsFile());
+        recording.write(getRunState().get().getAsFile(), getCurrentBuild().get());
         getCurrentBuild().get().runStarted(recording.id());
     }
 

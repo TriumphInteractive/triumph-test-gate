@@ -68,6 +68,7 @@ public abstract class CurrentBuild
     private volatile Map<String, SortedSet<String>> graphClassFiles;
     private volatile ClassBytes graphBytes;
     private volatile String runId;
+    private final Map<File, String> prepared = new ConcurrentHashMap<>();
     private boolean receiptRemoved;
     private final Digests digests = new Digests();
     private final Map<String, Map<String, String>> reportsBefore = new ConcurrentHashMap<>();
@@ -384,6 +385,24 @@ public abstract class CurrentBuild
     /** {@code testGateVerify} has its say now: it passes, or it fails the build itself. */
     public void verdictStarted() {
         verdict = true;
+    }
+
+    /** @param text what the start of the run has just written into a file that the later steps go by */
+    void prepared(File file, String text) {
+        prepared.put(file, text);
+    }
+
+    /**
+     * What a run goes by must not change after its start: the tests that ran and the tests that the result names are
+     * the same only then. The id in the file cannot show a change.
+     */
+    void requirePrepared(File file, String text) {
+        // Without a start in this build, the last step fails with the name of the task that did not run.
+        String before = prepared.get(file);
+        if (before != null && !before.equals(text)) {
+            throw new GradleException(file + " changed while the build ran. The test gate wrote there what this run "
+                    + "goes by, and nothing else may write there. Run again, one build at a time in one directory.");
+        }
     }
 
     /** @param id the id of the plan or of the recording that this build has started */

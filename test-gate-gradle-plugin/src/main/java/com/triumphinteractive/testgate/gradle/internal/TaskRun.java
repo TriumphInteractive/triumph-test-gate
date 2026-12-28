@@ -65,12 +65,12 @@ public final class TaskRun {
 
     /** The id of the recording, or nothing that means something in a gate run. */
     String id() {
-        return RunState.read(state).id();
+        return RunState.read(state, build.get()).id();
     }
 
     /** What the recording of a part has of a task. */
     ChosenTests assigned(String taskPath) {
-        return RunState.read(state).assigned(taskPath);
+        return RunState.read(state, build.get()).assigned(taskPath);
     }
 
     void beforeTests(Test test) {
@@ -114,7 +114,8 @@ public final class TaskRun {
             current.requireNoLeftovers(test.getPath(), producers, Map.of(test.getPath(),
                     new LinkedHashSet<>(classPaths.files(test.getClasspath().getFiles(), current.digests()))));
         }
-        RunState.read(state).requireSameSetup(test, projectDir, classPaths, current.digests(), compared, planned);
+        RunState.read(state, current)
+                .requireSameSetup(test, projectDir, classPaths, current.digests(), compared, planned);
         current.requireGraphBytes(test.getPath());
         test.getLogger().info("Compared {} with what the engine was told in {} ms. Class paths of this build so far: "
                 + "{}.", test.getPath(), (System.nanoTime() - start) / 1_000_000, current.digests().counts());
@@ -129,7 +130,7 @@ public final class TaskRun {
             return;
         }
         SortedSet<String> late = TestSetup.classFiles(unknownProducers.stream().map(File::new).toList());
-        late.removeAll(RunState.read(state).classFilesOf(test.getPath()));
+        late.removeAll(RunState.read(state, build.get()).classFilesOf(test.getPath()));
         if (!late.isEmpty()) {
             throw new GradleException("The test gate does not know " + String.join(", ", late) + ", which "
                     + test.getPath() + " looks at: something wrote there after testGateGraph had read the classes, and "

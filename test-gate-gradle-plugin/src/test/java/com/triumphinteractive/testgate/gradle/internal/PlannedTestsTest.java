@@ -21,7 +21,7 @@ class PlannedTestsTest {
     private PlannedTests read(String json) throws IOException {
         Path file = directory.resolve("selection.json");
         Files.writeString(file, json);
-        return PlannedTests.read(file.toFile(), ":test");
+        return PlannedTests.of(file.toFile(), Json.read(file.toFile()), ":test");
     }
 
     @Test
@@ -65,6 +65,6 @@ class PlannedTestsTest {
     @Test
     void rejectsAMissingPlan() {
         assertThrows(GradleException.class,
-                () -> PlannedTests.read(directory.resolve("none.json").toFile(), ":test"));
+                () -> PlannedTests.reasons(directory.resolve("none.json").toFile(), "CODE"));
     }
 }
