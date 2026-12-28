@@ -2821,3 +2821,76 @@ named as limits in this section.
   `build/test-maven-repo`; they are never part of the root build's class path.
 - Text files LF, JSON canonical, paths with forward slashes and relative to the repository root.
 - Never claim more than what a test in this repository proves.
+
+## 12. Split runs (**Planned**, nothing of this section is implemented)
+
+A recording and a gate run each happen in one build today. A suite that is spread over several Gradle builds, in other
+checkouts or on other machines, cannot be recorded. This section is the target. Two principles:
+
+- **The gate is told which classes a part has, and applies that itself.** With `--tests` nobody could tell a class without
+  tests from one that no build ran. With an assignment, completeness is a comparison of sets.
+- **A part proves nothing alone.** It is evidence for one step at the end, which compiles the same commit itself, checks
+  every part against it, and runs no test. Only that step writes a baseline or a run receipt.
+
+**Part file** (written by the orchestrator, `-PtestGatePart=<file>`): the top-level test classes for each task, or `"*"` for
+all of a task. A task that is not named gets nothing.
+
+```json
+{"schemaVersion": 1, "tests": {":integrationTest": ["p.CartSpec", "p.OrderSpec"], ":test": "*"}}
+```
+
+`testGateListTests` writes `build/test-gate/tests.json` in the same form, with every class that has to be assigned: the
+test classes of the head graph for each participating task, with those that may be tests, without those that the patterns
+leave out. The orchestrator divides that list. How it packs, orders, and dispatches is its own business.
+
+**Step 1, recording a part:** `testGateRecordPart -PtestGateCollect=true -PtestGatePart=<file>
+-PtestGatePartOutput=<directory>`. Like a recording, but each task runs only what is assigned to it, by the predicate that
+also applies a plan (`PlannedTests.includes`). Filters of the build script stay and are part of the compared setup.
+`--tests` on the command line is refused together with a part. A failed, uncertain, or incomplete part is refused
+here already, by the checks of `merge` that concern one part, so an orchestrator can repeat that part alone. The output directory
+must not exist or be empty. It is written under another name beside it and renamed at the end:
+
+| File | Content |
+|---|---|
+| `part.json` | schema version, id of the recording, kind (`recording` or `run`), commit, SHA-256 of the head graph, toolchain with the recording policy, for each task the complete setup (`discovery`, `excluded`, `classpath`), the candidates, and the assigned classes, the tasks that finished, and the SHA-256 of every other file |
+| `shards/`, `owners/`, `reports/` | what the recorder and the plugin write today, by task |
+
+It holds no source text, no environment variable, and no absolute path of the machine except what test reports contain.
+With `TEST_GATE_SEAL_KEY`, `part.json` is sealed as a receipt is. The last step refuses an unsealed part if it has the key.
+
+**Step 2, baseline from the parts:** `testGateMergeParts -PtestGateParts=<directory with one directory per part>`, in a clean
+checkout of the same commit. It compiles, builds the graph, describes the setup of each task, and refuses the
+baseline, with every reason at once, unless all of these hold:
+
+1. The commit is `HEAD`, the working tree is clean, and the head graph of each part has the digest of the own graph. So every part
+   ran the same classes.
+2. The toolchain and the setup of every task are equal to the own ones in every part. A part from another operating system,
+   Java, or library version is refused. A baseline has one toolchain.
+3. Each class of the own list is assigned in exactly one part of its task. A class in no part, in two, or in none of the lists is
+   named. `"*"` conflicts with every other assignment for that task.
+4. Each task with an assignment finished in that part, and the files of the part have their digests.
+5. Every check of `merge` (section 7) holds over all parts together: class digests, owners against reports, each class that ran
+   is in a shard of the same part, and no class outside of the assignment has a result.
+
+The baseline is the union, as it is today over several test JVMs of one task. It has the same schema and does not say that
+it came from parts. A context boots once more in each part, so `bootMethods` and `initialized` can only become larger.
+
+**Step 3, a gate run in parts:** `testGatePlan` decides once. The orchestrator takes `selection.json`, divides `selectedTests`,
+or with a `FULL` plan the list of `testGateListTests`, and runs `testGateRunPart -PtestGatePlanFile=<selection.json>
+-PtestGatePart=<file> -PtestGatePartOutput=<directory>` in each checkout. Such a build makes no plan. It refuses a plan whose head
+graph or setups differ from its own. A test that fails does not fail the part, which is stored with it.
+`testGateVerifyParts -PtestGatePlanFile=<selection.json> -PtestGateParts=<directory>` then does what `testGateVerify` does, over
+all parts: the parts name the id of the plan, the assignments are exactly the selected tests, each once, and skips, lost tests,
+failures, the shadow check, and the kill-switch follow section 9. It writes the one run receipt.
+A repeated part replaces the first one only if the orchestrator removes that directory. Two parts with one class are refused, so a
+second try is never silently merged with the first.
+
+**Not covered.** Two halves of one test class in different parts. Parts from different operating systems. Code
+that a test runs in a JVM of its own, which no recording sees: such a test belongs into `policy.canaries`. Whether a failure
+outside of the selection has nothing to do with the change: the kill-switch trips, and a person looks.
+
+**Proof that is needed before "Planned" goes away:** a recording in one build and one in three parts, from copies of the
+checkout in different directories, give the same `inventory` and select the same tests for every mutant of the Spring
+Boot and Grails catalogs; and one test for each way to refuse: missing class, class twice, unknown class, other commit,
+dirty tree, other class bytes, other library, other Java, changed file in a part, failed test, killed test JVM, part of
+another plan, and wrong key.
