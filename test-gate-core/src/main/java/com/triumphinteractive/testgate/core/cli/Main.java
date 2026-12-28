@@ -13,6 +13,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -88,14 +89,16 @@ public final class Main {
     /**
      * Removes what the command is going to write, before anything else of the request is looked at: whatever fails
      * later, a wrong member of the request included, the selection or receipt of an earlier run must not remain and
-     * pass for the result of this one. A baseline is different: {@code merge} and {@code merge-parts} keep the old one
-     * until the new one is complete.
+     * pass for the result of this one. So must the receipt of an earlier part, without which its coverage is nothing. A
+     * baseline is different: {@code merge} and {@code merge-parts} keep the old one until the new one is complete.
      *
      * <p>Only what can be such a result is deleted: a regular file at an absolute path. The request is not checked
      * yet, so a mistake in it must not cost anything else, least of all a file that the command is going to read.
      */
     private static void deleteOutput(String command, Map<String, Object> request) throws IOException {
-        if (!WRITE_ONE_OUTPUT.contains(command) || !(request.get("output") instanceof String output)) {
+        boolean part = command.equals("merge");
+        Object holder = part ? request.get("part") : WRITE_ONE_OUTPUT.contains(command) ? request : null;
+        if (!(holder instanceof Map<?, ?> members) || !(members.get("output") instanceof String output)) {
             return;
         }
         Path file = absolute(output);
@@ -103,9 +106,11 @@ public final class Main {
             // The command says what is wrong with the value.
             return;
         }
+        Map<Object, Object> rest = new HashMap<>(members);
+        rest.remove("output");
         Map<String, Object> others = new TreeMap<>(request);
-        others.remove("output");
-        if (names(others, file)) {
+        others.remove("part");
+        if (names(rest, file) || part && names(others, file)) {
             throw new JsonException("'output' is " + file + ", which the request also names as a file to read or to "
                     + "keep. Nothing was deleted.");
         }

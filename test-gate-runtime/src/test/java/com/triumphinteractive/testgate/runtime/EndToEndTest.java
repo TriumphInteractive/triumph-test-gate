@@ -457,8 +457,8 @@ class EndToEndTest {
                 directory.resolve("shards"), Map.of(":test", directory.resolve("reports")),
                 Map.of(":test", owners), "recording",
                 new TreeMap<>(Map.of(":test", new TestTaskSetup(new TreeMap<>(), new TreeSet<>(), List.of()))),
-                Set.of(":test"),
-                "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
+                Set.of(":test"), Set.of(":test"),
+                "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null);
     }
 
     /** The test owners that the plugin would write: here each class runs its own tests, as the reports say. */

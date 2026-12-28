@@ -40,6 +40,8 @@ class CoverageMergerTest {
     private DependencyGraph graph = RuntimePagesTest.graph(List.of());
     private final SortedSet<String> excluded = new TreeSet<>();
     private Set<String> finished = Set.of(":test");
+    /** The tasks that looked at a class file when the recording started; every task if {@code null}. */
+    private Set<String> withClasses;
 
     @BeforeEach
     void createProject() throws IOException {
@@ -146,7 +148,7 @@ class CoverageMergerTest {
         java.util.concurrent.Callable<CoverageBaseline> merge = () -> CoverageMerger.merge(layout, graph, shards,
                 Map.of(":test", reports, ":other", reports), Map.of(":test", owners, ":other", otherOwners),
                 "recording", new TreeMap<>(Map.of(":test", setup, ":other", setup)), Set.of(":test", ":other"),
-                "0".repeat(40), new TreeMap<>());
+                Set.of(":test", ":other"), "0".repeat(40), new TreeMap<>(), null);
         write(1, shard());
         Map<String, Object> other = shard();
         other.put("task", ":other");
@@ -254,10 +256,14 @@ class CoverageMergerTest {
         write(1, shard());
         report("p.ATest", "");
         finished = Set.of();
-        assertEquals(List.of(":test did not run in this recording. Take a task that can be skipped out of "
-                + "testGate.testTasks"), problems());
-        excluded.addAll(List.of("p.ATest"));
+        List<String> notRun = List.of(":test did not run in this recording. Take a task that can be skipped out of "
+                + "testGate.testTasks");
+        assertEquals(notRun, problems());
         Files.delete(shards.resolve("worker-1-1.json"));
+        // Something deleted the class after the start, so the task would look like one that never had a class.
+        Files.delete(directory.resolve("test/p/ATest.class"));
+        assertEquals(notRun, problems());
+        withClasses = Set.of();
         assertEquals(new TreeMap<>(Map.of(":test", new TreeMap<>())), merge().inventory());
     }
 
@@ -289,8 +295,8 @@ class CoverageMergerTest {
             }
         }
         return CoverageMerger.merge(layout, graph, shards, results, ledgers,
-                "recording", setups,
-                finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")));
+                "recording", setups, withClasses == null ? Set.of(tasks) : withClasses,
+                finished, "0".repeat(40), new TreeMap<>(Map.of("java", "21")), null);
     }
 
     private void write(int pid, Map<String, Object> shard) throws IOException {

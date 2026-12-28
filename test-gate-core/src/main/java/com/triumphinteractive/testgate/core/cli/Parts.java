@@ -44,12 +44,13 @@ final class Parts {
      * @param sourceFiles      path to the content as the baseline will have it
      * @param tests            test task path to its test classes, as this checkout finds them
      * @param withCandidates   the test tasks that look at any class file
-     * @param failWithoutTests the test tasks that fail in a recording in one build if no test is found
+     * @param failWithoutTests test task path to the setting for which Gradle fails the task in a recording in one build
+     *                         if no test is found, for the tasks where one does
      */
     record Here(String commitSha, String graphSha256, SortedMap<String, String> toolchain,
             SortedMap<String, TestTaskSetup> testTasks, SortedMap<String, String> candidates,
             SortedMap<String, String> sourceFiles, SortedMap<String, SortedSet<String>> tests,
-            SortedSet<String> withCandidates, SortedSet<String> failWithoutTests) {
+            SortedSet<String> withCandidates, SortedMap<String, String> failWithoutTests) {
     }
 
     private record Part(String name, PartReceipt receipt, CoverageBaseline coverage) {
@@ -90,12 +91,12 @@ final class Parts {
         here.tests().forEach((task, tests) -> checkAssignments(task, tests, parts));
         failIfWrong();
         CoverageBaseline united = CoverageBaseline.unite(parts.stream().map(Part::coverage).toList());
-        for (String task : here.failWithoutTests()) {
+        here.failWithoutTests().forEach((task, setting) -> {
             if (here.withCandidates().contains(task) && united.inventory().get(task).isEmpty()) {
                 problems.add("No part found a test in " + task + ". In a recording in one build, Gradle fails such a "
-                        + "task. If it is right, set failOnNoDiscoveredTests = false on the task.");
+                        + "task. If it is right, set " + setting + " = false on the task.");
             }
-        }
+        });
         failIfWrong();
         return united;
     }

@@ -2,7 +2,6 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.util.Map;
-import org.gradle.api.GradleException;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
@@ -23,12 +22,7 @@ public abstract class TestGateMergeCoverage extends RecordedRunTask {
 
     @TaskAction
     void merge() {
-        RunState recording = recording();
-        if (recording.part() != null) {
-            throw new GradleException(getName() + " needs a complete recording, and this build recorded a part of one. "
-                    + "Use testGateRecordPart for a part.");
-        }
-        Map<String, Object> request = request(recording);
+        Map<String, Object> request = request(recording());
         // The engine replaces them only after all checks have passed.
         request.put("outputCoverage", path(getCoverageFile()));
         request.put("outputGraph", path(getGraphFile()));

@@ -73,15 +73,16 @@ public final class TestSetup {
     /**
      * Whether Gradle fails the task in a complete run if it has classes and finds no test in them. The parts of a split
      * recording cannot leave that to Gradle, because one of them may well have only classes without tests.
+     *
+     * @return the setting of the task for which Gradle does, or an empty text if it does not
      */
-    public static boolean failsWithoutTests(Test test) {
-        if (!test.getFilter().getIncludePatterns().isEmpty()) {
-            return test.getFilter().isFailOnNoMatchingTests();
+    public static String failsWithoutTests(Test test) {
+        if (!(test.getFilter().getIncludePatterns().isEmpty() && test.getFilter().getExcludePatterns().isEmpty())) {
+            return test.getFilter().isFailOnNoMatchingTests() ? "filter.failOnNoMatchingTests" : "";
         }
         boolean tags = test.getOptions() instanceof JUnitPlatformOptions options
                 && !(options.getIncludeTags().isEmpty() && options.getExcludeTags().isEmpty());
-        return !tags && test.getFilter().getExcludePatterns().isEmpty()
-                && test.getFailOnNoDiscoveredTests().getOrElse(false);
+        return !tags && test.getFailOnNoDiscoveredTests().getOrElse(false) ? "failOnNoDiscoveredTests" : "";
     }
 
     /** Only names for the info log. The other values can be secrets. */

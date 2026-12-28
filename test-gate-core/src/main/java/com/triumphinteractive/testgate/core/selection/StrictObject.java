@@ -29,6 +29,11 @@ public final class StrictObject {
         return remaining.remove(member);
     }
 
+    /** Also a member that is {@code null}. */
+    public boolean has(String member) {
+        return remaining.containsKey(member);
+    }
+
     /** @return {@code null} also if the member is absent */
     public Object takeOptional(String member) {
         return remaining.remove(member);

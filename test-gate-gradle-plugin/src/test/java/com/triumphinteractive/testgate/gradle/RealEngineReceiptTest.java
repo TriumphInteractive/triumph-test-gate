@@ -166,12 +166,8 @@ class RealEngineReceiptTest {
         }
     }
 
-    /**
-     * The projects of one build share the commit and the working tree, so only the receipt itself says which project
-     * it is about. The receipt of another project is refused, also with its own plan.
-     */
-    @Test
-    void refusesTheReceiptOfAnotherProjectOfTheBuild() throws Exception {
+    /** A committed build with the projects a and b, each with a gate and a test of its own. */
+    static TestProject twoProjects(Path directory) throws Exception {
         String repository = "maven { url = uri('" + Path.of(System.getProperty("testgate.mavenRepo")).toUri() + "') }";
         Files.writeString(directory.resolve("settings.gradle"), """
                 pluginManagement { repositories { %s; gradlePluginPortal(); mavenCentral() } }
@@ -204,6 +200,16 @@ class RealEngineReceiptTest {
                     """.formatted(name));
         }
         RealEngineClassPathTest.commit(directory);
+        return project;
+    }
+
+    /**
+     * The projects of one build share the commit and the working tree, so only the receipt itself says which project
+     * it is about. The receipt of another project is refused, also with its own plan.
+     */
+    @Test
+    void refusesTheReceiptOfAnotherProjectOfTheBuild() throws Exception {
+        TestProject project = twoProjects(directory);
 
         project.run(MERGE, COLLECT);
         project.run(VERIFY);

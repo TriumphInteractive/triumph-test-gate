@@ -36,7 +36,6 @@ public abstract class TestGateRecordPart extends RecordedRunTask {
         Map<String, Object> part = new TreeMap<>(recording.partRequest());
         part.put("output", path(getReceiptFile()));
         request.put("part", part);
-        request.put("candidates", recording.candidates());
         request.put("outputCoverage", path(getCoverageFile()));
         runProjectEngine("merge", request);
         getLogger().lifecycle("The files of this part are in {}", getReceiptFile().get().getAsFile().getParent());

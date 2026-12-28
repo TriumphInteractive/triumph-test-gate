@@ -37,6 +37,7 @@ public abstract class RecordedRunTask extends ProjectEngineTask {
         request.put("recordingId", recording.id());
         request.put("executions", executions());
         request.put("testTasks", recording.testTasks());
+        request.put("candidates", recording.candidates());
         request.put("toolchain", toolchain());
         addRecordingPolicy(request);
         return request;

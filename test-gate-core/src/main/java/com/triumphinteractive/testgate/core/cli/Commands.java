@@ -271,29 +271,27 @@ final class Commands {
         SortedMap<String, Path> executions = Request.pathMap(request, "executions");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
-        Object partMember = request.takeOptional("part");
-        PartRequest part = partMember == null ? null : PartRequest.parse(partMember);
-        SortedMap<String, SortedSet<String>> candidates = part == null ? null : candidates(request, testTasks);
+        PartRequest part = request.has("part") ? PartRequest.parse(request.take("part")) : null;
+        SortedMap<String, SortedSet<String>> candidates = candidates(request, testTasks);
         Path outputCoverage = Request.path(request, "outputCoverage");
         BaselineOutputs outputs = part == null ? BaselineOutputs.parse(request, outputCoverage) : null;
         request.end();
 
-        if (part != null) {
-            // An old one must not stand beside a new coverage file, nor for a part that fails.
-            Files.deleteIfExists(part.output());
-        }
+        SortedMap<String, String> markers = markers(executions);
+        requireKind(part, recordingId, markers);
         Checkout checkout = checkout(layout, headGraph, gateFiles, part == null ? "A baseline" : "A part");
         DependencyGraph head = checkout.graph();
         if (part != null) {
             requirePart(part.tests().problems(TestList.of(head, testTasks)));
         }
-        SortedMap<String, String> finished = markers(executions);
+        SortedMap<String, String> finished = new TreeMap<>(markers);
         finished.values().removeIf(id -> !id.equals(recordingId));
         Recorded recorded = recorded(checkout);
         CoverageBaseline coverage;
         try {
             coverage = CoverageMerger.merge(layout, head, shards, junitXml, testOwners, recordingId, testTasks,
-                    finished.keySet(), checkout.commitSha(), toolchain, part == null ? null : part.tests())
+                    tasksWith(candidates), finished.keySet(), checkout.commitSha(), toolchain,
+                    part == null ? null : part.tests())
                     .withSourceFiles(recorded.files());
         } catch (CoverageException e) {
             throw new GateFailedException(e.problems());
@@ -312,6 +310,23 @@ final class Commands {
         warnAboutLineEndings(checkout.sourceFiles(), recorded.checkedOut());
         printClassesWithoutTests(coverage, head, TestList.of(head, testTasks).entrySet().stream()
                 .flatMap(tests -> tests.getValue().stream().filter(test -> part.tests().has(tests.getKey(), test))));
+    }
+
+    /**
+     * What the tests left says itself whether it is a part. A request that does not know it would make a baseline of
+     * the part, in which the tests of the other parts are missing.
+     */
+    private static void requireKind(PartRequest part, String recordingId, SortedMap<String, String> markers) {
+        if (part != null && !PartReceipt.isAttempt(recordingId)) {
+            throw new GateFailedException(List.of("The recording " + recordingId + " is a complete one, and no part."));
+        }
+        if (part == null) {
+            Stream.concat(Stream.of(recordingId), markers.values().stream()).filter(PartReceipt::isAttempt).findFirst()
+                    .ifPresent(id -> {
+                        throw new GateFailedException(List.of("The recording " + id + " is one part of a split "
+                                + "recording, and no baseline. testGateMergeParts makes one of all parts."));
+                    });
+        }
     }
 
     /** What a {@code merge} of one part of a split recording has in addition. */
@@ -421,7 +436,7 @@ final class Commands {
         Path parts = Request.path(request, "parts");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         SortedMap<String, SortedSet<String>> candidates = candidates(request, testTasks);
-        SortedSet<String> failWithoutTests = request.set("failWithoutTests");
+        SortedMap<String, String> failWithoutTests = request.stringMap("failWithoutTests");
         SortedMap<String, String> toolchain = RecordingPolicy.toolchain(request);
         BaselineOutputs outputs = BaselineOutputs.parse(request, Request.path(request, "outputCoverage"));
         request.end();

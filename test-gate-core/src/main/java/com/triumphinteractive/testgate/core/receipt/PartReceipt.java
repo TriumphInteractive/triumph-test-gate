@@ -30,7 +30,16 @@ public record PartReceipt(
         String coverageSha256) {
 
     public static final String TYPE = "PART";
+    private static final String ATTEMPT = "part-";
     private static final int SCHEMA_VERSION = 1;
+
+    /**
+     * Whether an id of a run is one of a part. The markers and the test owners of the tests have the id, so what the
+     * tests of a part left cannot pass for a complete recording.
+     */
+    public static boolean isAttempt(String id) {
+        return id.startsWith(ATTEMPT);
+    }
 
     public void write(Path file, Seal seal) throws IOException {
         Map<String, Object> json = new TreeMap<>();
@@ -61,6 +70,9 @@ public record PartReceipt(
                 in.string("graphSha256"), in.stringMap("toolchain"), in.stringMap("candidates"),
                 Assignment.parse(in.take("tests"), "tests"), in.string("coverageSha256"));
         in.end();
+        if (!isAttempt(part.attemptId())) {
+            throw new JsonException("Its attemptId " + part.attemptId() + " is not one of a part");
+        }
         return part;
     }
 }

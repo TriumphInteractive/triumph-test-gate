@@ -12,6 +12,7 @@ import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +21,8 @@ import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A recording that is split over builds in several copies of a checkout, with the published plugin, the real engine,
@@ -130,6 +133,7 @@ class RealEngineSplitRecordingTest {
         RealEngineClassPathTest.commit(main.directory);
         TestProject one = copy(main, directory.resolve("one"));
         TestProject two = copy(main, directory.resolve("deeper/down/two"));
+        TestProject three = copy(main, directory.resolve("three"));
 
         BuildResult listed = main.run(LIST);
         assertNull(listed.task(":test"));
@@ -163,6 +167,10 @@ class RealEngineSplitRecordingTest {
         assertEquals(Set.of("demo.WordTest"), two.reports("test"));
         assertEquals(3, two.reports("againTest").size());
         keep(two, "c");
+
+        // No test JVM ever ran in this checkout.
+        three.run(RECORD_PART, COLLECT, part(main, Map.of(":emptyTest", "*")));
+        keep(three, "d");
 
         BuildResult merged = main.runTwice(mergeParts());
         for (String task : List.of(":test", ":againTest", ":flowTest", ":testGatePrepareRecording")) {
@@ -247,25 +255,76 @@ class RealEngineSplitRecordingTest {
         assertEquals(one.read(".test-gate/baseline/coverage.json"), main.read(".test-gate/baseline/coverage.json"));
     }
 
-    /** A filter that matches nothing fails a recording in one build. Each part alone cannot know that. */
-    @Test
-    void aTaskInWhichNoPartFindsATestGivesNoBaseline() throws Exception {
+    /**
+     * Gradle fails a recording in one build. Each part alone cannot know that. The message names the setting that
+     * decides, and with that one off, there is a baseline.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "filter.includeTestsMatching '*.nothing',filter.failOnNoMatchingTests",
+        "filter.excludeTestsMatching '*',filter.failOnNoMatchingTests",
+        "options.excludeEngines 'junit-jupiter',failOnNoDiscoveredTests"})
+    void aTaskInWhichNoPartFindsATestGivesNoBaseline(String filter, String setting) throws Exception {
         TestProject main = project(directory, """
                 test {
                     useJUnitPlatform()
-                    filter.includeTestsMatching '*.nothing'
+                    %s
+                    if (providers.gradleProperty('lenient').present) { %s = false }
                 }
-                """);
+                tasks.register('againTest', Test) {
+                    testClassesDirs = sourceSets.test.output.classesDirs
+                    classpath = sourceSets.test.runtimeClasspath
+                    useJUnitPlatform()
+                }
+                """.formatted(filter, setting));
         RealEngineClassPathTest.commit(main.directory);
         TestProject one = copy(main, directory.resolve("one"));
         main.run(LIST);
         one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.CountTest"))));
         keep(one, "a");
-        one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.WordTest"))));
+        one.run(RECORD_PART, COLLECT, part(main, Map.of(":test", List.of("demo.WordTest"),
+                ":againTest", "*")));
         keep(one, "b");
         String failure = TestProject.failure(main.fail(mergeParts()));
         assertTrue(failure.contains("No part found a test in :test."), failure);
+        assertTrue(failure.contains("set " + setting + " = false on the task."), failure);
         assertFalse(main.exists(".test-gate/baseline/receipt.json"));
         assertEquals(FAILED, one.fail("testGateMergeCoverage", COLLECT).task(":test").getOutcome());
+
+        List<String> lenient = new ArrayList<>(List.of(mergeParts()));
+        lenient.add("-Plenient");
+        main.run(lenient.toArray(String[]::new));
+        one.run("testGateMergeCoverage", COLLECT, "-Plenient");
+        assertEquals(one.read(".test-gate/baseline/coverage.json"), main.read(".test-gate/baseline/coverage.json"));
+    }
+
+    /** Each project has its own build directory, state, and baseline, so neither run is evidence for the other. */
+    @Test
+    void oneProjectCanBeVerifiedWhileThePartsOfAnotherAreMerged() throws Exception {
+        TestProject main = RealEngineReceiptTest.twoProjects(Files.createDirectories(directory.resolve("main")));
+        TestProject one = copy(main, directory.resolve("one"));
+        main.run(":a:testGateMergeCoverage", COLLECT);
+        main.run(":b:" + LIST);
+        Path file = directory.resolve("part.json");
+        CanonicalJson.writeFile(file, Map.of("schemaVersion", 1, "recordingId",
+                main.json("b/build/test-gate/tests.json").get("recordingId"), "tests", Map.of(":b:test", "*")));
+        one.run(":b:" + RECORD_PART, COLLECT, "-PtestGatePart=" + file);
+        Files.createDirectories(directory.resolve("parts"));
+        Files.move(one.directory.resolve("b/build/test-gate/part"), directory.resolve("parts/all"));
+        one.run(":b:testGateMergeCoverage", COLLECT);
+
+        BuildResult both = main.runTwice(":a:testGateVerify", "-PtestGateForceFull=true", "--parallel",
+                ":b:" + MERGE_PARTS, "-PtestGateTests=" + main.directory.resolve("b/build/test-gate/tests.json"),
+                "-PtestGateParts=" + directory.resolve("parts"));
+        assertEquals(SUCCESS, both.task(":a:test").getOutcome());
+        assertNull(both.task(":b:test"));
+        assertEquals("PASSED", main.json("a/build/test-gate/receipt.json").get("outcome"));
+        assertFalse(main.exists("b/build/test-gate/receipt.json"));
+        for (String name : List.of("coverage.json", "graph.json", "receipt.json")) {
+            assertEquals(one.read("b/.test-gate/baseline/" + name), main.read("b/.test-gate/baseline/" + name), name);
+        }
+        main.run("testGateVerify");
+        assertEquals("SCOPED", main.json("a/" + SELECTION).get("decision"));
+        assertEquals("SCOPED", main.json("b/" + SELECTION).get("decision"));
     }
 }

@@ -652,11 +652,35 @@ final class EngineProject {
         // The second task ran no tests while the baseline was recorded.
         request.put("executions", ofTasks("build/recorded", "build/itrecorded"));
         request.put("testTasks", testTasks());
+        request.put("candidates", candidates());
         request.put("toolchain", toolchain);
         request.put("outputCoverage", path(".test-gate/baseline/coverage.json"));
         request.put("outputGraph", path(".test-gate/baseline/graph.json"));
         request.put("outputReceipt", path(".test-gate/baseline/receipt.json"));
         return request;
+    }
+
+    /** Test task to the class files in its class directories, without the excluded classes. */
+    Map<String, Object> candidates() throws IOException {
+        Map<String, Object> result = new TreeMap<>();
+        Map<String, Object> directories = CanonicalJson.object(CanonicalJson.object(
+                with("project", "").get("project"), "project").get("testClassDirs"), "testClassDirs");
+        for (Map.Entry<String, Object> entry : directories.entrySet()) {
+            Set<String> names = new TreeSet<>();
+            for (String directory : CanonicalJson.strings(entry.getValue(), entry.getKey())) {
+                if (Files.isDirectory(Path.of(directory))) {
+                    Path classes = Path.of(directory).toRealPath();
+                    try (Stream<Path> files = Files.walk(classes)) {
+                        files.filter(Files::isRegularFile)
+                                .map(file -> classes.relativize(file).toString().replace('\\', '/'))
+                                .filter(name -> !excluded.contains(name.replace(".class", "").replace('/', '.')))
+                                .forEach(names::add);
+                    }
+                }
+            }
+            result.put(entry.getKey(), List.copyOf(names));
+        }
+        return result;
     }
 
     private Map<String, Object> testTasks() {

@@ -2,7 +2,6 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.gradle.api.file.DirectoryProperty;
@@ -43,8 +42,12 @@ public abstract class TestGateMergeParts extends ProjectEngineTask {
     @TaskAction
     void merge() {
         RunState now = describeRun();
-        List<String> failWithoutTests = getProjectLayout().getTestTasks().get().stream()
-                .filter(test -> test.getFailsWithoutTests().get()).map(test -> test.getPath().get()).sorted().toList();
+        Map<String, String> failWithoutTests = new TreeMap<>();
+        for (TestTaskSpec test : getProjectLayout().getTestTasks().get()) {
+            if (!test.getFailsWithoutTests().get().isEmpty()) {
+                failWithoutTests.put(test.getPath().get(), test.getFailsWithoutTests().get());
+            }
+        }
         Map<String, Object> request = new TreeMap<>();
         request.put("headGraph", path(getHeadGraph()));
         request.put("gateFiles", allGateFiles());

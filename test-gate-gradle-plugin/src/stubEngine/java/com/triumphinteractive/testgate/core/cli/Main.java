@@ -239,7 +239,8 @@ public final class Main {
             case "plan" -> Set.of("mode", "forceFull", "baseRef", "headGraph", "baseline", "toolchain", "testTasks",
                     "testClasspath", "policy", "killSwitch", "auditLog", "otherGateFiles", "output");
             case "merge" -> Set.of("headGraph", "gateFiles", "shards", "junitXml", "testOwners", "recordingId",
-                    "executions", "testTasks", "toolchain", "outputCoverage", "outputGraph", "outputReceipt");
+                    "executions", "testTasks", "candidates", "toolchain", "outputCoverage", "outputGraph",
+                    "outputReceipt");
             case "verify" -> Set.of("selection", "headGraph", "baselineCoverage", "baselineGraph",
                     "junitXml", "testOwners",
                     "executions", "toolchain", "killSwitch", "auditLog", "otherGateFiles", "tripOnMissedFailure",
@@ -360,6 +361,7 @@ public final class Main {
                 CanonicalJson.strings(setup.get("excluded"), "excluded");
                 CanonicalJson.strings(setup.get("classpath"), "classpath");
             });
+            case "candidates" -> object(value).forEach((task, files) -> CanonicalJson.strings(files, task));
             case "file", "test", "baseRef" -> require(value == null || value instanceof String, name);
             // The receipt has the full id, so nothing shorter can be equal to it.
             case "head" -> require(value == null
