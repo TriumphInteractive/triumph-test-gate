@@ -1812,17 +1812,6 @@ class RecorderStateTest {
         assertEquals(3, uncertain().size(), uncertain().toString());
     }
 
-    /** Class loading must not wait for the lock of the state: whoever has it may wait for the class. */
-    @Test
-    void aVersionIsNotedWithoutTheLockOfTheState() throws Exception {
-        recorder.testStarted("a.One");
-        synchronized (state) {
-            CompletableFuture.runAsync(() -> compile("a/Old")).get(30, java.util.concurrent.TimeUnit.SECONDS);
-        }
-        recorder.testFinished("a.One");
-        assertEquals(Set.of("a.One"), shard().get("compilingTests"));
-    }
-
     private static final String KEPT_VERSION = "Another version of class a/Old was compiled at run time, and it was "
             + "defined or ran before the first test class or in what a shared context or a library can keep";
 

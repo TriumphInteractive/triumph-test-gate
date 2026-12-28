@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -258,6 +260,24 @@ class ProjectClassTransformerTest {
             transformer.transform(compiled, "p/Small", null, null, classFile("p/Small", "p/Base", LIBRARY));
             assertEquals(List.of(callback("p/Small")), uncertain);
         });
+    }
+
+    /** Class loading must not wait for the lock of the state: whoever has it may wait for the class. */
+    @Test
+    void aVersionIsNotedWithoutTheLockOfTheState() throws Exception {
+        RecorderState state = new RecorderState(":test", null);
+        ProjectClassTransformer recording = TestGateAgent.transformer(new ProjectClasses(List.of(classes)), state);
+        state.testStarted("a.One");
+        withCompiler((compiler, compiled) -> {
+            byte[] version = writer("p/Small", "java/lang/Object", LIBRARY);
+            synchronized (state) {
+                CompletableFuture.supplyAsync(() -> recording.transform(compiled, "p/Small", null, null, version))
+                        .get(10, TimeUnit.SECONDS);
+            }
+        });
+        state.testFinished("a.One");
+        assertEquals(Set.of("a.One"), state.toShard(true).get("compilingTests"));
+        assertEquals(Set.of(callback("p/Small")), state.toShard(true).get("uncertain"));
     }
 
     private static final String LIBRARY = "groovy/lang/Writable";

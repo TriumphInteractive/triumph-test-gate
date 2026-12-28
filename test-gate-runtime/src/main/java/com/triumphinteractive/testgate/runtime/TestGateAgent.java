@@ -30,8 +30,7 @@ public final class TestGateAgent {
                 throw new IllegalStateException("The system property testgate.classes is missing");
             }
             ProjectClasses project = ProjectClasses.read(Path.of(list));
-            instrumentation.addTransformer(new ProjectClassTransformer(project, state.store(), state::uncertain),
-                    true);
+            instrumentation.addTransformer(transformer(project, state), true);
             // After the one above, which compares the bytes with the class file.
             ContextLoadTransformer operations = new ContextLoadTransformer(state::uncertain);
             instrumentation.addTransformer(operations, true);
@@ -40,6 +39,10 @@ public final class TestGateAgent {
         } catch (Throwable e) {
             state.uncertain("The recording agent could not start: " + Failures.text(e));
         }
+    }
+
+    static ProjectClassTransformer transformer(ProjectClasses project, RecorderState state) {
+        return new ProjectClassTransformer(project, state.store(), state::uncertain);
     }
 
     /**
