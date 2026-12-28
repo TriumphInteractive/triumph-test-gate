@@ -397,6 +397,7 @@ class GraphBuilderTest {
                 "org/codehaus/plexus/util/cli/Commandline", "org/apache/tools/ant/taskdefs/Java",
                 "org/apache/tools/ant/taskdefs/ExecTask", "org/apache/tools/ant/taskdefs/Execute",
                 "org/apache/maven/shared/invoker/DefaultInvoker", "org/apache/maven/shared/verifier/Verifier",
+                "groovy/ant/AntBuilder", "groovy/util/AntBuilder",
                 "org/apache/maven/it/Verifier", "org/gradle/testkit/runner/GradleRunner",
                 "org/gradle/tooling/GradleConnector")) {
             int slash = name.lastIndexOf('/');
@@ -554,6 +555,7 @@ class GraphBuilderTest {
         project.classicCallSites = classicCallSites;
         project.spock = true;
         // The compiler plugin of Geb writes such a question before the call itself.
+        project.library("groovy/ant/AntBuilder.java", "package groovy.ant; public class AntBuilder { }");
         project.library("geb/transform/implicitassertions/Runtime.java", """
                 package geb.transform.implicitassertions;
                 public class Runtime {
@@ -563,6 +565,12 @@ class GraphBuilderTest {
                         class CommandSpec extends spock.lang.Specification {
                             def command
                             def "runs"() { expect: command.execute() } }
+                        class AntSpec extends spock.lang.Specification {
+                            private groovy.ant.AntBuilder ant
+                            def "runs"() { expect: ant.exec(executable: 'java') { arg(value: 'x') } } }
+                        class AntJavaSpec extends spock.lang.Specification {
+                            private groovy.ant.AntBuilder ant
+                            def "runs"() { when: ant.java(classname: 'x'); then: true } }
                         class TextSpec extends spock.lang.Specification { def "runs"() { expect: 'ls'.execute() } }
                         class CastSpec extends spock.lang.Specification {
                             def sql

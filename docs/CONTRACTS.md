@@ -1753,7 +1753,7 @@ section 4 describes for class readers (a typed reference, or a string that is as
 `Process`, `ProcessGroovyMethods` of Groovy, the packages `org/apache/commons/exec/`, `org/zeroturnaround/exec/`,
 `com/zaxxer/nuprocess/`, `com/pty4j/`, `org/codehaus/plexus/util/cli/`, `org/apache/maven/shared/invoker/`,
 `org/apache/maven/shared/verifier/`, `org/gradle/testkit/runner/`, and `org/gradle/tooling/`, `org/apache/maven/it/Verifier`,
-and `Java`, `ExecTask`, and `Execute` of `org/apache/tools/ant/taskdefs/`; or that calls `Runtime.exec`, also by name.
+`Java`, `ExecTask`, and `Execute` of `org/apache/tools/ant/taskdefs/`, and `AntBuilder` of Groovy (**Changed**: it makes these tasks itself); or that calls `Runtime.exec`, also by name.
 Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the descriptor of the call decides: the name is
 `execute`, `toProcessBuilder`, or `pipeline`, the receiver is a string, an array, a list, of unknown type, or of a type
 that these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, any type of `java.util`,

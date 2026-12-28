@@ -32,6 +32,9 @@ final class ProcessStarters {
             "org/apache/tools/ant/taskdefs/ExecTask",
             "org/apache/tools/ant/taskdefs/Execute",
             "org/apache/tools/ant/taskdefs/Java",
+            // Makes the task for a call such as ant.exec or ant.java itself, so nothing else shows it.
+            "groovy/ant/AntBuilder",
+            "groovy/util/AntBuilder",
             "org/apache/maven/shared/invoker/",
             "org/apache/maven/shared/verifier/",
             "org/apache/maven/it/Verifier",
