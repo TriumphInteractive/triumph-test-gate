@@ -6,8 +6,10 @@ import com.triumphinteractive.testgate.core.json.JsonException;
 import com.triumphinteractive.testgate.core.json.Snapshot;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
@@ -53,9 +55,14 @@ public record SelectionDocument(
     private static final String SELF_DIGEST = "selectionSha256";
 
     public void write(Path file) throws IOException {
+        CanonicalJson.writeFile(file, document());
+    }
+
+    /** The complete content of the file, with the digest of itself. */
+    public Map<String, Object> document() {
         Map<String, Object> json = toJson();
         json.put(SELF_DIGEST, Digests.sha256(CanonicalJson.write(json)));
-        CanonicalJson.writeFile(file, json);
+        return json;
     }
 
     /** @throws JsonException if the file is not a selection, or was changed after it was written */
@@ -65,10 +72,18 @@ public record SelectionDocument(
 
     /** @throws JsonException if the content is not a selection, or was changed after it was written */
     public static SelectionDocument parse(Snapshot file) {
-        Map<String, Object> json = new TreeMap<>(file.json());
+        return parse(file.json(), file.file().toString());
+    }
+
+    /**
+     * @param content as {@link #document} makes it
+     * @param name    what a message calls it
+     */
+    public static SelectionDocument parse(Map<String, Object> content, String name) {
+        Map<String, Object> json = new TreeMap<>(content);
         Object digest = json.remove(SELF_DIGEST);
         if (!Digests.sha256(CanonicalJson.write(json)).equals(digest)) {
-            throw new JsonException("The digest of " + file.file() + " does not match its content");
+            throw new JsonException("The digest of " + name + " does not match its content");
         }
         StrictObject in = new StrictObject(json, "selection");
         in.schemaVersion(Selection.SCHEMA_VERSION);
@@ -127,6 +142,42 @@ public record SelectionDocument(
         json.put("localFiles", localFiles);
         json.put("seal", seal);
         return json;
+    }
+
+    /**
+     * What another plan has otherwise, each member with both values if they are short. Each plan has an id of its own,
+     * and the text of a reason can name a path of the machine, so neither is compared. The codes and subjects are.
+     */
+    public List<String> differences(SelectionDocument other) {
+        Map<String, Object> mine = comparable();
+        Map<String, Object> theirs = other.comparable();
+        List<String> differences = new ArrayList<>();
+        mine.forEach((member, value) -> {
+            Object another = theirs.get(member);
+            if (!Objects.equals(value, another)) {
+                differences.add(isShort(value) && isShort(another) ? member + " was " + value + " and is " + another
+                        : member);
+            }
+        });
+        return differences;
+    }
+
+    private static boolean isShort(Object value) {
+        return value == null || value instanceof String || value instanceof Boolean;
+    }
+
+    private Map<String, Object> comparable() {
+        Map<String, Object> json = toJson();
+        json.remove("planId");
+        json.put("escalations", selection.escalations().stream().map(SelectionDocument::withoutText).toList());
+        Map<String, Object> reasons = new TreeMap<>();
+        selection.testReasons().forEach((test, reason) -> reasons.put(test, withoutText(reason)));
+        json.put("testReasons", reasons);
+        return json;
+    }
+
+    private static List<String> withoutText(Reason reason) {
+        return List.of(reason.code(), reason.subject());
     }
 
     /** How a message names a project. */

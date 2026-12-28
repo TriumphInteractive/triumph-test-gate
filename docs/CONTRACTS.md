@@ -1864,10 +1864,15 @@ optional inputs are `null`. All members are required.
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
 | `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output` | `selection.json`, summary on stdout |
+| `plan` with the optional `startRun` {`directory`, `candidates` {task: [class files]}} | the same | also `plan.json` in the directory, before `output` (section 13) |
+| `plan` with the optional `repeatRun` (directory) | the same; the kill-switch is the one of `plan.json` there | `selection.json` |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `candidates` {task: [class files]} (what each task looked at before the tests), `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `merge` with the optional `part` {`recordingId`, `tests` {task: [classes] or `"*"`}, `output`} | the same without `outputGraph` and `outputReceipt` | one part of a split recording: `outputCoverage` and the receipt `part.output` (section 12) |
 | `list-tests` | `headGraph`, `gateFiles` [paths], `testTasks` as in `plan`, `output` | `tests.json` (section 12) |
 | `start-part` | `headGraph`, `gateFiles` [paths], `testTasks` as in `plan`, `part` (the part file), `output` | what a part has of each task: {`recordingId`, `tests` {task: {`all`, `given` [classes], `others` [classes]}}} |
+| `start-part` with the optional `run` {`directory`, `attemptId`, `candidates` {task: [class files]}, `toolchain`, optional recording `policy`, `killSwitch`, `auditLog`, `otherGateFiles` [paths]} | the same | the same with `exact` (whether nothing else may run), and the file of a started try in the directory (section 13) |
+| `finish-part` | `headGraph`, `gateFiles` [paths], `killSwitch`, `auditLog`, `otherGateFiles` [paths], `toolchain`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `directory`, `attemptId`, `tests` {task: [classes] or `"*"`} | the file of the finished try. Exit code 2 also if a test failed, after the file is written |
+| `verify-parts` | those of `verify` without `junitXml`, `testOwners`, and `executions`; `testTasks` as in `plan`, `candidates` {task: [class files]}, `run` {`directory`, `id`, `unfinished` [ids]} | `receipt.json` (type `RUN`), maybe the kill-switch, and the original plan in the place of `selection` |
 | `merge-parts` | `headGraph`, `gateFiles` [paths], `tests` (`tests.json`), `parts` (directory), `testTasks` as in `plan`, `candidates` {task: [class files]}, `failWithoutTests` {task: the setting that makes Gradle fail it}, optional recording `policy` (below), `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
 | `verify` | `selection`, `headGraph`, `baselineGraph`, `baselineCoverage`, optional recording `policy` (below), `junitXml` {task: directory}, `testOwners` {task: file}, `executions` {task: file}, `toolchain`, `killSwitch`, `auditLog`, `otherGateFiles` [paths], `tripOnMissedFailure`, `infrastructureFailures` [classes], `output` | `receipt.json` (type `RUN`), maybe the kill-switch |
 | `check-receipt` | `receipt`, `selection`, `requireSealed`, `head`, `allowDirty`, `modes` [modes]; `project` is the project that the receipt must be for | nothing; verdict on stdout or stderr |
@@ -2275,7 +2280,7 @@ notes, explanation) is one line, for all exit codes. A line break, a tab, or ano
 can come from a glob, a file name, or a setting of a test task, is written as in a Java string (`\n`, `\t`,
 `\u001b`).
 
-**No result of an earlier run (Changed).** `graph`, `plan`, `verify`, `list-tests`, and `start-part` delete the file named by `output` as the
+**No result of an earlier run (Changed).** `graph`, `plan`, `verify`, `list-tests`, `start-part`, and `verify-parts` delete the file named by `output` as the
 first thing after the request was read as JSON, before the schema version or any other member is looked at. So a
 request with a wrong or missing member, and every later failure, leaves no graph, selection, or receipt of an earlier
 run behind. Only what can be such a result is deleted: a regular file at an absolute path (a relative path, a
@@ -2382,7 +2387,9 @@ named as limits in this section.
   of a recording deletes the same, apart from the receipt. For a part it deletes the files of an earlier part, before
   anything else. The run receipt and the files of an earlier part go sooner if they can: when the task graph is ready, and in a
   build from the configuration cache when the first task ends. So a build that fails early leaves none. `testGatePlan` without `testGateVerify` in the task graph is a
-  preview: it writes `selection.json` and deletes nothing else.
+  preview: it writes `selection.json` and deletes nothing else. With `testGateStartParts` or `testGateVerifyParts` it is none (**New**, section 13):
+  it writes the state of the run and deletes the receipt, and it leaves the markers and the reports, because no test runs in that build.
+  `testGateRunPart` deletes what a gate run deletes, the receipt too.
 - The engine reads copies of the reports, one directory of the gate for each task
   (`build/test-gate/reports/<task name>`) (**Changed**). Gradle lets several `Test` tasks write their JUnit XML into one
   directory, and when it writes the reports of a task it removes the `TEST-*.xml` that it finds there. So a task
@@ -2401,7 +2408,8 @@ named as limits in this section.
   closes it at the end of the build, with and
   without the configuration cache and with `--continue`; tested on Gradle 9.0.0, 9.4.1, and the version of the
   wrapper. It stays quiet if a task failed, because the build is red then, in a dry run, in a preview, and if the plan
-  gave the tasks nothing to do. Not covered: `-x testGateVerify` is no gate run at all, and the tests then fail the
+  gave the tasks nothing to do. In the same way, the build fails without `testGateRunPart` after the start of a part, and without
+  `testGateVerifyParts` after its plan (section 13). Not covered: `-x testGateVerify` is no gate run at all, and the tests then fail the
   build themselves.
 - The receipt of the last run must not survive a run that fails before the gate has a say. A gate run deletes it
   (`receiptFile` of `testGateVerify`, by default `build/test-gate/receipt.json`) when the task graph is ready, before any check of the plugin can fail the build, and
@@ -2722,7 +2730,7 @@ named as limits in this section.
   the graph. That an excluded task is among them is only what 9.0.0, 9.4.1, and 9.9.4 do, which a test checks; so the
   plugin asks the task itself as well where Gradle allows it.
 - `testGateVerify` and `-PtestGateCollect=true` in one build fail, and so does `testGateMergeCoverage` without the property.
-  The tasks of a split recording and what they exclude are in section 12 (**New**).
+  The tasks of a split recording and what they exclude are in section 12 (**New**), those of a gate run in parts in section 13.
 - `testGate.mode` defaults to the Gradle property `testGateMode` (`-PtestGateMode=shadow`, or
   `ORG_GRADLE_PROJECT_testGateMode` in the environment), and without it to `authoritative`. So the mode can change
   without an edit of a build file, which is a reason for a full run. A build script that sets another mode than the
@@ -2934,7 +2942,7 @@ The baseline is the union, with the task as part of every key that has it today:
 `merge` writes it, in the same format.
 
 **The kinds of run exclude each other.** `testGateVerify`, a recording with `testGateMergeCoverage`, `testGateRecordPart`, and `testGateMergeParts` do not
-work together for one project in one build, and `-PtestGatePart` without `testGateRecordPart` fails.
+work together for one project in one build, and `-PtestGatePart` without `testGateRecordPart` or `testGateRunPart` (section 13) fails.
 `testGateMergeParts` also refuses `-PtestGateCollect=true`. The property `testGatePart` is one for the whole build. A project
 that the build does nothing with accepts it if `testGateRecordPart` of another project is planned. With isolated projects it cannot look
 there and accepts it, and nothing of the gate runs in it then.
@@ -2963,9 +2971,7 @@ directory and file is checked before it is read, and Java has no portable way to
 way to it. That needs somebody who does it on purpose at that moment, and the digests and the seal still have to be right. Code
 that a test runs in a JVM of its own, which no recording sees: such a test belongs into `policy.canaries`.
 
-**A gate run in parts** is a later step and has no contract yet. It has to solve three things that the recording does not have: a plan that
-binds the setups and candidates that it was made for, dirty working trees, and a repeated part that must not hide the failed first
-try from the shadow check. Until then, an orchestrator can read `selection.json` of a preview (`testGatePlan`), and no receipt vouches for what it runs.
+**A gate run in parts** is in section 13.
 
 **Proof that is needed.** "Engine" is `SplitRecordingTest`, which gives the engine the files that a test JVM and Gradle would leave.
 "Plugin" is `RealEngineSplitRecordingTest` and `RealEngineRecordPartTest` (plugin, engine, and recorder on a small JUnit project), and
@@ -3005,3 +3011,188 @@ Open:
   Boot or a Grails application in parts yet.
 - Pages that are compiled at run time are translated in each checkout.
 - Parts from different machines.
+
+## 13. A gate run in parts (**Implemented**, proof not complete)
+
+One plan, its tests in several builds of other checkouts, and one verdict at the end that decides like `testGateVerify`.
+
+- **One plan for all.** No part selects anything. Each part shows that its checkout is the one of the plan.
+- **A part reports, the last step decides.** Only the last step knows what had to run. It gives the results of all parts to
+  the `RunVerifier` of a run in one build, so there is no second set of rules for a verdict.
+- **Each try leaves a file.** The gate writes it before the first test, into a directory outside of the checkout, and never
+  deletes it. A repeated part adds a file and replaces none.
+
+What this protects against is mistakes and stale state, and nobody who forges files. With `TEST_GATE_SEAL_KEY` every file has a
+seal with that key; without one, a seal shows damage only.
+
+**The steps.** `<dir>` is a directory for one run, outside of the checkout or ignored by Git. A relative path is relative to the
+project directory.
+
+| Step | Command | Does |
+|---|---|---|
+| Start | `testGateStartParts -PtestGateRun=<dir>` | plans, writes `<dir>/plan.json`, prints the id of the run |
+| Part, in each checkout | `testGateRunPart -PtestGateRun=<dir> -PtestGatePart=<part file>` | runs the tests of the part, writes `<dir>/part-<uuid>.json` |
+| Verdict | `testGateVerifyParts -PtestGateRun=<dir> -PtestGateRunId=<id> [-PtestGateUnfinished=<attemptId>,...]` | runs no test, writes `receipt.json` and `selection.json` |
+
+The mode and the other properties of the plan (`testGateMode`, `testGateForceFull`) belong to the start **and** to the verdict. A part
+takes them from the plan. The orchestrator divides `tests` of `plan.json`, as for a recording, and copies `<dir>` between machines.
+The **part file** is the one of section 12, with the `recordingId` of `plan.json`, so a file for a recording or for another run is refused.
+The orchestrator keeps the id of the run apart from the directory: only so the last step can tell that it got the directory of an
+older run of the same commit.
+
+### Files
+
+The directory has these files and nothing else. A link is none of them. Each file is written below `<dir>/staging/` and then moved to its name
+in one step. There is no other way: a file system that cannot do that is refused, at the start of a part and not after its
+tests. What a killed build left in `staging/` is never read.
+
+**`plan.json`**, sealed: `schemaVersion`, `type` `GATE_PLAN`, `recordingId` (the `planId`; the name is the one of the part file), `commitSha`,
+`tests` (what has to be given), `selection` (the complete `selection.json`), `testTasks` (the setups), and `candidates` (a digest for each task, as in `part.json`).
+`tests` are the `selectedTests` without the classes that the patterns of their task leave out: no part could run one of those, and the last step judges
+them as a run in one build does. Reading the file fails unless `recordingId`, `commitSha`, and `tests` agree with `selection`.
+
+**`part-<uuid>.json`**, one for each try, sealed. The name is its `attemptId`.
+
+| Member | Written |
+|---|---|
+| `schemaVersion`, `type` `GATE_PART`, `recordingId`, `attemptId`, `planSha256` (of the bytes of `plan.json`), `tests` | before the first test |
+| `earlier`: the names of all files of parts that were in the directory at the start | before the first test |
+| `state`: `STARTED`, at the end `FINISHED` | twice |
+| `executed`: the test tasks that left the execution marker of this try | at the end |
+| `results`: task to test class to its counts, in the form of `inventory` in `coverage.json` | at the end |
+| `failedOutsideTests`: task to the classes with a failure that belongs to no test, such as one in `@BeforeAll` | at the end |
+
+`FINISHED` says that every check of the part passed. A failed **test** is a result and no failed check.
+There is no `coverage.json`, because a gate run records nothing.
+
+### The tasks
+
+**`testGateStartParts`** depends on `testGatePlan`, and the command `plan` itself writes `plan.json` (`startRun`, section 9). It needs a clean
+working tree and a directory that is empty or missing. `testGatePlan` is no preview here: it deletes the receipt of the last run.
+It leaves the reports, because no test runs in this build. A `SCOPED` plan without a test for any part starts no run and writes no `plan.json`. The user then runs `testGateVerify` in one
+build, which still lets every task compare its setup.
+
+**`testGateRunPart`** builds the graph. `testGatePreparePart`, which has no description, describes the setups and lets the engine compare them (`start-part` with
+`run`). The engine writes the `STARTED` file, and what the part has goes into the state of the run. From there on it is a gate run without a
+recorder: failures do not stop the tests, and every task compares its setup, also one that the part gives nothing.
+The markers and the test owners have the `attemptId`, so `testGateVerify` refuses them as `STALE_EXECUTION`.
+
+- With a `SCOPED` plan the part runs its classes and no other one. `"*"` stands for the selected classes of the task, and the file of the
+  try names them. If the plan selected none in all tasks of the part file, there is nothing to run, which is a configuration error.
+- With a `FULL` plan it is as in a recording: also every candidate runs that the list does not have, and `"*"` is the unfiltered task.
+- With a failed test the build fails **after** the file is written. A green build says that it is no verdict either.
+- If `testGateRunPart` itself does not run, the build fails, as a gate run does without `testGateVerify` (section 10).
+
+**`testGateVerifyParts`** depends on `testGatePlan`, which makes the plan **again** (`repeatRun`), and writes the receipt of `testGateVerify`, at the
+same place. It needs the baseline and the history of Git, as the start does. The clones of the parts need neither: a part is
+compared with `HEAD` only, so a shallow clone is enough.
+
+**What excludes what.** These three and the four kinds of section 12 exclude each other for one project in one build, and all three exclude
+`-PtestGateCollect=true`. Each needs its properties, and each of `testGateRun`, `testGateRunId`, `testGateUnfinished`, and `testGatePart` fails
+in a build that has no task for it. As in section 12, the properties are for the whole build, and a project that the build does
+nothing with accepts them if another project uses them. A run is for one project.
+
+### What is checked
+
+**A. Before the tests of a part.** Any difference stops the build, and there is no file of a try:
+
+1. The directory has only its files. `plan.json` has a valid seal, with the key if there is one.
+2. The project, `HEAD`, a clean working tree, `sourceFilesSha256`, `localFiles`, `headGraphSha256`, and the toolchain are those of the
+   plan. So a checkout with other line endings, or with another ignored file in a source directory, is refused.
+3. The setups and the candidates of **all** tasks are those of the plan. The message names the option or the library.
+4. The part file is for this plan and names only tasks and classes of `tests`, each once.
+
+**B. After the tests of a part.** Any problem leaves the file at `STARTED`, and the build fails:
+
+1. The file of the try is the one of this start, and not finished. Every task compared its setup.
+2. No. 1 and 2 of list A still hold, apart from the other files in the directory.
+3. Every execution marker has the `attemptId`, and none is of a task that the part has nothing of. The results agree with the test
+   owners, as in `verify`, and no task has results without a marker.
+4. There is no result of a class that the part was not given. With a `FULL` plan, a class with tests that the plan does not know is refused with the
+   advice to give the whole task to one part (`"*"`), as in a recording.
+
+An assigned task without a marker is no problem **here**. It is missing in `executed`, and the last step says `TASK_NOT_EXECUTED`: a task counts as
+executed only if every counted try that has something of it has it in `executed`.
+
+**C. The last step.** It refuses without a receipt, and names everything that is wrong:
+
+1. The id of the run is the one of `plan.json`.
+2. The plan made now is the one of `plan.json`: every member of `selection`, compared as parsed values, without `planId` and with the code and the
+   subject of each reason only, because its text can name a path of the machine. The setups and the candidates, too. So nobody takes a test out of `plan.json`, also
+   without a key, and a forgotten property or a new baseline is noticed. The kill-switch in this second plan is the one of the
+   first (the reason `KILLSWITCH_ACTIVE` in `plan.json`), and not the one of now.
+3. The directory has only its files. Each seal is right, each file has the name of its `attemptId`, and belongs to this `plan.json` by `recordingId`
+   and `planSha256`. List B, no. 3 and 4, holds for what is in it.
+4. Every name in an `earlier` is there. A missing one is a try that somebody left out.
+5. No try is `STARTED`. Its build may still run, or the file was copied too early. For a build that broke off, the user says so with
+   `-PtestGateUnfinished=<attemptId>`. An id that is no unfinished try of this directory is refused.
+6. Finished files with the **same** `tests` are tries of one part. Between different parts, each class is given exactly once. With a `FULL` plan, a
+   task that has candidates and no class in `tests` is given to one part as `"*"`.
+
+Then it takes one try of each part (below), unites the results, and calls the `RunVerifier` with the original plan. `HEAD_CHANGED`,
+`BASELINE_CHANGED`, `TEST_NOT_EXECUTED`, `FEWER_TESTS`, `TEST_FAILED`, and the rest have their meaning of section 9.
+A kill-switch that somebody else tripped since the start fails a `SCOPED` run with `KILLSWITCH_ACTIVE`, as in one build.
+
+The **receipt** has the type `RUN`, the `planId` of the start, and one more member, `parts`: each try with `attemptId`, `state`, `counted`,
+`tests`, and `failed` (its classes with a failure). `selection.json` becomes the original plan, so `testGateCheckReceipt` works as after a run in one build. It prints the number of parts, and
+a note for each failure that a repeat made good and for each try that did not finish.
+
+**Nothing becomes `FULL` later.** Only the plan decides that. When a part or the last step refuses, there is no receipt. A kill-switch
+that the last step trips makes the next plan `FULL`.
+
+### A repeated part
+
+| What | Which tries count |
+|---|---|
+| `TEST_FAILED`, and what the baseline owes | one try of each part |
+| `MISSED_FAILURE` | **all** finished tries. The run does not pass, and the switch trips (`tripOnMissedFailure`), also if the test passed later |
+| `infrastructureFailures` | as in one build: such a class trips nothing |
+
+- **When a repeat counts.** A try makes good for the others of its part if it has no failed test **and**, for each class that failed in another
+  finished try, ran each method of that class at least as often as that try did, skipped ones not counted. Of several such tries the one with the most executed tests counts. Without one, a try with a failure counts, and the run fails.
+- **A failure outside of a test cannot be made good.** Nothing shows that the repeat executed what failed. That is a failure in the setup of a class, for example.
+  The run needs a new start. A build that repeats failed tests itself has a failed and a passed execution in one try, and the repeat of the part needs as many.
+- **A missed failure trips the switch before the last step refuses for another reason**, such as a missing part. The try must be finished, sealed, and of this plan, and no. 1 and 2 of list C must hold. If they do not, nothing trips, the files stay, and the
+  last step can run again.
+- A repeat has exactly the assignment of the first try. After an unfinished try the classes may be divided anew.
+
+**Named limits.** People or scripts copy the files:
+
+- A failed try is hidden if its file is not copied, or is deleted, **and** no other try saw it in its directory when it started. Copy
+  the complete directory of each machine. A key stops a forged file, and not a missing one.
+- A build that was killed, or a test JVM that crashed, takes its failures along. That is so in one build, too.
+- A run whose last step never happens trips no kill-switch, whatever its parts found.
+
+### What is weaker than in one build
+
+1. The evidence passes through files. The plan is made again, the results cannot be. For a release, use the key.
+2. A flaky chosen test gets green more easily: one part is repeated and not the whole run, so the tests never have to pass together. The receipt says where.
+3. Each part tests class files with the graph of the plan. What the graph leaves out can differ.
+4. What section 5 does not compare (environment variables, `jvmArgs`, services that the tests use) can differ between the
+   checkouts, and one receipt speaks for all of them.
+5. Tests of different parts never meet in one JVM.
+
+**Not covered.** Dirty working trees (a temporary commit is enough), a repeat of single classes, half a test class, parts from another operating system,
+several projects in one directory, and any dispatching, copying, or repeating by the gate.
+
+**Proof.** "Engine" is `SplitGateRunTest`, which gives the engine the files that Gradle and a test JVM would leave. "Plugin" is `RealEngineGatePartsTest` (plugin,
+engine, and recorder on a small JUnit project) and `GatePartsRulesTest` (command lines). All checkouts were on one machine.
+
+Shown:
+
+- The same problems, missed failures, inventory, and kill-switch as `verify` on the same results, for green, failed, missing, skipped, fewer, and more
+  tests, `FULL` and `SCOPED` (engine). A `SCOPED` and a `FULL` run in parts pass, and `testGateCheckReceipt` accepts the receipt (plugin).
+- Refused at the start of a part: each difference of list A (engine). An uncommitted file and another commit also in the plugin. A shallow clone without the baseline is accepted (engine).
+- What changes during the tests leaves `STARTED` (engine), and so do a changed state of the run, a killed test JVM, and a task that is disabled or gets another option although the part has nothing of it (plugin).
+- A class in no part or in two, a task without a listed class, an unfinished try, a wrong id in `testGateUnfinished`, a missing try that another one saw, a copy, a foreign,
+  a changed, and an additional file, a link to a directory, and a link to a file (this test is skipped where the user cannot create symbolic links): refused (engine).
+- A test taken out of `plan.json`, other properties, another library, Java, commit, or a dirty tree in the last step, and another id of the run (engine; a forgotten property and the id also plugin).
+- A repeat makes a chosen test green, and does not if it ran the test less often or if the failure was outside of a test. A missed failure trips the
+  switch although the repeat passed (engine, plugin), and although the last step refuses for something else (engine).
+- A `SCOPED` part runs no other test. The configuration cache gives a second part its own tests. A disabled `testGatePreparePart`, `testGateRunPart`, `testGatePlan`, or `testGateVerifyParts` leaves no green build. A compiler error leaves no old receipt (plugin).
+
+Open:
+
+- Parts from different machines.
+- `proveMutations` has no option for a gate run in parts, so no mutant of the catalogs was judged by one. No Spring Boot and no Grails application ran in parts.
+- No test has a file system that cannot move a file in one step.

@@ -46,9 +46,10 @@ public final class CoverageJson {
         return baseline;
     }
 
-    private static Map<String, Object> toJson(CoverageBaseline baseline) {
+    /** @param results test task to test class to its results, as {@link #inventory} reads them */
+    public static Map<String, Object> toJson(SortedMap<String, SortedMap<String, TestCounts>> results) {
         Map<String, Object> inventory = new TreeMap<>();
-        baseline.inventory().forEach((task, classes) -> {
+        results.forEach((task, classes) -> {
             Map<String, Object> counts = new TreeMap<>();
             classes.forEach((name, count) -> counts.put(name, Map.of(
                     "tests", count.tests(),
@@ -58,6 +59,14 @@ public final class CoverageJson {
                     "skippedMethods", count.skippedMethods())));
             inventory.put(task, counts);
         });
+        return inventory;
+    }
+
+    public static SortedMap<String, SortedMap<String, TestCounts>> inventory(Object value, String name) {
+        return map(value, name, (classes, task) -> map(classes, task, CoverageJson::counts));
+    }
+
+    private static Map<String, Object> toJson(CoverageBaseline baseline) {
         Map<String, Object> testTasks = new TreeMap<>();
         baseline.testTasks().forEach((task, setup) -> testTasks.put(task, setup.toJson()));
         Map<String, Object> json = new TreeMap<>();
@@ -68,7 +77,7 @@ public final class CoverageJson {
         json.put("initialized", baseline.initialized());
         json.put("testCoverage", baseline.testCoverage());
         json.put("contextTests", baseline.contextTests());
-        json.put("inventory", inventory);
+        json.put("inventory", toJson(baseline.inventory()));
         json.put("testTasks", testTasks);
         json.put("sourceFiles", baseline.sourceFiles());
         return json;
@@ -92,8 +101,7 @@ public final class CoverageJson {
                 set(json.get("initialized"), "initialized"),
                 map(json.get("testCoverage"), "testCoverage", CoverageJson::set),
                 set(json.get("contextTests"), "contextTests"),
-                map(json.get("inventory"), "inventory",
-                        (classes, task) -> map(classes, task, CoverageJson::counts)),
+                inventory(json.get("inventory"), "inventory"),
                 map(json.get("testTasks"), "testTasks", TestTaskSetup::parse),
                 map(json.get("sourceFiles"), "sourceFiles", CanonicalJson::string),
                 boot);

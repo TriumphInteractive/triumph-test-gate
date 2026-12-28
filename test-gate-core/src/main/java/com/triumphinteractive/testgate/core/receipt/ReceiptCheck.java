@@ -106,6 +106,12 @@ public final class ReceiptCheck {
             return null;
         }
         checkPlan(json);
+        int parts = 0;
+        try {
+            parts = noteParts(json);
+        } catch (RuntimeException e) {
+            problem("RECEIPT_UNREADABLE", file + " cannot be read as a receipt: " + e.getMessage());
+        }
         if (!outcome.equals("PASSED")) {
             problem("RECEIPT_NOT_PASSED", "The run did not pass: its outcome is " + outcome + ".");
         }
@@ -126,7 +132,37 @@ public final class ReceiptCheck {
                     + ".");
         }
         return outcome + ", mode " + mode + ", commit " + commit + (dirty ? " with uncommitted changes" : "")
-                + ", decision " + json.get("decision") + ", seal " + Seal.algorithm(json).orElse("none");
+                + ", decision " + json.get("decision") + (parts == 0 ? "" : ", in " + parts
+                        + (parts == 1 ? " part" : " parts"))
+                + ", seal " + Seal.algorithm(json).orElse("none");
+    }
+
+    /**
+     * What a run in parts passed over. A person who releases should know of a test that failed first and passed later,
+     * and of a try that broke off.
+     *
+     * @return the number of parts, 0 for a run in one build
+     */
+    private int noteParts(Map<String, Object> receipt) {
+        if (!receipt.containsKey("parts")) {
+            return 0;
+        }
+        int counted = 0;
+        for (Object item : CanonicalJson.array(receipt.get("parts"), "parts")) {
+            Map<String, Object> part = CanonicalJson.object(item, "parts");
+            String id = CanonicalJson.string(part.get("attemptId"), "attemptId");
+            if (CanonicalJson.bool(part.get("counted"), "counted")) {
+                counted++;
+            }
+            if (!CanonicalJson.string(part.get("state"), "state").equals("FINISHED")) {
+                notes.add(id + " did not finish, and nobody knows whether a test failed in it. Whoever gave the "
+                        + "verdict said that its build broke off.");
+            }
+            CanonicalJson.object(part.get("failed"), "failed").forEach((task, tests) -> notes.add(String.join(", ",
+                    CanonicalJson.strings(tests, task)) + " of " + task + " failed in " + id
+                    + " and passed when the part was repeated."));
+        }
+        return counted;
     }
 
     private void checkSeal(Map<String, Object> json) {

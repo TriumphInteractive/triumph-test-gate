@@ -34,9 +34,10 @@ public final class Main {
     static final int CONFIGURATION = 4;
 
     private static final List<String> COMMANDS =
-            List.of("graph", "plan", "merge", "list-tests", "start-part", "merge-parts", "verify", "check-receipt",
-                    "explain", "clear-killswitch");
-    private static final Set<String> WRITE_ONE_OUTPUT = Set.of("graph", "plan", "verify", "list-tests", "start-part");
+            List.of("graph", "plan", "merge", "list-tests", "start-part", "merge-parts", "finish-part", "verify",
+                    "verify-parts", "check-receipt", "explain", "clear-killswitch");
+    private static final Set<String> WRITE_ONE_OUTPUT = Set.of("graph", "plan", "verify", "verify-parts",
+            "list-tests", "start-part");
 
     private Main() {
     }
@@ -67,7 +68,9 @@ public final class Main {
                 case "list-tests" -> commands.listTests(request);
                 case "start-part" -> commands.startPart(request);
                 case "merge-parts" -> commands.mergeParts(request);
+                case "finish-part" -> commands.finishPart(request);
                 case "verify" -> commands.verify(request);
+                case "verify-parts" -> commands.verifyParts(request);
                 case "check-receipt" -> commands.checkReceipt(request);
                 case "explain" -> commands.explain(request);
                 default -> commands.clearKillSwitch(request);

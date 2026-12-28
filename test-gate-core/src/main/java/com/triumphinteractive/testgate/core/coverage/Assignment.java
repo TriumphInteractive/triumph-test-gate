@@ -64,6 +64,11 @@ public record Assignment(SortedMap<String, SortedSet<String>> classes, SortedSet
      * @param lists every participating test task with the test classes that there are to give
      */
     public List<String> problems(SortedMap<String, SortedSet<String>> lists) {
+        return problems(lists, "The list of this checkout");
+    }
+
+    /** @param source what a message calls the lists */
+    public List<String> problems(SortedMap<String, SortedSet<String>> lists, String source) {
         List<String> problems = new ArrayList<>();
         SortedSet<String> tasks = new TreeSet<>(classes.keySet());
         tasks.addAll(whole);
@@ -75,7 +80,7 @@ public record Assignment(SortedMap<String, SortedSet<String>> classes, SortedSet
             SortedSet<String> unknown = new TreeSet<>(classes.getOrDefault(task, new TreeSet<>()));
             unknown.removeAll(lists.get(task));
             if (!unknown.isEmpty()) {
-                problems.add("The list of this checkout does not have " + String.join(", ", unknown) + " of " + task);
+                problems.add(source + " does not have " + String.join(", ", unknown) + " of " + task);
             }
         }
         return problems;

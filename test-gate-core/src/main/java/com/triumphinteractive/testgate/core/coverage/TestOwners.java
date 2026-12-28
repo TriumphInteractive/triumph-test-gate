@@ -84,8 +84,10 @@ public final class TestOwners {
      * @param foundTest whether any test had a result, a skipped one included. A container without a child is no test,
      *                  as Gradle counts them for {@code failOnNoMatchingTests}
      * @param testJvms  how many test JVMs the task started
+     * @param failedOutsideTests test classes with a failure that the reports have outside of a test
      */
-    public record Recorded(SortedMap<String, TestCounts> counts, boolean foundTest, int testJvms) {
+    public record Recorded(SortedMap<String, TestCounts> counts, boolean foundTest, int testJvms,
+            SortedSet<String> failedOutsideTests) {
     }
 
     /**
@@ -100,9 +102,14 @@ public final class TestOwners {
      */
     public static SortedMap<String, TestCounts> results(String task, Path reports, Path file, String marker)
             throws IOException {
+        return gated(task, reports, file, marker).counts();
+    }
+
+    /** As {@link #results}, with everything that is known about the task. */
+    public static Recorded gated(String task, Path reports, Path file, String marker) throws IOException {
         Reports found = Files.isDirectory(reports) ? JunitXmlReports.read(reports)
                 : new Reports(0, false, new TreeMap<>());
-        return new TestOwners(task, reports, file).results(found, marker, false).counts();
+        return new TestOwners(task, reports, file).results(found, marker, false);
     }
 
     /**
@@ -130,7 +137,7 @@ public final class TestOwners {
                 throw refused("has test reports in " + reports + " and no execution marker, so it did not finish, and "
                         + "nothing says which test classes these results belong to. " + AGAIN);
             }
-            return new Recorded(new TreeMap<>(), false, 0);
+            return new Recorded(new TreeMap<>(), false, 0, new TreeSet<>());
         }
         if (!Files.exists(file)) {
             throw refused("has no test owners (" + file + "). The task writes them each time it runs for the gate or "
@@ -142,8 +149,11 @@ public final class TestOwners {
             requireTestsInSuites(entries, found);
             requireClasses(entries);
             requireAgreement(entries, found);
-            return new Recorded(counts(byTest(green ? withoutAttempts(entries) : entries, found)),
-                    entries.stream().anyMatch(entry -> !entry.tests().isEmpty()), content.testJvms());
+            SortedMap<String, Counts> byTest = byTest(green ? withoutAttempts(entries) : entries, found);
+            SortedSet<String> outside = new TreeSet<>(byTest.keySet());
+            outside.removeIf(test -> !byTest.get(test).failedOutsideTests);
+            return new Recorded(counts(byTest), entries.stream().anyMatch(entry -> !entry.tests().isEmpty()),
+                    content.testJvms(), outside);
         } catch (JsonException e) {
             throw refused("has test owners that are not usable (" + file + "): " + e.getMessage() + ". " + AGAIN);
         } catch (ArithmeticException e) {
@@ -423,6 +433,7 @@ public final class TestOwners {
                 for (String owner : owners) {
                     Counts counts = byTest.computeIfAbsent(owner, key -> new Counts());
                     counts.failed = Math.addExact(counts.failed, reported.otherFailures());
+                    counts.failedOutsideTests = true;
                 }
             }
         });
@@ -444,6 +455,7 @@ public final class TestOwners {
         private int tests;
         private int skipped;
         private int failed;
+        private boolean failedOutsideTests;
         private final SortedMap<String, SortedMap<String, Integer>> methods = new TreeMap<>();
         private final SortedMap<String, SortedMap<String, Integer>> skippedMethods = new TreeMap<>();
 
