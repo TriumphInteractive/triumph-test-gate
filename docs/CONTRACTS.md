@@ -2822,75 +2822,92 @@ named as limits in this section.
 - Text files LF, JSON canonical, paths with forward slashes and relative to the repository root.
 - Never claim more than what a test in this repository proves.
 
-## 12. Split runs (**Planned**, nothing of this section is implemented)
+## 12. Split recordings (**Planned**, nothing of this section is implemented)
 
-A recording and a gate run each happen in one build today. A suite that is spread over several Gradle builds, in other
-checkouts or on other machines, cannot be recorded. This section is the target. Two principles:
+A recording happens in one build today, so a suite that is spread over several Gradle builds, in other checkouts or on
+other machines, cannot be recorded. This section is the target. Reviewed once (2026-12-27); the findings are worked in.
 
 - **The gate is told which classes a part has, and applies that itself.** With `--tests` nobody could tell a class without
   tests from one that no build ran. With an assignment, completeness is a comparison of sets.
-- **A part proves nothing alone.** It is evidence for one step at the end, which compiles the same commit itself, checks
-  every part against it, and runs no test. Only that step writes a baseline or a run receipt.
+- **Each part is checked completely where it ran.** Only there are the class files, the pages, the reports, and the test JVMs
+  that belong together. The result is a partial `coverage.json`, with names that mean the same in every checkout.
+- **A part proves nothing alone.** Only the last step, which has the list of what had to run, writes a baseline.
 
-**Part file** (written by the orchestrator, `-PtestGatePart=<file>`): the top-level test classes for each task, or `"*"` for
-all of a task. A task that is not named gets nothing.
+**1. The list.** `testGateListTests` writes `build/test-gate/tests.json`: a new `recordingId`, the commit, and for each
+participating task the test classes of the head graph, those that may be tests included, without those that the
+patterns leave out. The orchestrator divides the list. How it packs, orders, and dispatches is its own business.
+
+**2. A part file** is written by the orchestrator, one for each build:
 
 ```json
-{"schemaVersion": 1, "tests": {":integrationTest": ["p.CartSpec", "p.OrderSpec"], ":test": "*"}}
+{"schemaVersion": 1, "recordingId": "<of tests.json>", "tests": {":integrationTest": ["p.CartSpec", "p.OrderSpec"], ":test": "*"}}
 ```
 
-`testGateListTests` writes `build/test-gate/tests.json` in the same form, with every class that has to be assigned: the
-test classes of the head graph for each participating task, with those that may be tests, without those that the patterns
-leave out. The orchestrator divides that list. How it packs, orders, and dispatches is its own business.
+`"*"` is all of a task, unfiltered. A task that is not named gets nothing. A class twice, a task that does not take part, a class
+that the list of this checkout does not have, an empty list, and an unknown member are refused.
 
-**Step 1, recording a part:** `testGateRecordPart -PtestGateCollect=true -PtestGatePart=<file>
--PtestGatePartOutput=<directory>`. Like a recording, but each task runs only what is assigned to it, by the predicate that
-also applies a plan (`PlannedTests.includes`). Filters of the build script stay and are part of the compared setup.
-`--tests` on the command line is refused together with a part. A failed, uncertain, or incomplete part is refused
-here already, by the checks of `merge` that concern one part, so an orchestrator can repeat that part alone. The output directory
-must not exist or be empty. It is written under another name beside it and renamed at the end:
+**3. Recording a part:** `testGateRecordPart -PtestGateCollect=true -PtestGatePart=<part file>`, output in
+`build/test-gate/part/`. Rules on top of those of a recording:
 
-| File | Content |
-|---|---|
-| `part.json` | schema version, id of the recording, kind (`recording` or `run`), commit, SHA-256 of the head graph, toolchain with the recording policy, for each task the complete setup (`discovery`, `excluded`, `classpath`), the candidates, and the assigned classes, the tasks that finished, and the SHA-256 of every other file |
-| `shards/`, `owners/`, `reports/` | what the recorder and the plugin write today, by task |
+- The part file is read once, by `testGatePrepareRecording`. What it says is in the state of the run from then on, and everything later
+  uses that: the filter, the comparison of the candidates after the tests, and the result. A part file that is replaced meanwhile
+  changes nothing.
+- A task runs its assigned classes, and also **every candidate that the list does not have**. Such a class is a helper as far
+  as the graph knows, so it has no result and costs nothing. If an engine finds tests in it that the graph does not know, it has a
+  result without an assignment, and the part is refused with the advice to give the whole task to one part (`"*"`).
+- A task without an assignment does not run, but compares its setup, as in a gate run. An assigned class may turn out to
+  have no tests, as in a complete recording.
+- `testGateRecordPart` makes the checks of `merge` for the assigned tasks, against the class files, the pages, and the graph of
+  this checkout. A failed, uncertain, or incomplete part ends here, so the orchestrator can repeat that part alone.
+- The output is `coverage.json` (the baseline that `merge` would write, for the assigned classes only) and `part.json`: schema version, type
+  `PART`, `recordingId`, an own id for this attempt, commit, the digest of the graph as a baseline would have it, the toolchain with the
+  recording policy, the setups of all tasks (they are in `coverage.json`), the candidates of each task as a digest, the assignment, the digest of
+  `coverage.json`, and a seal as a receipt has. `part.json` is written last, after an old one was deleted at the start.
 
-It holds no source text, no environment variable, and no absolute path of the machine except what test reports contain.
-With `TEST_GATE_SEAL_KEY`, `part.json` is sealed as a receipt is. The last step refuses an unsealed part if it has the key.
+**4. The baseline:** `testGateMergeParts -PtestGateTests=<tests.json> -PtestGateParts=<directory with one directory for each
+part>`, in a clean checkout of the same commit. It compiles, builds the graph, describes the setup of each task, runs
+no test, and refuses unless all of this holds:
 
-**Step 2, baseline from the parts:** `testGateMergeParts -PtestGateParts=<directory with one directory per part>`, in a clean
-checkout of the same commit. It compiles, builds the graph, describes the setup of each task, and refuses the
-baseline, with every reason at once, unless all of these hold:
+1. `tests.json` is for `HEAD`, and its lists are those that this checkout makes itself. The working tree is clean.
+2. Every entry of the directory is a directory with exactly the two files. Each seal and digest is right, and with
+   `TEST_GATE_SEAL_KEY` an unsealed part is refused. No link is followed.
+3. Each part has the `recordingId` of the list. The id is new for each recording, so a part that an earlier one left at the same commit
+   is refused. No two parts have the same id of an attempt.
+4. Each part has the commit, the graph digest, the toolchain, the setups, the candidates, and the digests of the source files that this checkout
+   has. The graph digests decide what a later plan sees as a change, so equal graphs are enough: the raw bytes of a class may
+   differ by what the graph leaves out.
+5. Each class of the list is assigned exactly once for its task. A class in no part or in two is named, and so is `"*"` next to
+   another assignment. A task with candidates but without a test in the list has to be given to one part as `"*"`.
+6. No part has a result of a class that it was not assigned.
 
-1. The commit is `HEAD`, the working tree is clean, and the head graph of each part has the digest of the own graph. So every part
-   ran the same classes.
-2. The toolchain and the setup of every task are equal to the own ones in every part. A part from another operating system,
-   Java, or library version is refused. A baseline has one toolchain.
-3. Each class of the own list is assigned in exactly one part of its task. A class in no part, in two, or in none of the lists is
-   named. `"*"` conflicts with every other assignment for that task.
-4. Each task with an assignment finished in that part, and the files of the part have their digests.
-5. Every check of `merge` (section 7) holds over all parts together: class digests, owners against reports, each class that ran
-   is in a shard of the same part, and no class outside of the assignment has a result.
+The baseline is the union, with the task as part of every key that has it today: `bootMethods` by task and class, `initialized`,
+`contextTests`, and the coverage over all parts, and each class of the inventory from its one part. It is written as
+`merge` writes it, in the same format.
 
-The baseline is the union, as it is today over several test JVMs of one task. It has the same schema and does not say that
-it came from parts. A context boots once more in each part, so `bootMethods` and `initialized` can only become larger.
+**The kinds of run exclude each other.** `testGateVerify`, a recording with `testGateMergeCoverage`, `testGateRecordPart`, and `testGateMergeParts` do not
+work in one build, `-PtestGatePart` without `testGateRecordPart` fails, and `testGateMergeCoverage` refuses a state of the run that has an assignment.
 
-**Step 3, a gate run in parts:** `testGatePlan` decides once. The orchestrator takes `selection.json`, divides `selectedTests`,
-or with a `FULL` plan the list of `testGateListTests`, and runs `testGateRunPart -PtestGatePlanFile=<selection.json>
--PtestGatePart=<file> -PtestGatePartOutput=<directory>` in each checkout. Such a build makes no plan. It refuses a plan whose head
-graph or setups differ from its own. A test that fails does not fail the part, which is stored with it.
-`testGateVerifyParts -PtestGatePlanFile=<selection.json> -PtestGateParts=<directory>` then does what `testGateVerify` does, over
-all parts: the parts name the id of the plan, the assignments are exactly the selected tests, each once, and skips, lost tests,
-failures, the shadow check, and the kill-switch follow section 9. It writes the one run receipt.
-A repeated part replaces the first one only if the orchestrator removes that directory. Two parts with one class are refused, so a
-second try is never silently merged with the first.
+**What a split changes in a recording.** The union has what happened in the parts, and nothing else. A test JVM pauses, resumes, or
+evicts a context only if other test classes run in the same JVM, and a static initializer credits the code that it calls to the
+class that came first. So the division has an effect, as the division over the test JVMs of one task (`maxParallelForks`) has
+one already. A recording speaks for runs that are divided like it. Record with the division that the complete run has, and record
+again when it changes. Two known consequences: a method that ran at startup only because two classes shared a JVM
+is missing if they are apart; and a class that reads a value which another class made the initializer compute has no hit on the code
+behind it, with `policy.bodyChanges = 'recorded'`.
 
-**Not covered.** Two halves of one test class in different parts. Parts from different operating systems. Code
-that a test runs in a JVM of its own, which no recording sees: such a test belongs into `policy.canaries`. Whether a failure
-outside of the selection has nothing to do with the change: the kill-switch trips, and a person looks.
+**Not covered.** Two halves of one test class in different parts. Parts from another operating system, Java, or library version, or from
+checkouts with other line endings: the setups or the graphs differ, and the part is refused with the difference. A setup with
+an absolute path in a JUnit option or a compared system property differs between directories: use a relative one. Code
+that a test runs in a JVM of its own, which no recording sees: such a test belongs into `policy.canaries`.
+
+**A gate run in parts** is a later step and has no contract yet. It has to solve three things that the recording does not have: a plan that
+binds the setups and candidates that it was made for, dirty working trees, and a repeated part that must not hide the failed first
+try from the shadow check. Until then, an orchestrator can read `selection.json` of a preview (`testGatePlan`), and no receipt vouches for what it runs.
 
 **Proof that is needed before "Planned" goes away:** a recording in one build and one in three parts, from copies of the
-checkout in different directories, give the same `inventory` and select the same tests for every mutant of the Spring
-Boot and Grails catalogs; and one test for each way to refuse: missing class, class twice, unknown class, other commit,
-dirty tree, other class bytes, other library, other Java, changed file in a part, failed test, killed test JVM, part of
-another plan, and wrong key.
+checkout in different directories, give the same inventory; a plan from the parts leaves out no test that catches a mutant of the Spring Boot and
+Grails catalogs; pages that are compiled at run time are translated in each checkout; a suite apart from its member, one class in two
+tasks, a part in which all tests are excluded by tags, a task without classes; and one test for each way to refuse: class
+missing, class twice, class with tests that the graph does not know, another commit, a dirty tree, another library, another
+Java, a changed, a missing, and an additional file in a part, a part of an earlier recording of the same commit, a part file that is replaced
+after the start, a failed test, a killed test JVM, a wrong key, and each pair of kinds of run in one build.
