@@ -48,6 +48,10 @@ public abstract class TestTaskSpec {
     @Internal
     public abstract DirectoryProperty getWorkingDirectory();
 
+    /** Whether Gradle fails the task if it finds no test. */
+    @Internal
+    public abstract Property<Boolean> getFailsWithoutTests();
+
     /** The class files that the task looks at. */
     @Internal
     public abstract ConfigurableFileCollection getCandidates();

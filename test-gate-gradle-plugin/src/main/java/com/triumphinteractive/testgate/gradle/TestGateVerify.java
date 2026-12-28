@@ -66,7 +66,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
         getCurrentBuild().get().requireRun(
                 PlannedTests.planId(getSelectionFile().get().getAsFile()), getName(), "testGatePlan");
         // Also of a task without selected tests: the plan was made before the task had its turn.
-        getCurrentBuild().get().requireSetupsCompared(getName(), executions().keySet());
+        getCurrentBuild().get().requireSetupsCompared(getName(), executions().keySet(), "the plan");
         Map<String, Object> request = new TreeMap<>();
         request.put("selection", path(getSelectionFile()));
         request.put("headGraph", path(getHeadGraph()));

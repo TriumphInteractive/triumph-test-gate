@@ -222,7 +222,7 @@ public abstract class ProjectEngineTask extends EngineTask {
         getLogger().info("Compared the class directories with the graph and described {} test tasks in {} ms. Class "
                 + "directories and class paths of this build so far: {}.", testTasks.size(),
                 (System.nanoTime() - start) / 1_000_000, build.digests().counts());
-        return new RunState(UUID.randomUUID().toString(), testTasks, candidates, new TreeMap<>(classFiles));
+        return new RunState(UUID.randomUUID().toString(), testTasks, candidates, new TreeMap<>(classFiles), null);
     }
 
     void deleteEarlierRun() {

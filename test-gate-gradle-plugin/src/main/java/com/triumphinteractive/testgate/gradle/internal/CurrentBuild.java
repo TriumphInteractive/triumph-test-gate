@@ -342,17 +342,18 @@ public abstract class CurrentBuild
      *
      * @param step  the task that asks
      * @param tasks paths of the participating test tasks
+     * @param run   what they compare themselves with, for the message
      */
-    public void requireSetupsCompared(String step, Collection<String> tasks) {
+    public void requireSetupsCompared(String step, Collection<String> tasks, String run) {
         // NO-SOURCE bypasses the action that would have reported a failure from the condition.
         tasks.stream().sorted().forEach(this::failIfStopped);
         List<String> missing = tasks.stream().filter(task -> !comparedSetups.contains(task)).sorted().toList();
         if (!missing.isEmpty()) {
             throw new GradleException(step + " cannot accept this run: " + String.join(", ", missing) + " did not "
-                    + "compare itself with the plan in this build. The task is disabled, or a condition skipped it "
-                    + "before the test gate was asked. Every task of testGate.testTasks must get its turn, also if the "
-                    + "plan selects none of its tests: only then is it known that its filters, its options, and its "
-                    + "class path are those of the plan. Leave a task that should not take part out of "
+                    + "compare itself with " + run + " in this build. The task is disabled, or a condition skipped it "
+                    + "before the test gate was asked. Every task of testGate.testTasks must get its turn, also if "
+                    + run + " has none of its tests: only then is it known that its filters, its options, and its "
+                    + "class path are those of " + run + ". Leave a task that should not take part out of "
                     + "testGate.testTasks.");
         }
     }

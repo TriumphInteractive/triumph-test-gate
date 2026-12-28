@@ -165,6 +165,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
     /** Everything that needs the project. Nothing of it is reachable from a task action. */
     private static final class Wiring {
 
+        private static final String PART_PROPERTY = "testGatePart";
+        private static final String TESTS_PROPERTY = "testGateTests";
+        private static final String PARTS_PROPERTY = "testGateParts";
         private static final String DECLARE_PRODUCER = "Let the class directories of the test task say which task "
                 + "builds them: use the classesDirs of a source set, or declare it with "
                 + "testClassesDirs = files(<directory>).builtBy(<task>).";
@@ -180,6 +183,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private final SourceLayout sources;
         private final Provider<Directory> output;
         private final boolean recording;
+        /** The file that says what this build has of a split recording. */
+        private final Provider<RegularFile> partFile;
         private final Provider<GateFiles> allGateFiles;
         private final Provider<CurrentBuild> current;
 
@@ -196,6 +201,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private TaskProvider<TestGateVerify> verify;
         private TaskProvider<TestGatePrepareRecording> prepare;
         private TaskProvider<TestGateMergeCoverage> merge;
+        private TaskProvider<TestGateListTests> list;
+        private TaskProvider<TestGateRecordPart> recordPart;
+        private TaskProvider<TestGateMergeParts> mergeParts;
 
         Wiring(Project project, TestGateExtension extension, FileCollection tools, FileCollection runtime,
                 JavaToolchainService toolchains, BuildFeatures features, BuildEventsListenerRegistry listeners,
@@ -212,6 +220,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     () -> extension.getAdapters().get().contains("grails"));
             this.output = project.getLayout().getBuildDirectory().dir("test-gate");
             this.recording = flag("testGateCollect");
+            this.partFile = project.getLayout().getProjectDirectory().file(
+                    project.getProviders().gradleProperty(PART_PROPERTY));
             this.allGateFiles = GateFiles.of(project.getGradle());
             // The receipt is where testGateVerify writes it, also if a build script moves it.
             this.current = project.getGradle().getSharedServices().registerIfAbsent(
@@ -279,8 +289,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     });
             prepare = projectTask("testGatePrepareRecording",
                     TestGatePrepareRecording.class, null,
-                    // After the graph, so that both describe the same classes, and none that a test wrote.
-                    task -> task.dependsOn(graph, (Callable<Object>) this::classpaths));
+                    task -> {
+                        task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
+                        task.getPartFile().set(partFile);
+                        // The receipt first, which is what makes a part of the coverage.
+                        task.getEarlierPart().from(file("part/part.json"), file("part/coverage.json"));
+                        // After the graph, so that both describe the same classes, and none that a test wrote.
+                        task.dependsOn(graph, (Callable<Object>) this::classpaths);
+                    });
             merge = projectTask("testGateMergeCoverage", TestGateMergeCoverage.class,
                     "Creates a new baseline from a complete recording run (-PtestGateCollect=true).", task -> {
                         task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
@@ -288,6 +304,33 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getGraphFile().set(baseline.getGraphFile());
                         task.getReceiptFile().set(baseline.getReceiptFile());
                         task.dependsOn((Callable<Object>) this::testTasks);
+                    });
+            list = projectTask("testGateListTests", TestGateListTests.class,
+                    "Lists the test classes of a recording that is split over several builds.", task -> {
+                        task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
+                        task.getTestsFile().set(file("tests.json"));
+                        task.dependsOn((Callable<Object>) this::classpaths);
+                    });
+            recordPart = projectTask("testGateRecordPart", TestGateRecordPart.class,
+                    "Records one part of a split recording (-PtestGateCollect=true -PtestGatePart=<file>).", task -> {
+                        task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
+                        task.getCoverageFile().set(file("part/coverage.json"));
+                        task.getReceiptFile().set(file("part/part.json"));
+                        task.dependsOn((Callable<Object>) this::testTasks);
+                    });
+            mergeParts = projectTask("testGateMergeParts", TestGateMergeParts.class,
+                    "Creates a new baseline from all parts of a split recording (-PtestGateTests=<file> "
+                            + "-PtestGateParts=<directory>). Runs no test.", task -> {
+                        Directory directory = project.getLayout().getProjectDirectory();
+                        task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
+                        task.getTestsFile().set(directory.file(
+                                project.getProviders().gradleProperty(TESTS_PROPERTY)));
+                        task.getPartsDirectory().set(directory.dir(
+                                project.getProviders().gradleProperty(PARTS_PROPERTY)));
+                        task.getCoverageFile().set(baseline.getCoverageFile());
+                        task.getGraphFile().set(baseline.getGraphFile());
+                        task.getReceiptFile().set(baseline.getReceiptFile());
+                        task.dependsOn((Callable<Object>) this::classpaths);
                     });
             projectTask("testGateExplain", TestGateExplain.class,
                     "Explains how a changed file (--file) and a test (--test) are connected.", task -> {
@@ -315,7 +358,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
             project.getTasks().withType(Test.class).configureEach(test -> {
                 // Ordering only. The real dependency comes from testGateVerify, so a plain test run needs no plan.
-                test.mustRunAfter(plan);
+                test.mustRunAfter(plan, list, mergeParts);
                 if (recording) {
                     test.dependsOn((Callable<Object>) () ->
                             isControlled(test) ? List.of(prepare, runtime, classesDirs()) : List.of());
@@ -391,6 +434,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             spec.getJunitSystemProperties().set(TestSetup.junitSystemProperties(test));
             spec.getJunitArguments().set(TestSetup.junitArguments(test));
             spec.getWorkingDirectory().set(test.getWorkingDir());
+            spec.getFailsWithoutTests().set(TestSetup.failsWithoutTests(test));
             spec.getCandidates().from(test.getCandidateClassFiles());
             spec.getClasspath().from(test.getClasspath());
             // The value, because the property itself would bring a dependency on the test task.
@@ -626,9 +670,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 throw new GradleException("testGateVerify and -PtestGateCollect=true do not work in one build: "
                         + "a baseline needs a complete run of its own.");
             }
+            requireOneKindOfRun(taskGraph);
             if (merging && !recording) {
                 throw new GradleException("testGateMergeCoverage needs -PtestGateCollect=true.");
             }
+            checkSplitRecording(taskGraph);
 
             List<Test> planned = new ArrayList<>();
             if (gating || recording) {
@@ -676,7 +722,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             file("shards").get().getAsFile(),
                             file("recording/" + test.getName() + "-classes.txt").get().getAsFile(),
                             extension.getPolicy().getPerCallCallbacks().get(), run),
-                            project.getObjects(), current);
+                            project.getObjects(), current, isPlanned(taskGraph, recordPart));
                 }
             }
         }
@@ -693,6 +739,49 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             }
         }
 
+        /** They share the marker, the reports, and the state of the run, and each has another idea of what is complete. */
+        private void requireOneKindOfRun(TaskExecutionGraph taskGraph) {
+            List<String> runs = List.of(verify, merge, recordPart, mergeParts).stream()
+                    .filter(task -> isPlanned(taskGraph, task)).map(TaskProvider::getName).toList();
+            if (runs.size() > 1) {
+                throw new GradleException(String.join(" and ", runs) + " do not work in one build: each of them is a "
+                        + "run of its own.");
+            }
+        }
+
+        private void checkSplitRecording(TaskExecutionGraph taskGraph) {
+            boolean part = isPlanned(taskGraph, recordPart);
+            if (part && !(recording && partFile.isPresent())) {
+                throw new GradleException("testGateRecordPart needs -PtestGateCollect=true and -P" + PART_PROPERTY
+                        + "=<file>, which says what this build has to record.");
+            }
+            if (!part && partFile.isPresent() && !isForAnotherProject(taskGraph)) {
+                throw new GradleException("-P" + PART_PROPERTY + " works only with testGateRecordPart. Nothing else "
+                        + "in this build looks at it, so all tests would run.");
+            }
+            if (isPlanned(taskGraph, mergeParts)) {
+                if (recording) {
+                    throw new GradleException("testGateMergeParts and -PtestGateCollect=true do not work in one build: "
+                            + "the parts are recorded, and no test runs for the baseline.");
+                }
+                if (!mergeParts.get().getTestsFile().isPresent() || !mergeParts.get().getPartsDirectory().isPresent()) {
+                    throw new GradleException("testGateMergeParts needs -P" + TESTS_PROPERTY + "=<tests.json> and -P"
+                            + PARTS_PROPERTY + "=<directory with one directory for each part>.");
+                }
+            }
+        }
+
+        /** The property is one for the whole build, and a project that the build does nothing with has no say. */
+        private boolean isForAnotherProject(TaskExecutionGraph taskGraph) {
+            if (List.of(graph, plan, prepare, list).stream().anyMatch(task -> isPlanned(taskGraph, task))
+                    || testTasks().stream().anyMatch(taskGraph::hasTask)) {
+                return false;
+            }
+            // Isolated projects may not look at the tasks of other projects.
+            return isolated() || taskGraph.getAllTasks().stream()
+                    .anyMatch(task -> task.getName().equals(recordPart.getName()));
+        }
+
         private boolean isPlanned(TaskExecutionGraph taskGraph, TaskProvider<?> task) {
             return taskGraph.hasTask(project.absoluteProjectPath(task.getName()));
         }
@@ -703,7 +792,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 return;
             }
             Deque<Task> open = new ArrayDeque<>(planned);
-            for (TaskProvider<?> task : List.of(graph, plan, verify, merge)) {
+            for (TaskProvider<?> task : List.of(graph, plan, verify, merge, list, recordPart, mergeParts)) {
                 if (isPlanned(taskGraph, task)) {
                     open.add(task.get());
                 }
@@ -765,7 +854,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             // Isolated projects may not ask for dependencies. The plan and recording say what is unknown.
             Set<Task> upstream = isolated ? Set.of() : classPathDependencies();
             Set<String> classPath = observeOutputs(upstream, writers, true);
-            for (TaskProvider<? extends ProjectEngineTask> start : List.of(plan, prepare)) {
+            for (TaskProvider<? extends ProjectEngineTask> start : List.of(plan, prepare, list, mergeParts)) {
                 if (isPlanned(taskGraph, start)) {
                     Set<String> candidates = new TreeSet<>(classPath);
                     if (!isolated) {

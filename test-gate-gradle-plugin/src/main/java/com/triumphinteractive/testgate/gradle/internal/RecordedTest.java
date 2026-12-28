@@ -52,7 +52,11 @@ public final class RecordedTest {
         }
     }
 
-    public static void configure(Test test, Recorder recorder, ObjectFactory objects, Provider<CurrentBuild> build) {
+    /** @param part whether the build records a part of a split recording, which may have nothing of this task */
+    public static void configure(Test test, Recorder recorder, ObjectFactory objects, Provider<CurrentBuild> build,
+            boolean part) {
+        String path = test.getPath();
+        ChosenTests.Source chosen = part ? new OfPart(recorder.run, path) : null;
         test.getInputs().property("testGate", "record");
         test.getOutputs().upToDateWhen(task -> false);
         test.getOutputs().doNotCacheIf("the test gate is recording", task -> true);
@@ -63,20 +67,45 @@ public final class RecordedTest {
         // else changes: a suite that gets the project as a jar is recorded with that jar, as a gate run runs it.
         // The recorder knows a class of the project by its name and its bytes, wherever it is loaded from.
         test.setClasspath(objects.fileCollection().from(test.getClasspath(), recorder.runtime));
-        AroundTests.add(test, new Attach(test.getPath(), recorder), new Finish(recorder.run));
+        if (part) {
+            // All classes of a part can turn out to have no tests. testGateMergeParts looks at all parts together.
+            test.getFailOnNoDiscoveredTests().set(false);
+            test.onlyIf("this part of the recording has tests of this task",
+                    new ChosenTests.HasTests(chosen, path, recorder.run, build));
+        }
+        AroundTests.add(test, new Attach(path, recorder, chosen, build), new Finish(recorder.run, chosen));
+    }
+
+    private static final class OfPart implements ChosenTests.Source {
+
+        private final TaskRun run;
+        private final String path;
+
+        OfPart(TaskRun run, String path) {
+            this.run = run;
+            this.path = path;
+        }
+
+        @Override
+        public ChosenTests read() {
+            return run.assigned(path);
+        }
     }
 
     private static final class Finish implements Action<Task> {
 
         private final TaskRun run;
+        /** Null in a complete recording. */
+        private final ChosenTests.Source chosen;
 
-        Finish(TaskRun run) {
+        Finish(TaskRun run, ChosenTests.Source chosen) {
             this.run = run;
+            this.chosen = chosen;
         }
 
         @Override
         public void execute(Task task) {
-            run.afterTests((Test) task, classFile -> true, run.id());
+            run.afterTests((Test) task, chosen == null ? classFile -> true : chosen.read()::includes, run.id());
         }
     }
 
@@ -84,19 +113,28 @@ public final class RecordedTest {
 
         private final String path;
         private final Recorder recorder;
+        /** Null in a complete recording. */
+        private final ChosenTests.Source chosen;
+        private final Provider<CurrentBuild> build;
 
-        Attach(String path, Recorder recorder) {
+        Attach(String path, Recorder recorder, ChosenTests.Source chosen, Provider<CurrentBuild> build) {
             this.path = path;
             this.recorder = recorder;
+            this.chosen = chosen;
+            this.build = build;
         }
 
         @Override
         public void execute(Task task) {
             Test test = (Test) task;
+            build.get().failIfStopped(path);
             rejectOtherArchives(test);
             recorder.run.beforeTests(test);
             // Only a green run may become a baseline.
             test.setIgnoreFailures(false);
+            if (chosen != null) {
+                narrow(test);
+            }
 
             List<File> agents = recorder.runtime.getFiles().stream()
                     .filter(file -> file.getName().startsWith(RUNTIME_MODULE)).toList();
@@ -115,6 +153,15 @@ public final class RecordedTest {
             test.getLogger().lifecycle("The recording of {} turns parallel execution of JUnit Jupiter off ({}=false): "
                     + "the recorder cannot tell test classes apart that run at the same time in one JVM.", path,
                     RecordingOptions.PROPERTY);
+        }
+
+        private void narrow(Test test) {
+            ChosenTests tests = chosen.read();
+            if (!tests.full()) {
+                // The filters of the build script can leave out all classes of this part, and not all of the task.
+                test.getFilter().setFailOnNoMatchingTests(false);
+            }
+            tests.narrow(test);
         }
 
         private void rejectOtherArchives(Test test) {

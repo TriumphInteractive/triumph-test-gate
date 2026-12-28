@@ -70,6 +70,20 @@ public final class TestSetup {
         return result;
     }
 
+    /**
+     * Whether Gradle fails the task in a complete run if it has classes and finds no test in them. The parts of a split
+     * recording cannot leave that to Gradle, because one of them may well have only classes without tests.
+     */
+    public static boolean failsWithoutTests(Test test) {
+        if (!test.getFilter().getIncludePatterns().isEmpty()) {
+            return test.getFilter().isFailOnNoMatchingTests();
+        }
+        boolean tags = test.getOptions() instanceof JUnitPlatformOptions options
+                && !(options.getIncludeTags().isEmpty() && options.getExcludeTags().isEmpty());
+        return !tags && test.getFilter().getExcludePatterns().isEmpty()
+                && test.getFailOnNoDiscoveredTests().getOrElse(false);
+    }
+
     /** Only names for the info log. The other values can be secrets. */
     public static Set<String> uncompared(Test test, Set<String> compared) {
         Set<String> names = new TreeSet<>(test.getSystemProperties().keySet());

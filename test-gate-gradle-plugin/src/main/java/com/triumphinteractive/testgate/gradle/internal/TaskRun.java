@@ -68,6 +68,11 @@ public final class TaskRun {
         return RunState.read(state).id();
     }
 
+    /** What the recording of a part has of a task. */
+    ChosenTests assigned(String taskPath) {
+        return RunState.read(state).assigned(taskPath);
+    }
+
     void beforeTests(Test test) {
         // First: if anything from here on fails, nothing says that this task ran, and nothing old is left.
         RunFiles.deleteEvidence(marker, owners);

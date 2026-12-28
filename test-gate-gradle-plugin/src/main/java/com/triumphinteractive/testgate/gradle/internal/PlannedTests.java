@@ -15,7 +15,7 @@ import org.gradle.api.GradleException;
  * @param full  run everything, also tests that the plan does not know
  * @param tests selected top-level test classes
  */
-public record PlannedTests(String planId, boolean full, Set<String> tests) {
+public record PlannedTests(String planId, boolean full, Set<String> tests) implements ChosenTests {
 
     /** The id that the engine gave the plan. Each plan has another one. */
     public static String planId(File selection) {
@@ -77,22 +77,26 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) {
         return new PlannedTests(planId, full, Set.copyOf(tests));
     }
 
+    @Override
     public boolean nothingToRun() {
         return !full && tests.isEmpty();
     }
 
-    /** @param classFile path of a class file relative to its class directory, with forward slashes */
+    @Override
     public boolean includes(String classFile) {
-        if (full || !classFile.endsWith(".class")) {
-            return true;
-        }
+        return full || !classFile.endsWith(".class") || enclosing(classFile).stream().anyMatch(tests::contains);
+    }
+
+    /**
+     * The name of a class and every name that the class can be nested in, the longest first. A dollar sign is legal in
+     * the name of a top-level class, so nothing says which of them there is.
+     */
+    static List<String> enclosing(String classFile) {
         String name = classFile.substring(0, classFile.length() - ".class".length()).replace('/', '.');
-        // A dollar sign is legal in the name of a top-level class, so every prefix is tried.
+        List<String> names = new ArrayList<>();
         for (int end = name.length(); end > 0; end = name.lastIndexOf('$', end - 1)) {
-            if (tests.contains(name.substring(0, end))) {
-                return true;
-            }
+            names.add(name.substring(0, end));
         }
-        return false;
+        return names;
     }
 }
