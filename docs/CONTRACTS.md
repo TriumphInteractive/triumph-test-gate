@@ -1770,7 +1770,12 @@ uses by default, show less, and the same rule applies to what they show (**Chang
 also `service.execute(a, b, c)`): the number of arguments, the declared type of a field that is the receiver, and an
 argument that is a text or a closure (now with `Operands`, too). A call of the object's own method counts only in a closure. A method whose call
 sites do not nest as the compiler writes them counts. So does a string with such a name in a method of a Groovy class
-that also calls or finds something by its name (`invokeMethod`, a method pointer, the spread operator, reflection). A
+that also calls or finds something by its name (`invokeMethod`, a method pointer, the spread operator, reflection). Spock passes the
+name of a method as a text too (**Changed**, `SpockNames`): a condition that is a call, or that has one in it, is judged by its receiver and
+the number of its arguments like any other dynamic call, so `expect: command.execute()` counts and `js.exec('x') == 1` does not. Before, the first
+one had no mark. The name in an interaction (`1 * service.execute(_)`) calls nothing, and neither does the question
+of Geb whether a method in `waitFor { js.exec('x') }` has a result, which it asks before the call (`conditionsOfSpockAreJudgedByTheirReceiver`, with
+the compiler plugin of Spock 2.5 and a stand-in for Geb). A
 string alone does not count, and neither does an element of an array, a list, or a map (**Changed**: the action
 `execute` of a URL mapping marked the mapping, and every test that ran it kept the complete closure). A name that comes
 from a constant of the class or that the code puts together is not seen. A wrong mark only costs precision. The node

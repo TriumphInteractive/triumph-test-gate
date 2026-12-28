@@ -24,6 +24,8 @@ final class TestProject {
     final TreeSet<String> adapters = new TreeSet<>();
     /** Compiles Groovy as Grails 8 does, without invokedynamic. */
     boolean classicCallSites;
+    /** Compiles Groovy with the real compiler plugin of Spock. */
+    boolean spock;
     private final Path libraries;
 
     TestProject(Path root) {
@@ -113,7 +115,8 @@ final class TestProject {
         }
         CompilerConfiguration configuration = new CompilerConfiguration();
         configuration.setTargetDirectory(output.toFile());
-        configuration.setClasspath(classPath());
+        configuration.setClasspath(classPath()
+                + (spock ? System.getProperty("path.separator") + System.getProperty("testgate.spock") : ""));
         configuration.getOptimizationOptions().put(CompilerConfiguration.INVOKEDYNAMIC, !classicCallSites);
         CompilationUnit unit = new CompilationUnit(configuration);
         files.forEach(file -> unit.addSource(file.toFile()));

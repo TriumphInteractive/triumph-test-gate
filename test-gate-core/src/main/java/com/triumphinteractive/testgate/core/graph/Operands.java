@@ -87,6 +87,86 @@ final class Operands {
         return result;
     }
 
+    /** @param name the text with the name of the method that is called */
+    record CallByName(LdcInsnNode name, List<Operand> operands) {
+    }
+
+    /**
+     * A call to which the compiler of Groovy or Spock passes the name of the method, with its receiver and one operand
+     * for each argument.
+     *
+     * @param call has the receiver, the name, and, if there are any, an array of the arguments next to each other
+     * @return null if the code has another form
+     */
+    CallByName byName(MethodInsnNode call) {
+        Frame<SourceValue> frame = frames[positions.get(call)];
+        List<Type> types = List.of(Type.getArgumentTypes(call.desc));
+        int array = types.contains(OBJECTS) ? types.indexOf(OBJECTS) : types.size();
+        if (frame == null || array < 2) {
+            return null;
+        }
+        int first = frame.getStackSize() - types.size();
+        if (!(recorded(frame.getStack(first + array - 1), true) instanceof LdcInsnNode name)
+                || !(name.cst instanceof String)) {
+            return null;
+        }
+        int size = array == types.size() ? 0 : -1;
+        if (size < 0 && recorded(frame.getStack(first + array), false) instanceof TypeInsnNode made
+                && made.getOpcode() == Opcodes.ANEWARRAY && made.getPrevious() != null) {
+            size = made.getPrevious().getOpcode() - Opcodes.ICONST_0;
+        }
+        if (size < 0 || size > 5) {
+            return null;
+        }
+        AbstractInsnNode receiver = recorded(frame.getStack(first + array - 2), false);
+        List<Operand> operands = new ArrayList<>();
+        operands.add(receiver == null ? Operand.UNKNOWN : operand(receiver, DEPTH));
+        for (int i = 0; i < size; i++) {
+            operands.add(Operand.UNKNOWN);
+        }
+        return new CallByName(name, operands);
+    }
+
+    /** The texts among the arguments of a call that also gets the type itself, or nothing if it does not. */
+    List<LdcInsnNode> textsWithType(AbstractInsnNode call, String type) {
+        Frame<SourceValue> frame = frames[positions.get(call)];
+        if (frame == null) {
+            return List.of();
+        }
+        int count = Type.getArgumentCount(call instanceof MethodInsnNode method ? method.desc
+                : ((InvokeDynamicInsnNode) call).desc);
+        boolean typed = false;
+        List<LdcInsnNode> texts = new ArrayList<>();
+        for (int i = frame.getStackSize() - count; i < frame.getStackSize(); i++) {
+            if (recorded(frame.getStack(i), false) instanceof LdcInsnNode constant) {
+                typed |= constant.cst instanceof Type of && of.getInternalName().equals(type);
+                if (constant.cst instanceof String) {
+                    texts.add(constant);
+                }
+            }
+        }
+        return typed ? texts : List.of();
+    }
+
+    /** Where a value comes from that Spock keeps for its message, or null if there are several places. */
+    private AbstractInsnNode recorded(SourceValue value, boolean text) {
+        while (value.insns.size() == 1) {
+            AbstractInsnNode source = value.insns.iterator().next();
+            Frame<SourceValue> frame = frames[positions.get(source)];
+            boolean passedOn = source instanceof MethodInsnNode call
+                    && (call.owner.equals("org/spockframework/runtime/ValueRecorder") && call.name.equals("record")
+                            || text && call.name.equals("castToString"))
+                    || text && (source.getOpcode() == Opcodes.CHECKCAST
+                            || source instanceof InvokeDynamicInsnNode cast && cast.name.equals("cast"))
+                    || source.getOpcode() == Opcodes.DUP;
+            if (!passedOn || frame == null) {
+                return source;
+            }
+            value = frame.getStack(frame.getStackSize() - 1);
+        }
+        return null;
+    }
+
     private List<Operand> operands(Frame<SourceValue> frame, Type[] types) {
         List<Operand> result = new ArrayList<>();
         int first = frame.getStackSize() - types.length;

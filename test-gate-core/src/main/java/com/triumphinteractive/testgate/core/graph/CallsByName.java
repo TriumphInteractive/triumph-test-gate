@@ -19,13 +19,20 @@ import org.objectweb.asm.tree.MethodNode;
 final class CallsByName {
 
     private static final Set<String> METHODS = Set.of("invokeMethod", "getMethodPointer", "getMetaMethod", "pickMethod",
-            "respondsTo", "getMethod", "getDeclaredMethod", "findVirtual", "findStatic");
+            "respondsTo", "getMethod", "getDeclaredMethod", "findVirtual", "findStatic",
+            // A condition of Spock that is a call.
+            "verifyMethodCondition");
 
     private CallsByName() {
     }
 
-    /** The texts in methods that also call something by its name, without the elements of arrays, lists, and maps. */
-    static Set<String> names(ClassNode node, GroovyTables tables, Predicate<String> wanted) {
+    /**
+     * The texts in methods that also call something by its name, without the elements of arrays, lists, and maps.
+     *
+     * @param known texts that are known not to matter
+     */
+    static Set<String> names(ClassNode node, GroovyTables tables, Predicate<String> wanted,
+            Set<AbstractInsnNode> known) {
         // A classic call site has its name in the table of the class, so there the class counts as a whole.
         boolean everywhere = tables.names().values().stream().anyMatch(METHODS::contains);
         Set<String> result = new HashSet<>();
@@ -37,7 +44,7 @@ final class CallsByName {
             boolean callsByName = everywhere;
             for (AbstractInsnNode instruction : method.instructions) {
                 if (instruction instanceof LdcInsnNode constant && constant.cst instanceof String text
-                        && wanted.test(text)) {
+                        && wanted.test(text) && !known.contains(constant)) {
                     // Few other things have this name, and the class must name the runtime too, or be one of Groovy.
                     if (text.equals("exec")) {
                         result.add(text);

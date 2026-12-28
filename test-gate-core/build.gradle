@@ -32,9 +32,15 @@ configurations {
         canBeConsumed = false
         attributes.addAllLater(configurations.testRuntimeClasspath.attributes)
     }
+    // The compiler plugin of Spock, for the tests that compile specifications as it does.
+    spock {
+        canBeConsumed = false
+        transitive = false
+    }
 }
 
 dependencies {
+    spock 'org.spockframework:spock-core:2.5-groovy-6.0'
     suiteEngines platform(libs.junit.bom)
     suiteEngines 'org.junit.vintage:junit-vintage-engine'
     suiteEngines 'org.junit.platform:junit-platform-suite'
@@ -44,15 +50,19 @@ abstract class SuiteEngines implements CommandLineArgumentProvider {
     @Classpath
     abstract ConfigurableFileCollection getLibraries()
 
+    @Classpath
+    abstract ConfigurableFileCollection getSpock()
+
     @Override
     Iterable<String> asArguments() {
-        ["-Dtestgate.suiteEngines=$libraries.asPath".toString()]
+        ["-Dtestgate.suiteEngines=$libraries.asPath".toString(), "-Dtestgate.spock=$spock.asPath".toString()]
     }
 }
 
 tasks.named('test') {
     def engines = objects.newInstance(SuiteEngines)
     engines.libraries.from(configurations.suiteEngines)
+    engines.spock.from(configurations.spock)
     jvmArgumentProviders.add(engines)
     // Many tests wait for Git processes. Each test class uses its own temporary repository.
     maxParallelForks = Math.min(6, Runtime.runtime.availableProcessors().intdiv(2) ?: 1)

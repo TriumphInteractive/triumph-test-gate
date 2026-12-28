@@ -177,7 +177,8 @@ final class ScannedClass {
         this.listingNames = references.listingNames;
         GroovyTables tables = new GroovyTables(node);
         boolean startsProcess = references.startsProcess;
-        references.processNames.addAll(CallsByName.names(node, tables, ProcessStarters::mayBeStart));
+        references.processNames.addAll(CallsByName.names(node, tables, ProcessStarters::mayBeStart,
+                SpockNames.withoutStart(node, tables, ProcessStarters::mayBeStart)));
         if (tables.names().isEmpty()) {
             // The table has an unknown form, if there is one.
             references.processNames.addAll(references.callSiteNames);

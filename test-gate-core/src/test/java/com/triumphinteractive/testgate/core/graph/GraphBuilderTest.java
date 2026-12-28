@@ -547,6 +547,63 @@ class GraphBuilderTest {
                 .collect(Collectors.toSet()));
     }
 
+    /** Spock calls the method of a condition by its name, and an interaction names a method that nothing calls. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void conditionsOfSpockAreJudgedByTheirReceiver(boolean classicCallSites) throws IOException {
+        project.classicCallSites = classicCallSites;
+        project.spock = true;
+        // The compiler plugin of Geb writes such a question before the call itself.
+        project.library("geb/transform/implicitassertions/Runtime.java", """
+                package geb.transform.implicitassertions;
+                public class Runtime {
+                    public static boolean isVoidMethod(Object target, String method, Object... args) { return false; } }""")
+                .write("src/test/groovy/yes/Specs.groovy", """
+                        package yes
+                        class CommandSpec extends spock.lang.Specification {
+                            def command
+                            def "runs"() { expect: command.execute() } }
+                        class TextSpec extends spock.lang.Specification { def "runs"() { expect: 'ls'.execute() } }
+                        class CastSpec extends spock.lang.Specification {
+                            def sql
+                            def "runs"() { expect: ((String) sql).execute() } }
+                        class RuntimeSpec extends spock.lang.Specification {
+                            def runtime
+                            def "runs"() { expect: runtime.exec('ls') } }
+                        class BothSpec extends spock.lang.Specification {
+                            def js, runtime
+                            def "runs"() { expect: js.exec('x'); runtime.exec('ls') } }
+                        class DirectorySpec extends spock.lang.Specification {
+                            def command, env, dir
+                            def "runs"() { expect: command.execute(env, dir) } }
+                        class WaitingForCommand { def run(runtime, a) {
+                            geb.transform.implicitassertions.Runtime.isVoidMethod(runtime, 'exec', a) ?: runtime.exec(a) } }""")
+                .write("src/test/groovy/no/Specs.groovy", """
+                        package no
+                        class BrowserSpec extends spock.lang.Specification {
+                            def js
+                            def "asks the page"() { when: def a = 1; then: js.exec('return 1') == a; js.exec('x', a) }
+                            def "asserts"() { when: assert js.exec('x'); then: true } }
+                        class DatabaseSpec extends spock.lang.Specification {
+                            def sql
+                            def "asks"() { expect: sql.execute('select 1'); !sql.execute('select ?', [1]) } }
+                        class ServiceSpec extends spock.lang.Specification {
+                            def "is called"() {
+                                given: def service = Mock(Runnable)
+                                when: service.run()
+                                then: 1 * service.execute(_) >> 1; 0 * service.exec('x') } }
+                        class WaitingForPage { def js; def run(a) {
+                            geb.transform.implicitassertions.Runtime.isVoidMethod(js, 'exec', a) ?: js.exec(a) } }
+                        class ManySpec extends spock.lang.Specification {
+                            def service
+                            def "passes much"() { expect: service.execute(1, 2, 3) } }""").compile();
+        Set<String> expected = project.graph().classes().keySet().stream().filter(name -> name.startsWith("yes/"))
+                .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
+        Set<String> marked = ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::source)
+                .collect(Collectors.toCollection(TreeSet::new));
+        assertEquals(expected, marked);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void classesThatLookAtTheMembersOfTypesAreMarked(boolean classicCallSites) throws IOException {

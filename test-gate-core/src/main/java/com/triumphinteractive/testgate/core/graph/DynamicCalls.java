@@ -31,7 +31,7 @@ record DynamicCalls(Set<String> others, Set<String> own, boolean closure) {
 
     static DynamicCalls of(ClassNode node, GroovyTables tables) {
         Set<String> own = new HashSet<>();
-        Set<String> others = CallsByName.names(node, tables, text -> NAME.matcher(text).matches());
+        Set<String> others = CallsByName.names(node, tables, text -> NAME.matcher(text).matches(), Set.of());
         String self = "L" + node.name + ";";
         for (MethodNode method : node.methods) {
             // The names that the compiler numbered. The table has an unknown form if its names are missing.
