@@ -34,7 +34,8 @@ final class Summary {
     /** @param plan the file with the plan */
     static void print(Selection selection, SortedMap<String, SortedSet<String>> known, Path plan,
             Consumer<String> out) {
-        String scoped = share(Commands.count(selection.wouldSelect()), Commands.count(known));
+        String scoped = share(Commands.count(counted(selection.wouldSelect(), selection)),
+                Commands.count(counted(known, selection)));
         if (selection.decision() == Decision.SCOPED) {
             out.accept("SCOPED: " + scoped);
             printTests(selection, known, plan, out);
@@ -61,18 +62,24 @@ final class Summary {
             Consumer<String> out) {
         List<String> tasks = new ArrayList<>();
         SortedSet<String> tests = new TreeSet<>();
-        known.forEach((task, inTask) -> {
-            SortedSet<String> chosen = selection.wouldSelect().getOrDefault(task, new TreeSet<>());
+        SortedMap<String, SortedSet<String>> wouldSelect = counted(selection.wouldSelect(), selection);
+        int withoutTests = Commands.count(selection.wouldSelect()) - Commands.count(wouldSelect);
+        counted(known, selection).forEach((task, inTask) -> {
+            SortedSet<String> chosen = wouldSelect.getOrDefault(task, new TreeSet<>());
             tests.addAll(chosen);
             if (!inTask.isEmpty()) {
                 tasks.add(task + " " + chosen.size() + " of " + inTask.size());
             }
         });
-        if (tests.isEmpty()) {
+        if (tests.isEmpty() && withoutTests == 0) {
             return;
         }
         if (tasks.size() > 1) {
             out.accept("  " + String.join(", ", tasks));
+        }
+        if (withoutTests > 0) {
+            out.accept("  Not counted: " + number(withoutTests, "chosen class") + " of which no test ran in the "
+                    + "recording, for example because a filter leaves " + (withoutTests == 1 ? "it" : "them") + " out");
         }
         if (tests.size() <= LISTED_TESTS) {
             tests.forEach(test -> out.accept("  " + test));
@@ -96,7 +103,8 @@ final class Summary {
             SortedSet<String> chosen = selection.wouldSelect().getOrDefault(entry.getKey(), new TreeSet<>());
             missed += (int) entry.getValue().stream().filter(test -> !chosen.contains(test)).count();
         }
-        String scoped = share(Commands.count(selection.wouldSelect()), Commands.count(selection.selectedTests()));
+        String scoped = share(Commands.count(counted(selection.wouldSelect(), selection)),
+                Commands.count(counted(selection.selectedTests(), selection)));
         return "Shadow check: the selector alone would have run " + scoped + ". " + (all == 0
                 ? "No test failed, so it would have missed nothing."
                 : missed == 0 ? "It would have missed nothing: the " + number(all, "test class") + " that failed "
@@ -171,6 +179,18 @@ final class Summary {
     /** @param noun singular; its plural ends in {@code s}, or in {@code es} after an {@code s} */
     static String number(int count, String noun) {
         return count + " " + (count == 1 ? noun : noun + (noun.endsWith("s") ? "es" : "s"));
+    }
+
+    /** Without the classes that may have nothing to run: they would make every number larger than what runs. */
+    private static SortedMap<String, SortedSet<String>> counted(SortedMap<String, SortedSet<String>> tests,
+            Selection selection) {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        tests.forEach((task, inTask) -> {
+            SortedSet<String> left = new TreeSet<>(inTask);
+            left.removeAll(selection.mayNotRun().getOrDefault(task, new TreeSet<>()));
+            result.put(task, left);
+        });
+        return result;
     }
 
     /**

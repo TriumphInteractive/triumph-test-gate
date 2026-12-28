@@ -36,6 +36,7 @@ Each step needs a clean checkout of the same commit. Keep the list, the part fil
 * `recordingId` is the one from `tests.json`.
 * `tests` has the test tasks of this part. Name the classes as `tests.json` does.
 * `"*"` gives the whole task to this part.
+* The list has every class that may be a test of the task, also the classes that a filter of the task leaves out. Give those to a part too. The filter still holds, so they do not run. If one part can run the whole task, `"*"` saves you the names.
 * A task that you don't name runs no test in this build.
 
 One part file is for one Gradle project. If several projects of a build have the gate, divide and record each of them on its own, for example with `:app:testGateRecordPart`.

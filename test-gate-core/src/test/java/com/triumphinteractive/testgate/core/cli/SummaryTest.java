@@ -72,6 +72,27 @@ class SummaryTest {
                 Summary.known(selection(Decision.SCOPED, added, added), graph.data(null), coverage));
     }
 
+    /** All tests of :it run, and its filter leaves out most of its classes. The plan has to keep them. */
+    @Test
+    void classesThatMayHaveNoTestAreNamedButNotCounted() {
+        SortedMap<String, SortedSet<String>> all = tests(Map.of(":it", List.of("p.W", "p.X", "p.Y"), ":test",
+                List.of("p.A", "p.B", "p.C")));
+        SortedMap<String, SortedSet<String>> chosen = tests(Map.of(":it", List.of("p.W", "p.X", "p.Y"), ":test",
+                List.of()));
+        Selection selection = new Selection(Decision.FULL, Decision.SCOPED, "b", "h", true, List.of(),
+                List.of(new Reason("SHADOW_MODE", "", "Shadow.", List.of())), all, chosen, new TreeMap<>(),
+                tests(Map.of(":it", List.of("p.X", "p.Y"))), List.of());
+        List<String> lines = new ArrayList<>();
+        Summary.print(selection, all, Path.of("selection.json"), lines::add);
+        assertEquals(List.of("FULL: SHADOW_MODE: Shadow.",
+                "  The selector alone would have chosen 1 of 4 test classes (25.0%)", "  :it 1 of 1, :test 0 of 3",
+                "  Not counted: 2 chosen classes of which no test ran in the recording, for example because a filter "
+                        + "leaves them out", "  p.W", "  Why each was chosen: testReasons in selection.json"), lines);
+        assertEquals("Shadow check: the selector alone would have run 1 of 4 test classes (25.0%). It would have "
+                + "missed nothing: the 1 test class that failed is among them.",
+                Summary.shadow(selection, tests(Map.of(":it", List.of("p.W")))));
+    }
+
     @Test
     void shadowCheckSaysWhatWouldHaveBeenMissed() {
         Selection selection = selection(Decision.FULL, Map.of(":it", List.of("p.A"), ":test", List.of("p.A", "p.B", "p.C")),

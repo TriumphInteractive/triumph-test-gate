@@ -2297,7 +2297,9 @@ require `authoritative`. The engine itself rejects nothing because of `preflight
 escalation, `  also: <CODE>: <sentence>` for up to four more, the number of the others, and what the selector alone would have
 chosen if only `FORCED`, `SHADOW_MODE`, or `KILLSWITCH_ACTIVE` made the run full. After that, in both cases, one line
 `  policy.ignored leaves out <n> changed files: <path>, ...` with up to five of `ignoredChanges` and the number of the
-others, if there are any (**Changed**: new). The codes are those of section 8. The
+others, if there are any (**Changed**: new). The classes in `mayNotRun` are in no number, also not in the line of the
+shadow check: a line `  Not counted: <n> chosen classes ...` says how many of them were chosen (**Changed**: new,
+`classesThatMayHaveNoTestAreNamedButNotCounted`). The codes are those of section 8. The
 share is rounded to the nearest tenth of a percent, but is never `0.0%` for a selection and never `100.0%` for less than
 everything.
 
