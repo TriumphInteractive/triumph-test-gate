@@ -17,7 +17,8 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import org.gradle.api.GradleException;
 import org.gradle.api.Task;
-import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.file.RegularFile;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.services.BuildService;
@@ -43,8 +44,8 @@ public abstract class CurrentBuild
 
     public interface Parameters extends BuildServiceParameters {
 
-        /** Where {@code testGateVerify} writes. */
-        RegularFileProperty getReceipt();
+        /** What an earlier run left that must not pass for the result of this one, in the order to delete it. */
+        ListProperty<RegularFile> getEarlierResult();
 
         /**
          * The tasks that build what is on the class paths of the test tasks, each with the files and directories
@@ -55,6 +56,9 @@ public abstract class CurrentBuild
         /** Those tasks and the tasks between them, each with the tasks that it depends on directly. */
         MapProperty<String, List<String>> getProducerDependencies();
     }
+
+    /** The files that the start of a run writes and that the later steps go by. */
+    enum Prepared { STATE, PLAN }
 
     /** In the place of the outputs of a task. */
     public static final String UNKNOWN = "";
@@ -68,8 +72,8 @@ public abstract class CurrentBuild
     private volatile Map<String, SortedSet<String>> graphClassFiles;
     private volatile ClassBytes graphBytes;
     private volatile String runId;
-    private final Map<File, String> prepared = new ConcurrentHashMap<>();
-    private boolean receiptRemoved;
+    private final Map<Prepared, String> prepared = new ConcurrentHashMap<>();
+    private boolean earlierResultRemoved;
     private final Digests digests = new Digests();
     private final Map<String, Map<String, String>> reportsBefore = new ConcurrentHashMap<>();
     private final Map<String, TestOwners> owners = new ConcurrentHashMap<>();
@@ -387,21 +391,24 @@ public abstract class CurrentBuild
         verdict = true;
     }
 
-    /** @param text what the start of the run has just written into a file that the later steps go by */
-    void prepared(File file, String text) {
-        prepared.put(file, text);
+    /** @param text what the start of the run has just written */
+    void prepared(Prepared what, String text) {
+        prepared.put(what, text);
     }
 
     /**
      * What a run goes by must not change after its start: the tests that ran and the tests that the result names are
      * the same only then. The id in the file cannot show a change.
+     *
+     * @param file where the step found the text, for the message. A build script can give a task another file
      */
-    void requirePrepared(File file, String text) {
+    void requirePrepared(Prepared what, File file, String text) {
         // Without a start in this build, the last step fails with the name of the task that did not run.
-        String before = prepared.get(file);
+        String before = prepared.get(what);
         if (before != null && !before.equals(text)) {
-            throw new GradleException(file + " changed while the build ran. The test gate wrote there what this run "
-                    + "goes by, and nothing else may write there. Run again, one build at a time in one directory.");
+            throw new GradleException(file + " changed while the build ran, or it is not the file that the test gate "
+                    + "wrote for this run. What this run goes by must stay as it is: nothing else may write there, "
+                    + "and no task may be given another file. Run again, one build at a time in one directory.");
         }
     }
 
@@ -430,16 +437,16 @@ public abstract class CurrentBuild
 
     /**
      * The end of the first task of the build, whatever it is and however it ends. A build from the configuration cache
-     * has no earlier moment to remove the receipt of the last run: it skips the code that runs when the task graph is
-     * ready. A run that fails early, in a compiler for example, never reaches a task of the gate, and the old receipt
-     * would look like the result of this run.
+     * has no earlier moment to remove the result of the last run: it skips the code that runs when the task graph is
+     * ready. A run that fails early, in a compiler for example, never reaches a task of the gate, and the old receipt,
+     * of a run or of a part of a recording, would look like the result of this run.
      */
     @Override
     public void onFinish(FinishEvent event) {
         if (event instanceof TaskFinishEvent task && task.getResult() instanceof TaskFailureResult) {
             taskFailed = true;
         }
-        removeEarlierReceipt();
+        removeEarlierResult();
     }
 
     /**
@@ -458,11 +465,11 @@ public abstract class CurrentBuild
         }
     }
 
-    /** Only the first call of a build deletes, so that the receipt that this build writes stays. */
-    public synchronized void removeEarlierReceipt() {
-        if (!receiptRemoved) {
-            receiptRemoved = true;
-            RunFiles.delete(getParameters().getReceipt().get().getAsFile());
+    /** Only the first call of a build deletes, so that the result that this build writes stays. */
+    public synchronized void removeEarlierResult() {
+        if (!earlierResultRemoved) {
+            earlierResultRemoved = true;
+            getParameters().getEarlierResult().get().forEach(file -> RunFiles.delete(file.getAsFile()));
         }
     }
 

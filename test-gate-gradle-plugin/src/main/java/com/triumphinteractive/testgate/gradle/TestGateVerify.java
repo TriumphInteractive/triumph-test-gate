@@ -60,7 +60,7 @@ public abstract class TestGateVerify extends ProjectEngineTask {
     void verify() {
         getCurrentBuild().get().verdictStarted();
         // After this, the end of a task cannot remove the new receipt any more.
-        getCurrentBuild().get().removeEarlierReceipt();
+        getCurrentBuild().get().removeEarlierResult();
         RunFiles.delete(getReceiptFile().get().getAsFile());
         // A disabled or skipped testGatePlan leaves the plan of an earlier build, and its tests with it.
         getCurrentBuild().get().requireRun(PlannedTests.planId(getSelectionFile().get().getAsFile(),

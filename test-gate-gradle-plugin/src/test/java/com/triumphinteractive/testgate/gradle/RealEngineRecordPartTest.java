@@ -96,6 +96,82 @@ class RealEngineRecordPartTest {
         assertEquals(Map.of(":test", List.of("demo.CountTest")), project.json(RECEIPT).get("tests"));
     }
 
+    /**
+     * No test runs in two of the classes, so nothing but the number of test JVMs asks for their shards. Each class has
+     * a test JVM of its own.
+     */
+    @Test
+    void theShardOfEachTestJvmIsNeeded() throws Exception {
+        project = RealEngineSplitRecordingTest.project(directory, """
+                def shards = layout.buildDirectory.dir('test-gate/shards')
+                def lose = providers.gradleProperty('lose').orNull
+                test {
+                    useJUnitPlatform { excludeTags 'slow' }
+                    forkEvery = 1
+                    doLast {
+                        if (lose == 'all') { shards.get().asFile.deleteDir() }
+                        if (lose == 'one') { shards.get().asFile.listFiles().first().delete() }
+                    }
+                }
+                """);
+        project.write("src/test/java/demo/OffTest.java", """
+                package demo;
+                class OffTest {
+                    @org.junit.jupiter.api.Disabled
+                    @org.junit.jupiter.api.Test
+                    void never() { }
+                }
+                """);
+        project.write("src/test/java/demo/SlowTest.java", """
+                package demo;
+                @org.junit.jupiter.api.Tag("slow")
+                class SlowTest {
+                    @org.junit.jupiter.api.Test
+                    void never() { }
+                }
+                """);
+        commitAndList();
+        Map<String, Object> tests = Map.of(":test", List.of("demo.OffTest", "demo.SlowTest"));
+        project.run(RECORD_PART, COLLECT, part(tests));
+        assertEquals(Set.of("demo.OffTest"), project.reports("test"));
+        assertTrue(refused(tests, "-Plose=all").contains(":test started 2 test JVMs, and only 0 of them left a usable "
+                + "shard."));
+        assertTrue(refused(tests, "-Plose=one").contains(":test started 2 test JVMs, and only 1 of them left a usable "
+                + "shard."));
+
+        String complete = TestProject.failure(project.fail("testGateMergeCoverage", COLLECT, "-Plose=all"));
+        assertTrue(complete.contains(":test started 4 test JVMs, and only 0 of them left a usable shard."), complete);
+        assertFalse(project.exists(".test-gate/baseline/receipt.json"));
+        project.run("testGateMergeCoverage", COLLECT);
+    }
+
+    /** No task of the gate runs, and a build from the configuration cache does not come to the plugin. */
+    @Test
+    void aCompileErrorLeavesNoEarlierPart() throws Exception {
+        listed("test { useJUnitPlatform() }\n");
+        String[] record = {RECORD_PART, COLLECT, part(Map.of(":test", List.of("demo.CountTest")))};
+        project.run(record);
+        project.write(RealEngineResultsTest.WORD, "no Java");
+        BuildResult compiler = project.fail(record);
+        assertTrue(compiler.getOutput().contains("Reusing configuration cache."), compiler.getOutput());
+        assertEquals(FAILED, compiler.task(":compileJava").getOutcome());
+        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.exists(COVERAGE));
+    }
+
+    @Test
+    void aBuildThatFailsBeforeItsFirstTaskLeavesNoEarlierPart() throws Exception {
+        listed("test { useJUnitPlatform() }\n");
+        String part = part(Map.of(":test", List.of("demo.CountTest")));
+        project.run(RECORD_PART, COLLECT, part);
+        project.run(RECORD_PART, COLLECT, part, "--dry-run");
+        assertTrue(project.exists(RECEIPT));
+        BuildResult excluded = project.fail(RECORD_PART, COLLECT, part, "-x", "test");
+        assertEquals(List.of(), excluded.getTasks());
+        assertFalse(project.exists(RECEIPT));
+        assertFalse(project.exists(COVERAGE));
+    }
+
     /** WordTest never ran. A test class without a test in the reports is accepted, so only the state shows it. */
     @Test
     void aStateThatChangesAfterTheTestsLeavesNoPart() throws Exception {
@@ -114,7 +190,7 @@ class RealEngineRecordPartTest {
         Map<String, Object> tests = Map.of(":test", List.of("demo.CountTest"));
         project.run(RECORD_PART, COLLECT, part(tests));
         String failure = refused(tests, "-Pchange");
-        assertTrue(failure.contains("run.json changed while the build ran."), failure);
+        assertTrue(failure.contains("run.json changed while the build ran"), failure);
         assertEquals(Set.of("demo.CountTest"), project.reports("test"));
     }
 

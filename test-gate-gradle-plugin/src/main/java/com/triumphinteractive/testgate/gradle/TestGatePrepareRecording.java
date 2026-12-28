@@ -1,11 +1,9 @@
 package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.Json;
-import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.io.File;
 import java.util.Map;
-import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.TaskAction;
@@ -22,16 +20,12 @@ public abstract class TestGatePrepareRecording extends ProjectEngineTask {
     @Internal
     public abstract RegularFileProperty getPartFile();
 
-    /** The result of an earlier part. */
-    @Internal
-    public abstract ConfigurableFileCollection getEarlierPart();
-
     @TaskAction
     void prepare() {
+        // The result of an earlier part, before anything here can fail. After this, the end of a task cannot remove
+        // the new one any more.
+        getCurrentBuild().get().removeEarlierResult();
         deleteEarlierRun();
-        if (getPartFile().isPresent()) {
-            getEarlierPart().forEach(RunFiles::delete);
-        }
         RunState recording = describeRun();
         if (getPartFile().isPresent()) {
             recording = recording.withPart(readPart(recording));

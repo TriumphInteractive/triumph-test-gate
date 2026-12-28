@@ -154,7 +154,7 @@ class SplitRecordingRulesTest {
                 }
                 """);
         String failure = TestProject.failure(project.fail("testGateMergeCoverage", COLLECT));
-        assertTrue(failure.contains("run.json changed while the build ran."), failure);
+        assertTrue(failure.contains("run.json changed while the build ran"), failure);
         assertFalse(project.exists(".test-gate/baseline/receipt.json"));
     }
 }

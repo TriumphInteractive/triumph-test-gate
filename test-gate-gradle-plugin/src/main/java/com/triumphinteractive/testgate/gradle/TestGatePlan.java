@@ -110,7 +110,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
         if (!getPreview().get()) {
-            getCurrentBuild().get().removeEarlierReceipt();
+            getCurrentBuild().get().removeEarlierResult();
             deleteEarlierRun();
         }
         String mode = getMode().get();

@@ -48,7 +48,7 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
         }
         String text = Json.text(json);
         Json.writeText(file.toPath(), text);
-        build.prepared(file, text);
+        build.prepared(CurrentBuild.Prepared.STATE, text);
     }
 
     /** Reads what {@link #write} wrote in this build, and nothing else. */
@@ -57,7 +57,7 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
             throw new GradleException("The test gate has no " + file + ". Did a task of it fail or not run?");
         }
         String text = Json.readText(file);
-        build.requirePrepared(file, text);
+        build.requirePrepared(CurrentBuild.Prepared.STATE, file, text);
         return parse(file, text);
     }
 

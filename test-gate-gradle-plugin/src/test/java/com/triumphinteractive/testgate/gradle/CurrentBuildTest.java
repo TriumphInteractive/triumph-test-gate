@@ -134,9 +134,43 @@ class CurrentBuildTest {
 
         BuildResult result = project.fail("testGateVerify");
 
-        assertTrue(TestProject.failure(result).contains("selection.json changed while the build ran."),
+        assertTrue(TestProject.failure(result).contains("selection.json changed while the build ran, or"),
                 result.getOutput());
         assertFalse(project.exists(RECEIPT));
+    }
+
+    /** The last task gets a copy with the same id, in which BetaTest is missing. The original stays as it was. */
+    @ParameterizedTest
+    @CsvSource({"testGateVerify,selectionFile,selection.json,selectedTests,demo.BetaTest",
+        "testGateMergeCoverage,runState,run.json,candidates,demo/BetaTest.class"})
+    void noTaskGoesByAnotherFile(String task, String property, String file, String member, String left) {
+        TestProject project = TestProject.java(directory, """
+                def original = layout.buildDirectory.file('test-gate/%1$s')
+                def copy = layout.buildDirectory.file('copy.json')
+                def less = providers.gradleProperty('less').present
+                %2$s.%3$s = copy
+                // The file that is replaced here had this with it.
+                testGateVerify.dependsOn testGatePlan
+                test.doLast {
+                    def json = new groovy.json.JsonSlurper().parse(original.get().asFile)
+                    json.%4$s[':test'] -= '%5$s'
+                    copy.get().asFile.text = less ? groovy.json.JsonOutput.toJson(json) : original.get().asFile.text
+                }
+                """.formatted(file, task, property, member, left));
+        boolean recording = task.equals("testGateMergeCoverage");
+        String collect = "-PtestGateCollect=" + recording;
+        project.plan(Map.of(":test", List.of("demo.AlphaTest", "demo.BetaTest")));
+
+        // The same content is no other plan.
+        project.run(task, collect);
+        String result = recording ? BASELINE : RECEIPT;
+        assertTrue(project.exists(result));
+
+        project.write(result, "old");
+        String failure = TestProject.failure(project.fail(task, collect, "-Pless"));
+        assertTrue(failure.contains("copy.json changed while the build ran, or it is not the file that the test gate "
+                + "wrote for this run."), failure);
+        assertEquals(recording, project.exists(result));
     }
 
     /**
@@ -159,8 +193,8 @@ class CurrentBuildTest {
 
         BuildResult result = project.fail(task, "-PtestGateCollect=" + recording);
 
-        assertTrue(TestProject.failure(result).contains("run.json changed while the build ran. The test gate wrote "
-                + "there what this run goes by"), result.getOutput());
+        assertTrue(TestProject.failure(result).contains("run.json changed while the build ran, or it is not the file "
+                + "that the test gate wrote for this run."), result.getOutput());
         assertEquals(after.equals("test") ? Set.of("demo.AlphaTest", "demo.BetaTest") : Set.of(),
                 project.reports("test"));
         assertFalse(project.exists(recording ? BASELINE : RECEIPT));

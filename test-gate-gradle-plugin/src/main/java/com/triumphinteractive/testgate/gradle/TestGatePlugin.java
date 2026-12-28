@@ -187,7 +187,8 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private final Provider<RegularFile> partFile;
         private final Provider<GateFiles> allGateFiles;
         private final Provider<CurrentBuild> current;
-
+        /** What {@link CurrentBuild} deletes when the first task ends. Empty for a run that has no such result. */
+        private List<RegularFile> earlierResult = List.of();
         private final Map<String, List<String>> producerOutputs = new TreeMap<>();
         private final Map<String, List<String>> producerDependencies = new TreeMap<>();
         /** What the class path of a test task says about the tasks that build it. */
@@ -223,11 +224,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             this.partFile = project.getLayout().getProjectDirectory().file(
                     project.getProviders().gradleProperty(PART_PROPERTY));
             this.allGateFiles = GateFiles.of(project.getGradle());
-            // The receipt is where testGateVerify writes it, also if a build script moves it.
             this.current = project.getGradle().getSharedServices().registerIfAbsent(
                     "testGateBuild" + project.getPath(), CurrentBuild.class, spec -> {
-                        spec.getParameters().getReceipt().set(project.provider(this::receiptFile));
                         // Known when the task graph is ready, which is before anything asks for the service.
+                        spec.getParameters().getEarlierResult().set(project.provider(() -> earlierResult));
                         spec.getParameters().getProducerOutputs().set(project.provider(() -> producerOutputs));
                         spec.getParameters().getProducerDependencies().set(
                                 project.provider(() -> producerDependencies));
@@ -292,8 +292,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     task -> {
                         task.getHeadGraph().set(graph.flatMap(TestGateGraph::getGraphFile));
                         task.getPartFile().set(partFile);
-                        // The receipt first, which is what makes a part of the coverage.
-                        task.getEarlierPart().from(file("part/part.json"), file("part/coverage.json"));
                         // After the graph, so that both describe the same classes, and none that a test wrote.
                         task.dependsOn(graph, (Callable<Object>) this::classpaths);
                     });
@@ -350,7 +348,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             + "Builds and runs nothing.", task -> {
                         describeLayout(task.getProjectLayout(), this::place);
                         // No task dependency: this task builds and runs nothing.
-                        task.getReceiptFile().convention(project.provider(this::receiptFile));
+                        task.getReceiptFile().convention(project.provider(() -> verify.get().getReceiptFile().get()));
                         task.getSelectionFile().convention(project.provider(this::selectionFile));
                         // In one build with a gate run, the receipt of that run is the one to check.
                         task.mustRunAfter(verify);
@@ -636,9 +634,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return extension.getTestTasks().get().contains(test.getName());
         }
 
-        /** As the tasks have them, which a build script can change. */
-        private RegularFile receiptFile() {
-            return verify.get().getReceiptFile().get();
+        /** Where the tasks write, also if a build script moves it. The receipt first: a part is nothing without it. */
+        private List<RegularFile> resultFiles(boolean gating) {
+            return gating ? List.of(verify.get().getReceiptFile().get())
+                    : List.of(recordPart.get().getReceiptFile().get(), recordPart.get().getCoverageFile().get());
         }
 
         private RegularFile selectionFile() {
@@ -660,9 +659,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private void activate(TaskExecutionGraph taskGraph) {
             boolean gating = isPlanned(taskGraph, verify);
-            if (gating) {
-                startGateRun();
-            } else if (isPlanned(taskGraph, plan)) {
+            boolean part = isPlanned(taskGraph, recordPart);
+            if (gating || part) {
+                startRun(gating);
+            }
+            if (!gating && isPlanned(taskGraph, plan)) {
                 plan.get().getPreview().set(true);
             }
             boolean merging = isPlanned(taskGraph, merge);
@@ -687,7 +688,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             rejectExclusions(taskGraph, planned);
             Map<Test, Set<String>> lateProducers = isPlanned(taskGraph, graph)
                     ? observeProducers(taskGraph, planned) : Map.of();
-            if (gating) {
+            if (gating || part) {
                 // After the producers are known: the service takes them with it when something asks for it.
                 listeners.onTaskCompletion(current);
             }
@@ -722,20 +723,21 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             file("shards").get().getAsFile(),
                             file("recording/" + test.getName() + "-classes.txt").get().getAsFile(),
                             extension.getPolicy().getPerCallCallbacks().get(), run),
-                            project.getObjects(), current, isPlanned(taskGraph, recordPart));
+                            project.getObjects(), current, part);
                 }
             }
         }
 
         /**
-         * From here on the receipt of the last run must not be mistaken for the result of this one, also if the
-         * build fails before a task of the gate runs. Now, because the checks that follow can fail the build, and
-         * again when the first task ends, because a build from the configuration cache does not come here. A dry
-         * run is no run: it ends no task, and so it deletes nothing here either.
+         * From here on the receipt of the last run, or of the last part of a recording, must not be mistaken for the
+         * result of this one, also if the build fails before a task of the gate runs. Now, because the checks that
+         * follow can fail the build, and again when the first task ends, because a build from the configuration cache
+         * does not come here. A dry run is no run: it ends no task, and so it deletes nothing here either.
          */
-        private void startGateRun() {
+        private void startRun(boolean gating) {
+            earlierResult = resultFiles(gating);
             if (!project.getGradle().getStartParameter().isDryRun()) {
-                RunFiles.delete(receiptFile().getAsFile());
+                earlierResult.forEach(file -> RunFiles.delete(file.getAsFile()));
             }
         }
 

@@ -20,7 +20,7 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) imple
     /** The engine has just made the plan of this build. Every later step must find the same one. */
     public static void planned(File selection, CurrentBuild build) {
         String text = text(selection);
-        build.prepared(selection, text);
+        build.prepared(CurrentBuild.Prepared.PLAN, text);
         build.runStarted(planId(selection, Json.parse(selection, text)));
     }
 
@@ -31,7 +31,7 @@ public record PlannedTests(String planId, boolean full, Set<String> tests) imple
 
     private static Map<?, ?> json(File selection, CurrentBuild build) {
         String text = text(selection);
-        build.requirePrepared(selection, text);
+        build.requirePrepared(CurrentBuild.Prepared.PLAN, selection, text);
         return Json.parse(selection, text);
     }
 
