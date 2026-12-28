@@ -196,11 +196,8 @@ final class Operands {
     private Operand operand(AbstractInsnNode source, int depth) {
         return switch (source) {
             case LdcInsnNode constant when constant.cst instanceof String -> new Operand("Ljava/lang/String;", null);
-            // A text with values in it.
-            case TypeInsnNode made when made.desc.equals("org/codehaus/groovy/runtime/GStringImpl") ->
-                    new Operand("Lgroovy/lang/GString;", null);
             case TypeInsnNode made when made.getOpcode() == Opcodes.NEW || made.getOpcode() == Opcodes.CHECKCAST ->
-                    new Operand(Type.getObjectType(made.desc).getDescriptor(), null);
+                    ofType(Type.getObjectType(made.desc));
             case VarInsnNode variable when variable.getOpcode() == Opcodes.ALOAD -> variable(variable);
             case FieldInsnNode field when field.getOpcode() == Opcodes.GETFIELD
                     || field.getOpcode() == Opcodes.GETSTATIC -> new Operand(field.desc, field.name);
@@ -250,7 +247,13 @@ final class Operands {
         Set<AbstractInsnNode> types = frame == null ? Set.of()
                 : frame.getStack(frame.getStackSize() - Type.getArgumentCount(descriptor)).insns;
         return types.size() == 1 && types.iterator().next() instanceof LdcInsnNode constant
-                && constant.cst instanceof Type type ? new Operand(type.getDescriptor(), null) : Operand.UNKNOWN;
+                && constant.cst instanceof Type type ? ofType(type) : Operand.UNKNOWN;
+    }
+
+    private static Operand ofType(Type type) {
+        // A text with values in it.
+        return new Operand(type.getInternalName().equals("org/codehaus/groovy/runtime/GStringImpl")
+                ? "Lgroovy/lang/GString;" : type.getDescriptor(), null);
     }
 
     private static String objectType(String descriptor) {

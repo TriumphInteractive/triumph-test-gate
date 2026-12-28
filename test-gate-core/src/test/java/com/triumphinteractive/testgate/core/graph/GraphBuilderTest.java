@@ -465,6 +465,7 @@ class GraphBuilderTest {
                         class Pointer { def run() { 'ls'.&execute } }
                         class Several { def run() { ['ls', 'wc'].pipeline() } }
                         class CreatedCommand { def run(a) { new ArrayList(a).execute() + new String(a).execute(a) } }
+                        class CreatedText { def run(a, b) { new org.codehaus.groovy.runtime.GStringImpl(a, b).execute() } }
                         class SpreadExec { def run(runtime, List a) { runtime.exec(*a) } }
                         class ByBuilder { def run() { 'ls'.toProcessBuilder() } }
                         class DynamicExec { def run() { Runtime.runtime.exec('ls') } }
