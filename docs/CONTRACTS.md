@@ -1492,9 +1492,12 @@ checks that a closure has different bytes, and verifies the clean build, a produ
 and a weakened assertion.
 
 The merger (`core.coverage.CoverageMerger`) builds the inventory from the test owners, which must agree with the JUnit
-XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard and that every test
-class of a shard has a result. The graph uses version 4, coverage uses version 3 (with `bootMethods` keyed by task path,
-and an empty object for a task with none), and test owners use version 2. A baseline of another version cannot be
+XML (section 9, **Changed**), and requires, per task, that every executed test class is in a shard, that every test
+class of a shard has a result, and that there is a shard for each test JVM that the task started (`testJvms`, section 9).
+The recorder writes one as soon as a test JVM starts, so a missing one was lost, also if every test was skipped. A directory
+of shards that is not there is an empty one, and one that cannot be read fails the merge.
+The graph uses version 4, coverage uses version 3 (with `bootMethods` keyed by task path,
+and an empty object for a task with none), and test owners use version 3. A baseline of another version cannot be
 read: `BASELINE_INVALID`, with a message that names both versions and the command that records a new one
 (`baselineOfTheOldFormatIsRefusedWithTheWayOut`).
 
@@ -1905,7 +1908,11 @@ A build sends the entries, never the reserved key: a toolchain that has it is th
 
 `merge` compares the execution markers with `recordingId`, so that a skipped task cannot stand for an empty one. A task
 without a marker counts as an empty one only if `candidates` has no class file of it: what is on the disk after the tests
-does not count, because a test can delete it. The setups in `testTasks` are those from before the first test task ran. The directories in `junitXml`, for `merge` and for
+does not count, because a test can delete it. `junitXml`, `testOwners`, `executions`, `candidates`, and the project must have
+the tasks of `testTasks`, no more and no less, and a task without candidates must have no test in the graph that its
+patterns let through. Otherwise the request is an error (exit 3), because nobody would ask for the results of that task.
+`merge-parts` checks its `candidates` in the same way, and in `failWithoutTests` it knows only
+`filter.failOnNoMatchingTests` and `failOnNoDiscoveredTests` (section 12, rule 7). The setups in `testTasks` are those from before the first test task ran. The directories in `junitXml`, for `merge` and for
 `verify`, are those of the gate with the copies of the reports of each task (**Changed**, section 10), not the
 directories that the tasks write to.
 
@@ -2049,8 +2056,9 @@ then count every result for the test class that ran it.
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "task": ":test",
+  "testJvms": 1,
   "run": "<the id in the execution marker of this task: the planId, or the recordingId>",
   "results": [
     {
@@ -2065,6 +2073,8 @@ then count every result for the test class that ran it.
 }
 ```
 
+- `testJvms` is how many test JVMs the task started: the number of descriptors `Gradle Test Executor ...`. It is 0 if a filter
+  left out every class before one started.
 - *Results* are the descriptors without children: every one that is not composite, which is a test, and every composite
   one that ended without a child, which is a *childless* one, for example a disabled `@ParameterizedTest`, an aborted
   or an empty `@TestFactory`, and a `@ParameterizedClass` that is disabled or has no invocation. The file has all of
@@ -2075,7 +2085,7 @@ then count every result for the test class that ran it.
   blank, and not the last one of the chain, it is added at the end. Levels without a class, as an invocation of a
   `@ParameterizedClass`, are left out. The chain is empty if nothing in it has a class.
 - One entry per chain and method, sorted first by the list of class names (a prefix comes first), then by method.
-  All six members are required. `method` is `getName()` of the outermost descriptor for that class below its class
+  All six members of an entry are required. `method` is `getName()` of the outermost descriptor for that class below its class
   descriptor, or the result's own name if there is no such parent. Gradle 9.0.0, 9.4.1 and 9.9.4 expose Jupiter
   method signatures including injected parameters, the template of parameterized and repeated invocations, the
   factory of dynamic tests, and the Spock feature above unrolled rows. Vintage supplies the plain method name.
@@ -2114,7 +2124,7 @@ default path. A request without the member is a usage error (exit code 3), as fo
    in the marker. Whether that is the id of this run is the question of the marker, as before (`STALE_EXECUTION`). A task
    without a marker did not finish: if it has a `TEST-*.xml` file, nothing says who ran it, and it is refused.
 2. **The form is exact.** Check the members and numbers above, no repeated chain and method pair, no childless
-   row twice, `schemaVersion` 2 and the requested `task`. Sums that an `int` cannot hold are
+   row twice, `schemaVersion` 3 and the requested `task`, and no result if `testJvms` is 0. Sums that an `int` cannot hold are
    refused as well.
 3. **File and reports agree**, in both directions: for every reported class and name the numbers of results that were
    executed, skipped, and failed are equal, with the identity hash codes replaced. A test is in the reports under the
@@ -2316,7 +2326,9 @@ named as limits in this section.
   test task are not the ones that `testGateGraph` found; the start of a recording runs after `testGateGraph` for that.
   `build/test-gate/run.json` has what the run goes by: the setups, the class files, and what a part of a recording has. In
   a gate run, `selection.json` has the selected tests. The service keeps the text of both, and each step and each test task
-  that reads such a file fails if it is another one (`... changed while the build ran`). The id in it would not show that.
+  that reads such a file fails if it has another text (`... changed while the build ran, or it is not the file that the test
+  gate wrote for this run`). The id in it would not show that. The text is kept by what it is for, not by the path: a script
+  that gives a task a file of its own cannot give it other content.
   In a gate run the last reader of `run.json` is a test task: `testGateVerify` does not need that file.
 - The gate accepts that a participating task had nothing to run only if the task compared its complete setup with
   the plan in this build, after everything that it depends on (**Changed**). A plan is made before the task has its
@@ -2362,7 +2374,9 @@ named as limits in this section.
 - In a gate run, `testGatePlan` deletes the run receipt, shards, markers, test owners, and `TEST-*.xml` of all participating tasks, also of
   tasks that a condition then skips, and no other file: the report directory can belong to something else, too. It also
   empties the directories with the copies of the reports. The start
-  of a recording deletes the same, apart from the receipt. `testGatePlan` without `testGateVerify` in the task graph is a
+  of a recording deletes the same, apart from the receipt. For a part it deletes the files of an earlier part, before
+  anything else. The run receipt and the files of an earlier part go sooner if they can: when the task graph is ready, and in a
+  build from the configuration cache when the first task ends. So a build that fails early leaves none. `testGatePlan` without `testGateVerify` in the task graph is a
   preview: it writes `selection.json` and deletes nothing else.
 - The engine reads copies of the reports, one directory of the gate for each task
   (`build/test-gate/reports/<task name>`) (**Changed**). Gradle lets several `Test` tasks write their JUnit XML into one
@@ -2874,18 +2888,19 @@ ignores, such as `build/`: another file makes the working tree dirty.
   result without an assignment, and the part is refused with the advice to give the whole task to one part (`"*"`).
   A nested class belongs to the longest name of the list that encloses it.
 - The recording has an id that starts with `part-`, and with it every marker and every file with the test owners that the test
-  tasks leave. The engine refuses them for a complete recording, and refuses other ones for a part. So the evidence of a part
+  tasks leave. The engine refuses them for a complete recording, and refuses other ones for a part, also the marker of a task
+  that the part has nothing of. So the evidence of a part
   makes no baseline, also if a request does not say that it is one.
 - A task without an assignment does not run, but compares its setup, as in a gate run. An assigned class may turn out to
   have no tests, as in a complete recording. So a part turns `failOnNoDiscoveredTests` off, and `failOnNoMatchingTests` for
   a task of which it has only some classes. An assigned task that had candidates when the recording started and that did not finish
-  is refused, whatever is on the disk afterwards. A part without any test JVM has no shards, and needs none. `testGateMergeParts` makes up for it: rule 7 below.
+  is refused, whatever is on the disk afterwards. A part without any test JVM has no shards, and needs none: the test owners say how many there were (section 9). `testGateMergeParts` makes up for the two settings: rule 7 below.
 - `testGateRecordPart` makes the checks of `merge` for the assigned tasks, against the class files, the pages, and the graph of
   this checkout. A failed, uncertain, or incomplete part ends here, so the orchestrator can repeat that part alone.
 - The output is `coverage.json` (the baseline that `merge` would write, for the assigned classes only) and `part.json`: schema version, type
   `PART`, `recordingId`, an own id for this attempt (`attemptId`, the id of the recording in that build), commit, the digest of the graph as a baseline would have it, the toolchain with the
-  recording policy, the setups of all tasks (they are in `coverage.json`), the candidates of each task as a digest, the assignment, the digest of
-  `coverage.json`, and a seal as a receipt has. `part.json` is written last, after the old files were deleted at the start.
+  recording policy, the setups of all tasks (they are in `coverage.json`), the candidates of each task as a digest, the assignment, the tasks in which any test had a result (`testsFound`), the digest of
+  `coverage.json`, and a seal as a receipt has. `part.json` is written last, after the old files were deleted at the start (section 10).
 
 **4. The baseline:** `testGateMergeParts -PtestGateTests=<tests.json> -PtestGateParts=<directory with one directory for each
 part>`, in a clean checkout of the same commit. It compiles, builds the graph, describes the setup of each task, runs
@@ -2905,7 +2920,9 @@ no test, and refuses unless all of this holds:
 6. No part has a result of a class that it was not assigned.
 7. A task in which no part found a test is refused if Gradle would fail it for that in a recording in one build. The setting is
    `filter.failOnNoMatchingTests` if the task has an include or an exclude pattern in its filter, and otherwise
-   `failOnNoDiscoveredTests` if it has no tags. The message names the one that decides.
+   `failOnNoDiscoveredTests` if it has no tags. The message names the one that decides. The two count different things, as Gradle
+   does: a test with a result, a skipped one included, for the first one (`testsFound` of the parts), and anything in the
+   inventory for the second one, also a factory that made no test.
 
 The baseline is the union, with the task as part of every key that has it today: `bootMethods` by task and class, `initialized`,
 `contextTests`, and the coverage over all parts, and each class of the inventory from its one part. It is written as
@@ -2919,8 +2936,10 @@ there and accepts it, and nothing of the gate runs in it then.
 
 Two projects of one build can do only one mix: `testGateVerify` of one and `testGateMergeParts` of the other. The
 two properties make every other mix fail. This one is allowed, because neither run can be evidence for the other or change its
-result. Each project has its own build directory, state of the run, and baseline, and `testGateMergeParts` runs no test and
+result, **as long as each project has its own build directory and its own baseline files**, as it has by default. Then the state of
+the run is its own too, and `testGateMergeParts` runs no test and
 writes nothing but the baseline of its own project, which is no change for another one (`otherGateFiles`, section 9).
+A build script that gives two projects one build directory, or one baseline, takes that away. The gate does not check it.
 A check over the whole build would also not work with isolated projects.
 
 **What a split changes in a recording.** The union has what happened in the parts, and nothing else. A test JVM pauses, resumes, or
@@ -2960,9 +2979,15 @@ Shown:
 - Refused by the last step: a class in no part, a class in two, another commit, a dirty tree, another library, another Java, a changed, a
   missing, and an additional file in a part, a part of an earlier recording of the same commit, the same part twice, a link to a directory, a
   link to a file (this test is skipped where the user cannot create symbolic links), and a wrong key (engine). A class in no part also in the plugin, and
-  a task in which no part found a test, for each of the two settings.
+  a task in which no part found a test, for each of the two settings. A factory that made no test is enough for
+  `failOnNoDiscoveredTests` and not for `filter.failOnNoMatchingTests` (engine, plugin), as in a recording in one build (plugin).
 - Refused by the engine: the evidence of a part for a complete recording and the other way around, `null` for `part`, and an assigned
-  task that did not finish and whose class files are gone. A wrong request leaves no receipt of an earlier part.
+  task that did not finish and whose class files are gone. The same for the marker of a complete recording at a task that the
+  part has nothing of, a task that is missing in `junitXml`, `testOwners`, `executions`, or `candidates`, and an empty list of
+  candidates for a task with a test. A wrong request leaves no receipt of an earlier part.
+- A lost shard is refused although every test of the task was skipped, for a part and for a complete recording: with an empty
+  directory and without one (engine), and all of them or one of two (plugin). No test makes a directory that cannot be read.
+- A build that fails while it compiles, or before its first task, leaves no files of an earlier part (plugin).
 - Refused where the part runs: a state of the run that changed after the tests (plugin), a class with tests that the graph does not know, a failed test, a killed test JVM, and a task that is disabled
   or gets another class path although the part has nothing of it (plugin).
 - A part file that is replaced after the start changes nothing, and one with other content works from the configuration cache (plugin).

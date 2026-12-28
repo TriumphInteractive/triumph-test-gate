@@ -256,7 +256,7 @@ The plan is made for one state of the build: the compiled classes, and the filte
 |`The filters or the options of ... changed while the build ran` |An action such as `doFirst` set an include, an exclude, a tag, a JVM argument, or a system property that the gate compares. Set it while the build is configured. If a task writes an argument file of the tests, let `testGatePlan` and `testGatePrepareRecording` depend on that task
 |`The classes that ... looks at changed while the build ran` |An action changed which class files the task takes, for example with an exclude that is a closure, or something deleted class files of the tests. The message names the classes
 |`The class path of ... changed while the build ran` |A library of the task has another content or position than at the start. A task that writes a file of the class path must run before the plan: xref:configuration.adoc#producers[declare it with `builtBy`]. Tests may write into the class and resource directories of the project, but not into another directory on their class path
-|`.../run.json changed while the build ran`, or `.../selection.json changed ...` |A task, a test, or another build in the same directory wrote to that file in `build/test-gate/`. Leave it alone, and run one build at a time in a checkout
+|`.../run.json changed while the build ran, or it is not the file that the test gate wrote for this run`, or the same with `.../selection.json` |A task, a test, or another build in the same directory wrote to that file in `build/test-gate/`, or the build script gives a task of the plugin another file. Leave it alone, and run one build at a time in a checkout
 |`The compiled classes of the project changed after testGateGraph had read them`, or `The test classes changed after ...` |A task wrote, changed, or deleted class files after the `classes` task of its source set. Let it run before that task ends. Tests may add class files, but must not change or delete one of the project
 |===
 
@@ -358,6 +358,7 @@ A recording must be complete and certain, or there is no baseline. The old basel
 |`... is incomplete: the test JVM of ... did not finish its tests` |A test JVM crashed, was stopped, or called `System.exit`. Look at the output of the test task
 |`... did not run in this recording. Take a task that can be skipped out of testGate.testTasks` |A condition skipped a test task. Run it in the recording, or name the other tasks in `testGate.testTasks`
 |`The test reports of ... are missing` |The task ran, but its JUnit XML directory does not exist. Look for a task or a test that deletes or moves it
+|`... started ... test JVMs, and only ... of them left a usable shard` |Something deleted files in `build/test-gate/shards/` after a test JVM started, such as a task that cleans the build directory, or a shard has a problem of its own that the same output names
 |`Test class ... ran but is in no shard` |The class has a result, but the recorder did not see it run. It ran outside the recorded test JVM
 |`Test class ... is in a shard but has no result: it started, and nothing says what it ran` |The recorder saw the class, but Gradle has no result of it. Give the class a test, or leave it out of the task
 |`... returned a ... whose value may be made after the method has returned: the recorder cannot follow that` |See <<uncertain-async>>

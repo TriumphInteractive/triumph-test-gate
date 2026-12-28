@@ -211,6 +211,7 @@ It stands beside the `coverage.json` of the part, which has the format of a base
 |`commitSha` |The commit that was recorded
 |`tests` |What the part was given, as in the part file
 |`candidates` |A digest of the names of the class files that each test task looked at
+|`testsFound` |The test tasks in which at least one test had a result, a skipped one included
 |`graphSha256` |Digest of the graph, as a baseline would have it
 |`coverageSha256` |Digest of the `coverage.json` beside it
 |`toolchain` |See <<toolchain>>
