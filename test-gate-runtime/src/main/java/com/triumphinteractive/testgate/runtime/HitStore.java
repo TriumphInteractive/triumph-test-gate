@@ -8,7 +8,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Method ids and the hit arrays of all segments.
@@ -26,7 +28,8 @@ final class HitStore {
 
     private static final int SPARE = 4096;
 
-    record Method(String className, String signature) {
+    /** @param version of another version of the class, which a test compiled: see {@link #registerVersion} */
+    record Method(String className, String signature, boolean version) {
     }
 
     private record Retired(boolean[] entered, Segment segment) {
@@ -53,13 +56,35 @@ final class HitStore {
      */
     synchronized Map<String, Integer> register(String className, String digest, Collection<String> signatures,
             boolean mayChange) {
+        return register(className, digest, signatures, mayChange, false);
+    }
+
+    /**
+     * The same for another version of a class that something compiled at run time, and notes that it happened now. Its
+     * methods have ids of their own: who enters one uses the version, also long after it was defined.
+     */
+    synchronized Map<String, Integer> registerVersion(String className, String digest, Collection<String> signatures) {
+        owner(segment).versions.add(className);
+        return register(className, digest, signatures, false, true);
+    }
+
+    /** The classes of which another version was defined in the segment, or ran in it. {@link #collect} comes first. */
+    synchronized Set<String> versions(Segment of) {
+        Set<String> result = new TreeSet<>(of.versions);
+        of.entered.stream().mapToObj(methods::get).filter(Method::version)
+                .forEach(method -> result.add(method.className));
+        return result;
+    }
+
+    private Map<String, Integer> register(String className, String digest, Collection<String> signatures,
+            boolean mayChange, boolean version) {
         String known = digests.putIfAbsent(className, digest);
         if (known != null && !known.equals(digest) && !mayChange) {
             throw new IllegalStateException("loaded with two different contents");
         }
         Map<String, Integer> result = new HashMap<>();
         for (String signature : signatures) {
-            Method method = new Method(className, signature);
+            Method method = new Method(className, signature, version);
             Integer id = ids.get(method);
             if (id == null) {
                 id = methods.size();
@@ -119,6 +144,8 @@ final class HitStore {
     synchronized void merge(Segment from, Segment into) {
         into.entered.or(from.entered);
         from.entered.clear();
+        into.versions.addAll(from.versions);
+        from.versions.clear();
         from.joined = into;
     }
 
@@ -158,11 +185,16 @@ final class HitStore {
         }
     }
 
-    private static void copy(Retired array) {
-        Segment owner = array.segment;
+    private static Segment owner(Segment segment) {
+        Segment owner = segment;
         while (owner.joined != null) {
             owner = owner.joined;
         }
+        return owner;
+    }
+
+    private static void copy(Retired array) {
+        Segment owner = owner(array.segment);
         for (int id = 0; id < array.entered.length; id++) {
             if (array.entered[id]) {
                 owner.entered.set(id);

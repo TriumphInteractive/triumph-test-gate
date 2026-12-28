@@ -359,11 +359,33 @@ class EndToEndTest {
     /** The test depends on the class of the project, although only the old version ran. */
     @Test
     void anOldVersionThatATestCompilesCountsAsTheClass() throws Exception {
-        run("OldVersionTest");
+        run("OldVersionTest,SecondTest");
 
         assertComplete(shard());
         assertEquals(Set.of("OldVersionTest", "InSecond"), covered(shard(), "OldVersionTest"));
-        merge();
+        assertEquals(List.of("sample.OldVersionTest"), shard().get("compilingTests"));
+        assertEquals(Set.of("sample.OldVersionTest"), merge().compilingTests());
+    }
+
+    @Test
+    void anOldVersionWithACallbackIsUncertain() throws Exception {
+        jvmOptions.add("-Dsample.callback=true");
+        run("OldVersionTest");
+
+        assertPassed();
+        assertEquals(List.of("Another version of class sample/InSecond was compiled at run time, and a library can "
+                + "call writeTo(Ljava/io/Writer;)Ljava/io/Writer; of it"), shard().get("uncertain"));
+        assertThrows(CoverageException.class, this::merge);
+    }
+
+    /** A known gap: the name says nothing about the project, and a class that is only referred to never runs. */
+    @Test
+    void aCompiledClassWithANameThatTheProjectDoesNotHaveIsNotSeen() throws Exception {
+        run("OtherNameTest");
+
+        assertComplete(shard());
+        assertEquals(Set.of("OtherNameTest"), covered(shard(), "OtherNameTest"));
+        assertEquals(Set.of(), merge().compilingTests());
     }
 
     @ParameterizedTest

@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -207,6 +208,8 @@ final class Callbacks {
     private final Consumer<String> uncertain;
     private final List<Loaded> loaded = new ArrayList<>();
     private final Map<String, Boolean> jdk = new ConcurrentHashMap<>();
+    /** The classes of the project that a test compiled in another version, with what all these versions have. */
+    private final Map<String, Version> versions = new ConcurrentHashMap<>();
     /** The supertypes of each class of the project, and its direct subtypes in the project. Read when first needed. */
     private Map<String, Set<String>> supertypes;
     private Map<String, Set<String>> subtypes;
@@ -290,21 +293,81 @@ final class Callbacks {
             return Set.of();
         }
         Set<String> inherited = new HashSet<>();
-        Walk walk = new Walk(loader, inherited);
-        walk.visit(reader.getSuperName(), false);
-        for (String type : reader.getInterfaces()) {
-            walk.visit(type, false);
-        }
+        Walk walk = new Walk(loader, inherited, false);
+        walk.visitAll(directSupertypes(reader));
         // A subclass can give a method of this class to a library that this class does not know.
-        for (String subtype : subtypesOf(reader.getClassName())) {
-            walk.visit(subtype, false);
-        }
+        walk.visitAll(subtypesOf(reader.getClassName()));
         if (walk.unreadable) {
             return own;
         }
         Set<String> result = new TreeSet<>(own);
         result.retainAll(inherited);
         return result;
+    }
+
+    /** Whether a supertype of the class is one of which a test compiled another version, however far up. */
+    boolean extendsVersion(byte[] classFile, ClassLoader loader) {
+        if (versions.isEmpty()) {
+            return false;
+        }
+        Walk walk = new Walk(loader, new HashSet<>(), true);
+        walk.visitAll(directSupertypes(new ClassReader(classFile)));
+        return !Collections.disjoint(walk.ofProject, versions.keySet());
+    }
+
+    /**
+     * The callbacks of another version of a class of the project, also those that it inherits: no class file says that
+     * this version gives them to a library. A class is defined after its supertypes, so their versions are known.
+     */
+    Set<String> ofVersion(byte[] classFile, ClassLoader loader) throws IOException {
+        ClassReader reader = new ClassReader(classFile);
+        if (isGeneratedClosure(reader)) {
+            return Set.of();
+        }
+        Set<String> methods = candidates(reader);
+        versions.merge(reader.getClassName(), new Version(directSupertypes(reader), Set.copyOf(methods)),
+                Version::with);
+        Set<String> inherited = new HashSet<>();
+        Walk walk = new Walk(loader, inherited, true);
+        walk.visitAll(directSupertypes(reader));
+        for (String type : walk.ofProject) {
+            Version version = versions.get(type);
+            if (version != null) {
+                methods.addAll(version.methods);
+            }
+            for (Path file : project.files(type)) {
+                byte[] bytes = Files.readAllBytes(file);
+                Set<String> unseen = candidates(new ClassReader(bytes));
+                unseen.removeAll(of(bytes, loader));
+                methods.addAll(unseen);
+            }
+        }
+        walk.visitAll(subtypesOf(reader.getClassName()));
+        if (!walk.unreadable) {
+            methods.retainAll(inherited);
+        }
+        return methods;
+    }
+
+    private static Set<String> directSupertypes(ClassReader reader) {
+        Set<String> types = new TreeSet<>(List.of(reader.getInterfaces()));
+        if (reader.getSuperName() != null) {
+            types.add(reader.getSuperName());
+        }
+        return types;
+    }
+
+    private record Version(Set<String> supertypes, Set<String> methods) {
+
+        private Version with(Version other) {
+            return new Version(union(supertypes, other.supertypes), union(methods, other.methods));
+        }
+
+        private static Set<String> union(Set<String> one, Set<String> other) {
+            Set<String> all = new TreeSet<>(one);
+            all.addAll(other);
+            return all;
+        }
     }
 
     /**
@@ -323,11 +386,19 @@ final class Callbacks {
         private final Set<String> inherited;
         /** The methods that a type and its supertypes declare as asked each time, for each type that was visited. */
         private final Map<String, Set<String>> visited = new HashMap<>();
+        private final Set<String> ofProject = new HashSet<>();
+        private final boolean withVersions;
         private boolean unreadable;
 
-        private Walk(ClassLoader loader, Set<String> inherited) {
+        /** @param withVersions a class of the project also has the supertypes of its other versions */
+        private Walk(ClassLoader loader, Set<String> inherited, boolean withVersions) {
             this.loader = loader;
             this.inherited = inherited;
+            this.withVersions = withVersions;
+        }
+
+        private void visitAll(Set<String> types) {
+            types.forEach(type -> visit(type, false));
         }
 
         /**
@@ -349,9 +420,14 @@ final class Callbacks {
             if (ofJdk && !throughLibrary) {
                 return eachTime;
             }
-            if (!ofJdk && !project.files(name).isEmpty()) {
+            Version version = withVersions ? versions.get(name) : null;
+            if (version != null || !ofJdk && !project.files(name).isEmpty()) {
                 hierarchy();
-                supertypes.getOrDefault(name, Set.of()).forEach(type -> visit(type, false));
+                ofProject.add(name);
+                visitAll(supertypes.getOrDefault(name, Set.of()));
+                if (version != null) {
+                    visitAll(version.supertypes);
+                }
                 return eachTime;
             }
             Shape shape = read(name, ofJdk).orElse(null);

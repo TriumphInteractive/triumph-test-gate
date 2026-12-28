@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /** What {@code explain} says about a page. {@link MainTest} covers classes. */
@@ -32,6 +33,8 @@ class ExplanationTest {
             "p.PageTest", set("p/PageTest", "p/OrderController", "gsp_order_show"),
             "p.ModelTest", set("p/ModelTest", "p/OrderController"), "p.NameTest", set("p/NameTest")));
 
+    private final SortedSet<String> compilingTests = new TreeSet<>();
+
     private List<String> explain(String test) {
         return explain(PAGE, test);
     }
@@ -42,7 +45,8 @@ class ExplanationTest {
             counts.put(name, new TestCounts(1, 0, 0, new TreeMap<>(), new TreeMap<>()));
         }
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, set(), coverage, set(),
-                new TreeMap<>(Map.of(":test", counts)), new TreeMap<>());
+                compilingTests, new TreeMap<>(Map.of(":test", counts)), new TreeMap<>(), new TreeMap<>(),
+                new TreeMap<>(Map.of(":test", boot)));
         List<String> lines = new ArrayList<>();
         new Explanation(graph.data(null), new BaselineFiles.Loaded(baseline, graph.data("b"), "", "", true, List.of()))
                 .print(file, test, lines::add);
@@ -68,6 +72,19 @@ class ExplanationTest {
         boot.put("gsp_order_show", set("run()V"));
         assertEquals(List.of(path), explain("p.ModelTest"));
         assertEquals(4, explain(null).size());
+    }
+
+    /** Else the answer would be that no change of the file selects the test. */
+    @Test
+    void aTestThatRunsEachTimeIsNamed() {
+        graph.files.add(PAGE);
+        compilingTests.add("p.ModelTest");
+        List<String> lines = explain("p.ModelTest");
+        assertEquals("p.ModelTest compiled another version of a class of the project in the recording, or ran one. "
+                + "What that version depends on is not known, so the test runs each time.", lines.getFirst());
+        assertEquals(3, lines.size());
+        assertEquals(lines.getFirst(), explain(null, "p.ModelTest").getFirst());
+        assertEquals(1, explain("p.NameTest").size());
     }
 
     @Test

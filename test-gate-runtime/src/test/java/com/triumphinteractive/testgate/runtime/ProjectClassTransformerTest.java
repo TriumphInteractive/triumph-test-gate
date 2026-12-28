@@ -17,6 +17,7 @@ import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -35,7 +36,6 @@ class ProjectClassTransformerTest {
     Path jars;
 
     private final List<String> uncertain = new ArrayList<>();
-    private final List<String> ifKept = new ArrayList<>();
     private final HitStore store = new HitStore();
     private byte[] small;
     private ProjectClassTransformer transformer;
@@ -47,7 +47,7 @@ class ProjectClassTransformerTest {
         Files.write(classes.resolve("p/Small.class"), small);
         Files.write(classes.resolve("p/Large.class"), classFile("p/Large", 65_535));
         transformer = new ProjectClassTransformer(
-                new ProjectClasses(List.of(classes, classes.resolve("missing"))), store, uncertain::add, ifKept::add);
+                new ProjectClasses(List.of(classes, classes.resolve("missing"))), store, uncertain::add);
     }
 
     @Test
@@ -148,7 +148,7 @@ class ProjectClassTransformerTest {
     @Test
     void aClassWithOtherCodeIsUncertainAndStillInstrumented() throws Exception {
         Files.write(classes.resolve("p/Type.class"), classFile("p/Type", false, "run"));
-        transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add, ifKept::add);
+        transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
 
         for (byte[] loaded : List.of(classFile("p/Type", false, "run", "<clinit>"),
                 classFile("p/Type", false, "run", "woven"), classFile("p/Type", false, "woven", "$jacocoInit"),
@@ -162,21 +162,149 @@ class ProjectClassTransformerTest {
         assertTrue(uncertain.contains("Class p/Small was loaded with other code than its class file has"));
     }
 
-    /** Only a class that Groovy compiled from a text, and it still matters if the start of a context keeps it. */
+    /** Only a class that Groovy compiled from a text. The test classes that define or use it are listed. */
     @Test
-    void aVersionOfAClassThatATestCompilesIsUncertainOnlyIfItIsKept() throws Exception {
+    void aVersionOfAClassThatATestCompilesIsNoted() throws Exception {
+        withCompiler((compiler, compiled) -> {
+            byte[] other = classFile("p/Small", 2);
+            assertNull(transformer.transform(compiled, "q/Other", null, null, classFile("q/Other", 1)));
+            assertNull(transformer.transform(compiled, "q/Other$1", null, null, classFile("q/Other$1", 1)));
+            assertNotNull(transformer.transform(compiled, "p/Small", null, null, small));
+            assertEquals(Set.of(), versions());
+
+            assertNotNull(transformer.transform(compiled, "p/Small", null, null, other));
+            assertEquals(List.of(), uncertain);
+            assertEquals(Set.of("p/Small"), versions());
+
+            String reason = "Class p/Small was loaded with other code than its class file has";
+            for (ClassLoader loader : List.of(compiler, getClass().getClassLoader())) {
+                uncertain.clear();
+                assertNotNull(transformer.transform(loader, "p/Small", null, null, other));
+                assertEquals(List.of(reason), uncertain);
+            }
+        });
+    }
+
+    /** The project has no such nested class, and what it keeps or computes is still that of another version. */
+    @Test
+    void aNestedClassThatOnlyTheVersionHasCountsForTheClassAroundIt() throws Exception {
+        withCompiler((compiler, compiled) -> {
+            assertNotNull(transformer.transform(compiled, "p/Small$1$2", null, null, classFile("p/Small$1$2", 1)));
+            assertEquals(Set.of("p/Small"), versions());
+            assertEquals(Set.of("p/Small"), store.digests().keySet());
+            assertEquals(List.of(), uncertain);
+            assertNull(transform("p/Small$1", classFile("p/Small$1", 1)));
+            // The version of the superclass is known, although the project has no class file of it.
+            transformer.transform(compiled, "p/Small$4", null, null, writer("p/Small$4", "p/Small$1$2"));
+            assertEquals(List.of(), uncertain);
+
+            transformer.transform(compiled, "p/Small$3", null, null, writer("p/Small$3", "java/lang/Object",
+                    LIBRARY));
+            assertEquals(List.of(callback("p/Small$3")), uncertain);
+        });
+    }
+
+    /** The class file has no callback, so only the loaded bytes say that a library can keep a result of the version. */
+    @Test
+    void aVersionWithACallbackIsUncertain() throws Exception {
+        withCompiler((compiler, compiled) -> {
+            transformer.transform(compiled, "p/Small", null, null, writer("p/Small", "java/lang/Object", LIBRARY));
+            assertEquals(List.of(callback("p/Small")), uncertain);
+        });
+    }
+
+    /**
+     * Neither the class file of the superclass nor its version says that a library can call the method of the
+     * superclass: only both together do.
+     */
+    @Test
+    void aVersionInheritsWhatOtherVersionsHave() throws Exception {
+        Files.write(classes.resolve("p/Child.class"), writer("p/Child", "p/Small"));
+        Files.write(classes.resolve("p/Same.class"), writer("p/Same", "p/Small"));
+        byte[] child = writer("p/Child", "p/Small", "java/io/Serializable");
+        withCompiler((compiler, compiled) -> {
+            transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
+            // A hierarchy without a library is fine.
+            transformer.transform(compiled, "p/Small", null, null, writer("p/Small", "java/lang/Object"));
+            transformer.transform(compiled, "p/Child", null, null, child);
+            assertEquals(List.of(), uncertain);
+            transformer.transform(compiled, "p/Child", null, null, classFile("p/Child", "p/Small", LIBRARY));
+            assertEquals(List.of(callback("p/Child")), uncertain);
+
+            uncertain.clear();
+            transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
+            transformer.transform(compiled, "p/Small", null, null, classFile("p/Small", "java/lang/Object", LIBRARY));
+            assertEquals(List.of(), uncertain);
+            transformer.transform(compiled, "p/Child", null, null, child);
+            assertEquals(List.of(callback("p/Child")), uncertain);
+            // Its code is that of the class file, and its superclass is not.
+            uncertain.clear();
+            transformer.transform(compiled, "p/Same", null, null, writer("p/Same", "p/Small"));
+            assertEquals(List.of(callback("p/Same")), uncertain);
+            uncertain.clear();
+            transform("p/Same", writer("p/Same", "p/Small"));
+            assertEquals(List.of(), uncertain);
+        });
+    }
+
+    /** The superclass is the one of the project, whose class file knows no library. */
+    @Test
+    void aVersionCanGiveAMethodOfTheProjectToALibrary() throws Exception {
+        Files.write(classes.resolve("p/Base.class"), writer("p/Base", "java/lang/Object"));
+        withCompiler((compiler, compiled) -> {
+            transformer = new ProjectClassTransformer(new ProjectClasses(List.of(classes)), store, uncertain::add);
+            transformer.transform(compiled, "p/Small", null, null, classFile("p/Small", "p/Base"));
+            assertEquals(List.of(), uncertain);
+            transformer.transform(compiled, "p/Small", null, null, classFile("p/Small", "p/Base", LIBRARY));
+            assertEquals(List.of(callback("p/Small")), uncertain);
+        });
+    }
+
+    private static final String LIBRARY = "groovy/lang/Writable";
+
+    private static String callback(String className) {
+        return "Another version of class " + className + " was compiled at run time, and a library can call "
+                + "writeTo(Ljava/io/Writer;)Ljava/io/Writer; of it";
+    }
+
+    private Set<String> versions() {
+        return store.versions(store.current());
+    }
+
+    private interface WithCompiler {
+        void run(ClassLoader compiler, ClassLoader compiled) throws Exception;
+    }
+
+    /** With a class loader of Groovy, and the one that it makes for what it compiles. */
+    private static void withCompiler(WithCompiler work) throws Exception {
         Class<?> groovy = Class.forName("groovy.lang.GroovyClassLoader");
         try (URLClassLoader compiler = (URLClassLoader) groovy.getConstructor().newInstance()) {
-            Class<?> compiled = (Class<?>) groovy.getMethod("parseClass", String.class).invoke(compiler, "class Any { }");
-            byte[] other = classFile("p/Small", 2);
-
-            assertNotNull(transformer.transform(compiled.getClassLoader(), "p/Small", null, null, other));
-            assertEquals(List.of(), uncertain);
-            assertEquals(List.of("Class p/Small was loaded with other code than its class file has"), ifKept);
-
-            transformer.transform(compiler, "p/Small", null, null, other);
-            assertEquals(ifKept, uncertain);
+            Class<?> compiled = (Class<?>) groovy.getMethod("parseClass", String.class)
+                    .invoke(compiler, "class Any { }");
+            work.run(compiler, compiled.getClassLoader());
         }
+    }
+
+    private static byte[] classFile(String name, String superclass, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superclass, interfaces);
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** A class with a method that {@code Writable} of Groovy also has. */
+    private static byte[] writer(String name, String superclass, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superclass, interfaces);
+        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "writeTo", "(Ljava/io/Writer;)Ljava/io/Writer;",
+                null, null);
+        method.visitCode();
+        method.visitVarInsn(Opcodes.ALOAD, 1);
+        method.visitInsn(Opcodes.ARETURN);
+        method.visitMaxs(1, 2);
+        method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     @Test

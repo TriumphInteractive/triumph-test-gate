@@ -67,6 +67,7 @@ class CoverageMergerTest {
         Map<String, Object> unit = shard();
         unit.put("boot", Map.of());
         unit.put("contextTests", List.of());
+        unit.put("compilingTests", List.of());
         write(1, unit);
         Map<String, Object> integration = shard();
         integration.put("task", ":it");
@@ -100,12 +101,37 @@ class CoverageMergerTest {
         CoverageJson.writeFile(file, baseline);
         assertEquals(baseline, CoverageJson.readFile(file));
         String text = Files.readString(file);
-        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 3", "\"schemaVersion\": 2"),
+        for (String other : List.of(text + " ", text.replace("\"schemaVersion\": 4", "\"schemaVersion\": 3"),
                 text.replace("\"tests\": 1", "\"tests\": -1"), text.replace("\"commitSha\"", "\"commit\""),
                 text.replace("\"initialized\": [\n    \"p/A\"", "\"initialized\": [\n    \"p/Z\""))) {
             Files.writeString(file, other);
             assertThrows(JsonException.class, () -> CoverageJson.readFile(file), other);
         }
+    }
+
+    @Test
+    void aTestThatCompiledAClassIsKeptAndMustBeRecorded() throws IOException {
+        Map<String, Object> none = shard();
+        none.put("compilingTests", List.of());
+        write(1, none);
+        assertEquals(Set.of(), merge().compilingTests());
+        write(2, shard());
+        CoverageBaseline baseline = merge();
+        assertEquals(Set.of("p.ATest"), baseline.compilingTests());
+        assertEquals(baseline, CoverageJson.parse(CoverageJson.write(baseline), "coverage"));
+        assertEquals(baseline.compilingTests(), baseline.withSourceFiles(new TreeMap<>()).compilingTests());
+
+        none.put("compilingTests", List.of("p.Other"));
+        write(1, none);
+        assertEquals(List.of("Test p.Other, which compiled a class, is not a recorded test class"), problems());
+        // The recorder of another version of the gate does not say it.
+        none.remove("compilingTests");
+        write(1, none);
+        assertEquals(1, problems().size(), problems().toString());
+        none = shard();
+        none.put("schemaVersion", 1);
+        write(1, none);
+        assertEquals(1, problems().size(), problems().toString());
     }
 
     @Test
@@ -274,6 +300,7 @@ class CoverageMergerTest {
         Map<String, Object> withoutTests = shard();
         withoutTests.put("tests", Map.of());
         withoutTests.put("contextTests", List.of());
+        withoutTests.put("compilingTests", List.of());
         write(1, withoutTests);
         write(2, withoutTests);
         Ledger ledger = new Ledger().testJvms(2);
@@ -337,8 +364,8 @@ class CoverageMergerTest {
     }
 
     private static Map<String, Object> shard() {
-        return new TreeMap<>(Map.of(
-                "schemaVersion", 1,
+        Map<String, Object> shard = new TreeMap<>(Map.of(
+                "schemaVersion", 2,
                 "task", ":test",
                 "complete", true,
                 "uncertain", List.of(),
@@ -348,5 +375,7 @@ class CoverageMergerTest {
                 "tests", Map.of("p.ATest", List.of("p/A", "p/ATest")),
                 "contextTests", List.of("p.ATest"),
                 "stats", Map.of("boots", 1)));
+        shard.put("compilingTests", List.of("p.ATest"));
+        return shard;
     }
 }

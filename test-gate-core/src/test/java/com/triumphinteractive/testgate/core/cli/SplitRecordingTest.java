@@ -141,11 +141,12 @@ class SplitRecordingTest {
             }
         }
         boolean flow = List.of(tests).contains("FlowTest");
-        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", task, "complete", true,
+        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 2, "task", task, "complete", true,
                 "uncertain", List.of(), "classes", classes, "boot",
                 flow ? Map.of("p/Upper", List.of("<init>()V")) : Map.of(),
                 "initialized", List.of(tests).contains("UpperTest") ? List.of("p/Upper") : List.of(),
                 "tests", covered, "contextTests", flow ? List.of("p.FlowTest") : List.of()));
+        shard.put("compilingTests", List.of());
         shard.put("stats", Map.of());
         CanonicalJson.writeFile(in.root.resolve("build/shards/worker-" + (unit ? 1 : 2) + "-1.json"), shard);
         in.repo.write(unit ? "build/recorded" : "build/itrecorded", attempt);
@@ -375,6 +376,7 @@ class SplitRecordingTest {
                 FLOW, Map.of("p/Adder", List.of("add(II)I"))), coverage.get("bootMethods"));
         assertEquals(List.of("p/Adder", "p/Upper"), coverage.get("initialized"));
         assertEquals(List.of("p.AdderTest", "p.FlowTest", "p.UpperTest"), coverage.get("contextTests"));
+        assertEquals(List.of("p.AdderTest", "p.FlowTest"), coverage.get("compilingTests"));
         // Both tasks have AdderTest, and only the second one entered Upper in it.
         assertEquals(List.of("p/Adder", "p/Upper"),
                 CanonicalJson.object(coverage.get("testCoverage"), "testCoverage").get("p.AdderTest"));
@@ -396,6 +398,7 @@ class SplitRecordingTest {
         shard.put("boot", boot);
         shard.put("initialized", List.of(initialized));
         shard.put("contextTests", List.of(contextTest));
+        shard.put("compilingTests", contextTest.equals("p.UpperTest") ? List.of() : List.of(contextTest));
         if (worker == 2) {
             Map<String, Object> tests = new TreeMap<>(CanonicalJson.object(shard.get("tests"), "tests"));
             tests.replaceAll((test, covered) -> List.of("p/Upper"));
@@ -966,6 +969,18 @@ class SplitRecordingTest {
         refused("Part b cannot be used: it has a test JVM of :it, of which it was given nothing.");
         rewrite("b", json -> json.put("tests", Map.of(UNIT, List.of("p.None"), FLOW, "*")));
         refused("Part b cannot be used: The list of this checkout does not have p.None of :test.");
+    }
+
+    @Test
+    void aTestWithoutAResultThatAPartNamesIsRefused() throws Exception {
+        bothParts();
+        Path file = project.root.resolve("build/parts/a/coverage.json");
+        Map<String, Object> coverage = new TreeMap<>(CanonicalJson.readFile(file));
+        coverage.put("compilingTests", List.of("p.UpperTest"));
+        CanonicalJson.writeFile(file, coverage);
+        String digest = Digests.sha256(file);
+        rewrite("a", json -> json.put("coverageSha256", digest));
+        refused("Part a cannot be used: it says what p.UpperTest ran, and has no result of it");
     }
 
     @Test

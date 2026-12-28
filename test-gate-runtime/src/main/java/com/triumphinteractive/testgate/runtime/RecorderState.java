@@ -697,6 +697,7 @@ final class RecorderState {
         Map<String, Set<String>> tests = new TreeMap<>();
         Set<String> initialized = new TreeSet<>();
         Set<String> contextUsers = new TreeSet<>(contextTests);
+        Set<String> compiling = new TreeSet<>();
         Set<String> reasons = new TreeSet<>(uncertain);
         startedTests.forEach(test -> tests.put(test, new TreeSet<>()));
         for (Segment segment : segments) {
@@ -716,6 +717,14 @@ final class RecorderState {
                             || !Collections.disjoint(segment.callbackOpeners, contextUsers)));
             if (inBoot || segment.first) {
                 reasons.addAll(segment.doubts);
+            }
+            Set<String> versions = store.versions(segment);
+            if (inBoot || segment.first || users(segment).isEmpty()) {
+                versions.forEach(name -> reasons.add("Another version of class " + name + " was compiled at run time, "
+                        + "and it was defined or ran before the first test class or in what a shared context or a "
+                        + "library can keep"));
+            } else if (!versions.isEmpty()) {
+                compiling.addAll(users(segment));
             }
             segment.entered.stream().mapToObj(store::method).forEach(method -> {
                 String className = method.className();
@@ -739,7 +748,7 @@ final class RecorderState {
             });
         }
         return Map.ofEntries(
-                Map.entry("schemaVersion", 1),
+                Map.entry("schemaVersion", 2),
                 Map.entry("task", task),
                 Map.entry("complete", complete),
                 Map.entry("uncertain", reasons),
@@ -748,6 +757,7 @@ final class RecorderState {
                 Map.entry("initialized", initialized),
                 Map.entry("tests", tests),
                 Map.entry("contextTests", contextUsers),
+                Map.entry("compilingTests", compiling),
                 Map.entry("stats", Map.of(
                         "boots", boots,
                         "evictions", evictions,

@@ -100,6 +100,12 @@ public final class ImpactSelector {
             checkTasks();
             followChanges(changes);
             addTestsWithoutHistory(!changes.isEmpty());
+            // Also if nothing changed: the text can depend on what no comparison of the project shows.
+            for (String test : input.baseline().compilingTests()) {
+                choose(test, "COMPILES_PROJECT_CLASS", "In the recording it compiled another version of a class "
+                        + "of the project at run time, or ran one. What that version depends on is not known, so the "
+                        + "test runs each time.", List.of(NodeIds.testNode(test)));
+            }
         } else if (escalations.isEmpty()) {
             escalations.add(new Reason("BASELINE_MISSING", "", "There is no baseline to compare with.", List.of()));
         }

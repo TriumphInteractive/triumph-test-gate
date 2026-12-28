@@ -77,6 +77,7 @@ public final class CoverageJson {
         json.put("initialized", baseline.initialized());
         json.put("testCoverage", baseline.testCoverage());
         json.put("contextTests", baseline.contextTests());
+        json.put("compilingTests", baseline.compilingTests());
         json.put("inventory", toJson(baseline.inventory()));
         json.put("testTasks", testTasks);
         json.put("sourceFiles", baseline.sourceFiles());
@@ -91,7 +92,7 @@ public final class CoverageJson {
                     + "reads " + CoverageBaseline.SCHEMA_VERSION + ".");
         }
         requireMembers(json, Set.of("schemaVersion", "commitSha", "toolchain", "bootMethods", "initialized",
-                "testCoverage", "contextTests", "inventory", "testTasks", "sourceFiles"), "document");
+                "testCoverage", "contextTests", "compilingTests", "inventory", "testTasks", "sourceFiles"), "document");
         SortedMap<String, SortedMap<String, SortedSet<String>>> boot = map(json.get("bootMethods"), "bootMethods",
                 (classes, task) -> map(classes, task, CoverageJson::set));
         return new CoverageBaseline(
@@ -101,6 +102,7 @@ public final class CoverageJson {
                 set(json.get("initialized"), "initialized"),
                 map(json.get("testCoverage"), "testCoverage", CoverageJson::set),
                 set(json.get("contextTests"), "contextTests"),
+                set(json.get("compilingTests"), "compilingTests"),
                 inventory(json.get("inventory"), "inventory"),
                 map(json.get("testTasks"), "testTasks", TestTaskSetup::parse),
                 map(json.get("sourceFiles"), "sourceFiles", CanonicalJson::string),

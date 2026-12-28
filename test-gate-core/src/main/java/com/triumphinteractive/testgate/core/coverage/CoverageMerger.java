@@ -29,7 +29,7 @@ import com.triumphinteractive.testgate.core.json.JsonException;
 public final class CoverageMerger {
 
     private static final Set<String> MEMBERS = Set.of("schemaVersion", "task", "complete", "uncertain", "classes",
-            "boot", "initialized", "tests", "contextTests", "stats");
+            "boot", "initialized", "tests", "contextTests", "compilingTests", "stats");
 
     private final ProjectLayout layout;
     private final DependencyGraph graph;
@@ -51,6 +51,7 @@ public final class CoverageMerger {
     private final SortedSet<String> initialized = new TreeSet<>();
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> contextTests = new TreeSet<>();
+    private final SortedSet<String> compilingTests = new TreeSet<>();
     private final Map<String, Set<String>> recordedTests = new HashMap<>();
     private final Map<String, Integer> shardsOfTask = new HashMap<>();
     private final SortedSet<String> testsFound = new TreeSet<>();
@@ -136,16 +137,21 @@ public final class CoverageMerger {
                 problems.add("Context test " + test + " is not a recorded test class");
             }
         }
+        for (String test : compilingTests) {
+            if (!coverage.containsKey(test)) {
+                problems.add("Test " + test + ", which compiled a class, is not a recorded test class");
+            }
+        }
         if (!problems.isEmpty()) {
             throw new CoverageException(List.copyOf(problems));
         }
         return new CoverageBaseline(commitSha, new TreeMap<>(toolchain), CoverageBaseline.union(boot), initialized,
-                coverage, contextTests, inventory, new TreeMap<>(testTasks), new TreeMap<>(), boot);
+                coverage, contextTests, compilingTests, inventory, new TreeMap<>(testTasks), new TreeMap<>(), boot);
     }
 
     private void add(String file, Map<String, Object> shard, Set<String> tasks) throws IOException {
         CoverageJson.requireMembers(shard, MEMBERS, "shard");
-        if (CanonicalJson.number(shard.get("schemaVersion"), "schemaVersion") != 1) {
+        if (CanonicalJson.number(shard.get("schemaVersion"), "schemaVersion") != 2) {
             throw new JsonException("Unsupported schemaVersion");
         }
         String task = CanonicalJson.string(shard.get("task"), "task");
@@ -178,6 +184,7 @@ public final class CoverageMerger {
             recordedTests.computeIfAbsent(task, key -> new HashSet<>()).add(test);
         });
         contextTests.addAll(CoverageJson.set(shard.get("contextTests"), "contextTests"));
+        compilingTests.addAll(CoverageJson.set(shard.get("compilingTests"), "compilingTests"));
     }
 
     /** Replaces recorded names by names of class files, and leaves out classes that have none and need none. */

@@ -31,16 +31,13 @@ final class ProjectClassTransformer implements ClassFileTransformer {
     private final Callbacks callbacks;
     private final HitStore store;
     private final Consumer<String> uncertain;
-    private final Consumer<String> uncertainIfKept;
 
-    ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain,
-            Consumer<String> uncertainIfKept) {
+    ProjectClassTransformer(ProjectClasses project, HitStore store, Consumer<String> uncertain) {
         this.project = project;
         this.callbacks = new Callbacks(project, Callbacks.entries(System.getProperty(Callbacks.SETTING), uncertain),
                 uncertain);
         this.store = store;
         this.uncertain = uncertain;
-        this.uncertainIfKept = uncertainIfKept;
     }
 
     @Override
@@ -56,7 +53,9 @@ final class ProjectClassTransformer implements ClassFileTransformer {
                 className = EntryInstrumenter.className(classFile);
             }
             boolean page = project.isRuntimePage(className, domain);
-            List<Path> files = project.files(className);
+            boolean fromText = loader.getClass().getName().equals(COMPILED_FROM_TEXT);
+            String known = page || !fromText ? className : knownOwner(className);
+            List<Path> files = project.files(known);
             if (!page && files.isEmpty()) {
                 return null;
             }
@@ -65,15 +64,14 @@ final class ProjectClassTransformer implements ClassFileTransformer {
                 return null;
             }
             byte[] original = page ? classFile : original(files, classFile);
+            if (!page && fromText && (original == null || callbacks.extendsVersion(classFile, loader))) {
+                return version(loader, className, known, files, classFile);
+            }
             Collection<String> methods;
             if (original != null) {
                 methods = EntryInstrumenter.methods(original);
             } else {
-                // A test that compiles an old or another version of a class has its own copy of it. The hits count
-                // under the name, so the test still depends on the class. The boot set has methods, which the class
-                // file may not have.
-                (loader.getClass().getName().equals(COMPILED_FROM_TEXT) ? uncertainIfKept : uncertain)
-                        .accept("Class " + className + " was loaded with other code than its class file has");
+                uncertain.accept("Class " + className + " was loaded with other code than its class file has");
                 original = Files.readAllBytes(files.getFirst());
                 methods = EntryInstrumenter.methods(classFile);
             }
@@ -85,6 +83,38 @@ final class ProjectClassTransformer implements ClassFileTransformer {
             uncertain.accept("Class " + className + " could not be instrumented: " + Failures.text(e));
             return null;
         }
+    }
+
+    /** The class itself, or the class around it if only another version of that one has the nested class. */
+    private String knownOwner(String className) {
+        String owner = className;
+        while (project.files(owner).isEmpty()) {
+            int nested = owner.lastIndexOf('$');
+            if (nested <= 0) {
+                return className;
+            }
+            owner = owner.substring(0, nested);
+        }
+        return owner;
+    }
+
+    /**
+     * A test that compiles an old or another version of a class has its own copy of it. Nothing says what the text
+     * depends on, so the store notes who defines and who uses it. What a library gets from it can outlive the test in a
+     * way that nobody sees, and the class file says nothing about its callbacks.
+     *
+     * @param known the class of the project that the hits count for
+     */
+    private byte[] version(ClassLoader loader, String className, String known, List<Path> files, byte[] classFile)
+            throws Exception {
+        Set<String> kept = callbacks.ofVersion(classFile, loader);
+        if (!kept.isEmpty()) {
+            uncertain.accept("Another version of class " + className + " was compiled at run time, and a library can "
+                    + "call " + String.join(", ", new TreeSet<>(kept)) + " of it");
+        }
+        Map<String, Integer> ids = store.registerVersion(known, sha256(Files.readAllBytes(files.getFirst())),
+                new TreeSet<>(EntryInstrumenter.methods(classFile)));
+        return ids.isEmpty() ? null : EntryInstrumenter.instrument(classFile, ids, kept);
     }
 
     /**

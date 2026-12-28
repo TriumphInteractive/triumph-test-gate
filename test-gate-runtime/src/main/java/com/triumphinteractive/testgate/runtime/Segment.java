@@ -12,6 +12,8 @@ import java.util.TreeSet;
 final class Segment {
 
     final BitSet entered = new BitSet();
+    /** Classes of which a test compiled another version in this time. */
+    final Set<String> versions = new TreeSet<>();
     /** The segment that has the hits of this one, after they became one. */
     Segment joined;
 

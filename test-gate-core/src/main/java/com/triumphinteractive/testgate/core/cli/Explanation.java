@@ -20,6 +20,9 @@ final class Explanation {
 
     private static final String UNDECIDED = " depends on a library, so it may contain no test. It is selected like a test.";
 
+    private static final String COMPILES = " compiled another version of a class of the project in the recording, or "
+            + "ran one. What that version depends on is not known, so the test runs each time.";
+
     private static final String SETTING = " (with policy.bodyChanges = 'recorded')";
 
     private final List<DependencyGraph> graphs = new ArrayList<>();
@@ -28,6 +31,7 @@ final class Explanation {
     /** {@code null} without a baseline. */
     private final RecordedUse recording;
     private final RecordedWalk recordedWalk;
+    private final Set<String> compilingTests;
 
     Explanation(DependencyGraph head, BaselineFiles.Loaded baseline) {
         graphs.add(head);
@@ -39,6 +43,7 @@ final class Explanation {
         if (coverage != null) {
             graphs.add(baseline.graph());
         }
+        compilingTests = coverage == null ? Set.of() : coverage.compilingTests();
         impact = new ImpactGraph(graphs, coverage);
         recording = coverage == null ? null : new RecordedUse(coverage, graphs);
         recordedWalk = coverage == null ? null
@@ -48,6 +53,9 @@ final class Explanation {
     void print(String file, String test, Consumer<String> out) {
         if (test != null && undecided.contains(test)) {
             out.accept(test + UNDECIDED);
+        }
+        if (test != null && compilingTests.contains(test)) {
+            out.accept(test + COMPILES);
         }
         if (file == null) {
             Set<String> files = new TreeSet<>();

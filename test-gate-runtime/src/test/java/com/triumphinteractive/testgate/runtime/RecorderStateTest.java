@@ -1712,6 +1712,135 @@ class RecorderStateTest {
         assertEquals(CanonicalJson.write(value), ShardJson.write(value));
     }
 
+    /** Nothing says what the text depends on, so whoever has the version may depend on anything. */
+    @Test
+    void whoCompilesAVersionOfAClassOrRunsItIsListed() {
+        recorder.testStarted("a.One");
+        compile("a/Old");
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Two");
+        run("a/Old");
+        recorder.testFinished("a.Two");
+        // The first one keeps an object of the version, and the third one calls it.
+        recorder.testStarted("a.Three");
+        runVersion("a/Old");
+        recorder.testFinished("a.Three");
+
+        assertEquals(Set.of("a.One", "a.Three"), shard().get("compilingTests"));
+        assertEquals(Set.of(), uncertain());
+        assertEquals(Map.of("a.One", Set.of(), "a.Two", Set.of("a/Old"), "a.Three", Set.of("a/Old")),
+                shard().get("tests"));
+    }
+
+    @Test
+    void aVersionThatIsCompiledBetweenTwoTestClassesIsOfBoth() {
+        recorder.testStarted("a.One");
+        recorder.testFinished("a.One");
+        compile("a/Old");
+        recorder.testStarted("a.Two");
+        recorder.testFinished("a.Two");
+        recorder.testStarted("a.Three");
+        recorder.testFinished("a.Three");
+        assertEquals(Set.of("a.One", "a.Two"), shard().get("compilingTests"));
+        compile("a/Other");
+
+        assertEquals(Set.of("a.One", "a.Two", "a.Three"), shard().get("compilingTests"));
+        assertEquals(Set.of(), uncertain());
+    }
+
+    /** Every test class can use what was made before the first one. */
+    @Test
+    void aVersionBeforeTheFirstTestClassIsUncertain() {
+        compile("a/Old");
+        assertEquals(Set.of(KEPT_VERSION), uncertain());
+        recorder.testStarted("a.One");
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of(KEPT_VERSION), uncertain());
+        assertEquals(Set.of(), shard().get("compilingTests"));
+    }
+
+    /** A context is of no single test class. It does not matter who compiled what runs at its start. */
+    @Test
+    void aVersionAtTheStartOfAContextIsUncertain() {
+        recorder.testStarted("a.One");
+        recorder.bootStarted("context");
+        compile("a/Old");
+        recorder.bootFinished("context");
+        assertEquals(Set.of(KEPT_VERSION), uncertain());
+        assertEquals(Set.of(), shard().get("compilingTests"));
+        compile("a/Other");
+        assertEquals(Set.of("a.One"), shard().get("compilingTests"));
+        recorder.bootStarted("second");
+        runVersion("a/Other");
+        recorder.bootFinished("second");
+
+        assertEquals(Set.of(KEPT_VERSION, KEPT_VERSION.replace("a/Old", "a/Other")), uncertain());
+    }
+
+    /** What a container made counts for the boot set only if the container is kept. */
+    @Test
+    void aVersionInAContainerIsUncertainIfTheContainerIsKept() {
+        recorder.testStarted("a.One");
+        for (String name : List.of("own", "left")) {
+            recorder.containerStarted(name);
+            recorder.keepStarted(name);
+            compile("a/Old");
+            recorder.keepFinished(name);
+            if (name.equals("own")) {
+                recorder.containerDestroyed(name);
+                assertEquals(Set.of(), uncertain());
+                assertEquals(Set.of("a.One"), shard().get("compilingTests"));
+            }
+        }
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of(KEPT_VERSION), uncertain());
+    }
+
+    @Test
+    void versionsStayWhenSegmentsBecomeOne() {
+        recorder.testStarted("a.One");
+        for (int i = 0; i < 3; i++) {
+            recorder.containerStarted("left-" + i, true);
+            recorder.keepStarted("left-" + i);
+            compile("a/Old" + i);
+            recorder.keepFinished("left-" + i);
+        }
+        recorder.testFinished("a.One");
+
+        assertEquals(3, uncertain().size(), uncertain().toString());
+    }
+
+    /** Class loading must not wait for the lock of the state: whoever has it may wait for the class. */
+    @Test
+    void aVersionIsNotedWithoutTheLockOfTheState() throws Exception {
+        recorder.testStarted("a.One");
+        synchronized (state) {
+            CompletableFuture.runAsync(() -> compile("a/Old")).get(30, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        recorder.testFinished("a.One");
+        assertEquals(Set.of("a.One"), shard().get("compilingTests"));
+    }
+
+    private static final String KEPT_VERSION = "Another version of class a/Old was compiled at run time, and it was "
+            + "defined or ran before the first test class or in what a shared context or a library can keep";
+
+    private int compile(String className) {
+        return state.store().registerVersion(className, "digest", List.of("run()V")).get("run()V");
+    }
+
+    /** The version exists already, and to ask for its id would define it here. */
+    private void runVersion(String className) {
+        for (int id = 0; ; id++) {
+            HitStore.Method method = state.store().method(id);
+            if (method.version() && method.className().equals(className)) {
+                MethodEntry.hit(id);
+                return;
+            }
+        }
+    }
+
     private int id(String className) {
         return state.store().register(className, "digest", List.of("run()V"), false).get("run()V");
     }

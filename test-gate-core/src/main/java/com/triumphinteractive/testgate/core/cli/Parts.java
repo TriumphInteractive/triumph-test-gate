@@ -282,6 +282,7 @@ final class Parts {
         }));
         SortedSet<String> others = new TreeSet<>(coverage.testCoverage().keySet());
         others.addAll(coverage.contextTests());
+        others.addAll(coverage.compilingTests());
         others.removeAll(results);
         if (!others.isEmpty()) {
             wrong(part.name(), "it says what " + String.join(", ", others) + " ran, and has no result of it");

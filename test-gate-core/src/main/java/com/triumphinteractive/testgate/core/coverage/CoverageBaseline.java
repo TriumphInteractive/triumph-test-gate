@@ -17,6 +17,8 @@ import java.util.TreeSet;
  * @param initialized  internal names of the classes whose static initializer ran at any time of the recording
  * @param testCoverage top-level test class name to the internal names of the project classes that ran
  * @param contextTests tests that used a shared application context
+ * @param compilingTests tests that compiled another version of a project class at run time, or ran one. Nothing says
+ *                     what such a version depends on
  * @param inventory    test task path to test class to its counts
  * @param testTasks    test task path to its setup while it was recorded
  * @param sourceFiles  repository-relative path of each file in the source and resource directories while it was
@@ -36,15 +38,19 @@ public record CoverageBaseline(
         SortedSet<String> initialized,
         SortedMap<String, SortedSet<String>> testCoverage,
         SortedSet<String> contextTests,
+        SortedSet<String> compilingTests,
         SortedMap<String, SortedMap<String, TestCounts>> inventory,
         SortedMap<String, TestTaskSetup> testTasks,
         SortedMap<String, String> sourceFiles,
         SortedMap<String, SortedMap<String, SortedSet<String>>> taskBoot) {
 
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
     public static final String ALL_METHODS = "*";
 
-    /** A recording that does not say what was in the source directories, nor in which task something ran at boot. */
+    /**
+     * A recording that does not say what was in the source directories, nor in which task something ran at boot. No
+     * test compiled a version of a project class.
+     */
     public CoverageBaseline(
             String commitSha,
             SortedMap<String, String> toolchain,
@@ -54,8 +60,8 @@ public record CoverageBaseline(
             SortedSet<String> contextTests,
             SortedMap<String, SortedMap<String, TestCounts>> inventory,
             SortedMap<String, TestTaskSetup> testTasks) {
-        this(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests, inventory, testTasks,
-                new TreeMap<>(), everywhere(inventory.keySet(), bootMethods));
+        this(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests, new TreeSet<>(), inventory,
+                testTasks, new TreeMap<>(), everywhere(inventory.keySet(), bootMethods));
     }
 
     private static SortedMap<String, SortedMap<String, SortedSet<String>>> everywhere(Set<String> tasks,
@@ -86,6 +92,7 @@ public record CoverageBaseline(
         SortedSet<String> initialized = new TreeSet<>();
         SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
         SortedSet<String> contextTests = new TreeSet<>();
+        SortedSet<String> compilingTests = new TreeSet<>();
         SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
         for (CoverageBaseline part : parts) {
             part.taskBoot.forEach((task, classes) -> {
@@ -97,6 +104,7 @@ public record CoverageBaseline(
             part.testCoverage.forEach((test, classes) ->
                     coverage.computeIfAbsent(test, key -> new TreeSet<>()).addAll(classes));
             contextTests.addAll(part.contextTests);
+            compilingTests.addAll(part.compilingTests);
             part.inventory.forEach((task, tests) -> {
                 SortedMap<String, TestCounts> ofTask = inventory.computeIfAbsent(task, key -> new TreeMap<>());
                 tests.forEach((test, counts) -> {
@@ -108,11 +116,11 @@ public record CoverageBaseline(
         }
         CoverageBaseline first = parts.getFirst();
         return new CoverageBaseline(first.commitSha, first.toolchain, union(boot), initialized, coverage, contextTests,
-                inventory, first.testTasks, first.sourceFiles, boot);
+                compilingTests, inventory, first.testTasks, first.sourceFiles, boot);
     }
 
     public CoverageBaseline withSourceFiles(SortedMap<String, String> files) {
         return new CoverageBaseline(commitSha, toolchain, bootMethods, initialized, testCoverage, contextTests,
-                inventory, testTasks, new TreeMap<>(files), taskBoot);
+                compilingTests, inventory, testTasks, new TreeMap<>(files), taskBoot);
     }
 }

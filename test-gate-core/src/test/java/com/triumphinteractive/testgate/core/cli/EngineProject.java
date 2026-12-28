@@ -139,9 +139,10 @@ final class EngineProject {
             classes.put("p/" + subject, Digests.sha256(root.resolve("build/classes/main/p/" + subject + ".class")));
             tests.put("p." + subject + "Test", List.of("p/" + subject));
         }
-        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 1, "task", task, "complete", true,
+        Map<String, Object> shard = new TreeMap<>(Map.of("schemaVersion", 2, "task", task, "complete", true,
                 "uncertain", List.of(), "classes", classes, "boot", Map.of(), "initialized", List.of(), "tests", tests));
         shard.put("contextTests", List.of());
+        shard.put("compilingTests", List.of());
         shard.put("stats", Map.of("boots", 0, "evictions", 0, "gapFlushes", 0, "millis", 1));
         CanonicalJson.writeFile(root.resolve("build/shards/worker-1-1.json"), shard);
         repo.write("build/recorded", "recording\n");

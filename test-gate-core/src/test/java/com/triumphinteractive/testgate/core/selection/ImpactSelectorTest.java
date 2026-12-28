@@ -51,6 +51,7 @@ class ImpactSelectorTest {
     private final SortedSet<String> initialized = new TreeSet<>();
     private final SortedMap<String, SortedSet<String>> coverage = new TreeMap<>();
     private final SortedSet<String> contextTests = set("p.WebTest");
+    private final SortedSet<String> compilingTests = new TreeSet<>();
     private final SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
     private final List<ChangedFile> changes = new ArrayList<>();
     private final List<Reason> baselineProblems = new ArrayList<>();
@@ -102,10 +103,9 @@ class ImpactSelectorTest {
     private Selection select() {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
-        if (!taskBoot.isEmpty()) {
-            baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage, contextTests, inventory,
-                    new TreeMap<>(), new TreeMap<>(), taskBoot);
-        }
+        baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage, contextTests,
+                compilingTests, inventory, new TreeMap<>(), new TreeMap<>(),
+                taskBoot.isEmpty() ? baseline.taskBoot() : taskBoot);
         SortedMap<String, String> digests = new TreeMap<>();
         changes.stream().filter(change -> !hidden.contains(change.path()) && !localFiles.contains(change.path()))
                 .forEach(change -> digests.put(change.path(), change.status() == Status.DELETED ? null : "digest"));
@@ -727,6 +727,23 @@ class ImpactSelectorTest {
         assertEquals("CANARY", scoped("p.WebTest").testReasons().get("p.WebTest").code());
         canaries.add("p.Typo");
         assertThrows(IllegalArgumentException.class, this::select);
+    }
+
+    /** Nothing says what the text depends on, so it runs also without a change, or with one of something else. */
+    @Test
+    void aTestThatCompilesAClassOfTheProjectAlwaysRuns() {
+        compilingTests.add("p.WebTest");
+        Reason reason = scoped("p.WebTest").testReasons().get("p.WebTest");
+        assertEquals("COMPILES_PROJECT_CLASS", reason.code());
+        assertEquals("In the recording it compiled another version of a class of the project at run time, or ran one. "
+                + "What that version depends on is not known, so the test runs each time.", reason.message());
+        assertEquals(List.of("test:p.WebTest"), reason.path());
+        head().body("p/A", "run()V", "2");
+        assertEquals("COMPILES_PROJECT_CLASS",
+                scoped("p.ATest", "p.WebTest").testReasons().get("p.WebTest").code());
+        // It is gone, or a rename gave it another name.
+        compilingTests.add("p.Deleted");
+        scoped("p.ATest", "p.WebTest");
     }
 
     @Test
