@@ -70,7 +70,7 @@ class GraphJsonTest {
     @Test
     void oldVersionIsRejectedBeforeItsClassFieldsAreInterpreted() {
         String old = "{\"classes\":{\"p/A\":{\"obsolete\":true}},\"edges\":{},\"schemaVersion\":3}";
-        assertEquals("Unsupported schemaVersion 3 of the graph, this version of the gate reads 4.",
+        assertEquals("Unsupported schemaVersion 3 of the graph, this version of the gate reads 5.",
                 assertThrows(JsonException.class, () -> GraphJson.parse(old)).getMessage());
     }
 
@@ -107,8 +107,8 @@ class GraphJsonTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "\"schemaVersion\":4 | \"schemaVersion\":1",
-        "\"schemaVersion\":4 | \"schemaVersion\":\"1\"",
+        "\"schemaVersion\":5 | \"schemaVersion\":1",
+        "\"schemaVersion\":5 | \"schemaVersion\":\"1\"",
         "\"commitSha\":null, | ",
         "\"commitSha\":null | \"commitSha\":null,\"extra\":1",
         "\"sourcesDigest\":\"d\" | \"sourcesDigest\":null",

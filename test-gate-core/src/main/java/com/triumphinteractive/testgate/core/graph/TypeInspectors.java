@@ -26,7 +26,16 @@ final class TypeInspectors {
     private static final Set<String> PROPERTIES = Set.of("declaredFields", "declaredMethods", "recordComponents",
             "permittedSubclasses");
 
+    /** With these, code finds the closures and the anonymous classes of a type without running it. */
+    private static final Set<String> NESTED = Set.of("getNestMembers", "nestMembers", "getDeclaredClasses",
+            "declaredClasses");
+
     private TypeInspectors() {
+    }
+
+    /** A call, a property, or a text with such a name, on whatever type. */
+    static boolean isNestedListing(String name) {
+        return NESTED.contains(name);
     }
 
     /** @param named the types that the class names, see {@link ClassReaders#namedBy} */

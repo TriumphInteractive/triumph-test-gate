@@ -1,0 +1,186 @@
+package com.triumphinteractive.testgate.core.graph;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.LocalVariableNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.Frame;
+import org.objectweb.asm.tree.analysis.SourceInterpreter;
+import org.objectweb.asm.tree.analysis.SourceValue;
+
+/**
+ * What the code of one Groovy method shows about the receiver and the arguments of its calls: a type, and the name of the
+ * variable or the property that they are read from. Everything unknown is an {@code Object} without a name.
+ */
+final class Operands {
+
+    static final String OBJECT = "Ljava/lang/Object;";
+    static final String CALL_SITE = "org/codehaus/groovy/runtime/callsite/CallSite";
+    private static final Type OBJECTS = Type.getType("[Ljava/lang/Object;");
+    private static final int DEPTH = 4;
+
+    /** @param name of the variable, field, or property, or {@code null} */
+    record Operand(String type, String name) {
+
+        static final Operand UNKNOWN = new Operand(OBJECT, null);
+    }
+
+    private final MethodNode method;
+    private final Map<AbstractInsnNode, String> sites;
+    private final Map<AbstractInsnNode, Integer> positions = new HashMap<>();
+    private final Frame<SourceValue>[] frames;
+
+    /**
+     * @param sites the instructions that push the index of a classic call site, with its name
+     * @throws AnalyzerException if the code cannot be followed
+     */
+    Operands(ClassNode node, MethodNode method, Map<AbstractInsnNode, String> sites) throws AnalyzerException {
+        this.method = method;
+        this.sites = sites;
+        for (AbstractInsnNode instruction : method.instructions) {
+            positions.put(instruction, positions.size());
+        }
+        this.frames = new Analyzer<>(new SourceInterpreter()).analyze(node.name, method);
+    }
+
+    /**
+     * The receiver and the arguments of a call through a classic call site or {@code invokedynamic}.
+     *
+     * @return only the receiver if the arguments are in an array that the code makes in another way, and nothing for
+     *         code that never runs
+     */
+    List<Operand> of(AbstractInsnNode call) {
+        Frame<SourceValue> frame = frames[positions.get(call)];
+        if (frame == null) {
+            return List.of();
+        }
+        String descriptor = call instanceof MethodInsnNode site ? site.desc : ((InvokeDynamicInsnNode) call).desc;
+        Type[] types = Type.getArgumentTypes(descriptor);
+        List<Operand> result = operands(frame, types);
+        if (call instanceof MethodInsnNode && types[types.length - 1].equals(OBJECTS)) {
+            result.removeLast();
+            Set<AbstractInsnNode> arrays = frame.getStack(frame.getStackSize() - 1).insns;
+            if (arrays.size() == 1 && arrays.iterator().next() instanceof MethodInsnNode array
+                    && array.owner.endsWith("/ArrayUtil") && frames[positions.get(array)] != null) {
+                result.addAll(operands(frames[positions.get(array)], Type.getArgumentTypes(array.desc)));
+            }
+        }
+        return result;
+    }
+
+    private List<Operand> operands(Frame<SourceValue> frame, Type[] types) {
+        List<Operand> result = new ArrayList<>();
+        int first = frame.getStackSize() - types.length;
+        for (int i = 0; i < types.length; i++) {
+            Operand found = operand(frame.getStack(first + i), DEPTH);
+            String declared = types[i].getDescriptor();
+            result.add(declared.equals(OBJECT) ? found : new Operand(declared, found.name));
+        }
+        return result;
+    }
+
+    /** A value that comes from several places is known only as far as they agree. */
+    private Operand operand(SourceValue value, int depth) {
+        Set<String> types = new HashSet<>();
+        Set<String> names = new HashSet<>();
+        for (AbstractInsnNode source : value.insns) {
+            Operand operand = depth == 0 ? Operand.UNKNOWN : operand(source, depth);
+            types.add(operand.type);
+            names.add(operand.name);
+        }
+        return new Operand(types.size() == 1 ? types.iterator().next() : OBJECT,
+                names.size() == 1 ? names.iterator().next() : null);
+    }
+
+    private Operand operand(AbstractInsnNode source, int depth) {
+        return switch (source) {
+            case LdcInsnNode constant when constant.cst instanceof String -> new Operand("Ljava/lang/String;", null);
+            // A text with values in it.
+            case TypeInsnNode made when made.desc.equals("org/codehaus/groovy/runtime/GStringImpl") ->
+                    new Operand("Lgroovy/lang/GString;", null);
+            case TypeInsnNode made when made.getOpcode() == Opcodes.NEW || made.getOpcode() == Opcodes.CHECKCAST ->
+                    new Operand(Type.getObjectType(made.desc).getDescriptor(), null);
+            case VarInsnNode variable when variable.getOpcode() == Opcodes.ALOAD -> variable(variable);
+            case FieldInsnNode field when field.getOpcode() == Opcodes.GETFIELD
+                    || field.getOpcode() == Opcodes.GETSTATIC -> new Operand(field.desc, field.name);
+            case InvokeDynamicInsnNode dynamic -> new Operand(objectType(dynamic.desc),
+                    dynamic.name.equals("getProperty") && dynamic.bsmArgs.length > 0
+                            && dynamic.bsmArgs[0] instanceof String property ? property : null);
+            case MethodInsnNode call -> result(call, depth);
+            // The compiler copies a new object for its constructor.
+            case InsnNode copy when copy.getOpcode() == Opcodes.DUP && frames[positions.get(copy)] != null -> {
+                Frame<SourceValue> frame = frames[positions.get(copy)];
+                yield operand(frame.getStack(frame.getStackSize() - 1), depth - 1);
+            }
+            default -> Operand.UNKNOWN;
+        };
+    }
+
+    private Operand result(MethodInsnNode call, int depth) {
+        Frame<SourceValue> frame = frames[positions.get(call)];
+        String type = objectType(call.desc);
+        if (frame == null || Type.getArgumentCount(call.desc) >= frame.getStackSize()) {
+            return new Operand(type, null);
+        }
+        SourceValue owner = frame.getStack(frame.getStackSize() - 1 - Type.getArgumentCount(call.desc));
+        // A variable that a closure shares with the code around it.
+        if (call.owner.equals("groovy/lang/Reference") && call.name.equals("get")) {
+            return new Operand(OBJECT, operand(owner, depth - 1).name);
+        }
+        if (call.owner.equals(CALL_SITE) && call.name.contains("GetProperty") && owner.insns.size() == 1) {
+            // The element of the array of call sites, behind the push of its index.
+            return new Operand(OBJECT, sites.get(owner.insns.iterator().next().getPrevious()));
+        }
+        return new Operand(type, null);
+    }
+
+    private static String objectType(String descriptor) {
+        String type = Type.getReturnType(descriptor).getDescriptor();
+        return type.length() == 1 ? OBJECT : type;
+    }
+
+    /** With the declared type, as far as the class file has the table of the variables. */
+    private Operand variable(VarInsnNode variable) {
+        int position = positions.get(variable);
+        if (method.localVariables != null) {
+            for (LocalVariableNode local : method.localVariables) {
+                if (local.index == variable.var && positions.get(local.start) <= position
+                        && position < positions.get(local.end)) {
+                    return new Operand(local.desc, local.name);
+                }
+            }
+        }
+        return new Operand(parameterType(variable.var), null);
+    }
+
+    /** Without the table: the type of a parameter, if nothing else is ever stored in its place. */
+    private String parameterType(int index) {
+        int next = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
+        for (Type type : Type.getArgumentTypes(method.desc)) {
+            if (next == index && type.getSort() >= Type.ARRAY && positions.keySet().stream().noneMatch(
+                    other -> other instanceof VarInsnNode store && store.getOpcode() == Opcodes.ASTORE
+                            && store.var == index)) {
+                return type.getDescriptor();
+            }
+            next += type.getSize();
+        }
+        return OBJECT;
+    }
+}

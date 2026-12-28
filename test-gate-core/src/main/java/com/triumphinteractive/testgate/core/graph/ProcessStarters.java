@@ -1,8 +1,16 @@
 package com.triumphinteractive.testgate.core.graph;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
 
 /**
  * Finds classes that can start another process. The recorder sees only the JVM of the tests, so the recording of a test
@@ -45,7 +53,16 @@ final class ProcessStarters {
             "\\((Ljava/lang/(Object|String|CharSequence|Comparable|Cloneable|Iterable);|Ljava/io/Serializable;"
                     + "|Lgroovy/lang/(GString|Closure);|L[^;]+[$]_[^;]*closure\\d+;|Ljava/util/(\\w+|concurrent/\\w*(List|Queue|Deque)\\w*);"
                     + "|\\[+(L[^;]+;|[A-Z]))"
-                    + "(|\\[?Ljava/lang/Object;|Ljava/util/\\w*Map;|(\\[*L[^;]+;){2})\\).*");
+                    + "(|\\[?Ljava/lang/Object;|Ljava/util/\\w*Map;"
+                    + "|(\\[+L[^;]+;|Ljava/lang/(Object|Iterable|Cloneable);|Ljava/io/Serializable;|Ljava/util/[^;]+;)"
+                    + "(Ljava/lang/(Object|Comparable);|Ljava/io/(File|Serializable);))\\).*");
+
+    /**
+     * Names of a variable or a property of unknown type that say that it is no command and no runtime: a connection to a
+     * database, or a text for one, and the browser of Geb.
+     */
+    private static final Pattern DATABASE = Pattern.compile("(?i).*sql");
+    private static final String BROWSER = "js";
 
     /** Receivers of a dynamic call that can be the runtime. A closure passes the call on to its delegate. */
     private static final Pattern EXEC_CALL = Pattern.compile(
@@ -67,8 +84,43 @@ final class ProcessStarters {
         return owner.equals(RUNTIME) && method.equals(EXEC);
     }
 
-    /** A dynamic call of Groovy that has the types of its operands. */
-    static boolean isDynamicStart(String method, String descriptor) {
+    /** Whether a call through {@code invokedynamic} in the class starts a process. */
+    static boolean hasDynamicStart(ClassNode node) {
+        for (MethodNode method : node.methods) {
+            Operands operands = null;
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof InvokeDynamicInsnNode call
+                        && call.bsm.getOwner().startsWith("org/codehaus/groovy/")
+                        && Stream.of(call.bsmArgs).anyMatch(name -> name instanceof String text && mayBeStart(text))) {
+                    try {
+                        operands = operands == null ? new Operands(node, method, Map.of()) : operands;
+                    } catch (AnalyzerException e) {
+                        return true;
+                    }
+                    List<Operands.Operand> of = operands.of(call);
+                    if (!of.isEmpty() && isDynamicStart((String) call.bsmArgs[0], of)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @param operands the receiver and the arguments of a dynamic call of Groovy */
+    static boolean isDynamicStart(String method, List<Operands.Operand> operands) {
+        Operands.Operand receiver = operands.getFirst();
+        if (receiver.name() != null && receiver.type().equals(Operands.OBJECT)
+                && (method.equals(EXEC) ? receiver.name().equals(BROWSER)
+                        : method.equals("execute") && DATABASE.matcher(receiver.name()).matches())) {
+            return false;
+        }
+        return isDynamicStart(method, operands.stream().map(Operands.Operand::type)
+                .collect(Collectors.joining("", "(", ")")));
+    }
+
+    /** The descriptor has {@code Object} for what is not known. */
+    private static boolean isDynamicStart(String method, String descriptor) {
         return GROOVY_METHODS.contains(method) && GROOVY_CALL.matcher(descriptor).matches()
                 || method.equals(EXEC) && EXEC_CALL.matcher(descriptor).matches();
     }

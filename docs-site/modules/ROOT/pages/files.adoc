@@ -24,7 +24,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-`graph.json` has `schemaVersion` 4, `coverage.json` has 3, the results in `executions/` have 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
+`graph.json` has `schemaVersion` 5, `coverage.json` has 3, the results in `executions/` have 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran.
 
 WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 

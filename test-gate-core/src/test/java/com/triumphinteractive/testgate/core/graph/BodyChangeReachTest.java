@@ -347,6 +347,36 @@ class BodyChangeReachTest {
         assertEquals(coverage.keySet(), selected(unit));
     }
 
+    /**
+     * A post processor that looks for annotated methods runs in every test with a context. The members of Unit stay the
+     * same, and a new closure is no member. NestedTest could see the closure without running Unit.
+     */
+    @Test
+    void reflectionSeesNothingNewIfTheMembersAreTheSame() throws Exception {
+        String unit = "src/main/groovy/p/Unit.groovy";
+        project.write(unit, "package p; class Unit { def one() { [1] } }")
+                .write("src/main/groovy/p/User.groovy", "package p; class User { public Unit unit }")
+                .write("src/main/groovy/p/Processor.groovy", """
+                        package p; class Processor {
+                            static int of() { User.getField('unit').type.getMethods().length } }""")
+                .write("src/main/java/p/Nested.java", """
+                        package p; public class Nested { public static int of(Class<?> type) {
+                            return type.getNestMembers().length; } }""");
+        tests("""
+                class UnitTest { @Test void test() { new Unit(); } }
+                class ContextTest { @Test void test() { Processor.of(); } }
+                class NestedTest { @Test void test() { Nested.of(User.class); Processor.of(); } }""");
+        ran("p.UnitTest", "p/UnitTest", "p/Unit");
+        ran("p.ContextTest", "p/ContextTest", "p/Processor");
+        ran("p.NestedTest", "p/NestedTest", "p/Nested", "p/Processor");
+        project.write(unit, "package p; class Unit { def one() { [2] } }").compile();
+        assertEquals(Set.of("p.UnitTest"), selected(unit));
+        project.write(unit, "package p; class Unit { def one() { two() }; private two() { [2] } }").compile();
+        assertEquals(coverage.keySet(), selected(unit));
+        project.write(unit, "package p; class Unit { def one() { [1].collect { it + 1 } } }").compile();
+        assertEquals(Set.of("p.UnitTest", "p.NestedTest"), selected(unit));
+    }
+
     /** Mid belongs to the unit of the changed class and inherits from it, and the class below it is in another file. */
     @Test
     void newStaticMethodReachesCallersThroughANestedSubclass() throws Exception {

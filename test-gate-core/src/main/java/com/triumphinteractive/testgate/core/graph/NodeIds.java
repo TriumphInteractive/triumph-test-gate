@@ -24,6 +24,9 @@ public final class NodeIds {
     /** Stands for the members of types that code looks at by reflection. Never counts as changed. */
     public static final String TYPES = ROUTE + "types";
 
+    /** Stands for the nested classes of types, which code lists by reflection. Never counts as changed. */
+    public static final String NESTED_TYPES = ROUTE + "nested-types";
+
     private NodeIds() {
     }
 

@@ -113,7 +113,7 @@ unless the owner did more at boot than being created (section 6).
   only the timestamp field and the instruction that initializes it.
 - A supertype or interface outside the project whose bytecode the scanner cannot read may contribute inherited tests, so a
   concrete class of a test source set that has one counts as a test.
-- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 4.
+- **Graph format (Changed).** Only `graph.json` uses compact UTF-8 JSON with a final LF. Its `schemaVersion` is 5 (**Changed**: `memberDigest` of each class, section 8).
   Earlier versions require a new baseline. The keys in every object and the strings in every array are in increasing
   UTF-16 order, without duplicates. After `schemaVersion` and `sourcesDigest`, `structure` holds the graph.
   `structure.calledNames` has the names of the calls that the private helpers below need.
@@ -1692,7 +1692,12 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    sealed type, the types of service providers, and a class that is found by a convention for its name are seen without an
    object.
 7. A test that looks at the members of types by reflection gets the closure over everything from all changed classes, also if only
-   bodies changed, because the compiler makes methods for lambdas and classes for closures: a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
+   bodies changed, because the compiler makes methods for lambdas and fields for literals. A unit counts for that only if reflection can show
+   a difference (**Changed**): if only bodies changed and `memberDigest` in the graph is the same for each class of the unit, it does not.
+   That digest has all fields and methods without their bodies, also the private ones and those of the compiler. New and changed closures
+   and new and removed anonymous classes count only for a test that also ran a class that lists nested classes (`getNestMembers`,
+   `getDeclaredClasses`, an edge of kind `inspects` to `route:nested-types`): whoever else has such an object ran
+   the code around it, which the recording shows (`reflectionSeesNothingNewIfTheMembersAreTheSame`). The mark is on a class that it ran, or one of its test family, has an edge of kind `inspects` to `route:types`
    (`TypeInspectors`). That is a call of `getDeclaredFields`, `getFields`, `getDeclaredMethods`, `getMethods`,
    `getRecordComponents`, or `getPermittedSubclasses` of `Class`, in Groovy also one without the type of the receiver and the
    properties `declaredFields`, `declaredMethods`, `recordComponents`, and `permittedSubclasses`; one of these names as a
@@ -1751,11 +1756,15 @@ Dynamic Groovy names no type for `'ls'.execute()`. With `invokedynamic` the desc
 that these also have (`CharSequence`, `Comparable`, `Serializable`, `Cloneable`, `Iterable`, any type of `java.util`,
 because a `LinkedList` is a `Deque` too), and there is no argument, one that can be a map, or two. For `exec` the
 receiver is `Runtime`, a closure, which passes the call on, or of unknown type. A receiver with any other static type,
-such as a typed `Sql`, does not count, and neither does a class of the project that extends a list. An untyped `js.exec(...)` of Geb does. Of 6,172 Groovy classes in the libraries
+such as a typed `Sql`, does not count, and neither does a class of the project that extends a list. Where the call has no
+type, the code of the method gives one (**Changed**, `Operands`): the declared type of the variable, parameter, or field, a text, a created object, or
+a cast. Two arguments count only if they can be an environment and a directory. A receiver of unknown type that is read from a variable or
+a property with a name that ends in `sql` (`execute`) or that is `js` (`exec`, the browser of Geb) does not count: that is a
+decision by the name, so a command in a variable `sql` is not seen. Of 6,172 Groovy classes in the libraries
 of Grails 8.1.1, Geb, and Spock, 40 have the mark, three of them because of `exec`. Classic call sites, which Grails
 uses by default, show less, and the same rule applies to what they show (**Changed**: every call of such a name counted,
 also `service.execute(a, b, c)`): the number of arguments, the declared type of a field that is the receiver, and an
-argument that is a text or a closure. A call of the object's own method counts only in a closure. A method whose call
+argument that is a text or a closure (now with `Operands`, too). A call of the object's own method counts only in a closure. A method whose call
 sites do not nest as the compiler writes them counts. So does a string with such a name in a method of a Groovy class
 that also calls or finds something by its name (`invokeMethod`, a method pointer, the spread operator, reflection). A
 string alone does not count, and neither does an element of an array, a list, or a map (**Changed**: the action

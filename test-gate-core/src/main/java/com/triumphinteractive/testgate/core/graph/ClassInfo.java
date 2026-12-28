@@ -23,6 +23,9 @@ import java.util.SortedSet;
  * @param spockFeatures  names in Spock feature metadata, since the JVM method names are generated
  * @param fields         field names for engines that report a field as a test
  * @param concreteShapeDigest shape of an abstract class with just its abstract flag cleared, else null
+ * @param memberDigest   digest of everything that reflection shows of the members: all fields and methods without their
+ *                       bodies, also the private ones and those of the compiler, which the shape leaves out. Null if it is
+ *                       not known
  */
 public record ClassInfo(
         String name,
@@ -36,7 +39,17 @@ public record ClassInfo(
         boolean abstractType,
         SortedSet<String> spockFeatures,
         String concreteShapeDigest,
-        SortedSet<String> fields) {
+        SortedSet<String> fields,
+        String memberDigest) {
+
+    /** Without a digest of the members. */
+    public ClassInfo(String name, String sourceFile, String shapeDigest, SortedMap<String, String> methodDigests,
+            SortedSet<String> supertypes, SortedSet<String> annotations, boolean interfaceType, boolean testClass,
+            boolean abstractType, SortedSet<String> spockFeatures, String concreteShapeDigest,
+            SortedSet<String> fields) {
+        this(name, sourceFile, shapeDigest, methodDigests, supertypes, annotations, interfaceType, testClass,
+                abstractType, spockFeatures, concreteShapeDigest, fields, null);
+    }
 
     /**
      * Digest of a method that provably only holds constants which the Groovy compiler moved out of the other methods.

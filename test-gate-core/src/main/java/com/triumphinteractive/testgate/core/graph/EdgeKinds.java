@@ -23,7 +23,10 @@ public final class EdgeKinds {
     public static final String SCANS = "scans";
     /** Class to {@link NodeIds#PROCESSES}: it can start another process, which the recorder does not see. */
     public static final String STARTS = "starts";
-    /** Class to {@link NodeIds#TYPES}: it looks at the members of types, which runs nothing of them. */
+    /**
+     * Class to {@link NodeIds#TYPES}: it looks at the members of types, which runs nothing of them. Also to
+     * {@link NodeIds#NESTED_TYPES}: it lists the nested classes of types.
+     */
     public static final String INSPECTS = "inspects";
     /** Class to {@code dispatch:} node of a type that it uses. */
     public static final String DISPATCH = "dispatch";

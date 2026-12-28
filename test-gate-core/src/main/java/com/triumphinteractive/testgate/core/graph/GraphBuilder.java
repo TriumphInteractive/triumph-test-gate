@@ -236,7 +236,8 @@ public final class GraphBuilder {
                     (type.access & Opcodes.ACC_ABSTRACT) != 0,
                     Collections.unmodifiableSortedSet(type.spockFeatures), type.concreteShapeDigest,
                     testClass || !type.fieldAnnotations.isEmpty()
-                            ? Collections.unmodifiableSortedSet(type.fields) : Collections.emptySortedSet()));
+                            ? Collections.unmodifiableSortedSet(type.fields) : Collections.emptySortedSet(),
+                    type.memberDigest));
         }
         return names;
     }
@@ -403,6 +404,9 @@ public final class GraphBuilder {
             }
             if (TypeInspectors.usedBy(type, named)) {
                 edges.add(new Edge(source, NodeIds.TYPES, EdgeKinds.INSPECTS));
+            }
+            if (type.listsNestedTypes) {
+                edges.add(new Edge(source, NodeIds.NESTED_TYPES, EdgeKinds.INSPECTS));
             }
         }
     }

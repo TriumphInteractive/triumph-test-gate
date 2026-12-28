@@ -459,6 +459,10 @@ class GraphBuilderTest {
                         class Inner { def run(service, a) { service.handle(a.execute(), 'x', 1) } }
                         class Choice { def run(a, b) { a.execute(b ? [dir: 'x'] : 'y') + a.execute(b ?: 'y') } }
                         class Spreads { def run(a, List b) { a.execute(*b) } }
+                        class TwoArguments { def run(command, a, b) { command.execute(a, b) } }
+                        class StringNamedSql { def run(String sql) { sql.execute() } }
+                        class OneOfTwo { def sql; def run(x, a) { (x ? sql : a).execute(a) } }
+                        class Script { def js; def run() { js.execute() } }
                         class FieldOfString { String command; def run() { command.execute() } }
                         class FieldOfDeque { Deque<String> command; def run() { command.execute() } }
                         class PartOfField { def holder; def run() { this.holder.command.execute() } }
@@ -483,6 +487,7 @@ class GraphBuilderTest {
                         "package no; public class Jobs { public Object exec(Object job) { return job; } }")
                 .write("src/main/groovy/typed/Groovy.groovy", """
                         package typed
+                        class InClosure { def command; def run() { [1].each { command.execute() } } }
                         class Statement { def sql; def run() { sql.execute('select 1') } }
                         class Tasks { def run(java.util.concurrent.Executor pool) { pool.execute { 1 } } }
                         class OtherExec { def run(no.Jobs jobs) { jobs.exec('x') } }
@@ -497,6 +502,21 @@ class GraphBuilderTest {
                         class ManyArguments {
                             def run(service, a, b) { service.execute(a, b, 1) + service.execute(a, b, 1, 2, 3, 4, 5, 6) }
                         }
+                        class Named {
+                            def sql, isolatedSql, js
+                            def run(a, b) {
+                                sql.execute(a) + sql.execute(a, b) + isolatedSql.execute() + js.exec(a) + js.exec(a, b)
+                            }
+                            def later(a) { [1].each { sql.execute(a); js.exec(a) } }
+                            def shared(sql, a) { [1].each { sql.execute(a) } }
+                        }
+                        class Declared {
+                            def run(Query query, a, b) { Query other = query; other.execute(a) + query.execute(a, b) }
+                        }
+                        class Statements {
+                            def run(db, a, b) { db.execute('select ?', [a]) + db.execute("select ${a}", b) + db.execute(a, [b]) }
+                            def later(db, String text) { db.execute(text) }
+                        }
                         class Texts { def run(sql, b) { sql.execute("select ${b}") + sql.execute { b } } }
                         class Query { def execute(String text) { text } }
                         class Own { def execute() { 1 } }
@@ -507,11 +527,8 @@ class GraphBuilderTest {
         Set<String> expected = project.graph().classes().keySet().stream().filter(name -> name.startsWith("yes/"))
                 .map(NodeIds::classNode).collect(Collectors.toCollection(TreeSet::new));
         // The closure hands the call on. Its class has the mark, not the class around it.
-        expected.addAll(Set.of("class:typed/DelegateExec$_run_closure1", "class:typed/DelegateWords$_run_closure1"));
-        if (classicCallSites) {
-            // These call sites have the type of a field only, so the type of a parameter is unknown.
-            expected.add("class:typed/OtherExec");
-        }
+        expected.addAll(Set.of("class:typed/DelegateExec$_run_closure1", "class:typed/DelegateWords$_run_closure1",
+                "class:typed/InClosure$_run_closure1"));
         assertEquals(expected, marked);
         assertEquals(Set.of(NodeIds.PROCESSES), ofKind(project.graph(), EdgeKinds.STARTS).stream().map(Edge::target)
                 .collect(Collectors.toSet()));

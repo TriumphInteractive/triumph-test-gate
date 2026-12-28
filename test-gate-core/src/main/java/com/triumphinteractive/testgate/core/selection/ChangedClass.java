@@ -74,6 +74,12 @@ record ChangedClass(String name, ClassInfo base, ClassInfo head, boolean sharesN
                 || CLOSURE.matcher(name).matches() && isClosure(base) && isClosure(head);
     }
 
+    /** Whether reflection shows the same members as before. */
+    boolean sameMembers() {
+        return !shapeChanged() && base.memberDigest() != null
+                && base.memberDigest().equals(head.memberDigest());
+    }
+
     private static boolean isClosure(ClassInfo info) {
         return info == null || info.supertypes().contains("groovy/lang/Closure");
     }

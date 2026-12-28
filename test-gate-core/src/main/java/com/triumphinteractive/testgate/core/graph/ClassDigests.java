@@ -150,6 +150,24 @@ final class ClassDigests {
         return text.digest();
     }
 
+    /** What reflection shows of the fields and methods. No bodies: a changed one alone does not change this digest. */
+    String members() {
+        Text text = new Text();
+        for (FieldNode field : node.fields) {
+            if (page && (field.access & Opcodes.ACC_SYNTHETIC) != 0) {
+                // The literals of the generated fields, such as the time of the build, are among them.
+                continue;
+            }
+            text.add("field", field.access, field.name, field.desc, field.signature);
+            annotations(text, field.visibleAnnotations, field.invisibleAnnotations, field.visibleTypeAnnotations,
+                    field.invisibleTypeAnnotations);
+        }
+        for (MethodNode method : node.methods) {
+            methodShape(text, method);
+        }
+        return text.digest();
+    }
+
     /**
      * A private method that nothing finds but code that calls it by its name. It belongs to the bodies that call it: no
      * framework can see that it is new, is gone, or has another signature. Whether code of another class calls the name

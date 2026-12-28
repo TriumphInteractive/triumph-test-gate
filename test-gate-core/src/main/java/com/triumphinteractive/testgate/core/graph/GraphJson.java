@@ -102,6 +102,7 @@ public final class GraphJson {
                 out.writeStringField("concreteShapeDigest", info.concreteShapeDigest());
                 strings(out, "fields", info.fields());
                 out.writeBooleanField("interfaceType", info.interfaceType());
+                out.writeStringField("memberDigest", info.memberDigest());
                 out.writeObjectFieldStart("methodDigests");
                 for (var method : info.methodDigests().entrySet()) {
                     Integer index = bodies.get(method.getValue());
@@ -321,6 +322,8 @@ public final class GraphJson {
             SortedSet<String> fields = strings();
             field("interfaceType");
             boolean interfaceType = bool();
+            field("memberDigest");
+            String members = nullableString();
             field("methodDigests");
             SortedMap<String, String> methods = stringMap(bodies);
             field("shapeDigest");
@@ -335,7 +338,7 @@ public final class GraphJson {
             boolean test = bool();
             expect(JsonToken.END_OBJECT);
             return new ClassInfo(name, source, shape, methods, supertypes, annotations, interfaceType, test,
-                    abstractType, features, concrete, fields);
+                    abstractType, features, concrete, fields, members);
         }
 
         private SortedSet<Edge> edges() throws IOException {

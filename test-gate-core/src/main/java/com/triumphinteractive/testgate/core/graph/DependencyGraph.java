@@ -33,7 +33,7 @@ public record DependencyGraph(
         SortedMap<String, String> unknownUsers,
         SortedSet<String> calledNames) {
 
-    public static final int SCHEMA_VERSION = 4;
+    public static final int SCHEMA_VERSION = 5;
 
     /** A previously recorded test moved out of this task if discovery still finds it, but only elsewhere. */
     public boolean movedFrom(String task, String test) {

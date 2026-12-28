@@ -64,6 +64,7 @@ final class ScannedClass {
 
     final String shapeDigest;
     final String concreteShapeDigest;
+    final String memberDigest;
     final SortedMap<String, String> methodDigests;
     final SortedSet<String> annotations = new TreeSet<>();
     final SortedSet<String> fields = new TreeSet<>();
@@ -80,6 +81,7 @@ final class ScannedClass {
     final boolean findsOtherFilesOnly;
     /** A call or a method reference looks at the members of a type, see {@link TypeInspectors}. */
     final boolean inspectsTypes;
+    final boolean listsNestedTypes;
     /** Names by which the class may call such a method without a typed reference to it. */
     final SortedSet<String> listingNames;
     /** A call or a method reference starts another process, see {@link ProcessStarters}. */
@@ -157,6 +159,7 @@ final class ScannedClass {
         this.shapeDigest = digests.shape(access);
         this.concreteShapeDigest = (access & Opcodes.ACC_ABSTRACT) == 0 ? null
                 : digests.shape(access & ~Opcodes.ACC_ABSTRACT);
+        this.memberDigest = digests.members();
         this.methodDigests = digests.methods();
         this.uses = references.uses;
         this.nest = references.nest;
@@ -165,6 +168,7 @@ final class ScannedClass {
         this.listsClasses = references.listsClasses;
         this.findsOtherFilesOnly = ResourcePatterns.onlyOtherFiles(node, references.resolverMentions);
         this.inspectsTypes = references.inspectsTypes;
+        this.listsNestedTypes = references.listsNestedTypes;
         this.listingNames = references.listingNames;
         GroovyTables tables = new GroovyTables(node);
         boolean startsProcess = references.startsProcess;
@@ -173,8 +177,10 @@ final class ScannedClass {
             // The table has an unknown form, if there is one.
             references.processNames.addAll(references.callSiteNames);
         } else {
-            startsProcess |= ClassicCalls.anyMatch(node, tables, ProcessStarters::isDynamicStart);
+            startsProcess |= ClassicCalls.anyMatch(node, tables, ProcessStarters::mayBeStart,
+                    ProcessStarters::isDynamicStart);
         }
+        startsProcess |= references.dynamicStart && ProcessStarters.hasDynamicStart(node);
         this.startsProcess = startsProcess;
         this.dynamicCalls = DynamicCalls.of(node, tables);
         this.processNames = references.processNames;
@@ -277,7 +283,10 @@ final class ScannedClass {
         private final Set<String> callSiteNames = new HashSet<>();
         private boolean listsClasses;
         private boolean inspectsTypes;
+        private boolean listsNestedTypes;
         private boolean startsProcess;
+        /** A dynamic call has such a name. */
+        private boolean dynamicStart;
         /** Of {@link ResourcePatterns#RESOLVER}, as a type or as a text. */
         private int resolverMentions;
 
@@ -302,6 +311,7 @@ final class ScannedClass {
                     resolverMentions++;
                 }
                 inspectsTypes |= TypeInspectors.isInspectionName(string);
+                listsNestedTypes |= TypeInspectors.isNestedListing(string);
                 if (ClassReaders.mayBeListing(string)) {
                     listingNames.add(string);
                 }
@@ -318,6 +328,7 @@ final class ScannedClass {
         public String mapMethodName(String owner, String name, String descriptor) {
             listsClasses |= owner != null && ClassReaders.isListing(owner, name);
             inspectsTypes |= owner != null && TypeInspectors.isInspection(owner, name);
+            listsNestedTypes |= owner != null && TypeInspectors.isNestedListing(name);
             startsProcess |= owner != null && ProcessStarters.isStart(owner, name);
             return name;
         }
@@ -328,6 +339,7 @@ final class ScannedClass {
          */
         void addCallName(String name) {
             inspectsTypes |= TypeInspectors.isInspectionName(name);
+            listsNestedTypes |= TypeInspectors.isNestedListing(name);
             if (ClassReaders.mayBeListing(name)) {
                 listingNames.add(name);
             }
@@ -336,12 +348,12 @@ final class ScannedClass {
             }
         }
 
-        /** The descriptor of a call through {@code invokedynamic} has the static types of the receiver and arguments. */
-        void addDynamicCall(String name, String descriptor) {
+        /** A call through {@code invokedynamic}. Its receiver and arguments say whether it can start a process. */
+        void addDynamicCall(String name) {
             if (!ProcessStarters.mayBeStart(name)) {
                 addCallName(name);
             } else {
-                startsProcess |= ProcessStarters.isDynamicStart(name, descriptor);
+                dynamicStart = true;
             }
         }
     }
@@ -484,7 +496,7 @@ final class ScannedClass {
                 for (Object argument : arguments) {
                     // A string is the name of the call, never a class name.
                     if (argument instanceof String call) {
-                        references.addDynamicCall(call, descriptor);
+                        references.addDynamicCall(call);
                     } else {
                         references.mapValue(argument);
                     }

@@ -46,6 +46,7 @@ public final class RecordedUse {
     private final Set<String> usedByOthers = new HashSet<>();
     private final Set<String> startProcesses = new HashSet<>();
     private final Set<String> inspectTypes = new HashSet<>();
+    private final Set<String> listNestedTypes = new HashSet<>();
     /** For each graph, the top-level page classes of each file node. */
     private final List<Map<String, Set<String>>> pages = new ArrayList<>();
     private final Set<String> pageClasses = new HashSet<>();
@@ -85,7 +86,7 @@ public final class RecordedUse {
                 } else if (edge.kind().equals(EdgeKinds.STARTS)) {
                     startProcesses.add(source);
                 } else if (edge.kind().equals(EdgeKinds.INSPECTS)) {
-                    inspectTypes.add(source);
+                    (edge.target().equals(NodeIds.NESTED_TYPES) ? listNestedTypes : inspectTypes).add(source);
                 } else if (edge.kind().equals(EdgeKinds.GSP_CLASS)) {
                     pageClasses.add(ImpactGraph.topLevel(source));
                     pagesOfFiles.computeIfAbsent(edge.target(), key -> new HashSet<>())
@@ -237,6 +238,11 @@ public final class RecordedUse {
      */
     public String inspector(String test) {
         return firstOf(test, inspectTypes).map(BootRules::dotted).orElse(null);
+    }
+
+    /** Whether an {@link #inspector} can also find closures and anonymous classes that never ran. */
+    public boolean listsNestedTypes(String test) {
+        return firstOf(test, listNestedTypes).isPresent();
     }
 
     /** The first class with the property that the test ran or that belongs to it. */

@@ -509,6 +509,7 @@ public final class ImpactSelector {
         ReverseClosure.Reached complete = connected;
         SortedMap<String, RecordedWalk.Found> reached = new TreeMap<>();
         ReverseClosure.Reached inspected = graph.withOwners(Set.of());
+        ReverseClosure.Reached inspectedNested = inspected;
         SortedMap<String, String> decidedByRecording = new TreeMap<>();
         SortedMap<String, String> decidedPages = new TreeMap<>();
         // Changed classes and pages for which the connections count too. What ran them needs no connection.
@@ -573,8 +574,24 @@ public final class ImpactSelector {
             reached.putAll(recorded.fromBodies(bodies));
             recorded.fromStructure(starts).forEach(reached::putIfAbsent);
             // Whoever lists the members of types also sees what the compiler makes for a body: the methods of lambdas with
-            // their modifiers, and the classes of closures. So here every changed class counts.
-            inspected = graph.withOwners(classNodes);
+            // their modifiers, and fields for literals. If all of that is as before, there is nothing new to see. A closure,
+            // or an anonymous class that is new or gone, is seen only by code that ran the class around it, which the
+            // recording shows, or that lists nested classes.
+            Set<String> withOtherMembers = new TreeSet<>(classNodes);
+            Set<String> withOtherNested = new TreeSet<>(classNodes);
+            for (List<ChangedClass> unit : changedTypes.values()) {
+                if (!onlyBodiesChanged(unit, recording)) {
+                    continue;
+                }
+                if (unit.stream().allMatch(ChangedClass::sameMembers)) {
+                    unit.forEach(changed -> withOtherNested.remove(NodeIds.classNode(changed.name())));
+                }
+                if (unit.stream().allMatch(changed -> changed.partOfABody() || changed.sameMembers())) {
+                    unit.forEach(changed -> withOtherMembers.remove(NodeIds.classNode(changed.name())));
+                }
+            }
+            inspected = graph.withOwners(withOtherMembers);
+            inspectedNested = graph.withOwners(withOtherNested);
         }
         Set<String> changedNames = changedTypes.keySet();
         for (SortedSet<String> tests : known.values()) {
@@ -612,8 +629,9 @@ public final class ImpactSelector {
                     choose(test, "DEPENDENCY_CHANGED", (found.message() == null ? "It depends on " + start
                             + ", which changed." : found.message()) + (why == null ? "" : " " + why + "."),
                             found.path());
-                } else if (inspected.contains(node) && recording.inspector(test) != null) {
-                    List<String> path = ImpactGraph.path(inspected, node);
+                } else if (inspectedNested.contains(node) && recording.inspector(test) != null
+                        && (inspected.contains(node) || recording.listsNestedTypes(test))) {
+                    List<String> path = ImpactGraph.path(inspected.contains(node) ? inspected : inspectedNested, node);
                     choose(test, "DEPENDENCY_CHANGED", "It depends on " + path.getFirst() + ", which changed. It uses "
                             + recording.inspector(test) + ", which can look at the members of types without running "
                             + "them, so every connection counts.", path);

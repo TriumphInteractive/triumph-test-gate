@@ -144,7 +144,7 @@ Classes can also notice a change without running anything of the changed class. 
 Every reference counts, however long the chain is, if:
 
 * a file cannot be analyzed
-* a class changed, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows
+* a class changed, and the test class or a class that it ran looks at the members of types by reflection, for example with `getDeclaredFields()`, `getRecordComponents()`, or a generator of JSON schemas that the gate knows. If only method bodies changed, this counts only if fields or methods of the compiled class differ, for example because of a new lambda
 * the recording skipped a test of the test class
 * the test class can <<other-processes,start another process>>
 
@@ -160,7 +160,7 @@ The full runs for xref:escalations.adoc[escalations] are the same with both valu
 A test of a command line application often starts it in a JVM of its own, and the recording does not show what runs there. With `bodyChanges = 'recorded'`, a test class therefore keeps all of its connections if a project class that it ran, or one of its own classes, can start a process. Its own classes are the test class, its nested classes, and their base classes. The gate recognizes these ways:
 
 * the JDK: `ProcessBuilder`, `Runtime.exec`, and every class that uses the type `Process`
-* Groovy: `execute()`, `toProcessBuilder()`, and `pipeline()` on strings, arrays, and lists. Where the compiled code does not tell the type of the receiver, a call with one of these names, or of `exec`, counts too. In classes compiled without `invokedynamic` that is every such call, for example `sql.execute(...)`. A browser test that calls `js.exec(...)` of Geb without a type counts in both cases
+* Groovy: `execute()`, `toProcessBuilder()`, and `pipeline()` on strings, arrays, and lists. Where the compiled code does not tell the type of the receiver, a call with one of these names, or of `exec`, counts too. Exceptions by the name: `execute` on a variable or property whose name ends in `sql`, and `exec` on `js`, the JavaScript interface of Geb. A command in a variable with such a name is not recognized. If your calls still count, declare the type, for example `Sql db` instead of `def db`
 * Apache Commons Exec, ZT Process Executor, NuProcess, Pty4J, the command line classes of Plexus, the `java`, `exec`, and `execute` tasks of Ant, Maven Invoker and Verifier, Gradle TestKit, and the Gradle Tooling API
 
 The JDK and Groovy are tested with the real classes, the libraries only with stand-ins of the same names.
