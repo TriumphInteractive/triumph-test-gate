@@ -67,7 +67,8 @@ public abstract class CurrentBuild
     private volatile Map<String, List<String>> producerDependencies;
     /** Skipped task to what uses a file that it left. */
     private final Map<String, String> leftoverUses = new ConcurrentHashMap<>();
-    private volatile boolean plannedWork;
+    /** The task whose verdict this build needs, or {@code null} if it needs none. */
+    private volatile String expectedVerdict;
     private final Set<String> reached = ConcurrentHashMap.newKeySet();
     private volatile Map<String, SortedSet<String>> graphClassFiles;
     private volatile ClassBytes graphBytes;
@@ -381,12 +382,16 @@ public abstract class CurrentBuild
         gatedTests.add(taskPath);
     }
 
-    /** The plan of this build has tests to run, so the build needs the verdict of {@code testGateVerify}. */
-    public void plannedWork() {
-        plannedWork = true;
+    /**
+     * From here on the build is green only if a task has its say.
+     *
+     * @param task its name
+     */
+    public void expectVerdict(String task) {
+        expectedVerdict = task;
     }
 
-    /** {@code testGateVerify} has its say now: it passes, or it fails the build itself. */
+    /** The task that has the last word starts now: it passes, or it fails the build itself. */
     public void verdictStarted() {
         verdict = true;
     }
@@ -455,13 +460,15 @@ public abstract class CurrentBuild
      */
     @Override
     public void close() {
-        if ((plannedWork || !gatedTests.isEmpty()) && !verdict && !taskFailed) {
+        if ((expectedVerdict != null || !gatedTests.isEmpty()) && !verdict && !taskFailed) {
             SortedSet<String> tasks = new TreeSet<>(gatedTests);
-            throw new GradleException((tasks.isEmpty() ? "testGatePlan selected tests"
-                    : "The test gate ran " + String.join(", ", tasks)) + " for testGateVerify, but that task did not "
+            String last = expectedVerdict == null ? "testGateVerify" : expectedVerdict;
+            String start = last.equals("testGateVerify") ? "testGatePlan selected tests" : "The test gate made a start";
+            throw new GradleException((tasks.isEmpty() ? start
+                    : "The test gate ran " + String.join(", ", tasks)) + " for " + last + ", but that task did not "
                     + "run: it is disabled, or a condition skipped it. In a gate run the tests do not fail the build "
                     + "themselves, so nothing has checked that the selected tests ran and passed, and there is no "
-                    + "receipt. To run tests without the gate, leave testGateVerify out of the build.");
+                    + "receipt. To run tests without the gate, leave " + last + " out of the build.");
         }
     }
 

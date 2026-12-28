@@ -25,8 +25,8 @@ import org.gradle.api.tasks.testing.Test;
  * @param testTasks  test task path to its setup, as in a request for the engine
  * @param candidates test task path to the class files that the task looks at
  * @param classFiles test task path to all class files in its class directories
- * @param part       what this build has of a split recording, as the engine read it from the part file, or {@code null}
- *                   for a gate run and for a complete recording
+ * @param part       what this build has of a split recording or of a gate run in parts, as the engine read it from the
+ *                   part file, or {@code null} for a run in one build
  */
 public record RunState(String id, Map<String, Object> testTasks, Map<String, Object> candidates,
         Map<String, Object> classFiles, Map<?, ?> part) {
@@ -35,8 +35,13 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
             + "configured, not in doFirst or in another task action.";
 
     /** The id gets the form by which the engine knows a part. What the tests leave has it, too. */
-    public RunState withPart(Map<?, ?> given) {
-        return new RunState("part-" + id, testTasks, candidates, classFiles, given);
+    public RunState asPart() {
+        return new RunState("part-" + id, testTasks, candidates, classFiles, part);
+    }
+
+    /** @param given what this build has, as the engine read it from the part file */
+    public RunState having(Map<?, ?> given) {
+        return new RunState(id, testTasks, candidates, classFiles, given);
     }
 
     /** Writes what the whole run goes by from now on. */
@@ -70,20 +75,25 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
                 byTask(json.get("classFiles")), (Map<?, ?>) json.get("part"));
     }
 
-    /** What this part of a recording has of a test task. */
+    /** What this part has of a test task. */
     AssignedTests assigned(String path) {
         if (!(part != null && part.get("tests") instanceof Map<?, ?> tasks
                 && tasks.get(path) instanceof Map<?, ?> task && task.get("all") instanceof Boolean all
                 && task.get("given") instanceof Collection<?> given
                 && task.get("others") instanceof Collection<?> others)) {
-            throw new GradleException("The state of the run does not say what this part of the recording has of " + path
-                    + ".");
+            throw new GradleException("The state of the run does not say what this part has of " + path + ".");
         }
-        return new AssignedTests(all, Set.copyOf(strings(given)), Set.copyOf(strings(others)));
+        return new AssignedTests(all, Set.copyOf(strings(given)), Set.copyOf(strings(others)),
+                Boolean.TRUE.equals(part.get("exact")));
     }
 
     /** The part as a request for the engine has it. */
     public Map<String, Object> partRequest() {
+        return new TreeMap<>(Map.of("recordingId", String.valueOf(part.get("recordingId")), "tests", partTests()));
+    }
+
+    /** Test task to its classes in this part, or to {@code "*"}. */
+    public Map<String, Object> partTests() {
         Map<String, Object> tests = new TreeMap<>();
         for (String path : testTasks.keySet()) {
             AssignedTests assigned = assigned(path);
@@ -91,7 +101,7 @@ public record RunState(String id, Map<String, Object> testTasks, Map<String, Obj
                 tests.put(path, assigned.full() ? "*" : new TreeSet<>(assigned.given()));
             }
         }
-        return new TreeMap<>(Map.of("recordingId", String.valueOf(part.get("recordingId")), "tests", tests));
+        return tests;
     }
 
     /** The class files that were in the class directories of a test task. */

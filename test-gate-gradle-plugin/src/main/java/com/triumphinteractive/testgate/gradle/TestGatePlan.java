@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.gradle.api.GradleException;
+import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
@@ -50,6 +51,14 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     /** Whether no test of this plan runs in this build. Then the plan leaves the results of the last run alone. */
     @Internal
     public abstract Property<Boolean> getPreview();
+
+    /** The directory of a run in parts that starts with this plan. Absent in every other build. */
+    @Internal
+    public abstract DirectoryProperty getStartedRun();
+
+    /** The directory of a run in parts that ends in this build. It has the plan that this one is compared with. */
+    @Internal
+    public abstract DirectoryProperty getRepeatedRun();
 
     @Input
     public abstract Property<Boolean> getForceFull();
@@ -109,9 +118,13 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @TaskAction
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
+        boolean inParts = getStartedRun().isPresent() || getRepeatedRun().isPresent();
         if (!getPreview().get()) {
             getCurrentBuild().get().removeEarlierResult();
-            deleteEarlierRun();
+            if (!inParts) {
+                // No test runs in this build otherwise, and somebody may still read the reports of a part.
+                deleteEarlierRun();
+            }
         }
         String mode = getMode().get();
         String requested = getRequestedMode().getOrNull();
@@ -167,16 +180,25 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         request.put("killSwitch", path(getKillSwitch()));
         request.put("auditLog", path(getAuditLog()));
         request.put("otherGateFiles", otherGateFiles());
+        if (getStartedRun().isPresent()) {
+            request.put("startRun", new TreeMap<>(Map.of("directory", Json.path(getStartedRun().get().getAsFile()),
+                    "candidates", run.candidates())));
+        }
+        if (getRepeatedRun().isPresent()) {
+            request.put("repeatRun", Json.path(getRepeatedRun().get().getAsFile()));
+        }
         request.put("output", path(getSelectionFile()));
         runProjectEngine("plan", request);
         if (!getPreview().get()) {
             File selection = getSelectionFile().get().getAsFile();
             CurrentBuild build = getCurrentBuild().get();
             PlannedTests.planned(selection, build);
-            // From here on the build is green only with a verdict, also if a condition skips the tests themselves.
-            if (run.testTasks().keySet().stream()
+            // Also if a condition skips the tests themselves.
+            if (getRepeatedRun().isPresent()) {
+                build.expectVerdict("testGateVerifyParts");
+            } else if (!inParts && run.testTasks().keySet().stream()
                     .anyMatch(task -> !PlannedTests.read(selection, task, build).nothingToRun())) {
-                build.plannedWork();
+                build.expectVerdict("testGateVerify");
             }
         }
         adviseOnJarContent();

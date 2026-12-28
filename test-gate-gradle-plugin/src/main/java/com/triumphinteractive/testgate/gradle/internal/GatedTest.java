@@ -6,14 +6,17 @@ import org.gradle.api.Task;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.testing.Test;
 
-/** Makes one {@code Test} task follow the plan. */
+/** Makes one {@code Test} task follow the plan, or the part of it that this build has. */
 public final class GatedTest {
 
     private GatedTest() {
     }
 
+    /** @param selection the plan of this build, or {@code null} if it runs a part of the plan of another build */
     public static void configure(Test test, File selection, TaskRun run, Provider<CurrentBuild> build) {
         String path = test.getPath();
+        ChosenTests.Source chosen = selection == null ? new ChosenTests.OfPart(run, path)
+                : new OfPlan(selection, path, build);
         // A later plain run has the same inputs otherwise, and would count as up to date after a partial run.
         test.getInputs().property("testGate", "gate");
         test.getOutputs().upToDateWhen(task -> false);
@@ -23,9 +26,8 @@ public final class GatedTest {
         TestChecks.check(test);
         test.usesService(build);
         test.onlyIf("the test gate selected tests for this task",
-                new ChosenTests.HasTests(new OfPlan(selection, path, build), path, run, build));
-        AroundTests.add(test, new ApplySelection(selection, path, run, build),
-                new WriteMarker(selection, path, run, build));
+                new ChosenTests.HasTests(chosen, path, run, build));
+        AroundTests.add(test, new ApplySelection(chosen, path, run, build), new WriteMarker(chosen, path, run, build));
     }
 
     // Plain classes, because the configuration cache of older Gradle versions cannot restore records.
@@ -45,17 +47,22 @@ public final class GatedTest {
         public ChosenTests read() {
             return PlannedTests.read(selection, path, build.get());
         }
+
+        @Override
+        public String id() {
+            return PlannedTests.planId(selection, build.get());
+        }
     }
 
     private static final class ApplySelection implements Action<Task> {
 
-        private final File selection;
+        private final ChosenTests.Source chosen;
         private final String path;
         private final TaskRun run;
         private final Provider<CurrentBuild> build;
 
-        ApplySelection(File selection, String path, TaskRun run, Provider<CurrentBuild> build) {
-            this.selection = selection;
+        ApplySelection(ChosenTests.Source chosen, String path, TaskRun run, Provider<CurrentBuild> build) {
+            this.chosen = chosen;
             this.path = path;
             this.run = run;
             this.build = build;
@@ -66,23 +73,23 @@ public final class GatedTest {
             Test test = (Test) task;
             build.get().failIfStopped(path);
             run.beforeTests(test);
-            // testGateVerify reads the reports and fails the build. It must also run after a failure.
+            // The task that has the last word reads the reports and fails the build. It must also run after a failure.
             test.setIgnoreFailures(true);
             // A selected class can turn out to have no tests. testGateVerify knows which ones may.
             test.getFilter().setFailOnNoMatchingTests(false);
-            PlannedTests.read(selection, path, build.get()).narrow(test);
+            chosen.read().narrow(test);
         }
     }
 
     private static final class WriteMarker implements Action<Task> {
 
-        private final File selection;
+        private final ChosenTests.Source chosen;
         private final String path;
         private final TaskRun run;
         private final Provider<CurrentBuild> build;
 
-        WriteMarker(File selection, String path, TaskRun run, Provider<CurrentBuild> build) {
-            this.selection = selection;
+        WriteMarker(ChosenTests.Source chosen, String path, TaskRun run, Provider<CurrentBuild> build) {
+            this.chosen = chosen;
             this.path = path;
             this.run = run;
             this.build = build;
@@ -90,10 +97,9 @@ public final class GatedTest {
 
         @Override
         public void execute(Task task) {
-            // From here on the build is green only if testGateVerify has its say: these tests could not fail it.
+            // From here on the build is green only if that task has its say: these tests could not fail it.
             build.get().gatedTestsRan(path);
-            PlannedTests planned = PlannedTests.read(selection, path, build.get());
-            run.afterTests((Test) task, planned::includes, planned.planId());
+            run.afterTests((Test) task, chosen.read()::includes, chosen.id());
         }
     }
 }
