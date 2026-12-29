@@ -1042,9 +1042,10 @@ Every other thread counts as before, that of an executor or of another server fo
 (`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. Three cases are known gaps, each only for code
 that runs while the thread of the window does not wait: a window that sends a request to the application itself, does
 something else until the code of the request has run, and then keeps the answer (or that writes the request to a socket
-with code of the project, in the moment between the request and the wait); a window that asks again and again for data
-that a running request or the test puts into a queue or a field; and a window that attaches an action to a future which
-the test or a request completes before the window waits for the action, and that returns no future itself.
+with code of the project, in the moment between the request and the wait); a window that gets data that a running
+request or the test has put into a queue or a field before the window waits for it (or is about to hand over); and a
+window that attaches an action to a future which the test or a request completes before the window waits for the action,
+and that returns no future itself.
 
 No callbacks are:
 

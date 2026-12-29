@@ -180,9 +180,11 @@ final class OpenWindows {
      * @param later the current thread began after the window, so it can be the answer to a call that is about to wait
      */
     static boolean mayWaitFor(Thread owner, boolean later) {
-        // Not asked again after the stack: that is a later moment, and to get the stack can stop the thread too.
         boolean waiting = owner.getState() != Thread.State.RUNNABLE;
         StackTraceElement[] stack = owner.getStackTrace();
+        // The stack shows whether it is parked by now, but not whether it stands before a monitor. Any other state is one
+        // of a later moment, and to get the stack can stop the thread too.
+        waiting |= owner.getState() == Thread.State.BLOCKED;
         return stack.length == 0 || mayWait(stack, waiting, later);
     }
 

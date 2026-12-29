@@ -1944,6 +1944,39 @@ class RecorderStateTest {
         assertEquals(Map.of("a.One", Set.of("a/Awaited", "a/Before")), shard().get("tests"));
     }
 
+    /** Neither the innermost call nor the method around it says that a thread stands before a monitor. */
+    @Test
+    void aRequestThatHoldsTheMonitorOfTheWindowBelongsToIt() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        Object monitor = new Object();
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch held = new CountDownLatch(1);
+        Thread owner = new Thread(() -> {
+            recorder.keepStarted(BootRecorder.CALLBACKS);
+            opened.countDown();
+            await(held);
+            synchronized (monitor) {
+                recorder.keepFinished(BootRecorder.CALLBACKS);
+            }
+        });
+        owner.start();
+        await(opened);
+        onAThread(() -> request(() -> {
+            synchronized (monitor) {
+                held.countDown();
+                while (owner.getState() != Thread.State.BLOCKED) {
+                    Thread.onSpinWait();
+                }
+                run("a/Value");
+            }
+        }));
+        join(owner);
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Value", Set.of("run()V")), shard().get("boot"));
+    }
+
     /** The network is asked again for each call: the first one can come between the question and the wait for the answer. */
     @Test
     void aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer() throws Exception {
