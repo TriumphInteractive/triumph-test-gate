@@ -1,13 +1,18 @@
 package com.triumphinteractive.testgate.core.coverage;
 
+import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * What decides, apart from the code of the project, which tests a test task finds and what they run against.
@@ -63,6 +68,46 @@ public record TestTaskSetup(SortedMap<String, String> discovery, SortedSet<Strin
             differences.add("other classes are left out: " + String.join(", ", changed));
         }
         return differences;
+    }
+
+    /**
+     * Whether the filter of the task leaves out a class by its name, whatever is in it. Only patterns that begin with
+     * {@code *} and end with the name of a class can say so here: any other one may mean a method.
+     *
+     * @param classes internal names of all classes
+     */
+    public boolean filterLeavesOut(String test, Set<String> classes) {
+        List<String> excludes = patterns("filter.excludePatterns");
+        List<String> includes = patterns("filter.includePatterns");
+        if (excludes.stream().anyMatch(pattern -> namesClass(pattern, classes) && matches(pattern, test))) {
+            return true;
+        }
+        return !includes.isEmpty() && includes.stream()
+                .allMatch(pattern -> namesClass(pattern, classes) && !matches(pattern, test));
+    }
+
+    /** The plugin writes a sorted JSON array. Anything else says nothing. */
+    private List<String> patterns(String name) {
+        String text = discovery.get(name);
+        if (text == null) {
+            return List.of();
+        }
+        try {
+            return ((List<?>) CanonicalJson.parse(text)).stream().map(String.class::cast).toList();
+        } catch (RuntimeException e) {
+            return List.of("?");
+        }
+    }
+
+    private static boolean namesClass(String pattern, Set<String> classes) {
+        String last = pattern.substring(pattern.lastIndexOf('*') + 1);
+        return pattern.startsWith("*") && !last.isEmpty() && !last.contains(".")
+                && classes.stream().anyMatch(name -> name.substring(name.lastIndexOf('/') + 1).equals(last));
+    }
+
+    private static boolean matches(String pattern, String test) {
+        return Pattern.matches(Stream.of(pattern.split("\\*", -1)).map(Pattern::quote)
+                .collect(Collectors.joining(".*")), test);
     }
 
     /** Files that are only on one of the two class paths; the order if that is the only difference. */

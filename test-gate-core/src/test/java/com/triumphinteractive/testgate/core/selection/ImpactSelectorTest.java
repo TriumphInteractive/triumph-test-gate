@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.triumphinteractive.testgate.core.coverage.CoverageBaseline;
 import com.triumphinteractive.testgate.core.coverage.TestCounts;
+import com.triumphinteractive.testgate.core.coverage.TestTaskSetup;
 import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.graph.Edge;
 import com.triumphinteractive.testgate.core.graph.EdgeKinds;
@@ -53,6 +54,7 @@ class ImpactSelectorTest {
     private final SortedSet<String> contextTests = set("p.WebTest");
     private final SortedSet<String> compilingTests = new TreeSet<>();
     private final SortedMap<String, SortedMap<String, TestCounts>> inventory = new TreeMap<>();
+    private final SortedMap<String, TestTaskSetup> testTasks = new TreeMap<>();
     private final List<ChangedFile> changes = new ArrayList<>();
     private final List<Reason> baselineProblems = new ArrayList<>();
     /** Changed files of which Git reports no change. */
@@ -104,13 +106,13 @@ class ImpactSelectorTest {
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage,
                 contextTests, inventory, new TreeMap<>());
         baseline = new CoverageBaseline("b", new TreeMap<>(), boot, initialized, coverage, contextTests,
-                compilingTests, inventory, new TreeMap<>(), new TreeMap<>(),
+                compilingTests, inventory, testTasks, new TreeMap<>(),
                 taskBoot.isEmpty() ? baseline.taskBoot() : taskBoot);
         SortedMap<String, String> digests = new TreeMap<>();
         changes.stream().filter(change -> !hidden.contains(change.path()) && !localFiles.contains(change.path()))
                 .forEach(change -> digests.put(change.path(), change.status() == Status.DELETED ? null : "digest"));
         return ImpactSelector.select(new SelectionInput(noBaseline ? null : baseline,
-                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, new TreeMap<>(), baseCommit,
+                noBaseline ? null : base.data("b"), head().data(null), baselineProblems, testTasks, baseCommit,
                 new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals),
@@ -980,6 +982,49 @@ class ImpactSelectorTest {
         Selection selection = scoped("p.BTest", "p.Undecided", "p.WebTest");
         assertEquals(set("p.Undecided", "p.WebTest"), selection.selectedTests().get(":it"));
         assertEquals(Map.of(":it", set("p.Undecided")), selection.mayNotRun());
+    }
+
+    /** Both tasks look at the same classes, and each one has its own of them. */
+    @Test
+    void startupCodeOfATaskDoesNotSelectItsClassesInAnotherTask() {
+        base.test(":it", "p/BTest").test(":it", "p/ATest");
+        ran(":it", "p.ATest");
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/C", "run()V");
+        base.production("p/C", "run()V=1");
+        head().body("p/C", "run()V", "2");
+        Selection selection = scoped("p.ATest", "p.BTest", "p.WebTest");
+        // ATest ran in both tasks, and BTest only in the other one.
+        assertEquals(set("p.ATest", "p.BTest", "p.WebTest"), selection.selectedTests().get(":it"));
+        assertEquals(set(), selection.selectedTests().get(":test"));
+        assertEquals(Map.of(":it", set("p.BTest")), selection.mayNotRun());
+
+        // What is a reason for the class itself holds in each task.
+        head().body("p/B", "run()V", "2");
+        selection = scoped("p.ATest", "p.BTest", "p.WebTest");
+        assertEquals(set("p.BTest"), selection.selectedTests().get(":test"));
+        canaries.add("p.ATest");
+        assertEquals("CANARY", select().testReasons().get("p.ATest").code());
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
+    }
+
+    @Test
+    void startupCodeOfATaskDoesNotSelectWhatItsFilterLeavesOut() {
+        base.test(":it", "p/Undecided").test(":it", "p/BTest");
+        taskBoot.put(":test", new TreeMap<>());
+        bootIn(":it", "p/C", "run()V");
+        base.production("p/C", "run()V=1");
+        head().body("p/C", "run()V", "2");
+        SortedMap<String, String> filter = new TreeMap<>();
+        testTasks.put(":it", new TestTaskSetup(filter, set(), List.of()));
+        assertEquals(set("p.BTest", "p.Undecided", "p.WebTest"), select().selectedTests().get(":it"));
+        filter.put("filter.excludePatterns", "[\"*BTest\"]");
+        assertEquals(set("p.Undecided", "p.WebTest"), select().selectedTests().get(":it"));
+        filter.put("filter.includePatterns", "[\"*WebTest\"]");
+        assertEquals(set("p.WebTest"), select().selectedTests().get(":it"));
+        // It can name a method.
+        filter.put("filter.includePatterns", "[\"*WebTest\",\"*works\"]");
+        assertEquals(set("p.Undecided", "p.WebTest"), select().selectedTests().get(":it"));
     }
 
     /** With this option the tests with a context stand for all that startup code can matter to. */

@@ -542,7 +542,11 @@ matched. The start of a context can use a class without running it: it reads its
 or a static field with a value that an earlier test made. So if some tasks run completely, the context tests of every
 other task are selected too if any class that is connected with a change, over any number of edges, has boot methods in
 that task (`ImpactSelector.chooseContextTests`). A class of an affected task without tests in the recording is selected too, because a condition can have disabled
-it with something that the context made at its start; it is in `mayNotRun`. The other four rules always escalate to `FULL`: `FRAMEWORK_CLASS_CHANGED` (rule 3), `DISCOVERABLE_CLASS`
+it with something that the context made at its start; it is in `mayNotRun`. That is a reason for the affected task only: a class
+that other tasks also look at is selected there only for a reason of its own (**Changed**,
+`startupCodeOfATaskDoesNotSelectItsClassesInAnotherTask`). A class that the filter of the affected task leaves out by its
+name is not selected: a pattern of the form `*Name` where `Name` is the simple name of a class
+(`startupCodeOfATaskDoesNotSelectWhatItsFilterLeavesOut`). Every other pattern may mean a method and says nothing. The other four rules always escalate to `FULL`: `FRAMEWORK_CLASS_CHANGED` (rule 3), `DISCOVERABLE_CLASS`
 (rule 5), `INITIALIZER_CHANGED` (rule 6), and `MODULE_CHANGED`.
 
 Apply the rules to a changed class `C` when one of these holds:

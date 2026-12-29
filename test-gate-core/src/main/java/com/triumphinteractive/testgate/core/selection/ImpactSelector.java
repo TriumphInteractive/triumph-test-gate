@@ -16,8 +16,10 @@ import com.triumphinteractive.testgate.core.policy.PolicyRule;
 import com.triumphinteractive.testgate.core.policy.PolicyRules;
 import com.triumphinteractive.testgate.core.selection.ChangedFile.Status;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
@@ -50,6 +52,8 @@ public final class ImpactSelector {
     private final List<Reason> escalations = new ArrayList<>();
     private final SortedMap<String, SortedSet<String>> known = new TreeMap<>();
     private final SortedMap<String, Reason> chosen = new TreeMap<>();
+    /** Tests that only the start of the contexts of these tasks chose. In another task the same class need not run. */
+    private final Map<String, Set<String>> chosenOnlyIn = new HashMap<>();
     private final SortedMap<String, SortedSet<String>> mayNotRun = new TreeMap<>();
     private final SortedMap<String, SortedSet<String>> provenNonTests = new TreeMap<>();
     private final List<Glob> userIgnored;
@@ -710,7 +714,10 @@ public final class ImpactSelector {
 
     private void chooseTask(String task, Reason reason) {
         // A condition can have disabled a class with what the context gave it at its start.
-        SortedSet<String> nonTests = provenNonTests.getOrDefault(task, new TreeSet<>());
+        // One that the filter of the task leaves out by its name has nothing to do with a condition.
+        SortedSet<String> nonTests = new TreeSet<>(provenNonTests.getOrDefault(task, new TreeSet<>()));
+        TestTaskSetup setup = input.testTasks().get(task);
+        nonTests.removeIf(test -> setup != null && setup.filterLeavesOut(test, head.classes().keySet()));
         known.get(task).addAll(nonTests);
         if (!nonTests.isEmpty()) {
             mayNotRun.computeIfAbsent(task, key -> new TreeSet<>()).addAll(nonTests);
@@ -718,7 +725,13 @@ public final class ImpactSelector {
         for (String test : known.get(task)) {
             List<String> path = new ArrayList<>(reason.path());
             path.add(NodeIds.testNode(test));
-            choose(test, reason.code(), "All tests of " + task + " run. " + reason.message(), List.copyOf(path));
+            if (!chosen.containsKey(test)) {
+                chosen.put(test, new Reason(reason.code(), NodeIds.testNode(test), "All tests of " + task + " run. "
+                        + reason.message(), List.copyOf(path)));
+                chosenOnlyIn.put(test, new HashSet<>(Set.of(task)));
+            } else if (chosenOnlyIn.containsKey(test)) {
+                chosenOnlyIn.get(test).add(task);
+            }
         }
     }
 
@@ -886,6 +899,10 @@ public final class ImpactSelector {
         known.forEach((task, tests) -> {
             SortedMap<String, TestCounts> recorded = baseline.inventory().getOrDefault(task, new TreeMap<>());
             for (String test : tests) {
+                if (chosenOnlyIn.getOrDefault(test, Set.of()).contains(task)) {
+                    // It runs in this task already, and what this task lacks is no reason for another one.
+                    continue;
+                }
                 TestCounts counts = recorded.get(test);
                 if (counts == null) {
                     choose(test, "NEW_TEST", "The baseline has no result of it.", List.of(NodeIds.testNode(test)));
@@ -902,7 +919,12 @@ public final class ImpactSelector {
 
     private void choose(String test, String code, String message, List<String> path) {
         if (known.values().stream().anyMatch(tests -> tests.contains(test))) {
-            chosen.putIfAbsent(test, new Reason(code, NodeIds.testNode(test), message, path));
+            Reason reason = new Reason(code, NodeIds.testNode(test), message, path);
+            if (chosenOnlyIn.remove(test) == null) {
+                chosen.putIfAbsent(test, reason);
+            } else {
+                chosen.put(test, reason);
+            }
         }
     }
 
@@ -910,7 +932,8 @@ public final class ImpactSelector {
         SortedMap<String, SortedSet<String>> result = new TreeMap<>();
         known.forEach((task, tests) -> {
             SortedSet<String> selected = new TreeSet<>(tests);
-            selected.retainAll(chosen.keySet());
+            selected.removeIf(test -> !chosen.containsKey(test)
+                    || chosenOnlyIn.containsKey(test) && !chosenOnlyIn.get(test).contains(task));
             result.put(task, selected);
         });
         return result;
