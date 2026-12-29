@@ -65,8 +65,7 @@ The gate xref:escalations.adoc#late-results[follows a `CompletableFuture`] and f
 * asynchronous types that it does not know, such as the `Future` of Vert.x or Vavr, a Kotlin `ReceiveChannel`, and a `DeferredResult` or `WebAsyncTask` that does not come from a controller
 * an object that only holds a future or a publisher in a field or a collection
 * a method without a result that starts work on another thread, and a `Supplier` that computes its value once, when it is first asked
-* a method whose result is kept and that gets it from a request to your own application, or from the running test, without waiting: it sends the request and does something else until the answer is there, or it takes something from a queue or a field that was made before it began to wait
-* a method whose result is kept and that attaches an action to a `CompletableFuture` which the running test or a request completes before the method waits for it. If the method returns a `CompletableFuture` itself, the gate sees it
+* a kept value that a running test, a request, or a scheduled task makes, if it begins to make it before the code that keeps it waits for it, also if that code waits later until the value arrives. Examples: a value that is handed over through a queue or a field, a request to your own application that is sent without waiting for the answer, and an action on a `CompletableFuture` that another thread completes. If the code that keeps the value returns a `CompletableFuture` itself, the gate sees it
 
 +
 *What to do:* add the path of the code that makes such a value to `alwaysFullRun`.

@@ -1039,13 +1039,14 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
   went aside in this test class belongs to the window too (`whatRanBeforeAWindowReturnsAFutureBelongsToIt`).
 
 Every other thread counts as before, that of an executor or of another server for example
-(`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. Three cases are known gaps, each only for code
-that runs while the thread of the window does not wait: a window that sends a request to the application itself, does
-something else until the code of the request has run, and then keeps the answer (or that writes the request to a socket
-with code of the project, in the moment between the request and the wait); a window that gets data that a running
-request or the test has put into a queue or a field before the window waits for it (or is about to hand over); and a
-window that attaches an action to a future which the test or a request completes before the window waits for the action,
-and that returns no future itself.
+(`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. One gap is known, in three forms: a test, a
+request, or a scheduled call can enter a method that makes a kept value before the thread of the window is seen waiting
+for it. The time of the entry counts, so the method can be missed even if that thread waits later until the value
+arrives. The forms are a value that is handed over through a queue or a field; a request that the window sends to the
+application itself, if it does something else until the code of the request has begun (or writes the request to a socket
+with code of the project, in the moment between the request and the wait); and an action that the window attaches to a
+future, which the other thread completes, if the window returns no future itself. For the user, `alwaysFullRun` is the
+way out.
 
 No callbacks are:
 
