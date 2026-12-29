@@ -208,7 +208,7 @@ final class BootRules {
         return pageRanAtBoot(baseline.bootMethods(), page);
     }
 
-    private static boolean pageRanAtBoot(SortedMap<String, SortedSet<String>> boot, String page) {
+    static boolean pageRanAtBoot(SortedMap<String, SortedSet<String>> boot, String page) {
         String name = page.replace('.', '/');
         SortedSet<String> methods = boot.get(name);
         return methods != null && !methods.equals(ONLY_INITIALIZED) || nestedRanAtBoot(boot, name);
@@ -219,7 +219,7 @@ final class BootRules {
         return ranAtBoot(baseline.bootMethods(), type);
     }
 
-    private static boolean ranAtBoot(SortedMap<String, SortedSet<String>> boot, String type) {
+    static boolean ranAtBoot(SortedMap<String, SortedSet<String>> boot, String type) {
         String name = type.replace('.', '/');
         return boot.containsKey(name) || nestedRanAtBoot(boot, name);
     }

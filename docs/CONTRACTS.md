@@ -1754,6 +1754,10 @@ changed (condition 1 above) and that has no trace or ran at boot, and at a file 
    rule 5. This holds for the changed classes to which a rule for startup code applies, and for every changed class if
    `BOOT_READS_CLASSES` applies. Not covered: a value that one test made with the change, and that the initializer of a second class read
    in another test, and a path through a class that ran nowhere and that code only looks at by reflection.
+   The text of a page is no such state (**Changed**): the recording decides about it for the tests of the other tasks as if the
+   tasks that run completely did not exist. It has to be a page that the start of no context of the other tasks rendered or
+   could read as text, and then it is no reason for their context tests either
+   (`pageThatRanAtTheBootOfOneTaskSelectsInOthersOnlyWhatRenderedIt`).
 
 The message says what the test did, for example `It ran a.X in the recording, which depends on a.Y, and a.Y changed. More
 than method bodies changed in it.`, and `path` leads from the change to the class where the walk ended, and to the test.

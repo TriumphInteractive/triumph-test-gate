@@ -517,6 +517,7 @@ public final class ImpactSelector {
         // is left of the complete walk is a change that no recording can answer for.
         ReverseClosure.Reached connected = graph.withOwners(starts);
         ReverseClosure.Reached complete = connected;
+        ReverseClosure.Reached connectedAtBoot = connected;
         SortedMap<String, RecordedWalk.Found> reached = new TreeMap<>();
         ReverseClosure.Reached inspected = graph.withOwners(Set.of());
         ReverseClosure.Reached inspectedNested = inspected;
@@ -547,7 +548,7 @@ public final class ImpactSelector {
                 }
             }
             for (String node : fileNodes) {
-                String page = recording.pageOf(node);
+                String page = recording.pageOf(node, bootTasks.keySet());
                 String rendered = recording.renderedPage(node);
                 if (rendered != null) {
                     otherPages.put(node, rendered);
@@ -558,6 +559,17 @@ public final class ImpactSelector {
                 } else if (page != null) {
                     whyConnected.put(node, "It refers to other pages, tags, or controllers than before");
                 }
+            }
+            if (!bootTasks.isEmpty() && !decidedPages.isEmpty()) {
+                // The contexts of the other tasks rendered none of these pages, and nothing at their start read one.
+                Set<String> others = new TreeSet<>(fileNodes);
+                others.addAll(classNodes);
+                if (seenByReaders != null) {
+                    others.add(NodeIds.PROJECT_CLASSES);
+                }
+                others.addAll(opaque);
+                others.removeAll(decidedPages.keySet());
+                connectedAtBoot = graph.withOwners(others);
             }
             Set<String> unanswered = new TreeSet<>(opaque);
             unanswered.add(NodeIds.PROJECT_CLASSES);
@@ -661,7 +673,7 @@ public final class ImpactSelector {
         });
         bootTasks.forEach(this::chooseTask);
         if (!bootTasks.isEmpty()) {
-            chooseContextTests(rules, bootTasks.keySet(), connected);
+            chooseContextTests(rules, bootTasks.keySet(), connectedAtBoot);
         }
         for (Reason reason : boot) {
             if (!bootTasks.isEmpty() && BootRules.OF_A_TASK.contains(reason.code())) {

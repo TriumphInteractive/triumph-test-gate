@@ -837,6 +837,37 @@ class ImpactSelectorTest {
         assertTrue(!selection.selectedTests().get(":test").contains("p.ATest"));
     }
 
+    /** The controller refers to the page, and ran in a test and at the start of a context that did not render it. */
+    @Test
+    void pageThatRanAtTheBootOfOneTaskSelectsInOthersOnlyWhatRenderedIt() {
+        addViews();
+        base.test(":it", "p/OtherWebTest");
+        ran(":it", "p.OtherWebTest");
+        coverage.put("p.OtherWebTest", set("p/OtherWebTest"));
+        coverage.put("p.ATest", set("p/ATest", CONTROLLER));
+        coverage.put("p.BTest", set("p/BTest", "gsp_order_row"));
+        contextTests.add("p.ATest");
+        boot.clear();
+        bootIn(":test", CONTROLLER, "<init>()V", "show()V");
+        bootIn(":it", "gsp_order_row", "run()V");
+        changed(ROW);
+        assertEquals(set("p.BTest"), select().selectedTests().get(":test"));
+        assertEquals(set("p.OtherWebTest", "p.WebTest"), select().selectedTests().get(":it"));
+
+        // It also runs at the start of a context of the task, so nothing is left to decide.
+        bootIn(":test", "gsp_order_row", "run()V");
+        full("BOOT_VIEW_CHANGED");
+        // Only its constructor: that is no reason for the whole task, and the recording does not decide either.
+        boot.remove("gsp_order_row");
+        bootIn(":it", "gsp_order_row", "run()V");
+        bootIn(":test", "gsp_order_row", "<init>()V");
+        full("BOOT_VIEW_CHANGED");
+
+        bodyChanges = BodyChanges.GRAPH;
+        taskBoot.get(":test").remove("gsp_order_row");
+        assertEquals(set("p.ATest", "p.BTest"), select().selectedTests().get(":test"));
+    }
+
     @Test
     void readerOfClassesAtTheBootOfOneTaskRunsThatTask() {
         base.production("p/Reader", "<init>()V=1").edge("class:p/Reader", NodeIds.PROJECT_CLASSES, EdgeKinds.SCANS);

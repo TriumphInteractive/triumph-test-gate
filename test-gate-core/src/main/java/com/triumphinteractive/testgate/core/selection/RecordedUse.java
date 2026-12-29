@@ -15,7 +15,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
@@ -107,13 +109,29 @@ public final class RecordedUse {
      * @return the name of the class, or {@code null}
      */
     public String pageOf(String fileNode) {
+        return pageOf(fileNode, Set.of());
+    }
+
+    /** @param whole the test tasks that run completely: what ran at the start of their contexts is no question any more */
+    String pageOf(String fileNode, Set<String> whole) {
         String page = renderedPage(fileNode);
+        SortedMap<String, SortedSet<String>> boot = whole.isEmpty() ? coverage.bootMethods() : bootOutside(whole);
         if (page == null
                 || !pageReaders.of(fileNode).stream().allMatch(type -> tests.contains(type) || seen.contains(type))
-                || pageReaders.usersOf(fileNode).stream().anyMatch(type -> BootRules.ranAtBoot(coverage, type))) {
+                || pageReaders.usersOf(fileNode).stream().anyMatch(type -> BootRules.ranAtBoot(boot, type))) {
             return null;
         }
-        return BootRules.pageRanAtBoot(coverage, page) ? null : page;
+        return BootRules.pageRanAtBoot(boot, page) ? null : page;
+    }
+
+    private SortedMap<String, SortedSet<String>> bootOutside(Set<String> whole) {
+        SortedMap<String, SortedSet<String>> result = new TreeMap<>();
+        coverage.taskBoot().forEach((task, methods) -> {
+            if (!whole.contains(task)) {
+                methods.forEach((type, names) -> result.computeIfAbsent(type, key -> new TreeSet<>()).addAll(names));
+            }
+        });
+        return result;
     }
 
     /**
