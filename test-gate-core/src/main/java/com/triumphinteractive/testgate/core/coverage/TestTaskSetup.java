@@ -93,9 +93,12 @@ public record TestTaskSetup(SortedMap<String, String> discovery, SortedSet<Strin
             return false;
         }
         Collection<ClassInfo> members = family.get();
-        return !members.isEmpty() && members.stream().allMatch(info -> Stream.of(test, info.name().replace('/', '.'))
-                .allMatch(name -> members(info).allMatch(member -> includes.stream()
-                        .noneMatch(pattern -> matches(pattern, name + member)))));
+        // A nested class can inherit a method, so each name goes with each member.
+        List<String> suffixes = members.stream().flatMap(TestTaskSetup::members).distinct().toList();
+        return !members.isEmpty()
+                && Stream.concat(Stream.of(test), members.stream().map(info -> info.name().replace('/', '.')))
+                .allMatch(name -> suffixes.stream().allMatch(member -> includes.stream()
+                        .noneMatch(pattern -> matches(pattern, name + member))));
     }
 
     /** What a report can add to the name of the class: nothing, or a member. */

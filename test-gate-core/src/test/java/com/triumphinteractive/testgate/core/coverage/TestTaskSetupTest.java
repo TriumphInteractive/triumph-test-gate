@@ -51,6 +51,10 @@ class TestTaskSetupTest {
                 type("a/OrderTest", List.of("the PriceTest"), List.of()))) {
             assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, order)));
         }
+        // A nested class inherits the method, and the pattern names the nested class too.
+        assertFalse(leavesOut("a.OrderTest", "[\"*Cases.*PriceTest\"]", "[]", classes(price,
+                type("a/OrderTest", List.of(), List.of()), type("a/OrderTest$Cases", List.of(), List.of()),
+                type("a/OrderTestBase", List.of(), List.of("discountPriceTest()V")))));
         // Nothing is known about the class.
         assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price)));
         assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, type("a/OrderTest", List.of(), List.of()),

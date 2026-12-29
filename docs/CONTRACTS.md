@@ -1020,8 +1020,8 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
 - the thread of an open window can be waiting for it. The recorder looks at the state and the stack of that thread
   (`aRequestThatTheWindowMayWaitForBelongsToIt`):
   - It is parked, blocked, or asleep: yes.
-  - It waits in the network code of the JDK: yes. With an HTTP client (the list is in `OpenWindows`), only if the work
-    of the other thread began after the window opened: a request that began before is no answer to a call of the window.
+  - It waits in the network code of the JDK: yes, also if the work of the other thread began before the window. A test
+    can be the server that answers, and the client of a broker gets what any thread sends.
   - It is anywhere in a client (a class with `client` in its name, OkHttp, the network code of the JDK): yes, if the
     work of the other thread began after the window opened.
   - Between the code of the JDK and that of the project it is in the driver of a relational database (the list is in

@@ -19,12 +19,6 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 final class OpenWindows {
 
     private static final int MOST = 64;
-    /**
-     * Clients that wait for an answer to their own request. Any other one can wait for a message, which a thread sends
-     * whose work began before.
-     */
-    private static final List<String> HTTP = List.of("sun.net.www.", "jdk.internal.net.http.", "org.apache.http.",
-            "org.apache.hc.", "okhttp3.", "org.apache.commons.httpclient.");
     /** To ask for a stack takes time. After so many questions, the rest of the work counts for the windows. */
     private static final int QUESTIONS = 1000;
     private static final int QUESTIONS_OF_A_TEST = 10_000;
@@ -176,7 +170,7 @@ final class OpenWindows {
     /**
      * Whether the thread can be waiting for what the current thread does.
      *
-     * @param later the current thread began after the window: a request that began before is no answer to a call of it
+     * @param later the current thread began after the window, so it can be the answer to a call that is about to wait
      */
     static boolean mayWaitFor(Thread owner, boolean later) {
         Thread.State before = owner.getState();
@@ -187,20 +181,17 @@ final class OpenWindows {
     /** @param stack the innermost call first */
     static boolean mayWait(StackTraceElement[] stack, boolean waiting, boolean later) {
         boolean network = false;
-        boolean http = false;
         for (StackTraceElement frame : stack) {
             String type = frame.getClassName();
             if (!startsWith(JDK, type)) {
                 if (startsWith(DATABASES, type)) {
                     return false;
                 }
-                http |= startsWith(HTTP, type);
                 break;
             }
-            http |= startsWith(HTTP, type);
             network |= startsWith(NETWORK, type);
         }
-        return network ? later || !http : waiting || later && isInClient(stack);
+        return network || waiting || later && isInClient(stack);
     }
 
     /** Between the end of a request and the wait for its answer, a client is in its own code for a moment. */
