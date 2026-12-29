@@ -1020,18 +1020,19 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
 - the thread of an open window can be waiting for it. The recorder looks at the state and the stack of that thread
   (`aRequestThatTheWindowMayWaitForBelongsToIt`):
   - It is parked, blocked, or asleep: yes.
-  - It waits in the network code of the JDK, or is anywhere in a client (a class with `client` in its name, OkHttp, the
-    network code of the JDK): yes, if the work of the other thread began after the window opened. A request that began
-    before is no answer to a call of the window.
+  - It waits in the network code of the JDK: yes. With an HTTP client (the list is in `OpenWindows`), only if the work
+    of the other thread began after the window opened: a request that began before is no answer to a call of the window.
+  - It is anywhere in a client (a class with `client` in its name, OkHttp, the network code of the JDK): yes, if the
+    work of the other thread began after the window opened.
   - Between the code of the JDK and that of the project it is in the driver of a relational database (the list is in
-    `OpenWindows`): no. The client of a store with queues or messages, such as Redis, is not on the list, because a
+    `OpenWindows`): no, also if it reads from the network. The client of a store with queues or messages, such as Redis, is not on the list, because a
     request can answer through the store.
   - It has no stack: yes.
 
   The question is asked again for each call, because the thread may begin to wait at any time
   (`whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits`,
-  `aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer`). After 1000 questions, the rest of the work belongs to
-  the window (`afterManyQuestionsTheRestOfARequestBelongsToTheWindow`);
+  `aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer`). After 1000 questions in a request, or 10,000 in a test class,
+  the rest belongs to the window (`afterManyQuestionsTheRestOfARequestBelongsToTheWindow`);
 - a window returns a `CompletableFuture` or another asynchronous result, complete or not. Its value can come from an
   action that the window attached to something that the test or a request completed, on their thread. Then all that
   went aside in this test class belongs to the window too (`whatRanBeforeAWindowReturnsAFutureBelongsToIt`).

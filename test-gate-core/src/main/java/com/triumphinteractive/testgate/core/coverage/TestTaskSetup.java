@@ -4,7 +4,7 @@ import com.triumphinteractive.testgate.core.graph.ClassInfo;
 import com.triumphinteractive.testgate.core.json.CanonicalJson;
 import com.triumphinteractive.testgate.core.selection.StrictObject;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -12,6 +12,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -77,42 +78,32 @@ public record TestTaskSetup(SortedMap<String, String> discovery, SortedSet<Strin
      * {@code *} and end with the name of a class can say so here: any other one may mean a method. Gradle compares each
      * pattern with the name of a class and a method too, so an included name must not be how a member of the test ends.
      *
-     * @param classes by internal name
+     * @param names  internal names of all classes
+     * @param family the classes that decide which tests the class has
      */
-    public boolean filterLeavesOut(String test, Map<String, ClassInfo> classes) {
+    public boolean filterLeavesOut(String test, Set<String> names, Supplier<Collection<ClassInfo>> family) {
         List<String> excludes = patterns("filter.excludePatterns");
         List<String> includes = patterns("filter.includePatterns");
-        Set<String> names = classes.keySet();
-        String internal = test.replace('.', '/');
         if (excludes.stream().anyMatch(pattern -> namesClass(pattern, names) && matches(pattern, test))) {
             // Only the name of the class itself was compared here.
-            return names.stream().noneMatch(name -> name.startsWith(internal + "$")
-                    && classes.get(name).annotations().contains("org/junit/jupiter/api/Nested"));
+            return family.get().stream().noneMatch(info -> info.annotations().contains("org/junit/jupiter/api/Nested"));
         }
         if (includes.isEmpty() || !includes.stream()
                 .allMatch(pattern -> namesClass(pattern, names) && !matches(pattern, test))) {
             return false;
         }
-        for (String name : names) {
-            if ((name.equals(internal) || name.startsWith(internal + "$"))
-                    && members(name, classes, new HashSet<>()).anyMatch(member -> includes.stream()
-                            .anyMatch(pattern -> matches(pattern, name.replace('/', '.') + member)))) {
-                return false;
-            }
-        }
-        return true;
+        Collection<ClassInfo> members = family.get();
+        return !members.isEmpty() && members.stream().allMatch(info -> Stream.of(test, info.name().replace('/', '.'))
+                .allMatch(name -> members(info).allMatch(member -> includes.stream()
+                        .noneMatch(pattern -> matches(pattern, name + member)))));
     }
 
-    /** What a report can add to the name of the class: nothing, or a member that it has or inherits in the project. */
-    private static Stream<String> members(String name, Map<String, ClassInfo> classes, Set<String> seen) {
-        ClassInfo info = classes.get(name);
-        if (info == null || !seen.add(name)) {
-            return Stream.empty();
-        }
+    /** What a report can add to the name of the class: nothing, or a member. */
+    private static Stream<String> members(ClassInfo info) {
         return Stream.of(Stream.of(""), info.methodDigests().keySet().stream()
                         .map(method -> "." + method.substring(0, method.indexOf('('))),
-                info.spockFeatures().stream().map(feature -> "." + feature), info.fields().stream().map(field -> "." + field),
-                info.supertypes().stream().flatMap(type -> members(type, classes, seen))).flatMap(part -> part);
+                info.spockFeatures().stream().map(feature -> "." + feature), info.fields().stream().map(field -> "." + field))
+                .flatMap(part -> part);
     }
 
     /** The plugin writes a sorted JSON array. Anything else says nothing. */

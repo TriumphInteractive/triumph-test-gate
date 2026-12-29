@@ -26,13 +26,21 @@ class OpenWindowsTest {
     }
 
     @Test
-    void whoWaitsForTheNetworkMayWaitOnlyForWorkThatBeganLater() {
+    void whoWaitsForAnAnswerFromAServerMayWaitOnlyForWorkThatBeganLater() {
         for (boolean waiting : new boolean[] {false, true}) {
             for (String type : new String[] {"sun.nio.ch.NioSocketImpl", "jdk.internal.net.http.HttpClientImpl"}) {
-                assertTrue(waits(waiting, true, "java.lang.Object", type, "org.client.Http", "app.Report"));
-                assertFalse(waits(waiting, false, "java.lang.Object", type, "org.client.Http", "app.Report"));
+                assertTrue(waits(waiting, true, "java.lang.Object", type, "org.apache.http.Buffer", "app.Report"));
+                assertFalse(waits(waiting, false, "java.lang.Object", type, "org.apache.http.Buffer", "app.Report"));
             }
+            assertFalse(waits(waiting, false, "sun.nio.ch.NioSocketImpl", "sun.net.www.http.HttpClient", "app.Report"));
         }
+    }
+
+    /** A client of a broker or of a store, or code of the project with a socket. */
+    @Test
+    void whoReadsAnythingElseFromTheNetworkMayWaitForAnyWork() {
+        assertTrue(waits(false, false, "sun.nio.ch.NioSocketImpl", "redis.clients.jedis.Connection", "app.Report"));
+        assertTrue(waits(false, false, "sun.nio.ch.SocketChannelImpl", "app.Report"));
     }
 
     @Test

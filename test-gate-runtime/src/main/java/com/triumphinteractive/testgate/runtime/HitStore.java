@@ -4,7 +4,6 @@ import java.lang.ref.PhantomReference;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -46,8 +45,11 @@ final class HitStore {
     private Segment segment = new Segment();
     /** The segment for threads that have nothing to do with the windows of the current one, or null. */
     private Segment aside;
-    /** What went to earlier segments aside while the windows of now were open. */
-    private final BitSet asideBefore = new BitSet();
+    /**
+     * The earlier arrays of what went aside while the windows of now were open. Not their content: a thread that has read
+     * one of them may write to it later.
+     */
+    private final List<boolean[]> asideBefore = new ArrayList<>();
     private OpenWindows windows;
 
     HitStore() {
@@ -155,14 +157,10 @@ final class HitStore {
     private void publish(Hits hits) {
         if (aside != null && (aside.paused == null || aside.paused.entered.length < methods.size())) {
             if (aside.paused != null) {
+                asideEnds(aside);
                 retire(aside.paused, aside);
             }
-            Hits larger = new Hits(methods.size() + SPARE);
-            if (aside.paused != null) {
-                // For join, which looks only at the last array.
-                System.arraycopy(aside.paused.entered, 0, larger.entered, 0, aside.paused.entered.length);
-            }
-            pause(aside, larger);
+            pause(aside, new Hits(methods.size() + SPARE));
         }
         hits.windows = windows;
         hits.aside = aside == null ? null : aside.paused;
@@ -171,13 +169,9 @@ final class HitStore {
 
     /** Another segment aside follows, and the windows stay open. */
     synchronized void asideEnds(Segment ended) {
-        if (ended.paused != null) {
-            boolean[] entered = ended.paused.entered;
-            for (int id = 0; id < entered.length; id++) {
-                if (entered[id]) {
-                    asideBefore.set(id);
-                }
-            }
+        // Two arrays are equal only if they are the same.
+        if (ended.paused != null && !asideBefore.contains(ended.paused.entered)) {
+            asideBefore.add(ended.paused.entered);
         }
     }
 
@@ -190,14 +184,7 @@ final class HitStore {
         if (lastAside != null) {
             asideEnds(lastAside);
         }
-        boolean[] entered = MethodEntry.current.entered;
-        for (int id = asideBefore.nextSetBit(0); id >= 0; id = asideBefore.nextSetBit(id + 1)) {
-            if (id < entered.length) {
-                entered[id] = true;
-            } else {
-                segment.entered.set(id);
-            }
-        }
+        asideBefore.forEach(entered -> copy(new Retired(entered, segment)));
     }
 
     /** The segment will not be current again. */

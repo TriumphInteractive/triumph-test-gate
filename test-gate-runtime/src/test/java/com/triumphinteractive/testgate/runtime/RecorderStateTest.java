@@ -3,6 +3,7 @@ package com.triumphinteractive.testgate.runtime;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
@@ -1888,13 +1889,13 @@ class RecorderStateTest {
         recorder.contextUsed();
         during(BootRecorder.CALLBACKS, Wait.FOR_A_THREAD, () -> onAThread(() -> request(() -> run("a/Awaited"))));
         during(BootRecorder.CALLBACKS, Wait.FOR_THE_NETWORK, () -> onAThread(() -> request(() -> run("a/Asked"))));
-        // It began before the window, so it cannot be an answer to it.
+        // It began before the window, but it can write to what the window reads.
         CountDownLatch began = new CountDownLatch(1);
         CountDownLatch go = new CountDownLatch(1);
         Thread request = new Thread(() -> request(() -> {
             began.countDown();
             await(go);
-            run("a/Earlier");
+            run("a/Before");
         }));
         request.start();
         await(began);
@@ -1904,7 +1905,7 @@ class RecorderStateTest {
         });
         recorder.testFinished("a.One");
 
-        assertEquals(Set.of("a/Awaited", "a/Asked"), ((Map<?, ?>) shard().get("boot")).keySet());
+        assertEquals(Set.of("a/Awaited", "a/Asked", "a/Before"), ((Map<?, ?>) shard().get("boot")).keySet());
     }
 
     /** The same method runs before the thread of the window waits, and again while it does. */
@@ -2015,6 +2016,38 @@ class RecorderStateTest {
         recorder.testFinished("a.One");
 
         assertEquals(Set.of("a/Value", "a/Later"), ((Map<?, ?>) shard().get("boot")).keySet());
+    }
+
+    /** A thread decides where its hit belongs, and the arrays are replaced by larger ones before it writes. */
+    @Test
+    void aLateHitBeforeAWindowReturnsAFutureBelongsToIt() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        run("a/Value");
+        CountDownLatch made = new CountDownLatch(1);
+        CountDownLatch opened = new CountDownLatch(1);
+        Thread owner = new Thread(() -> {
+            recorder.keepStarted(BootRecorder.CALLBACKS);
+            opened.countDown();
+            await(made);
+            recorder.keepOthers();
+            recorder.keepFinished(BootRecorder.CALLBACKS);
+        });
+        owner.start();
+        await(opened);
+        Hits aside = MethodEntry.current.aside;
+        int value = id("a/Late");
+        for (int i = 0; i < 9_000; i++) {
+            id("a/Many" + i);
+        }
+        assertNotSame(aside, MethodEntry.current.aside);
+        aside.entered[value] = true;
+        made.countDown();
+        join(owner);
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Late", Set.of("run()V")), shard().get("boot"));
+        assertEquals(Map.of("a.One", Set.of("a/Value", "a/Late")), shard().get("tests"));
     }
 
     /** A thread that asks too often is not worth more questions. */

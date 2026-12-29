@@ -621,12 +621,15 @@ public final class ContextLoads {
             recorder.containerMade(call.window, result);
         }
         String type = Asynchronous.typeOf(result);
+        boolean own = result.getClass() == CompletableFuture.class;
+        // Asked first: what completes it after this question is seen by the action below, and what did before by keepOthers.
+        boolean complete = own ? ((CompletableFuture<?>) result).isDone() : type == null || Asynchronous.isComplete(result);
         if (type != null || result instanceof CompletableFuture) {
             recorder.keepOthers();
         }
-        if (result.getClass() == CompletableFuture.class) {
+        if (own) {
             CompletableFuture<?> future = (CompletableFuture<?>) result;
-            if (!future.isDone()) {
+            if (!complete) {
                 List<String> windows = enclosingWindows(thread, call);
                 if (windows.size() == 1) {
                     String window = windows.getFirst();
@@ -645,7 +648,7 @@ public final class ContextLoads {
             }
             return;
         }
-        if (type == null || Asynchronous.isComplete(result)) {
+        if (complete) {
             return;
         }
         recorder.uncertainIfKept(source(where, callback) + (callback ? "" : subject(thread, call))

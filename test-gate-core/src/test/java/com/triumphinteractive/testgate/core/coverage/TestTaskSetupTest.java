@@ -50,10 +50,9 @@ class TestTaskSetupTest {
         for (ClassInfo order : List.of(type("a/OrderTest", List.of(), List.of("discountPriceTest()V")),
                 type("a/OrderTest", List.of("the PriceTest"), List.of()))) {
             assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, order)));
-            ClassInfo below = new ClassInfo("a/LaterTest", null, "", new TreeMap<>(), new TreeSet<>(Set.of("a/OrderTest")),
-                    new TreeSet<>(), false, true, false, new TreeSet<>(), null, new TreeSet<>());
-            assertFalse(leavesOut("a.LaterTest", includes, "[]", classes(price, order, below)));
         }
+        // Nothing is known about the class.
+        assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price)));
         assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, type("a/OrderTest", List.of(), List.of()),
                 type("a/OrderTest$PriceTest", List.of(), List.of()))));
         assertTrue(leavesOut("a.OrderTest", includes, "[]", classes(price, type("a/OrderTest", List.of(), List.of()))));
@@ -88,6 +87,7 @@ class TestTaskSetupTest {
         if (includes != null) {
             discovery.putAll(Map.of("filter.includePatterns", includes, "filter.excludePatterns", excludes));
         }
-        return new TestTaskSetup(discovery, new TreeSet<>(), List.of()).filterLeavesOut(test, classes);
+        return new TestTaskSetup(discovery, new TreeSet<>(), List.of()).filterLeavesOut(test, classes.keySet(),
+                () -> classes.values().stream().filter(info -> info.name().startsWith("a/OrderTest")).toList());
     }
 }
