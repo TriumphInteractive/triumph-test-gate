@@ -228,6 +228,10 @@ Reactive callbacks and caches::
 If test classes share a context, a cached method that returns a `Mono`, or a reactive callback that the gate does not know, can make every recording fail. Without a baseline, every run is a full run. The gate knows some methods of WebFlux and of reactive Spring Security that are fine. +
 *What to do:* see xref:escalations.adoc#late-results[results that arrive later] and xref:troubleshooting.adoc#uncertain-async[the ways out].
 
+GSPs that no test opens, or that a test reads as text::
+If no test rendered a page, its name decides: an edit of `error.gsp` selects the tests that ran a class with the word `error`. A class with a constant that contains `.gsp` or `grails-app/views` counts as a reader of every page that it names. If such a class, also a test class, has code that counts as startup code, an edit of one of these pages can run xref:escalations.adoc#startup-code[all tests of its test task]. +
+*What to do:* nothing. For a page that is edited often, a test that opens it lets the recording decide in the first case.
+
 Startup code that reads classes::
 If code that runs during startup scans the classes of the project, every changed class runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_READS_CLASSES[`BOOT_READS_CLASSES`]). +
 *What to do:* see the entry of that code.
