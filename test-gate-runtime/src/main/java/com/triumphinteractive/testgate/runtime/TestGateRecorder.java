@@ -150,6 +150,16 @@ public final class TestGateRecorder implements BootRecorder {
         }
     }
 
+    @Override
+    public void keepContinues(String container) {
+        run(recorder -> recorder.keepContinues(container));
+    }
+
+    @Override
+    public void keepCompleted(String container) {
+        run(recorder -> recorder.keepCompleted(container));
+    }
+
     /** A context really booted, as opposed to a boot window around a mere restart. Only for the statistics. */
     @Override
     public void contextBooted() {

@@ -79,12 +79,14 @@ dependencies {
     jacocoOldAgent 'org.jacoco:org.jacoco.agent:0.8.13:runtime'
 }
 
-def librariesOfOperations = { String spring, String boot, String jackson, String oldJackson, String grails ->
+def librariesOfOperations = { String spring, String boot, String jackson, String oldJackson, String grails,
+                             String tomcat ->
     ['core', 'beans', 'aop', 'context', 'context-support', 'web', 'test', 'messaging'].collect {
         "org.springframework:spring-$it:$spring"
     } + ["org.springframework.boot:spring-boot:$boot", "tools.jackson.core:jackson-databind:$jackson",
          "com.fasterxml.jackson.core:jackson-databind:$oldJackson",
          "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0',
+         "org.apache.tomcat.embed:tomcat-embed-core:$tomcat",
          // Both lanes of Spring Boot manage this version.
          'org.hibernate.validator:hibernate-validator:9.1.6.Final']
 }
@@ -103,8 +105,8 @@ def librariesOfContracts = { String spring, String security, String data, String
 
 dependencies {
     librariesOfOperations(libs.versions.springFramework.get(), libs.versions.springBoot.get(), '3.1.5', '2.21.9',
-            '8.1.1').each { operationLibraries it }
-    librariesOfOperations('7.1.0', '4.2.0', '3.3.1', '2.23.1', '9.0.0-M1').each { operationNextLibraries it }
+            '8.1.1', '11.0.27').each { operationLibraries it }
+    librariesOfOperations('7.1.0', '4.2.0', '3.3.1', '2.23.1', '9.0.0-M1', '11.0.30').each { operationNextLibraries it }
     // Spring Security and Spring Data Commons as Spring Boot 4.1.3 and 4.2.0 manage them.
     librariesOfContracts(libs.versions.springFramework.get(), '7.1.3', '4.1.3', '5.1.4', '8.1.1').each {
         contractLibraries it

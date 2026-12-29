@@ -1,9 +1,13 @@
 package com.triumphinteractive.testgate.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.BitSet;
@@ -12,8 +16,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.FutureTask;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -1824,6 +1830,227 @@ class RecorderStateTest {
         recorder.testFinished("a.One");
 
         assertEquals(3, uncertain().size(), uncertain().toString());
+    }
+
+    /** A request that runs at the same time is nothing that the window of another thread could keep. */
+    @Test
+    void whatARequestRunsIsNoPartOfTheWindowOfAnotherThread() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        for (String window : List.of(BootRecorder.CALLBACKS, BootRecorder.KEPT, "container")) {
+            if (window.equals("container")) {
+                recorder.containerStarted(window);
+            }
+            during(window, Wait.NOT, () -> onAThread(() -> request(() -> run("a/Request"))));
+            assertEquals(Map.of(), shard().get("boot"), window);
+        }
+        // The thread itself opens one too.
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> {
+            recorder.keepStarted(BootRecorder.CALLBACKS);
+            run("a/Own");
+            recorder.keepFinished(BootRecorder.CALLBACKS);
+            run("a/Request");
+        })));
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Own", Set.of("run()V")), shard().get("boot"));
+        assertEquals(Map.of("a.One", Set.of("a/Request", "a/Own")), shard().get("tests"));
+    }
+
+    /** Nothing says for whom any other thread works. */
+    @Test
+    void whatAnyOtherThreadRunsBelongsToTheWindow() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> run("a/Worker")));
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Worker", Set.of("run()V")), shard().get("boot"));
+    }
+
+    @Test
+    void whatTheTestRunsIsNoPartOfTheWindowOfAnotherThread() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> run("a/InTest"));
+        assertEquals(Map.of(), shard().get("boot"));
+        during(BootRecorder.CALLBACKS, Wait.FOR_A_THREAD, () -> run("a/Awaited"));
+        recorder.testFinished("a.One");
+        // No test class runs, so the thread can be doing anything.
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> run("a/Between"));
+
+        assertEquals(Set.of("a/Awaited", "a/Between"), ((Map<?, ?>) shard().get("boot")).keySet());
+    }
+
+    @Test
+    void aRequestThatTheWindowMayWaitForBelongsToIt() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        during(BootRecorder.CALLBACKS, Wait.FOR_A_THREAD, () -> onAThread(() -> request(() -> run("a/Awaited"))));
+        during(BootRecorder.CALLBACKS, Wait.FOR_THE_NETWORK, () -> onAThread(() -> request(() -> run("a/Asked"))));
+        // It began before the window, so it cannot be an answer to it.
+        CountDownLatch began = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        Thread request = new Thread(() -> request(() -> {
+            began.countDown();
+            await(go);
+            run("a/Earlier");
+        }));
+        request.start();
+        await(began);
+        during(BootRecorder.CALLBACKS, Wait.FOR_THE_NETWORK, () -> {
+            go.countDown();
+            join(request);
+        });
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Awaited", "a/Asked"), ((Map<?, ?>) shard().get("boot")).keySet());
+    }
+
+    /** The same method runs before the thread of the window waits, and again while it does. */
+    @Test
+    void whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch end = new CountDownLatch(1);
+        AtomicBoolean wait = new AtomicBoolean();
+        Thread owner = new Thread(() -> {
+            recorder.keepStarted(BootRecorder.CALLBACKS);
+            opened.countDown();
+            while (!wait.get()) {
+                Thread.onSpinWait();
+            }
+            await(end);
+            recorder.keepFinished(BootRecorder.CALLBACKS);
+        });
+        owner.start();
+        await(opened);
+        onAThread(() -> request(() -> {
+            run("a/Awaited");
+            run("a/Before");
+            wait.set(true);
+            while (owner.getState() != Thread.State.WAITING) {
+                Thread.onSpinWait();
+            }
+            run("a/Awaited");
+        }));
+        end.countDown();
+        join(owner);
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Awaited", Set.of("run()V")), shard().get("boot"));
+        assertEquals(Map.of("a.One", Set.of("a/Awaited", "a/Before")), shard().get("tests"));
+    }
+
+    /** The window of a future has no thread that could be asked, and a boot starts whatever it likes. */
+    @Test
+    void aRequestDuringABootOrTheWindowOfAFutureBelongsToIt() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        recorder.keepContinues(BootRecorder.CALLBACKS);
+        onAThread(() -> request(() -> run("a/Future")));
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> run("a/Both"))));
+        recorder.keepCompleted(BootRecorder.CALLBACKS);
+        recorder.keepStarted(BootRecorder.KEPT);
+        recorder.keepContinues(BootRecorder.KEPT);
+        recorder.keepFinished(BootRecorder.KEPT);
+        onAThread(() -> request(() -> run("a/Rest")));
+        recorder.keepCompleted(BootRecorder.KEPT);
+        recorder.bootStarted("context");
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> run("a/Boot"))));
+        recorder.bootFinished("context");
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> run("a/After"))));
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Future", "a/Both", "a/Rest", "a/Boot"), ((Map<?, ?>) shard().get("boot")).keySet());
+        assertEquals(Set.of(), uncertain());
+    }
+
+    /** The arrays grow while the window is open, and the test class ends in the middle of a request. */
+    @Test
+    void noHitOfARequestIsLost() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> {
+            run("a/First");
+            for (int i = 0; i < 9_000; i++) {
+                id("a/Many" + i);
+            }
+            run("a/Last");
+        })));
+        recorder.testFinished("a.One");
+        recorder.testStarted("a.Two");
+        recorder.contextUsed();
+        during(BootRecorder.KEPT, Wait.NOT, () -> onAThread(() -> request(() -> run("a/Last"))));
+        recorder.testFinished("a.Two");
+
+        assertEquals(Map.of("a.One", Set.of("a/First", "a/Last"), "a.Two", Set.of("a/Last")), shard().get("tests"));
+        assertEquals(Map.of(), shard().get("boot"));
+    }
+
+    private enum Wait {
+        NOT, FOR_A_THREAD, FOR_THE_NETWORK
+    }
+
+    /** Runs the action while another thread has the window open. */
+    private void during(String window, Wait wait, Runnable action) throws Exception {
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch end = new CountDownLatch(1);
+        AtomicBoolean ended = new AtomicBoolean();
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                Socket client = new Socket(server.getInetAddress(), server.getLocalPort());
+                Socket answer = server.accept()) {
+            Thread owner = new Thread(() -> {
+                recorder.keepStarted(window);
+                opened.countDown();
+                if (wait == Wait.FOR_A_THREAD) {
+                    await(end);
+                } else if (wait == Wait.FOR_THE_NETWORK) {
+                    assertDoesNotThrow(() -> client.getInputStream().read());
+                } else {
+                    while (!ended.get()) {
+                        Thread.onSpinWait();
+                    }
+                }
+                recorder.keepFinished(window);
+            });
+            owner.start();
+            await(opened);
+            while (wait == Wait.FOR_A_THREAD && owner.getState() != Thread.State.WAITING
+                    || wait == Wait.FOR_THE_NETWORK && Stream.of(owner.getStackTrace())
+                            .noneMatch(frame -> frame.getClassName().startsWith("sun.nio.ch."))) {
+                Thread.onSpinWait();
+            }
+            action.run();
+            ended.set(true);
+            end.countDown();
+            answer.getOutputStream().write(1);
+            join(owner);
+        }
+    }
+
+    private static void request(Runnable action) {
+        ContextLoads.workStarted("");
+        try {
+            action.run();
+        } finally {
+            ContextLoads.workFinished("");
+        }
+    }
+
+    private static void onAThread(Runnable action) {
+        Thread thread = new Thread(action);
+        thread.start();
+        join(thread);
+    }
+
+    private static void join(Thread thread) {
+        assertDoesNotThrow(() -> thread.join());
+    }
+
+    private static void await(CountDownLatch latch) {
+        assertDoesNotThrow(() -> latch.await());
     }
 
     private static final String KEPT_VERSION = "Another version of class a/Old was compiled at run time, and it was "

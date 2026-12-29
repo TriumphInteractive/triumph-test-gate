@@ -334,7 +334,7 @@ Three setups make this much wider:
 
 * *A context that a test makes and does not close*, or an application that a test starts and leaves running, if anything still reaches it or one of its beans when the next test class starts: a static field, a thread, or a shutdown hook. While it lives, every later test class counts as its user, so the callbacks of all of them count as startup. The recording writes a line that begins with `Test Gate: a bean factory or an application context` and names the test class to the error output of the tests, which is in the test report. Close what a test opens, for example with try-with-resources.
 * *Results that arrive later.* See <<late-results>>.
-* *Slow lazy beans on background threads.* While such a bean is created, code that other threads run counts as startup too.
+* *Slow lazy beans on background threads.* While such a bean is created, code that other threads run counts as startup too. The thread of the test, requests that Tomcat handles, and `@Scheduled` methods are exceptions: they count only if the creation can be waiting for them. With another server than Tomcat, its requests count.
 
 [#late-results]
 ==== Results That Arrive Later
@@ -344,7 +344,7 @@ A method can return before its result exists: it returns a future or a publisher
 [cols="2,3",options="header"]
 |===
 |The method returns |What the gate does
-|A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more tests of that task (or more full runs)
+|A `CompletableFuture` |It follows the future until it completes. The code that runs in the meantime, on any thread, counts as startup, also a load on a background thread, as an asynchronous Caffeine cache does it. A future that never completes keeps this up until the end of the recording, which only means more tests of that task (or more full runs)
 |A `Future` of the JDK that is already done |Nothing. The result exists
 |Another asynchronous result: `Mono`, `Flux`, and every other Reactive Streams publisher, `Flow` and `Deferred` of Kotlin, the types of RxJava and Mutiny, a `Future` of Guava, Netty, or Scala, or a Grails `Promise` |It can't follow the result. If a framework may keep it, xref:troubleshooting.adoc#uncertain-async[the recording fails as uncertain], so there is no baseline, and every run is a full run
 |===

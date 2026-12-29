@@ -1,0 +1,223 @@
+package com.triumphinteractive.testgate.runtime;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
+/**
+ * The threads that have a keep window open, and which other thread cannot be a part of one.
+ *
+ * <p>A window can hand its work to any thread, so what other threads run while it is open belongs to it. Two kinds of
+ * threads are busy with something that has a beginning of its own: the thread that runs the test class, and one that
+ * handles a request or a scheduled call, see {@link #workStarted}. Nobody hands them a task in the middle of it. What
+ * they run belongs to the window of another thread only if that thread can be waiting for it, so its stack is asked.
+ *
+ * <p>Opening and closing is guarded by the lock of {@link RecorderState}. {@link #target} takes no lock, because every
+ * method of the project may call it with any lock of the application: a window that ends at that moment has got what it
+ * was waiting for.
+ */
+final class OpenWindows {
+
+    private static final int MOST = 64;
+    private static final List<String> JDK = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.");
+    private static final List<String> NETWORK = List.of("sun.nio.ch.", "java.net.", "sun.net.", "jdk.internal.net.",
+            "sun.security.ssl.");
+    /** Clients of a database or a store. What they wait for is no request to the application. */
+    private static final List<String> STORES = List.of("org.postgresql.", "com.mysql.", "org.mariadb.", "oracle.jdbc.",
+            "oracle.net.", "com.microsoft.sqlserver.", "com.ibm.db2.", "org.h2.", "org.hsqldb.", "org.apache.derby.",
+            "org.sqlite.", "com.zaxxer.hikari.", "io.lettuce.", "redis.clients.", "com.mongodb.");
+
+    /**
+     * Something with a beginning of its own that a thread does: how deep the thread is in it, and since when. Only that
+     * thread changes it.
+     */
+    private static final class Work {
+        private int depth;
+        private long since;
+        /** The places of the windows whose thread was in no client after this began, so it did not ask for this. */
+        private long notAsked;
+
+        private void start() {
+            since = System.nanoTime();
+            notAsked = 0;
+        }
+    }
+
+    private static final ThreadLocal<Work> WORK = ThreadLocal.withInitial(Work::new);
+
+    private final AtomicReferenceArray<Thread> threads = new AtomicReferenceArray<>(MOST);
+    private final AtomicLongArray since = new AtomicLongArray(MOST);
+    /** No thread is at or above this index. */
+    private volatile int end;
+    /** Windows of which nobody knows the thread: that of a future, and those for which there is no place. */
+    private int unknown;
+    private volatile Thread testThread;
+    private volatile Work testWork;
+
+    /** The current thread begins to handle a request, or a call that a timer makes. */
+    static void workStarted() {
+        Work work = WORK.get();
+        if (work.depth++ == 0) {
+            work.start();
+        }
+    }
+
+    static void workFinished() {
+        Work work = WORK.get();
+        if (work.depth > 0) {
+            work.depth--;
+        }
+    }
+
+    /** The current thread runs a test class. */
+    void testStarted() {
+        Work work = new Work();
+        work.start();
+        testWork = work;
+        testThread = Thread.currentThread();
+    }
+
+    void testFinished() {
+        testThread = null;
+    }
+
+    /** The current thread has opened a window and will close it. */
+    void open() {
+        for (int i = 0; i < MOST; i++) {
+            if (threads.get(i) == null) {
+                since.set(i, System.nanoTime());
+                threads.set(i, Thread.currentThread());
+                if (i >= end) {
+                    end = i + 1;
+                }
+                return;
+            }
+        }
+        unknown++;
+    }
+
+    /** The current thread closes its last window. */
+    void close() {
+        Thread self = Thread.currentThread();
+        for (int i = end - 1; i >= 0; i--) {
+            if (threads.get(i) == self) {
+                threads.set(i, null);
+                while (end > 0 && threads.get(end - 1) == null) {
+                    end--;
+                }
+                return;
+            }
+        }
+        closeUnknown();
+    }
+
+    void openUnknown() {
+        unknown++;
+    }
+
+    void closeUnknown() {
+        if (unknown > 0) {
+            unknown--;
+        }
+    }
+
+    /** Whether each open window has a thread that can be asked. */
+    boolean known() {
+        return unknown == 0;
+    }
+
+    /**
+     * Where a hit of the current thread belongs.
+     *
+     * @param hits those of the open windows
+     * @return the same, or {@link Hits#aside} if the thread does something that is no part of any of them
+     */
+    Hits target(Hits hits, int id) {
+        Hits aside = hits.aside;
+        if (aside == null || id >= aside.entered.length) {
+            return hits;
+        }
+        Thread self = Thread.currentThread();
+        Work work = self == testThread ? testWork : WORK.get();
+        if (self != testThread && work.depth == 0) {
+            return hits;
+        }
+        int count = end;
+        for (int i = 0; i < count; i++) {
+            if (threads.get(i) == self) {
+                return hits;
+            }
+        }
+        // Asked for each call, also of a method that was no part of the window before: the thread may wait by now.
+        for (int i = 0; i < count; i++) {
+            Thread owner = threads.get(i);
+            if (owner != null) {
+                boolean later = (work.notAsked & 1L << i) == 0 && work.since - since.get(i) >= 0;
+                if (mayWaitFor(owner, later)) {
+                    return hits;
+                }
+                if (later) {
+                    // A call that it makes from now on is answered by work that begins later.
+                    work.notAsked |= 1L << i;
+                }
+            }
+        }
+        return aside;
+    }
+
+    /**
+     * Whether the thread can be waiting for what the current thread does.
+     *
+     * @param later the current thread began after the window, and the thread of the window may have asked for it: a
+     *     request that began before is no answer to a call of it
+     */
+    static boolean mayWaitFor(Thread owner, boolean later) {
+        Thread.State before = owner.getState();
+        if (!later && !isWaiting(before)) {
+            return false;
+        }
+        StackTraceElement[] stack = owner.getStackTrace();
+        return stack.length == 0 || mayWait(stack, isWaiting(before) || isWaiting(owner.getState()), later);
+    }
+
+    /** @param stack the innermost call first */
+    static boolean mayWait(StackTraceElement[] stack, boolean waiting, boolean later) {
+        boolean network = false;
+        for (StackTraceElement frame : stack) {
+            String type = frame.getClassName();
+            if (!startsWith(JDK, type)) {
+                if (startsWith(STORES, type)) {
+                    return false;
+                }
+                break;
+            }
+            network |= startsWith(NETWORK, type);
+        }
+        return network ? later : waiting || later && isInClient(stack);
+    }
+
+    /** Between the end of a request and the wait for its answer, a client is in its own code for a moment. */
+    private static boolean isInClient(StackTraceElement[] stack) {
+        for (StackTraceElement frame : stack) {
+            String type = frame.getClassName();
+            if (type.contains("client") || type.contains("Client") || type.startsWith("okhttp3.")
+                    || startsWith(NETWORK, type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWaiting(Thread.State state) {
+        return state != Thread.State.RUNNABLE;
+    }
+
+    private static boolean startsWith(List<String> prefixes, String name) {
+        for (int i = 0; i < prefixes.size(); i++) {
+            if (name.startsWith(prefixes.get(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

@@ -40,6 +40,15 @@ interface BootRecorder {
 
     void keepFinished(String container);
 
+    /** One more window of the container begins, which some thread ends with {@link #keepCompleted}: that of a future. */
+    default void keepContinues(String container) {
+        keepStarted(container);
+    }
+
+    default void keepCompleted(String container) {
+        keepFinished(container);
+    }
+
     void contextBooted();
 
     void contextEvicted();

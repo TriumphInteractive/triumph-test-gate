@@ -207,7 +207,17 @@ enum Operation {
     /** Grails remembers which URL mapping matches an address. Runs only when it does not know. */
     URL_MAPPING("org/grails/web/mapping/DefaultUrlMappingsHolder", "matchMapping",
             "(Lgrails/web/mapping/UrlMapping;*)Lgrails/web/mapping/UrlMappingInfo;", true, Check.OWNER,
-            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT));
+            new Entry("keptStarted", 0), new Entry("keepFinished", Entry.RESULT)),
+    /**
+     * Tomcat handles a request, with all filters. No window: what the thread runs is no part of a window that another
+     * thread has open, unless that one may wait for it.
+     */
+    REQUEST("org/apache/catalina/connector/CoyoteAdapter", "service",
+            "(Lorg/apache/coyote/Request;Lorg/apache/coyote/Response;)V", false, Check.NONE,
+            new Entry("workStarted", 0), new Entry("workFinished", 0)),
+    /** The same for a method that Spring calls by the clock. */
+    SCHEDULED("org/springframework/scheduling/support/ScheduledMethodRunnable", "run", "()V", false, Check.NONE,
+            new Entry("workStarted", 0), new Entry("workFinished", 0));
 
     /** Which check needs the operation. */
     enum Check {

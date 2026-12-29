@@ -43,6 +43,9 @@ final class HitStore {
     private final Map<Reference<Hits>, Retired> retired = new HashMap<>();
     private final ReferenceQueue<Hits> unreachable = new ReferenceQueue<>();
     private Segment segment = new Segment();
+    /** The segment for threads that have nothing to do with the windows of the current one, or null. */
+    private Segment aside;
+    private OpenWindows windows;
 
     HitStore() {
         MethodEntry.current = new Hits(SPARE);
@@ -95,7 +98,9 @@ final class HitStore {
         }
         if (methods.size() > MethodEntry.current.entered.length) {
             retire(MethodEntry.current, segment);
-            MethodEntry.current = new Hits(methods.size() + SPARE);
+            publish(new Hits(methods.size() + SPARE));
+        } else if (aside != null && methods.size() > aside.paused.entered.length) {
+            publish(MethodEntry.current);
         }
         return result;
     }
@@ -106,14 +111,25 @@ final class HitStore {
 
     /** Pauses the current segment and continues with the given one, which may have been current before. */
     synchronized void switchTo(Segment next) {
-        if (next == segment) {
+        switchTo(next, null, null);
+    }
+
+    /**
+     * The same, with another segment for the hits that the open windows say are none of theirs.
+     *
+     * @param nextAside a segment that is not the next one, or null
+     */
+    synchronized void switchTo(Segment next, Segment nextAside, OpenWindows open) {
+        if (next == segment && nextAside == aside) {
             return;
         }
-        segment.paused = MethodEntry.current;
-        if (!segment.listed) {
-            segment.listed = true;
-            pausing.add(segment);
+        aside = nextAside == next ? null : nextAside;
+        windows = aside == null ? null : open;
+        if (next == segment) {
+            publish(MethodEntry.current);
+            return;
         }
+        pause(segment, MethodEntry.current);
         segment = next;
         Hits hits = next.paused;
         next.paused = null;
@@ -121,7 +137,28 @@ final class HitStore {
             retire(hits, next);
             hits = null;
         }
-        MethodEntry.current = hits != null ? hits : new Hits(methods.size() + SPARE);
+        publish(hits != null ? hits : new Hits(methods.size() + SPARE));
+    }
+
+    private void pause(Segment pausedSegment, Hits hits) {
+        pausedSegment.paused = hits;
+        if (!pausedSegment.listed) {
+            pausedSegment.listed = true;
+            pausing.add(pausedSegment);
+        }
+    }
+
+    /** The segment aside pauses in the usual way, and other threads write to its array meanwhile. */
+    private void publish(Hits hits) {
+        if (aside != null && (aside.paused == null || aside.paused.entered.length < methods.size())) {
+            if (aside.paused != null) {
+                retire(aside.paused, aside);
+            }
+            pause(aside, new Hits(methods.size() + SPARE));
+        }
+        hits.windows = windows;
+        hits.aside = aside == null ? null : aside.paused;
+        MethodEntry.current = hits;
     }
 
     /** The segment will not be current again. */

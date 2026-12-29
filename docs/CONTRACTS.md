@@ -882,6 +882,7 @@ run time (`BeanFactory`, `ConfigurableApplicationContext`). And it names the che
 | `SERIALIZER`, `DESERIALIZER`, `SERIALIZER_2`, `DESERIALIZER_2` | `SerializationContext` and `deser.DeserializerCache` of Jackson 3, `SerializerProvider` and `deser.DeserializerCache` of Jackson 2 | `_createAndCache*` | object: the serializer or the deserializer of a type |
 | `SERIALIZER`, `DESERIALIZER_CONTEXT`, `SERIALIZER_2`, `DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2` | `SerializationContext` and `DeserializationContext` of Jackson 3, `SerializerProvider`, `DeserializationContext`, and `deser.BasicDeserializerFactory` of Jackson 2 | `handle*Contextualization`, `findTypeSerializer`, `findTypeDeserializer`, and for Jackson 3 `findPropertyTypeSerializer`, `findPropertyTypeDeserializer`, `findPropertyContentTypeDeserializer` | object: what Jackson asks after it has a serializer or a deserializer and then keeps with the one that asked: which one to use for a property or a root value (`createContextual`), and the resolver of the type ids of a base type |
 | `URL_MAPPING` | `DefaultUrlMappingsHolder` of Grails | `matchMapping(UrlMapping, ...)UrlMappingInfo` | object: which mapping matches an address, with the constraints that it asked |
+| `REQUEST`, `SCHEDULED` (**New**) | `CoyoteAdapter` of Tomcat, `ScheduledMethodRunnable` of Spring | `service(Request, Response)V`, `run()V` | no window: what the thread does has a beginning of its own ("Other threads during a window" below) |
 
 A row with a class is observed only as a whole (**Changed**): the class must have a method for **each** method name
 of the row, and each such method must contain every call inside of it that the row needs (`Inside.required`). One
@@ -892,7 +893,8 @@ renames one of several methods, or a call inside of a method, does not go half o
 `findPropertyTypeSerializer` renamed in Jackson). `OperationTest` asks the same question about the class files of the
 lowest and of the newest versions that the tests use (Spring Framework 7.0.11 and 7.1.0, Spring Boot 4.1.3 and 4.2.0,
 Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6, the URL mappings of Grails 8.1.1 and
-9.0.0-M1, Servlet API 6.1.0), and fails if a row is not observed there. The exceptions are explicit in the table:
+9.0.0-M1, Servlet API 6.1.0, Tomcat 11.0.27 and 11.0.30), and fails if a row is not observed there. The exceptions are
+explicit in the table:
 
 - Two calls inside are not required, because the recorder is on the safe side without them: a `loadContext` without
   the question to the context cache is a boot each time, and a `getObjectFromFactoryBean` without an answer about the
@@ -905,9 +907,9 @@ Jackson 3.1.5 and 3.3.1, Jackson 2.21.9 and 2.23.1, Hibernate Validator 9.1.6, t
   framework loads, the checks below still require that every class that declares such a method was observed.
 
 The rows `SERIALIZER_2`, `DESERIALIZER_CONTEXT_2`, `DESERIALIZER_TYPE_2`, `JCACHE_RESULT`, `OTHER_ARGUMENT_RESOLVER`,
-and `FORMAT_PARSER` are tested in this way only; the others also have a test with test classes that share what is
-kept (`RecordedBootTest`). `URL_MAPPING` has the mutant `tracking-code-rule` of the Grails sample, and the veto of a
-cache entry has the mutant `samples-run-low-sooner` of the Spring sample.
+`FORMAT_PARSER`, `REQUEST`, and `SCHEDULED` are tested in this way only; the others also have a test with test classes
+that share what is kept (`RecordedBootTest`). `URL_MAPPING` has the mutant `tracking-code-rule` of the Grails sample,
+and the veto of a cache entry has the mutant `samples-run-low-sooner` of the Spring sample.
 
 Details that follow from the rules:
 
@@ -1003,6 +1005,37 @@ open windows, or the test class that runs, uses a context at the end. A hit with
 ran before the first test class or in a boot, and neither is a hit in a window if no test class since the last moment
 without an open window uses a context: what is carried ends with the last window. Otherwise the library
 object is taken to end with the test class that made it, and the hits stay with the test classes.
+
+**Other threads during a window (New).** A window can hand its work to any thread, so what other threads run while it
+is open belongs to it. Two kinds of threads are the exception, because they are busy with something that has a beginning
+of its own, and nobody hands them a task in the middle of it: the thread that runs the test class, and a thread inside
+of `REQUEST` or `SCHEDULED`. Without the exception, a suite whose application gets requests from a browser has much of
+the code of its requests in the boot set, only because some callback was open on another thread at that moment. A hit
+of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfTheWindowOfAnotherThread`,
+`whatTheTestRunsIsNoPartOfTheWindowOfAnotherThread`), unless one of these holds (`OpenWindows`):
+
+- the thread has a window open itself;
+- a context boots, or a window is open whose thread is not known: that of a future, or one more than the 64 for which
+  there is a place (`aRequestDuringABootOrTheWindowOfAFutureBelongsToIt`);
+- the thread of an open window can be waiting for it. The recorder looks at the state and the stack of that thread
+  (`aRequestThatTheWindowMayWaitForBelongsToIt`):
+  - It is parked, blocked, or asleep: yes.
+  - It waits in the network code of the JDK, or is anywhere in a client (a class with `client` in its name, OkHttp, the
+    network code of the JDK): yes, if the work of the other thread began after the window opened. A request that began
+    before is no answer to a call of the window.
+  - Between the code of the JDK and that of the project it is in the client of a database or of a store (the list is in
+    `OpenWindows`): no.
+  - It has no stack: yes.
+
+  The question is asked again for each call, because the thread may begin to wait at any time
+  (`whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits`). Only one answer is remembered, for the rest of the work: the
+  thread was in no client after the work began, so it did not ask for this work.
+
+Every other thread counts as before, that of an executor or of another server for example
+(`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. Two cases are known gaps: a window that sends a
+request to the application itself without a wait, does something else until the code of the request has run, and
+then keeps the answer; and a window that asks again and again, without a wait, for data that a running request or the
+test puts into a queue or a field.
 
 No callbacks are:
 
@@ -1154,9 +1187,10 @@ Cost, which is precision only:
   it at startup, as for every bean of a boot.
 - A test that makes a context and leaves it open when its class ends puts the making of it into the boot set if anything
   still reaches the context or what it made (rule 3), a shutdown hook for example. Close it.
-- While a window of something that is kept is open, code that tests run on other threads is in the boot set too. A slow
-  lazy bean that a background thread creates can therefore add methods that have nothing to do with it, and two
-  recordings of such a suite may differ. That can only escalate more.
+- While a window of something that is kept is open, code that runs on other threads is in the boot set too, except that
+  of the test and of requests that the window does not wait for ("Other threads during a window" above). A slow lazy
+  bean that a background thread creates can therefore add methods that have nothing to do with it, and two recordings of
+  such a suite may differ. That can only escalate more.
 - An edit of a callback that is not on the list, or of anything that it calls, runs all tests of the test tasks whose
   test classes share a context and ran it. A callback that wraps much code puts all of it into the boot set: a `UserDetailsService`,
   an `AttributeConverter`.
@@ -1456,6 +1490,8 @@ public final class TestGateRecorder {
     public void containerFollows(String container, String other); // shares the fate of the other one; null: kept
     public void keepStarted(String container);     // a window that also stays with the running test classes
     public void keepFinished(String container);
+    public void keepContinues(String container);   // one more window, without a thread that could be asked: a future
+    public void keepCompleted(String container);   // the end of it, on any thread
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
     public void contextEvicted();                  // stats only
     public void contextUsed();                     // marks the running test class, or both neighbors of a gap

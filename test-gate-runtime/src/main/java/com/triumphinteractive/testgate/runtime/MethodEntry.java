@@ -15,7 +15,14 @@ public final class MethodEntry {
         Hits hits = current;
         boolean[] entered = hits.entered;
         if (!entered[id]) {
-            entered[id] = true;
+            OpenWindows windows = hits.windows;
+            if (windows == null) {
+                entered[id] = true;
+            } else {
+                Hits target = windows.target(hits, id);
+                target.entered[id] = true;
+                Reference.reachabilityFence(target);
+            }
         }
         // HitStore drops an array only after its Hits is unreachable, which must not happen before the write above.
         Reference.reachabilityFence(hits);

@@ -281,6 +281,15 @@ public final class ContextLoads {
         }
     }
 
+    /** A server begins to handle a request, or a timer calls a method: see {@link OpenWindows}. */
+    public static void workStarted(String where) {
+        OpenWindows.workStarted();
+    }
+
+    public static void workFinished(String where) {
+        OpenWindows.workFinished();
+    }
+
     /** An object of a framework, which nothing sees end, begins to make something that it keeps. */
     public static void keptStarted(String where) {
         ContextLoads loads = current;
@@ -617,15 +626,15 @@ public final class ContextLoads {
                 List<String> windows = enclosingWindows(thread, call);
                 if (windows.size() == 1) {
                     String window = windows.getFirst();
-                    recorder.keepStarted(window);
-                    future.whenComplete((value, error) -> recorder.keepFinished(window));
+                    recorder.keepContinues(window);
+                    future.whenComplete((value, error) -> recorder.keepCompleted(window));
                 } else {
                     for (String window : windows) {
-                        recorder.keepStarted(window);
+                        recorder.keepContinues(window);
                     }
                     future.whenComplete((value, error) -> {
                         for (String window : windows) {
-                            recorder.keepFinished(window);
+                            recorder.keepCompleted(window);
                         }
                     });
                 }

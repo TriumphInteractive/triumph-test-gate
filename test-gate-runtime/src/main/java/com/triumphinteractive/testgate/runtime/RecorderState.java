@@ -78,6 +78,9 @@ final class RecorderState {
      * and close for every call of a callback, so their switch must cost nothing.
      */
     private final Segment[] known = new Segment[4];
+    /** The segment without any window, for the threads that no window waits for. */
+    private Segment unguarded;
+    private final OpenWindows windows = new OpenWindows();
     /**
      * The containers that no test class has outlived yet, with the segments that wait for their fate. Destroyed before
      * a test class ends, a container was made by that class for itself. Every other one is kept: by a context cache, by
@@ -464,6 +467,9 @@ final class RecorderState {
             }
         }
         startedTests.add(testClass);
+        if (openTests.size() == 1) {
+            windows.testStarted();
+        }
         begin();
     }
 
@@ -495,6 +501,9 @@ final class RecorderState {
             }
             forget(credit -> credit.tests.contains(testClass));
             lastTest = testClass;
+            if (openTests.isEmpty()) {
+                windows.testFinished();
+            }
             begin();
         }
         return notes;
@@ -600,7 +609,7 @@ final class RecorderState {
         if (freshForAll.remove(container)) {
             freshForAll.add(other);
         }
-        Arrays.fill(known, null);
+        forgetKnown();
         List<WeakReference<Object>> own = objects.get(container);
         List<WeakReference<Object>> ofOther = objects.get(other);
         if (own == null) {
@@ -626,12 +635,26 @@ final class RecorderState {
     }
 
     synchronized void keepStarted(String container) {
+        boolean known = windows.known();
+        windows.open();
+        started(container, known != windows.known());
+    }
+
+    /** The same window goes on without its thread, until {@link #keepCompleted} on any thread. */
+    synchronized void keepContinues(String container) {
+        boolean first = windows.known();
+        windows.openUnknown();
+        started(container, first);
+    }
+
+    /** @param again the threads of the windows are not known any more, so the segment aside is not one either */
+    private void started(String container, boolean again) {
         if (BootRecorder.CALLBACKS.equals(container)) {
-            if (openCallbacks++ == 0) {
+            if (openCallbacks++ == 0 || again) {
                 toggle();
             }
         } else if (BootRecorder.KEPT.equals(container)) {
-            if (openObjects++ == 0) {
+            if (openObjects++ == 0 || again) {
                 toggle();
             }
         } else {
@@ -646,6 +669,17 @@ final class RecorderState {
     }
 
     synchronized void keepFinished(String container) {
+        boolean known = windows.known();
+        windows.close();
+        ended(container, known != windows.known());
+    }
+
+    synchronized void keepCompleted(String container) {
+        windows.closeUnknown();
+        ended(container, windows.known());
+    }
+
+    private void ended(String container, boolean again) {
         if (BootRecorder.CALLBACKS.equals(container) && openCallbacks > 0) {
             if (--openCallbacks == 0) {
                 boolean hadCarried = callbackFromTheStart || !carriedCallbackOpeners.isEmpty();
@@ -656,9 +690,11 @@ final class RecorderState {
                 } else {
                     toggle();
                 }
+            } else if (again) {
+                toggle();
             }
         } else if (BootRecorder.KEPT.equals(container) && openObjects > 0) {
-            if (--openObjects == 0) {
+            if (--openObjects == 0 || again) {
                 toggle();
             }
         } else if (openKeeps.remove(container)) {
@@ -768,7 +804,7 @@ final class RecorderState {
 
     /** Ends the running segment and continues with the one for what is open now. */
     private void begin() {
-        Arrays.fill(known, null);
+        forgetKnown();
         resume();
     }
 
@@ -778,9 +814,28 @@ final class RecorderState {
         if (segment == null) {
             resume();
         } else {
-            store.switchTo(segment);
+            store.switchTo(segment, aside(), windows);
             running = segment;
         }
+    }
+
+    private void forgetKnown() {
+        Arrays.fill(known, null);
+        unguarded = null;
+    }
+
+    /**
+     * Where the hits of other threads belong that no open window can be waiting for: to the test class alone. A boot
+     * is no such window. It takes long, starts what it likes, and the test class waits for it.
+     */
+    private Segment aside() {
+        if (!openBoots.isEmpty() || openKeeps.isEmpty() && openCallbacks == 0 && openObjects == 0 || !windows.known()) {
+            return null;
+        }
+        if (unguarded == null) {
+            unguarded = segment(false, null, Set.of(), false, Set.of(), false);
+        }
+        return unguarded;
     }
 
     private int combination() {
@@ -803,14 +858,25 @@ final class RecorderState {
                 ? Set.copyOf(carriedCallbackOpeners) : Set.of();
         // Nothing says who else uses what an object keeps, so only what ran in the window tells that it was used.
         boolean usedIfEntered = credited && !kept && object;
-        boolean gap = credited && openTests.isEmpty();
-        Set<String> tests = !credited ? Set.of()
-                : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
         if (credited && kept) {
             // Also a test class that starts while the window is open.
             contextUsed();
         }
-        Segment current = reusable.computeIfAbsent(new Credit(boot, cause, gap, tests, waiting, callbackCredit,
+        Segment current = segment(boot, cause, waiting, callbackCredit, openers, usedIfEntered);
+        store.switchTo(current, aside(), windows);
+        running = current;
+        known[combination()] = current;
+        closing.forEach(store::close);
+        closing.clear();
+    }
+
+    private Segment segment(boolean boot, String cause, Set<String> waiting, boolean callbackCredit, Set<String> openers,
+            boolean usedIfEntered) {
+        boolean credited = openBoots.isEmpty();
+        boolean gap = credited && openTests.isEmpty();
+        Set<String> tests = !credited ? Set.of()
+                : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
+        return reusable.computeIfAbsent(new Credit(boot, cause, gap, tests, waiting, callbackCredit,
                 openers, usedIfEntered), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
@@ -829,22 +895,17 @@ final class RecorderState {
             }
             return segment;
         });
-        store.switchTo(current);
-        running = current;
-        known[combination()] = current;
-        closing.forEach(store::close);
-        closing.clear();
     }
 
     /** The segments of these credits get no more hits. {@link #begin} must follow. */
     private void forget(Predicate<Credit> credits) {
-        Arrays.fill(known, null);
+        forgetKnown();
         reusable.entrySet().removeIf(entry -> credits.test(entry.getKey()) && closing.add(entry.getValue()));
     }
 
     /** The fate of a container is known, and with it what its segments are. {@link #begin} must follow. */
     private void settle(String container, boolean kept) {
-        Arrays.fill(known, null);
+        forgetKnown();
         left.remove(container);
         if (freshForAll.remove(container) && kept) {
             // Spring never asks the factory of its error codes again. The constructor of a translator is in the boot set, and
