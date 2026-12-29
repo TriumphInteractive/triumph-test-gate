@@ -1023,19 +1023,26 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
   - It waits in the network code of the JDK, or is anywhere in a client (a class with `client` in its name, OkHttp, the
     network code of the JDK): yes, if the work of the other thread began after the window opened. A request that began
     before is no answer to a call of the window.
-  - Between the code of the JDK and that of the project it is in the client of a database or of a store (the list is in
-    `OpenWindows`): no.
+  - Between the code of the JDK and that of the project it is in the driver of a relational database (the list is in
+    `OpenWindows`): no. The client of a store with queues or messages, such as Redis, is not on the list, because a
+    request can answer through the store.
   - It has no stack: yes.
 
   The question is asked again for each call, because the thread may begin to wait at any time
-  (`whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits`). Only one answer is remembered, for the rest of the work: the
-  thread was in no client after the work began, so it did not ask for this work.
+  (`whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits`,
+  `aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer`). After 1000 questions, the rest of the work belongs to
+  the window (`afterManyQuestionsTheRestOfARequestBelongsToTheWindow`);
+- a window returns a `CompletableFuture` or another asynchronous result, complete or not. Its value can come from an
+  action that the window attached to something that the test or a request completed, on their thread. Then all that
+  went aside in this test class belongs to the window too (`whatRanBeforeAWindowReturnsAFutureBelongsToIt`).
 
 Every other thread counts as before, that of an executor or of another server for example
-(`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. Two cases are known gaps: a window that sends a
-request to the application itself without a wait, does something else until the code of the request has run, and
-then keeps the answer; and a window that asks again and again, without a wait, for data that a running request or the
-test puts into a queue or a field.
+(`whatAnyOtherThreadRunsBelongsToTheWindow`): only Tomcat has the row. Three cases are known gaps, each only for code
+that runs while the thread of the window does not wait: a window that sends a request to the application itself, does
+something else until the code of the request has run, and then keeps the answer (or that writes the request to a socket
+with code of the project, in the moment between the request and the wait); a window that asks again and again for data
+that a running request or the test puts into a queue or a field; and a window that attaches an action to a future which
+the test or a request completes before the window waits for the action, and that returns no future itself.
 
 No callbacks are:
 
@@ -1492,6 +1499,7 @@ public final class TestGateRecorder {
     public void keepFinished(String container);
     public void keepContinues(String container);   // one more window, without a thread that could be asked: a future
     public void keepCompleted(String container);   // the end of it, on any thread
+    public void keepOthers();                      // what went aside is theirs too: a window returns a future
     public void contextBooted();                   // stats only: a real boot, not a window around a restart
     public void contextEvicted();                  // stats only
     public void contextUsed();                     // marks the running test class, or both neighbors of a gap

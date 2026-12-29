@@ -4,6 +4,7 @@ import java.lang.ref.PhantomReference;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +46,8 @@ final class HitStore {
     private Segment segment = new Segment();
     /** The segment for threads that have nothing to do with the windows of the current one, or null. */
     private Segment aside;
+    /** What went to earlier segments aside while the windows of now were open. */
+    private final BitSet asideBefore = new BitSet();
     private OpenWindows windows;
 
     HitStore() {
@@ -154,11 +157,47 @@ final class HitStore {
             if (aside.paused != null) {
                 retire(aside.paused, aside);
             }
-            pause(aside, new Hits(methods.size() + SPARE));
+            Hits larger = new Hits(methods.size() + SPARE);
+            if (aside.paused != null) {
+                // For join, which looks only at the last array.
+                System.arraycopy(aside.paused.entered, 0, larger.entered, 0, aside.paused.entered.length);
+            }
+            pause(aside, larger);
         }
         hits.windows = windows;
         hits.aside = aside == null ? null : aside.paused;
         MethodEntry.current = hits;
+    }
+
+    /** Another segment aside follows, and the windows stay open. */
+    synchronized void asideEnds(Segment ended) {
+        if (ended.paused != null) {
+            boolean[] entered = ended.paused.entered;
+            for (int id = 0; id < entered.length; id++) {
+                if (entered[id]) {
+                    asideBefore.set(id);
+                }
+            }
+        }
+    }
+
+    synchronized void windowsEnd() {
+        asideBefore.clear();
+    }
+
+    /** What went aside belongs to the current segment too. */
+    synchronized void join(Segment lastAside) {
+        if (lastAside != null) {
+            asideEnds(lastAside);
+        }
+        boolean[] entered = MethodEntry.current.entered;
+        for (int id = asideBefore.nextSetBit(0); id >= 0; id = asideBefore.nextSetBit(id + 1)) {
+            if (id < entered.length) {
+                entered[id] = true;
+            } else {
+                segment.entered.set(id);
+            }
+        }
     }
 
     /** The segment will not be current again. */

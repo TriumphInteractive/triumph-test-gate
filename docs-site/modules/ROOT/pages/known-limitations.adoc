@@ -66,6 +66,7 @@ The gate xref:escalations.adoc#late-results[follows a `CompletableFuture`] and f
 * an object that only holds a future or a publisher in a field or a collection
 * a method without a result that starts work on another thread, and a `Supplier` that computes its value once, when it is first asked
 * a method whose result is kept and that gets it from a request to your own application, or from the running test, without waiting: it sends the request and does something else until the answer is there, or it asks a queue or a field again and again
+* a method whose result is kept and that attaches an action to a `CompletableFuture` which the running test or a request completes before the method waits for it. If the method returns a `CompletableFuture` itself, the gate sees it
 
 +
 *What to do:* add the path of the code that makes such a value to `alwaysFullRun`.

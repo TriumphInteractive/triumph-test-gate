@@ -151,6 +151,11 @@ public final class TestGateRecorder implements BootRecorder {
     }
 
     @Override
+    public void keepOthers() {
+        run(RecorderState::keepOthers);
+    }
+
+    @Override
     public void keepContinues(String container) {
         run(recorder -> recorder.keepContinues(container));
     }

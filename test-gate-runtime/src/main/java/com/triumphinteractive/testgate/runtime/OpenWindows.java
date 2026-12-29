@@ -19,13 +19,18 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 final class OpenWindows {
 
     private static final int MOST = 64;
+    /** To ask for a stack takes time. After so many questions, the rest of the work counts for the windows. */
+    private static final int QUESTIONS = 1000;
     private static final List<String> JDK = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.");
     private static final List<String> NETWORK = List.of("sun.nio.ch.", "java.net.", "sun.net.", "jdk.internal.net.",
             "sun.security.ssl.");
-    /** Clients of a database or a store. What they wait for is no request to the application. */
-    private static final List<String> STORES = List.of("org.postgresql.", "com.mysql.", "org.mariadb.", "oracle.jdbc.",
+    /**
+     * Drivers of a relational database. They wait for an answer of the database, and that needs nobody else. A store with
+     * queues or messages, such as Redis, is none of these: its client can wait for what a request puts there.
+     */
+    private static final List<String> DATABASES = List.of("org.postgresql.", "com.mysql.", "org.mariadb.", "oracle.jdbc.",
             "oracle.net.", "com.microsoft.sqlserver.", "com.ibm.db2.", "org.h2.", "org.hsqldb.", "org.apache.derby.",
-            "org.sqlite.", "com.zaxxer.hikari.", "io.lettuce.", "redis.clients.", "com.mongodb.");
+            "org.sqlite.", "com.zaxxer.hikari.");
 
     /**
      * Something with a beginning of its own that a thread does: how deep the thread is in it, and since when. Only that
@@ -34,12 +39,11 @@ final class OpenWindows {
     private static final class Work {
         private int depth;
         private long since;
-        /** The places of the windows whose thread was in no client after this began, so it did not ask for this. */
-        private long notAsked;
+        private int questions;
 
         private void start() {
             since = System.nanoTime();
-            notAsked = 0;
+            questions = 0;
         }
     }
 
@@ -152,14 +156,14 @@ final class OpenWindows {
         for (int i = 0; i < count; i++) {
             Thread owner = threads.get(i);
             if (owner != null) {
-                boolean later = (work.notAsked & 1L << i) == 0 && work.since - since.get(i) >= 0;
-                if (mayWaitFor(owner, later)) {
+                boolean later = work.since - since.get(i) >= 0;
+                if (!later && !isWaiting(owner.getState())) {
+                    continue;
+                }
+                if (work.questions == QUESTIONS || mayWaitFor(owner, later)) {
                     return hits;
                 }
-                if (later) {
-                    // A call that it makes from now on is answered by work that begins later.
-                    work.notAsked |= 1L << i;
-                }
+                work.questions++;
             }
         }
         return aside;
@@ -168,14 +172,10 @@ final class OpenWindows {
     /**
      * Whether the thread can be waiting for what the current thread does.
      *
-     * @param later the current thread began after the window, and the thread of the window may have asked for it: a
-     *     request that began before is no answer to a call of it
+     * @param later the current thread began after the window: a request that began before is no answer to a call of it
      */
     static boolean mayWaitFor(Thread owner, boolean later) {
         Thread.State before = owner.getState();
-        if (!later && !isWaiting(before)) {
-            return false;
-        }
         StackTraceElement[] stack = owner.getStackTrace();
         return stack.length == 0 || mayWait(stack, isWaiting(before) || isWaiting(owner.getState()), later);
     }
@@ -186,7 +186,7 @@ final class OpenWindows {
         for (StackTraceElement frame : stack) {
             String type = frame.getClassName();
             if (!startsWith(JDK, type)) {
-                if (startsWith(STORES, type)) {
+                if (startsWith(DATABASES, type)) {
                     return false;
                 }
                 break;

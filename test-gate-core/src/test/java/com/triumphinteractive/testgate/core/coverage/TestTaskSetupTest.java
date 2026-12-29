@@ -8,11 +8,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+
+import com.triumphinteractive.testgate.core.graph.ClassInfo;
 
 class TestTaskSetupTest {
 
-    private static final Set<String> CLASSES = Set.of("a/OrderTest", "a/b/PriceTest", "a/PriceTestHelper");
+    private static final Map<String, ClassInfo> CLASSES = classes(type("a/OrderTest", List.of(), List.of("works()V")),
+            type("a/b/PriceTest", List.of(), List.of()), type("a/PriceTestHelper", List.of(), List.of()));
 
     @Test
     void filterLeavesOutAClassOnlyIfItsNameSaysSo() {
@@ -37,11 +42,52 @@ class TestTaskSetupTest {
         assertFalse(leavesOut("a.OrderTest", "no list", "no list"));
     }
 
+    /** Gradle takes the pattern of a class for the name of a method as well. */
+    @Test
+    void anIncludedClassNameCanBeTheEndOfAMethod() {
+        ClassInfo price = type("a/PriceTest", List.of(), List.of());
+        String includes = "[\"*PriceTest\"]";
+        for (ClassInfo order : List.of(type("a/OrderTest", List.of(), List.of("discountPriceTest()V")),
+                type("a/OrderTest", List.of("the PriceTest"), List.of()))) {
+            assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, order)));
+            ClassInfo below = new ClassInfo("a/LaterTest", null, "", new TreeMap<>(), new TreeSet<>(Set.of("a/OrderTest")),
+                    new TreeSet<>(), false, true, false, new TreeSet<>(), null, new TreeSet<>());
+            assertFalse(leavesOut("a.LaterTest", includes, "[]", classes(price, order, below)));
+        }
+        assertFalse(leavesOut("a.OrderTest", includes, "[]", classes(price, type("a/OrderTest", List.of(), List.of()),
+                type("a/OrderTest$PriceTest", List.of(), List.of()))));
+        assertTrue(leavesOut("a.OrderTest", includes, "[]", classes(price, type("a/OrderTest", List.of(), List.of()))));
+    }
+
+    @Test
+    void anExcludedClassNameSaysNothingAboutItsNestedTests() {
+        ClassInfo nested = new ClassInfo("a/OrderTest$Inner", null, "", new TreeMap<>(), new TreeSet<>(),
+                new TreeSet<>(Set.of("org/junit/jupiter/api/Nested")), false, true, false, new TreeSet<>(), null,
+                new TreeSet<>());
+        assertFalse(leavesOut("a.OrderTest", "[]", "[\"*OrderTest\"]",
+                classes(type("a/OrderTest", List.of(), List.of()), nested)));
+    }
+
+    private static Map<String, ClassInfo> classes(ClassInfo... types) {
+        return Stream.of(types).collect(Collectors.toMap(ClassInfo::name, type -> type));
+    }
+
+    private static ClassInfo type(String name, List<String> features, List<String> methods) {
+        TreeMap<String, String> digests = new TreeMap<>();
+        methods.forEach(method -> digests.put(method, ""));
+        return new ClassInfo(name, null, "", digests, new TreeSet<>(), new TreeSet<>(), false, true, false,
+                new TreeSet<>(features), null, new TreeSet<>());
+    }
+
     private static boolean leavesOut(String test, String includes, String excludes) {
+        return leavesOut(test, includes, excludes, CLASSES);
+    }
+
+    private static boolean leavesOut(String test, String includes, String excludes, Map<String, ClassInfo> classes) {
         TreeMap<String, String> discovery = new TreeMap<>();
         if (includes != null) {
             discovery.putAll(Map.of("filter.includePatterns", includes, "filter.excludePatterns", excludes));
         }
-        return new TestTaskSetup(discovery, new TreeSet<>(), List.of()).filterLeavesOut(test, CLASSES);
+        return new TestTaskSetup(discovery, new TreeSet<>(), List.of()).filterLeavesOut(test, classes);
     }
 }

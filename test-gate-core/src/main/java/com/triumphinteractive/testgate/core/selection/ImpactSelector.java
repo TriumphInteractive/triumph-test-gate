@@ -729,7 +729,7 @@ public final class ImpactSelector {
         // One that the filter of the task leaves out by its name has nothing to do with a condition.
         SortedSet<String> nonTests = new TreeSet<>(provenNonTests.getOrDefault(task, new TreeSet<>()));
         TestTaskSetup setup = input.testTasks().get(task);
-        nonTests.removeIf(test -> setup != null && setup.filterLeavesOut(test, head.classes().keySet()));
+        nonTests.removeIf(test -> setup != null && setup.filterLeavesOut(test, head.classes()));
         known.get(task).addAll(nonTests);
         if (!nonTests.isEmpty()) {
             mayNotRun.computeIfAbsent(task, key -> new TreeSet<>()).addAll(nonTests);

@@ -36,9 +36,12 @@ class OpenWindowsTest {
     }
 
     @Test
-    void theClientOfAStoreWaitsForNoWorkOfTheApplication() {
+    void theDriverOfADatabaseWaitsForNoWorkOfTheApplication() {
         assertFalse(waits(false, true, "sun.nio.ch.NioSocketImpl", "org.postgresql.core.VisibleBufferedInputStream"));
-        assertFalse(waits(true, true, "java.util.concurrent.CountDownLatch", "io.lettuce.core.LettuceFutures"));
+        assertFalse(waits(true, true, "java.util.concurrent.CountDownLatch", "com.zaxxer.hikari.pool.HikariPool"));
+        // A list or a channel of Redis can be how a request answers.
+        assertTrue(waits(false, true, "sun.nio.ch.NioSocketImpl", "redis.clients.jedis.Connection"));
+        assertTrue(waits(true, true, "java.util.concurrent.CountDownLatch", "io.lettuce.core.LettuceFutures"));
         assertTrue(waits(false, true, "sun.nio.ch.NioSocketImpl", "org.client.Http", "org.postgresql.Driver"));
     }
 

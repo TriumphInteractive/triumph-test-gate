@@ -620,6 +620,10 @@ public final class ContextLoads {
         if (call.kind == Kind.KEEP || call.kind == Kind.OBJECT) {
             recorder.containerMade(call.window, result);
         }
+        String type = Asynchronous.typeOf(result);
+        if (type != null || result instanceof CompletableFuture) {
+            recorder.keepOthers();
+        }
         if (result.getClass() == CompletableFuture.class) {
             CompletableFuture<?> future = (CompletableFuture<?>) result;
             if (!future.isDone()) {
@@ -641,7 +645,6 @@ public final class ContextLoads {
             }
             return;
         }
-        String type = Asynchronous.typeOf(result);
         if (type == null || Asynchronous.isComplete(result)) {
             return;
         }

@@ -49,6 +49,10 @@ interface BootRecorder {
         keepFinished(container);
     }
 
+    /** The open windows return something whose value another thread may have made: what other threads ran is theirs. */
+    default void keepOthers() {
+    }
+
     void contextBooted();
 
     void contextEvicted();

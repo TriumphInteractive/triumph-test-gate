@@ -129,7 +129,7 @@ final class RecorderState {
 
     /** What a segment is credited to, apart from the test class that ends a gap. */
     private record Credit(boolean boot, String cause, boolean gap, Set<String> tests, Set<String> fresh, boolean callbacks,
-            Set<String> callbackOpeners, boolean usedIfEntered) {
+            Set<String> callbackOpeners, boolean usedIfEntered, boolean aside) {
     }
 
     RecorderState(String task, ShardFile shard) {
@@ -675,11 +675,33 @@ final class RecorderState {
     }
 
     synchronized void keepCompleted(String container) {
+        keepOthers();
         windows.closeUnknown();
         ended(container, windows.known());
     }
 
+    /**
+     * A window returns a future. Its value can come from an action that the window attached to something else, and that
+     * ran on the thread that completed it, before the window ended and without a wait. So nothing went aside rightly.
+     */
+    synchronized void keepOthers() {
+        if (windowOpen()) {
+            store.join(unguarded);
+        }
+    }
+
+    private boolean windowOpen() {
+        return openCallbacks > 0 || openObjects > 0 || !openKeeps.isEmpty();
+    }
+
     private void ended(String container, boolean again) {
+        end(container, again);
+        if (!windowOpen()) {
+            store.windowsEnd();
+        }
+    }
+
+    private void end(String container, boolean again) {
         if (BootRecorder.CALLBACKS.equals(container) && openCallbacks > 0) {
             if (--openCallbacks == 0) {
                 boolean hadCarried = callbackFromTheStart || !carriedCallbackOpeners.isEmpty();
@@ -821,19 +843,23 @@ final class RecorderState {
 
     private void forgetKnown() {
         Arrays.fill(known, null);
+        if (unguarded != null && windowOpen()) {
+            store.asideEnds(unguarded);
+        }
         unguarded = null;
     }
 
     /**
      * Where the hits of other threads belong that no open window can be waiting for: to the test class alone. A boot
-     * is no such window. It takes long, starts what it likes, and the test class waits for it.
+     * is no such window. It takes long, starts what it likes, and the test class waits for it. It is not the segment
+     * of the time without a window, because {@link #keepOthers} may need its hits.
      */
     private Segment aside() {
-        if (!openBoots.isEmpty() || openKeeps.isEmpty() && openCallbacks == 0 && openObjects == 0 || !windows.known()) {
+        if (!openBoots.isEmpty() || !windowOpen() || !windows.known()) {
             return null;
         }
         if (unguarded == null) {
-            unguarded = segment(false, null, Set.of(), false, Set.of(), false);
+            unguarded = segment(false, null, Set.of(), false, Set.of(), false, true);
         }
         return unguarded;
     }
@@ -862,7 +888,7 @@ final class RecorderState {
             // Also a test class that starts while the window is open.
             contextUsed();
         }
-        Segment current = segment(boot, cause, waiting, callbackCredit, openers, usedIfEntered);
+        Segment current = segment(boot, cause, waiting, callbackCredit, openers, usedIfEntered, false);
         store.switchTo(current, aside(), windows);
         running = current;
         known[combination()] = current;
@@ -871,13 +897,13 @@ final class RecorderState {
     }
 
     private Segment segment(boolean boot, String cause, Set<String> waiting, boolean callbackCredit, Set<String> openers,
-            boolean usedIfEntered) {
+            boolean usedIfEntered, boolean aside) {
         boolean credited = openBoots.isEmpty();
         boolean gap = credited && openTests.isEmpty();
         Set<String> tests = !credited ? Set.of()
                 : !gap ? Set.copyOf(openTests.keySet()) : lastTest == null ? Set.of() : Set.of(lastTest);
         return reusable.computeIfAbsent(new Credit(boot, cause, gap, tests, waiting, callbackCredit,
-                openers, usedIfEntered), credit -> {
+                openers, usedIfEntered, aside), credit -> {
             Segment segment = segments.isEmpty() ? store.current() : new Segment();
             segment.boot = boot;
             segment.cause = cause;
@@ -947,7 +973,8 @@ final class RecorderState {
         boolean callbackCredit = !segment.boot && segment.callbacks;
         Segment same = segment.gap ? null
                 : reusable.putIfAbsent(new Credit(segment.boot, segment.cause, false, Set.copyOf(segment.tests),
-                        Set.of(), callbackCredit, callbackCredit ? Set.copyOf(segment.callbackOpeners) : Set.of(), false),
+                        Set.of(), callbackCredit, callbackCredit ? Set.copyOf(segment.callbackOpeners) : Set.of(),
+                        false, false),
                         segment);
         if (same != null) {
             store.merge(segment, same);

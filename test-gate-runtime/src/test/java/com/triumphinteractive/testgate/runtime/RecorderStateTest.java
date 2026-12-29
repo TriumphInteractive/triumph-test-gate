@@ -897,7 +897,7 @@ class RecorderStateTest {
 
         assertEquals(Set.of("a/BeforeKept", "a/RefreshKept", "a/AfterKept", "a/BeforeFailed", "a/RefreshFailed",
                 "a/AfterFailed"), boot().keySet());
-        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertTrue(state.segments() < 14, "segments: " + state.segments());
     }
 
     @Test
@@ -939,7 +939,7 @@ class RecorderStateTest {
         recorder.testStarted("a.Two");
         recorder.testFinished("a.Two");
 
-        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertTrue(state.segments() < 14, "segments: " + state.segments());
         assertEquals(Set.of("a/Made", "a/Boot", "a/Between"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Made", "a/Test", "a/Between"), "a.Two", Set.of("a/Between")),
                 shard().get("tests"));
@@ -962,7 +962,7 @@ class RecorderStateTest {
         }
         recorder.testFinished("a.One");
 
-        assertTrue(state.segments() < 10, "segments: " + state.segments());
+        assertTrue(state.segments() < 14, "segments: " + state.segments());
         assertEquals(Set.of("a/Left"), boot().keySet());
         assertEquals(Map.of("a.One", Set.of("a/Own", "a/Left")), shard().get("tests"));
     }
@@ -1941,6 +1941,96 @@ class RecorderStateTest {
 
         assertEquals(Map.of("a/Awaited", Set.of("run()V")), shard().get("boot"));
         assertEquals(Map.of("a.One", Set.of("a/Awaited", "a/Before")), shard().get("tests"));
+    }
+
+    /** The network is asked again for each call: the first one can come between the question and the wait for the answer. */
+    @Test
+    void aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        CountDownLatch opened = new CountDownLatch(1);
+        AtomicBoolean read = new AtomicBoolean();
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                Socket client = new Socket(server.getInetAddress(), server.getLocalPort());
+                Socket answer = server.accept()) {
+            Thread owner = new Thread(() -> {
+                recorder.keepStarted(BootRecorder.CALLBACKS);
+                opened.countDown();
+                while (!read.get()) {
+                    Thread.onSpinWait();
+                }
+                assertDoesNotThrow(() -> client.getInputStream().read());
+                recorder.keepFinished(BootRecorder.CALLBACKS);
+            });
+            owner.start();
+            await(opened);
+            onAThread(() -> request(() -> {
+                run("a/Filter");
+                read.set(true);
+                while (Stream.of(owner.getStackTrace())
+                        .noneMatch(frame -> frame.getClassName().startsWith("sun.nio.ch."))) {
+                    Thread.onSpinWait();
+                }
+                run("a/Controller");
+            }));
+            answer.getOutputStream().write(1);
+            join(owner);
+        }
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Controller"), ((Map<?, ?>) shard().get("boot")).keySet());
+    }
+
+    /** The test completes something, and an action that the window attached to it makes the value of the future. */
+    @Test
+    void whatRanBeforeAWindowReturnsAFutureBelongsToIt() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        AtomicBoolean made = new AtomicBoolean();
+        CountDownLatch opened = new CountDownLatch(1);
+        Thread owner = new Thread(() -> {
+            recorder.keepStarted(BootRecorder.CALLBACKS);
+            opened.countDown();
+            while (!made.get()) {
+                Thread.onSpinWait();
+            }
+            recorder.keepOthers();
+            recorder.keepFinished(BootRecorder.CALLBACKS);
+        });
+        owner.start();
+        await(opened);
+        run("a/Value");
+        for (int i = 0; i < 9_000; i++) {
+            id("a/Many" + i);
+        }
+        run("a/Later");
+        // Other windows open and close meanwhile, which gives the hits another segment.
+        recorder.containerStarted("container");
+        recorder.keepStarted("container");
+        recorder.keepFinished("container");
+        recorder.containerDestroyed("container");
+        made.set(true);
+        join(owner);
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> run("a/Other"));
+        recorder.testFinished("a.One");
+
+        assertEquals(Set.of("a/Value", "a/Later"), ((Map<?, ?>) shard().get("boot")).keySet());
+    }
+
+    /** A thread that asks too often is not worth more questions. */
+    @Test
+    void afterManyQuestionsTheRestOfARequestBelongsToTheWindow() throws Exception {
+        recorder.testStarted("a.One");
+        recorder.contextUsed();
+        during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> {
+            for (int i = 0; i < 1000; i++) {
+                run("a/Often");
+            }
+            run("a/Rest");
+        })));
+        recorder.testFinished("a.One");
+
+        assertEquals(Map.of("a/Rest", Set.of("run()V")), shard().get("boot"));
     }
 
     /** The window of a future has no thread that could be asked, and a boot starts whatever it likes. */
