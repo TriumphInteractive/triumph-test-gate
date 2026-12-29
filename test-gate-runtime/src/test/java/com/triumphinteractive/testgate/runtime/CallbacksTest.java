@@ -518,6 +518,35 @@ class CallbacksTest {
                 loader));
     }
 
+    /** A caller that holds the object by the type above may keep the result, also if that type is one of the JDK. */
+    @Test
+    void anEntryNeedsTheTopmostTypeThatDeclaresTheMethod() throws Exception {
+        String connection = "getConnection()Ljava/sql/Connection;";
+        Map<String, byte[]> library = Map.of("lib/Delegating.class",
+                connecting("lib/Delegating", "java/lang/Object", "javax/sql/DataSource"));
+        ClassLoader loader = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                byte[] bytes = library.get(name);
+                return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+            }
+        };
+        byte[] source = connecting("app/Source", "lib/Delegating");
+
+        assertEquals(Set.of(connection), new Callbacks(project(),
+                Callbacks.entries("lib.Delegating.getConnection", problem -> { }), problem -> { }).of(source, loader));
+        assertEquals(Set.of(), new Callbacks(project(),
+                Callbacks.entries("javax.sql.DataSource.getConnection", problem -> { }), problem -> { })
+                .of(source, loader));
+    }
+
+    private static byte[] connecting(String name, String superName, String... interfaces) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, superName, interfaces);
+        declare(writer, Opcodes.ACC_PUBLIC, "getConnection", "()Ljava/sql/Connection;");
+        return writer.toByteArray();
+    }
+
     /** A class with the method {@code answer}. */
     private static byte[] answering(String name, String superName, String... interfaces) {
         ClassWriter writer = new ClassWriter(0);

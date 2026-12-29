@@ -1185,7 +1185,10 @@ No callbacks are:
   (**Changed**): `TypeBasedParameterResolver.resolveParameter` is still `ParameterResolver.resolveParameter`, and
   whoever asks through the contract asks each time (`aContractThatIsAskedEachTimeStaysOneBelowAClassOfTheLibrary`);
 - the contracts that the project names itself (**New**), in `policy.perCallCallbacks`. The type of an entry is the
-  library type that declares the method. An entry of a project names one type, and only the list of the recorder
+  library type that declares the method. If several supertypes declare it, the entry needs the topmost one, also when
+  that is a type of the JDK that a library type has as a supertype: whoever holds the object by a supertype that is not
+  named may keep the result. `DelegatingDataSource.getConnection` of Spring therefore has no effect, and
+  `javax.sql.DataSource.getConnection` has (`anEntryNeedsTheTopmostTypeThatDeclaresTheMethod`). An entry of a project names one type, and only the list of the recorder
   may speak for all types (**Changed**): `*.load` would otherwise take every method of that name out of the
   callbacks (`anEntryOfAProjectNamesOneType`). Section 9 has the form of an entry and how the engine binds the
   list to the baseline, section 10 how the plugin passes it. The recorder reads it from the system property
