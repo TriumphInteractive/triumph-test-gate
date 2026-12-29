@@ -1019,7 +1019,8 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
   there is a place (`aRequestDuringABootOrTheWindowOfAFutureBelongsToIt`);
 - the thread of an open window can be waiting for it. The recorder looks at the state and the stack of that thread
   (`aRequestThatTheWindowMayWaitForBelongsToIt`):
-  - It is parked, blocked, or asleep: yes.
+  - It is parked, blocked, or asleep: yes. Not if it is in the code of the recorder: a window opens and closes with a
+    lock of the recorder, which has no result for anybody.
   - It waits in the network code of the JDK: yes, also if the work of the other thread began before the window. A test
     can be the server that answers, and the client of a broker gets what any thread sends.
   - It is anywhere in a client (a class with `client` in its name, OkHttp, the network code of the JDK): yes, if the
@@ -1031,7 +1032,7 @@ of such a thread belongs to the test classes alone (`whatARequestRunsIsNoPartOfT
 
   The question is asked again for each call, because the thread may begin to wait at any time
   (`whatWasNoPartOfTheWindowBecomesOneWhenItsThreadWaits`,
-  `aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer`). After 1000 questions in a request, or 10,000 in a test class,
+  `aRequestBelongsToTheWindowAsSoonAsItsThreadReadsTheAnswer`). After 10,000 questions in a request or in a test class,
   the rest belongs to the window (`afterManyQuestionsTheRestOfARequestBelongsToTheWindow`);
 - a window returns a `CompletableFuture` or another asynchronous result, complete or not. Its value can come from an
   action that the window attached to something that the test or a request completed, on their thread. Then all that
@@ -1074,7 +1075,8 @@ No callbacks are:
   `PreparedStatementCallback`, `CallableStatementCallback`, `PreparedStatementCreator`, `CallableStatementCreator`),
   `TransactionCallback.doInTransaction` (blocking and reactive), `ValueDeserializer.deserialize` of Jackson 3 and
   `JsonDeserializer.deserialize` of Jackson 2, `ConstraintValidator.isValid`, `MethodInterceptor.invoke`,
-  `HandlerInterceptor.preHandle`, `before` and `after` of a Grails interceptor, and of the reactive stack of Spring,
+  `HandlerInterceptor.preHandle`, `HandlerExceptionResolver.resolveException`,
+  `OncePerRequestFilter.shouldNotFilter`, `before` and `after` of a Grails interceptor, and of the reactive stack of Spring,
   Spring Security, and Spring Data: `WebFilter.filter`, `WebHandler.handle`, `WebExceptionHandler.handle`,
   `HandlerFunction.handle`, `HandlerFilterFunction.filter`, `ExchangeFilterFunction.filter`,
   `HandlerMethodArgumentResolver.resolveArgument` and `SyncHandlerMethodArgumentResolver.resolveArgumentValue` (both

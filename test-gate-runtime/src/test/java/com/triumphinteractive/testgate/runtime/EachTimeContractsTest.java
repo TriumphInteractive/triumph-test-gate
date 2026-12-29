@@ -172,6 +172,9 @@ class EachTimeContractsTest {
         asked(SPRING + "data/auditing/ReactiveAuditingHandler", SPRING + "data/domain/ReactiveAuditorAware",
                 "getCurrentAuditor");
         asked(SPRING + "web/servlet/HandlerExecutionChain", SPRING + "web/servlet/HandlerInterceptor", "preHandle");
+        asked(SPRING + "web/servlet/DispatcherServlet", SPRING + "web/servlet/HandlerExceptionResolver",
+                "resolveException");
+        asked(SPRING + "web/filter/OncePerRequestFilter", SPRING + "web/filter/OncePerRequestFilter", "shouldNotFilter");
         asked("org/grails/plugins/web/interceptors/GrailsInterceptorHandlerInterceptorAdapter$Phase",
                 "grails/artefact/Interceptor", "before", "after");
     }

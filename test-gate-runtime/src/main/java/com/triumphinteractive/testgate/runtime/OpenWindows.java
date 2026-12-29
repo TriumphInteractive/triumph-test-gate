@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.runtime;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -19,9 +20,15 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 final class OpenWindows {
 
     private static final int MOST = 64;
+    /** Methods of the JDK in which a thread waits. */
+    private static final Set<String> WAITS = Set.of("park", "parkNanos", "parkUntil", "wait", "wait0", "sleep", "sleep0",
+            "sleepNanos", "sleepNanos0");
     /** To ask for a stack takes time. After so many questions, the rest of the work counts for the windows. */
-    private static final int QUESTIONS = 1000;
-    private static final int QUESTIONS_OF_A_TEST = 10_000;
+    private static final int QUESTIONS = 10_000;
+    /** What a thread is in when it opens or closes a window, or notes a method. */
+    private static final Set<String> RECORDER = Set.of(RecorderState.class.getName(), TestGateRecorder.class.getName(),
+            ContextLoads.class.getName(), HitStore.class.getName(), MethodEntry.class.getName(),
+            OpenWindows.class.getName());
     private static final List<String> JDK = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.");
     private static final List<String> NETWORK = List.of("sun.nio.ch.", "java.net.", "sun.net.", "jdk.internal.net.",
             "sun.security.ssl.");
@@ -158,7 +165,7 @@ final class OpenWindows {
             Thread owner = threads.get(i);
             if (owner != null) {
                 boolean later = work.since - since.get(i) >= 0;
-                if (work.questions == (self == testThread ? QUESTIONS_OF_A_TEST : QUESTIONS) || mayWaitFor(owner, later)) {
+                if (work.questions == QUESTIONS || mayWaitFor(owner, later)) {
                     return hits;
                 }
                 work.questions++;
@@ -173,25 +180,29 @@ final class OpenWindows {
      * @param later the current thread began after the window, so it can be the answer to a call that is about to wait
      */
     static boolean mayWaitFor(Thread owner, boolean later) {
-        Thread.State before = owner.getState();
+        // Not asked again after the stack: that is a later moment, and to get the stack can stop the thread too.
+        boolean waiting = owner.getState() != Thread.State.RUNNABLE;
         StackTraceElement[] stack = owner.getStackTrace();
-        return stack.length == 0 || mayWait(stack, isWaiting(before) || isWaiting(owner.getState()), later);
+        return stack.length == 0 || mayWait(stack, waiting, later);
     }
 
     /** @param stack the innermost call first */
     static boolean mayWait(StackTraceElement[] stack, boolean waiting, boolean later) {
         boolean network = false;
+        boolean parked = false;
         for (StackTraceElement frame : stack) {
             String type = frame.getClassName();
             if (!startsWith(JDK, type)) {
-                if (startsWith(DATABASES, type)) {
+                // A window opens and closes with the lock of the recorder, and nobody gives it a result there.
+                if (startsWith(DATABASES, type) || RECORDER.contains(type)) {
                     return false;
                 }
                 break;
             }
             network |= startsWith(NETWORK, type);
+            parked |= WAITS.contains(frame.getMethodName());
         }
-        return network || waiting || later && isInClient(stack);
+        return network || waiting || parked || later && isInClient(stack);
     }
 
     /** Between the end of a request and the wait for its answer, a client is in its own code for a moment. */
@@ -204,10 +215,6 @@ final class OpenWindows {
             }
         }
         return false;
-    }
-
-    private static boolean isWaiting(Thread.State state) {
-        return state != Thread.State.RUNNABLE;
     }
 
     private static boolean startsWith(List<String> prefixes, String name) {

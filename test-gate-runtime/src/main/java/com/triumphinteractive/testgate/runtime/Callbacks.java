@@ -170,6 +170,9 @@ final class Callbacks {
             "org/springframework/data/domain/ReactiveAuditorAware#getCurrentAuditor",
             // Asked for every request.
             "org/springframework/web/servlet/HandlerInterceptor#preHandle",
+            // The dispatcher asks for each exception, and the filter for each request.
+            "org/springframework/web/servlet/HandlerExceptionResolver#resolveException",
+            "org/springframework/web/filter/OncePerRequestFilter#shouldNotFilter",
             "grails/artefact/Interceptor#before",
             "grails/artefact/Interceptor#after");
 

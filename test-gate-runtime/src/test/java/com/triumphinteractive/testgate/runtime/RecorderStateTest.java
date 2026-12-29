@@ -2056,7 +2056,7 @@ class RecorderStateTest {
         recorder.testStarted("a.One");
         recorder.contextUsed();
         during(BootRecorder.CALLBACKS, Wait.NOT, () -> onAThread(() -> request(() -> {
-            for (int i = 0; i < 1000; i++) {
+            for (int i = 0; i < 10_000; i++) {
                 run("a/Often");
             }
             run("a/Rest");

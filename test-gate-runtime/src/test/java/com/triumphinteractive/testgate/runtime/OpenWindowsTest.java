@@ -16,6 +16,24 @@ class OpenWindowsTest {
         assertFalse(waits(false, true, "java.util.HashMap", "app.Report"));
     }
 
+    /** The state is from a moment before the stack. */
+    @Test
+    void whoIsParkedByNowWaits() {
+        for (String method : new String[] {"park", "parkNanos", "wait0", "sleepNanos"}) {
+            StackTraceElement[] stack = {new StackTraceElement("java.lang.VirtualThread", method, null, 1),
+                new StackTraceElement("app.Report", "run", null, 1)};
+            assertTrue(OpenWindows.mayWait(stack, false, false), method);
+        }
+    }
+
+    /** The lock of the recorder is held for a moment only, and nothing of the application is in it. */
+    @Test
+    void whoOpensOrClosesAWindowWaitsForNobody() {
+        assertFalse(waits(true, true, "com.triumphinteractive.testgate.runtime.RecorderState", "app.Report"));
+        assertFalse(waits(true, true, "java.lang.Object", "com.triumphinteractive.testgate.runtime.ContextLoads",
+                "org.library.Client"));
+    }
+
     @Test
     void whoIsInAClientMayHaveAskedForWorkThatBeganLater() {
         for (String type : new String[] {"okhttp3.RealCall", "org.springframework.web.client.RestTemplate",
