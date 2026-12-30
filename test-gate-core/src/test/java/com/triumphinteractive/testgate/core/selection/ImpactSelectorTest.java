@@ -180,18 +180,23 @@ class ImpactSelectorTest {
         assertEquals(set("p.BTest"), scoped("p.BTest").selectedTests().get(":test"));
         weakened.put(source, "modifiers");
         assertEquals(set("p.ATest"), full("TEST_WEAKENED").selectedTests().get(":test"));
-        // Without the append-only check, any edit of its sources can remove a test.
-        weakened.clear();
+        // Without the append-only check the same edit explains it, and nothing runs for it.
         appendOnly = false;
         assertEquals(set(), select().selectedTests().get(":test"));
+        // An edit of another test does not, and neither does one that only adds something.
+        weakened.clear();
+        assertEquals(set("p.BTest"), select().wouldSelect().get(":test"));
         changes.clear();
         changed("src/test/java/p/ATest.java");
+        weakened.put("src/test/java/p/ATest.java", "test() changed.");
         assertEquals(set("p.BTest"), select().wouldSelect().get(":test"));
 
         // The edit of a base class explains it too.
         head().put("p/Base", "src/test/java/p/Base.java", true).supertypes("p/BTest", "p/Base");
         changes.clear();
         changed("src/test/java/p/Base.java");
+        weakened.clear();
+        weakened.put("src/test/java/p/Base.java", "modifiers");
         assertEquals(set(), select().wouldSelect().get(":test"));
 
         // Without a commit to compare with no edit is known.
@@ -633,6 +638,7 @@ class ImpactSelectorTest {
         head().test(":test", "p/NewTest").remove("p/BTest");
         appendOnly = false;
         changes.add(new ChangedFile("src/test/java/p/BTest.java", Status.DELETED));
+        weakened.put("src/test/java/p/BTest.java", "it was deleted or renamed.");
         Selection selection = scoped("p.NewTest");
         assertEquals("NEW_TEST", selection.testReasons().get("p.NewTest").code().replace("TEST_CHANGED", "NEW_TEST"));
         coverage.remove("p.WebTest");

@@ -135,7 +135,7 @@ A consequence: a change that escalates, such as a migration, keeps escalating un
 
 ### 7.2 Weakened Tests
 
-A scoped run must not hide a deleted assertion. An existing test file may only gain tests, data rows, comments, and imports. Every other edit escalates, also a rename or deletion. Java and Groovy sources are parsed for this. Other languages, including Kotlin, have no verifier and always escalate.
+A run must not hide a deleted assertion. An existing test file may gain tests, data rows, comments, and imports without a word. Every other edit is named in a warning, also a rename or deletion: in the plan, in the verification, and in the receipt. It selects the tests that it can affect. A full run would not find a weakened test either, so it is only an option (`enforceAppendOnlyTestEdits`). Java and Groovy sources are parsed for this. Other languages, including Kotlin, have no verifier, so every edit of them is named.
 
 ### 7.3 Verification and Receipts
 

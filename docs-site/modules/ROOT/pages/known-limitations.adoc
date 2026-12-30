@@ -37,7 +37,7 @@ A test that reads the text of a file of the repository has no connection to that
 *What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The list is only as complete as you make it.
 
 Wrong entries in the configuration::
-`ignored`, `disabledRules`, `perCallCallbacks`, `requireSealed = false`, `escalateOnBootSetTouch = false`, and `enforceAppendOnlyTestEdits = false` trade full runs for risk, and a test task that you leave out of `testTasks` is not checked at all. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
+`ignored`, `disabledRules`, `perCallCallbacks`, `requireSealed = false`, and `escalateOnBootSetTouch = false` trade full runs for risk, and a test task that you leave out of `testTasks` is not checked at all. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
 *What to do:* read xref:configuration.adoc#ignored[the conditions] before each entry, and look at `ignoredChanges` in the plan. When you are not sure, keep the full run.
 
 Dynamic calls::
@@ -121,11 +121,11 @@ Line endings are no difference for the gate, so that one baseline works with `\n
 xref:how-it-works.adoc#verification[Verification] compares the results with the plan, and with the baseline if there is one that can be read: it looks for losses that no edit explains, and for tests of the baseline that are newly skipped. It does not check more than that.
 
 Weakened tests::
-An edit that removes a test or an assertion requires a full run, but it can pass that run. The plan names the file under xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. +
+An edit that removes a test or an assertion can pass. The gate prints a xref:escalations.adoc#TEST_WEAKENED[warning] with the name of the file, and the receipt has it. +
 *What to do:* a reviewer has to judge the edit.
 
 Deleted and renamed tests::
-Changing a class name, method name or parameter types removes one identity and adds another. Changing only the return type preserves the identity. The full run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
+Changing a class name, method name or parameter types removes one identity and adds another. Changing only the return type preserves the identity. The run can pass if a rename also disables or filters a test. The gate names removed methods and new skips in its notices. A change of display name keeps the identity. +
 *What to do:* compare the old and new tests in review, including after moving a package or splitting a class.
 
 One of two suites below the same suite::
@@ -235,9 +235,6 @@ If no test rendered a page, its name decides: an edit of `error.gsp` selects the
 Startup code that reads classes::
 If code that runs during startup scans the classes of the project, every changed class runs xref:escalations.adoc#startup-code[all tests of the test tasks that ran it at startup] (xref:escalations.adoc#BOOT_READS_CLASSES[`BOOT_READS_CLASSES`]). +
 *What to do:* see the entry of that code.
-
-Edited tests::
-Only xref:escalations.adoc#TEST_WEAKENED[certain additions] to a test file stay scoped. Even a renamed or moved test requires all tests, once.
 
 Values in the jar that change with every build::
 If a test task uses the jar of the project and its manifest has a build time or a commit, xref:configuration.adoc#project-jar[every run is a full run]. +

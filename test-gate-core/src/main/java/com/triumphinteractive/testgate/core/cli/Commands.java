@@ -163,7 +163,7 @@ final class Commands {
         WorkingTree tree = baseline.coverage() == null ? found : found.comparedWith(
                 recorded, seal::fileDigest, path -> Files.notExists(layout.repoRoot().resolve(path),
                         LinkOption.NOFOLLOW_LINKS), () -> git.checkoutEndings(baseline.commit()));
-        SortedMap<String, String> weakened = enforceAppendOnly && baseline.coverage() != null
+        SortedMap<String, String> weakened = baseline.coverage() != null
                 ? TestEdits.weakened(layout.repoRoot(), git, baseline.commit(), tree.changes(),
                         baseline.graph(), head, paths.relative(layout.testSourceDirs()))
                 : new TreeMap<>();
@@ -182,7 +182,7 @@ final class Commands {
         }
         SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),
                 UUID.randomUUID().toString(), mode, baseRef, headGraphFile.sha256(), baseline.coverageSha256(),
-                baseline.graphSha256(), enforceAppendOnly, bodyChanges, toolchain, tree.digests(), paths.project(),
+                baseline.graphSha256(), enforceAppendOnly, weakened, bodyChanges, toolchain, tree.digests(), paths.project(),
                 tree.sourceFilesDigest(seal::fileDigest),
                 tree.localFileDigests(seal::fileDigest), seal.policy());
         if (startedRun != null) {
@@ -190,6 +190,9 @@ final class Commands {
         }
         plan.write(output);
         Summary.print(selection, Summary.known(selection, head, baseline.recorded()), output, out);
+        if (!enforceAppendOnly) {
+            Summary.printEditedTests(weakened, out);
+        }
     }
 
     /** What a plan has in addition that several builds are going to run in parts. */

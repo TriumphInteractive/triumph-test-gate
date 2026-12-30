@@ -103,7 +103,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         extension.getPolicy().getPerCallCallbacks().finalizeValueOnRead();
         AlwaysFullRunSpec alwaysFullRun = extension.getPolicy().getAlwaysFullRun();
         alwaysFullRun.getEscalateOnBootSetTouch().convention(true);
-        alwaysFullRun.getEnforceAppendOnlyTestEdits().convention(true);
+        alwaysFullRun.getEnforceAppendOnlyTestEdits().convention(false);
         // The only place with this default.
         extension.getPolicy().getBodyChanges().convention("recorded");
 

@@ -169,7 +169,7 @@ class RealEngineSourcesTest {
         Files.move(from, to);
         project.run(VERIFY);
         assertEquals("FULL", decision(project), project.read(SELECTION));
-        assertTrue(RealEngineSelectionTest.codes(project, SELECTION).contains("TEST_WEAKENED"),
+        assertTrue(RealEngineSelectionTest.codes(project, SELECTION).contains("TEST_DISCOVERY_CHANGED"),
                 project.read(SELECTION));
         assertFalse(project.reports("test").contains("com.example.shapes.UnitsTest"));
         assertEquals(Set.of("com.example.shapes.UnitsTest", "flow.CircleFlowTest"),
@@ -187,7 +187,7 @@ class RealEngineSourcesTest {
     /**
      * Sources that a task generates below the build directory are sources of the project, and Git ignores them. A
      * generated file whose text is new in every build and whose classes are the same changes nothing. Other code in
-     * it selects the tests of that code, and a generated test with another assertion is a weakened test.
+     * it selects the tests of that code, and a generated test with another assertion runs with a warning.
      */
     @Test
     void generatedSourcesBelowTheBuildDirectoryAreComparedByTheirClasses() throws Exception {
@@ -247,9 +247,10 @@ class RealEngineSourcesTest {
         assertTrue(red.getOutput().contains("TEST_FAILED: com.example.shapes.WordsTest"), red.getOutput());
         assertEquals(Set.of("com.example.shapes.WordsTest"), project.reports("test"));
 
-        project.run(VERIFY, "-Pcheck=assertTrue(true)");
-        assertEquals("FULL", decision(project), project.read(SELECTION));
-        assertEquals(List.of("TEST_WEAKENED"), RealEngineSelectionTest.codes(project, SELECTION));
+        BuildResult weakened = project.run(VERIFY, "-Pcheck=assertTrue(true)");
+        assertEquals("SCOPED", decision(project), project.read(SELECTION));
+        assertEquals(Set.of("com.example.shapes.GeneratedCheckTest"), project.reports("test"));
+        assertTrue(weakened.getOutput().contains("Note: WARNING: existing tests changed"), weakened.getOutput());
         assertTrue(project.passed());
     }
 }

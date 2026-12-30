@@ -12,7 +12,10 @@ public abstract class AlwaysFullRunSpec {
     /** Whether a change to code that ran while a framework context started escalates. Default: {@code true}. */
     public abstract Property<Boolean> getEscalateOnBootSetTouch();
 
-    /** Whether an edit to an existing test that does more than add tests escalates. Default: {@code true}. */
+    /**
+     * Whether an edit to an existing test that does more than add tests escalates. Default: {@code false}: the tests that
+     * the edit can affect run, and the gate warns about the edit.
+     */
     public abstract Property<Boolean> getEnforceAppendOnlyTestEdits();
 
     public void paths(String... globs) {

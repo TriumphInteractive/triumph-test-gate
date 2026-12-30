@@ -6,7 +6,9 @@ This project follows [Semantic Versioning](https://semver.org/). Before `1.0.0`,
 
 **After an update of the gate, record a new baseline right away.** If the format of the baseline changed, the new version cannot read the old one: until you record again, every run is a full run, and nothing is compared with the old baseline, so a missing or newly disabled test does not fail the gate. The graph file now has `schemaVersion` 5, the coverage file has 4, and the test owners file has 3, so this holds for baselines of earlier snapshots.
 
-**The plan (`selection.json`) now has `schemaVersion` 2.** `testGateVerify` refuses a plan that an earlier snapshot made. In a full run, a test task that has classes but no test that the gate knows must now finish too: if an action ends it before its tests, the gate fails with `TASK_NOT_EXECUTED`. A task whose patterns leave out all of its class files, although classes are selected for it, no longer fails for that.
+**An edited test no longer requires all tests.** `policy.alwaysFullRun.enforceAppendOnlyTestEdits` is `false` by default. The tests that the edit can affect run, and the plan, the verification, and the receipt warn about the edit. Set the option to `true` for the earlier behavior.
+
+**The plan (`selection.json`) now has `schemaVersion` 3.** `testGateVerify` refuses a plan that an earlier snapshot made. In a full run, a test task that has classes but no test that the gate knows must now finish too: if an action ends it before its tests, the gate fails with `TASK_NOT_EXECUTED`. A task whose patterns leave out all of its class files, although classes are selected for it, no longer fails for that.
 
 Nothing has been released yet. The first planned version is `0.1.0`:
 
@@ -16,5 +18,5 @@ Nothing has been released yet. The first planned version is `0.1.0`:
 - Split recordings: `testGateListTests`, `testGateRecordPart`, and `testGateMergeParts` make one baseline from a recording that is divided over several builds.
 - Gate runs in parts: `testGateStartParts`, `testGateRunPart`, and `testGateVerifyParts` divide the tests of one plan over several builds and give one verdict.
 - Grails adapter: GSP, layout, tag library, and URL mapping graphs.
-- Fail-closed policy with reason codes, append-only test verification, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.
+- Fail-closed policy with reason codes, warnings about edited tests, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.
 - Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25. See [COMPATIBILITY.md](COMPATIBILITY.md) for what is verified.

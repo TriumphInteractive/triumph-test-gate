@@ -536,7 +536,8 @@ class RealEngineOwedTestsTest {
         for (String body : List.of(moved, moved.replace("@Test void inner()", "@Tag(\"slow\") @Test void inner()"))) {
             project.write("src/test/java/other/WordTest.java", body);
             BuildResult result = project.run(VERIFY);
-            assertEquals("FULL", project.json("build/test-gate/selection.json").get("decision"));
+            assertEquals("SCOPED", project.json("build/test-gate/selection.json").get("decision"));
+            assertTrue(result.getOutput().contains("Note: WARNING: existing tests changed"), result.getOutput());
             assertTrue(result.getOutput().contains("removed 'inner()' of demo.WordTest$Details (run by demo.SpecialTest)"),
                     result.getOutput());
             assertTrue(result.getOutput().contains("other.SpecialTest skipped 'later()'"), result.getOutput());

@@ -42,6 +42,7 @@ class RepeatedCompilationTest {
                 }
                 tasks.withType(Test).configureEach { useJUnitPlatform() }
                 testGate.testTasks = ['test', 'alternateTest']
+                testGate.policy.alwaysFullRun.enforceAppendOnlyTestEdits = true
                 """);
         project.write(SPEC, TEXT);
         RealEngineClassPathTest.commit(directory);

@@ -126,14 +126,14 @@ The code after `FULL:` is the reason. The escalations page of the documentation 
 | `FORCED`, `SHADOW_MODE` | Requested by `-PtestGateForceFull=true` or `-PtestGateMode=shadow` |
 | `POLICY_PATH`, `BOOT_*`, `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED`, `MODULE_CHANGED` | Intended. If the change was merged long ago, the baseline is old: record a new one |
 | `UNMAPPED_FILE` | The gate knows nothing about the file, and a full run is the safe result. See items 5 and 6 of step 2. Ask before you change `policy.ignored` |
-| `TEST_WEAKENED` | An existing test was edited in a way that can remove or change a test, or its file moved. A full run is correct, and a person should review the edit |
+| `TEST_WEAKENED` | Only with `enforceAppendOnlyTestEdits = true`: an existing test was edited in a way that can remove or change a test, or its file moved. Without the option the gate prints a warning. In both cases a person should review the edit |
 | `KILLSWITCH_ACTIVE` | A selection missed a failing test. `.test-gate/killswitch.json` names it. Find the cause before anybody clears it |
 
 If the gate fails, the lines below `The test gate failed (verify):` start with a code such as `TEST_FAILED`, `FEWER_TESTS`, or `NEW_SKIP`. `FEWER_TESTS` and `NEW_SKIP` mean that a test of the baseline is missing without an edit that explains it, or skipped now. No mode and no full run accepts that. Restore the test. Only if the user wants the loss and has reviewed it, record a new baseline with the change. `TEST_OWNERS` stops the check before it writes a receipt: keep the log, and run again, one build at a time. A new test that is disabled passes with a `Note:`. `Configuration error (<option>): ...` names the setting to correct. The troubleshooting page of the documentation explains each code.
 
 ## Rules
 
-- Never disable rules, ignore files, add `perCallCallbacks`, set `requireSealed = false`, or turn off `enforceAppendOnlyTestEdits` only to get fewer full runs. Explain the trade-off and let the user decide.
+- Never disable rules, ignore files, add `perCallCallbacks`, or set `requireSealed = false` only to get fewer full runs. Explain the trade-off and let the user decide.
 - Never disable, skip, or delete a test to make the gate green.
 - Never clear or delete the kill-switch without a confirmed cause.
 - Never write `TEST_GATE_SEAL_KEY` into a file, a build script, or a command line. Never expose it to jobs that build forks or unreviewed pull requests.

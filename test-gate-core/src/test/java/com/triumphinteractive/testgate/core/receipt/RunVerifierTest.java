@@ -62,6 +62,7 @@ class RunVerifierTest {
     private Decision decision = Decision.SCOPED;
     private Decision natural = Decision.SCOPED;
     private boolean appendOnly = true;
+    private final SortedMap<String, String> editedTests = new TreeMap<>();
     private boolean killSwitch;
     private String head = "h";
     private String base = "b";
@@ -101,6 +102,19 @@ class RunVerifierTest {
         reports.computeIfAbsent(task, key -> new TreeMap<>()).put(test, counts);
     }
 
+    /** A plan that runs everything for such an edit names it as the reason already. */
+    @Test
+    void warnsAboutEditedTestsThatDidNotRequireAllTests() {
+        editedTests.put(A_SOURCE, "test 'one' changed");
+        assertEquals(List.of(), verify().notices());
+        appendOnly = false;
+        RunVerifier.Result result = verify();
+        assertEquals(List.of(), result.problems());
+        assertEquals(1, result.notices().size());
+        assertTrue(result.notices().getFirst().startsWith("WARNING: existing tests changed"), result.notices().getFirst());
+        assertTrue(result.notices().getFirst().endsWith(A_SOURCE + "."), result.notices().getFirst());
+    }
+
     private void fullRun() {
         decision = Decision.FULL;
         selected.put(":test", set("p.ATest", "p.BTest"));
@@ -119,7 +133,8 @@ class RunVerifierTest {
         Selection selection = new Selection(decision, natural, base, "h", false, List.copyOf(plannedFiles.keySet()),
                 escalations, selected, wouldSelect, new TreeMap<>(), mayNotRun, List.of());
         SelectionDocument plan = new SelectionDocument(selection, runnable(selection), "plan", "authoritative", null,
-                "g", "c", "bg", appendOnly, BodyChanges.RECORDED, new TreeMap<>(Map.of("java", "21")), plannedFiles,
+                "g", "c", "bg", appendOnly, editedTests, BodyChanges.RECORDED,
+                new TreeMap<>(Map.of("java", "21")), plannedFiles,
                 "app", digest(plannedSources, plannedLocal), plannedLocal, plannedSeal);
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), inventory, new TreeMap<>());
@@ -691,6 +706,7 @@ class RunVerifierTest {
         problems();
         escalations.clear();
         appendOnly = false;
+        editedTests.put(A_SOURCE, "test 'one' changed");
         plannedFiles.put(A_SOURCE, "1");
         files.put(A_SOURCE, "1");
         problems();

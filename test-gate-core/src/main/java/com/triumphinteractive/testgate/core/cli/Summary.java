@@ -58,6 +58,20 @@ final class Summary {
         }
     }
 
+    /** @param edited changed test source to what the gate cannot take for an addition */
+    static void printEditedTests(SortedMap<String, String> edited, Consumer<String> out) {
+        if (edited.isEmpty()) {
+            return;
+        }
+        out.accept("WARNING: " + number(edited.size(), "existing test file") + " changed. The gate cannot tell "
+                + "whether the tests still check as much as before, so review the edit:");
+        edited.entrySet().stream().limit(TOP_FILES).forEach(
+                file -> out.accept("  " + file.getKey() + ": " + file.getValue()));
+        if (edited.size() > TOP_FILES) {
+            out.accept("  and " + (edited.size() - TOP_FILES) + " more, see editedTests in selection.json");
+        }
+    }
+
     private static void printTests(Selection selection, SortedMap<String, SortedSet<String>> known, Path plan,
             Consumer<String> out) {
         List<String> tasks = new ArrayList<>();

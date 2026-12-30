@@ -94,9 +94,11 @@ public final class ImpactSelector {
                 }
             }
         }
-        input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
-                NodeIds.fileNode(path), "The existing test source " + path + " changed: " + why,
-                List.of(NodeIds.fileNode(path)))));
+        if (input.appendOnlyEnforced()) {
+            input.weakenedTests().forEach((path, why) -> escalations.add(new Reason("TEST_WEAKENED",
+                    NodeIds.fileNode(path), "The existing test source " + path + " changed: " + why,
+                    List.of(NodeIds.fileNode(path)))));
+        }
         // A file that is a reason for a complete run after all was not left out.
         escalations.forEach(reason -> ignoredChanges.removeIf(path -> NodeIds.fileNode(path).equals(reason.subject())));
 
@@ -200,8 +202,7 @@ public final class ImpactSelector {
      * A class that the graph took for a test class of the task at the baseline, and takes for one in no task now: it
      * was made abstract, or its last test was removed. The graph decides that with the same rules both times, so no
      * test engine is left that could run it, and no report can be expected. That needs an edit of the class, of a
-     * nested class, or of a supertype, and the plan has to name it: as an edit that is not append-only, or, without
-     * that check, as a changed file. Without a commit to compare with no edit is known, and the class stays. It also
+     * nested class, or of a supertype, and the plan has to name it as an edit that is not append-only. Without a commit to compare with no edit is known, and the class stays. It also
      * stays if it left tests behind that no test class runs now.
      */
     private boolean lostItsTests(String task, String test) {
@@ -228,9 +229,7 @@ public final class ImpactSelector {
     }
 
     private boolean edited(String source) {
-        return source != null && (input.weakenedTests().containsKey(source) || !input.appendOnlyEnforced()
-                && input.tree().changes().stream().anyMatch(change -> change.status() != Status.EXCLUDED
-                        && source.equals(change.path())));
+        return source != null && input.weakenedTests().containsKey(source);
     }
 
     /** What makes a task find other tests than in the recording, whatever the code is. */

@@ -148,7 +148,10 @@ FULL: UNMAPPED_FILE: Nothing is known about what depends on src/test/resources/p
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: The existing test source src/test/java/com/example/GreetingTest.java changed: test 'greetsByName' changed
+SCOPED: 1 of 12 test classes (8.3%)
+  com.example.GreetingTest
+WARNING: 1 existing test file changed. The gate cannot tell whether the tests still check as much as before, so review the edit:
+  src/test/java/com/example/GreetingTest.java: test 'greetsByName' changed
 
 > The test gate failed (verify):
   NEW_SKIP: com.example.GreetingTest skipped 'greetsByName()' 1 times in :test, and 0 times in the baseline.
@@ -175,19 +178,19 @@ TEST_NOT_EXECUTED: com.example.GreetingTest was selected for :test but did not r
 [cols="2,3,3",options="header"]
 |===
 |What happened |What the gate does |What to do
-|You removed a method or class or reduced the number of rows |The plan runs everything with xref:escalations.adoc#TEST_WEAKENED[`TEST_WEAKENED`]. An edit can explain a removed method or fewer invocations of a method that still runs |Review the notices. If the run fails and the message says `The method is still there, so the edit did not remove the test`, a tag, a condition, or a filter keeps the test from running
+|You removed a method or class or reduced the number of rows |The gate prints a xref:escalations.adoc#TEST_WEAKENED[warning] about the edit. An edit can explain a removed method or fewer invocations of a method that still runs |Review the notices. If the run fails and the message says `The method is still there, so the edit did not remove the test`, a tag, a condition, or a filter keeps the test from running
 |You made a test class abstract |If a subclass runs its tests, the run passes. If not, `TEST_NOT_EXECUTED` with `It still has tests, or a base class from a library that can have some, and no test class runs them`. If there are subclasses but none runs a test as often as before, the message is `... does not run on its own any more, and the classes that inherit its tests ran this one ... times`, with their names |Add a concrete subclass that runs the tests, or enable the one that skips them. Or make the class concrete again, or delete the tests
 |You removed a class from the list of a suite |The plan runs everything, and a `Note:` names the class. If a test of it still exists and no task runs it any more, `FEWER_TESTS` says that it `lost its runner` |Look at the suite, the tags, and the filters. Run the class in another way, or delete the test
 |You removed a class from one of two suites that run below the same suite, and the other one still lists it |`FEWER_TESTS`, because the class ran twice and now runs once. The gate accepts such a removal only if the outer suite does not reach the class any more (xref:known-limitations.adoc#passed[known limitations]) |Review the removal and record a new baseline
 |You removed a package from `@SelectPackages`, or a JUnitParams method whose row names contain argument values |The plan runs everything. The run can still fail because of the missing results, although your edit removed them on purpose (xref:known-limitations.adoc#passed[known limitations]) |Review the removal and record a new baseline. Suites that list their classes and runners with stable method names avoid this
-|You renamed a test class, with or without a move |The plan runs everything, and the run passes: for the gate, one class was deleted and one is new. It does not compare their tests |Check in the review that no test got lost
+|You renamed a test class, with or without a move |The new class runs, and the run passes: for the gate, one class was deleted and one is new. It does not compare their tests |Check in the review that no test got lost
 |A test ran less often, and no edit of its file explains it |`FEWER_TESTS`, with both numbers |Find what took the test away: a tag, a data file with fewer rows, a test factory that makes fewer tests, or <<names,the name of a row that changes>>
 |A selected test class has no result |`TEST_NOT_EXECUTED`. For a class of the baseline that you edited, the message says why the edit does not explain it |Look for a crashed test JVM, or a filter of the task that leaves the class out. Run again
 |The baseline has results of a class, the graph finds no test in it, and you did not edit it |`TEST_NOT_EXECUTED` with `the graph finds no test in it` |Something else took its tests away, for example a change in a base class or a library. Restore them, or delete the class
 |A test of the baseline is skipped now |`NEW_SKIP`, with the name and both numbers |Something that the test assumes is missing here, for example a service or an environment variable: provide it. If you disabled it on purpose, see below
 |You added a disabled test |The receipt names a skip without history |Check the skip in review
 |You renamed a method or class and disabled a test in the same change |The removal and unknown skip can pass with notices |Compare the old and new tests before accepting the result
-|You moved a test class to another test task, by its source set or by a tag |Everything runs (`TEST_WEAKENED`, for another source set also xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The check passes if the other tasks ran every test that the baseline has of the class. For a tag it prints a `Note:`. If a test is missing in the other tasks, the message has both numbers after `Other test tasks have results of it, but`, or after `The plan names an edit of its sources` |Nothing if it passes. Otherwise look for the filter or the tag that keeps the named test out of the other tasks
+|You moved a test class to another test task, by its source set or by a tag |The gate warns about the edit. For another source set, everything runs (xref:escalations.adoc#TEST_DISCOVERY_CHANGED[`TEST_DISCOVERY_CHANGED`]). The check passes if the other tasks ran every test that the baseline has of the class. For a tag it prints a `Note:`. If a test is missing in the other tasks, the message has both numbers after `Other test tasks have results of it, but`, or after `The plan names an edit of its sources` |Nothing if it passes. Otherwise look for the filter or the tag that keeps the named test out of the other tasks
 |A test got lost after moving its class, or a class was excluded from compilation |`TEST_NOT_EXECUTED` or `FEWER_TESTS`. `Its compiled class is missing` means that the build has no class file of it |Check source sets, tags and filters. A change to the build alone cannot remove the obligation to run a test
 |You renamed a test task |Everything runs (xref:escalations.adoc#NEW_TEST_TASK[`NEW_TEST_TASK`], xref:escalations.adoc#TEST_TASK_MISSING[`TEST_TASK_MISSING`]), and its classes are compared with those of the old task |Nothing, if no test got lost on the way
 |===

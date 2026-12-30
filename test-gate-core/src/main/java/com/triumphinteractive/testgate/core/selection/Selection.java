@@ -35,7 +35,7 @@ public record Selection(
         SortedMap<String, SortedSet<String>> mayNotRun,
         List<String> ignoredChanges) {
 
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
 
     /** Whether the plan wants a result of the class in this task. */
     public boolean expects(String task, String test) {

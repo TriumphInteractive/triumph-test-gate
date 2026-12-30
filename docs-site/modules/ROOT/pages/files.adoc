@@ -25,7 +25,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 
 The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#baseline[changed].
 
-`graph.json` has `schemaVersion` 5, `coverage.json` has 4, the results in `executions/` have 3, `selection.json` has 2, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran. Since version 4, `compilingTests` lists the test classes that xref:escalations.adoc#COMPILES_PROJECT_CLASS[compiled another version of a project class].
+`graph.json` has `schemaVersion` 5, `coverage.json` has 4, the results in `executions/` have 3, `selection.json` has 3, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran. Since version 4, `compilingTests` lists the test classes that xref:escalations.adoc#COMPILES_PROJECT_CLASS[compiled another version of a project class].
 
 WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 
@@ -60,6 +60,7 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`baselineCoverageSha256`, `baselineGraphSha256` |Digests of the baseline files. `null` only if there is no baseline that can be read and comes from one commit with all tests green. A baseline that can be read, but whose receipt or commit is not usable, still has them, because the check compares the results with it
 |`headGraphSha256` |Digest of the graph of the current code. Always set
 |`appendOnlyEnforced` |The value of `enforceAppendOnlyTestEdits`
+|`editedTests` |Existing test files whose edit is more than an addition, each with what changed. A person has to review them
 |`bodyChanges` |The value of xref:configuration.adoc#body-changes[`bodyChanges`]
 |`toolchain` |See <<toolchain>>
 |`planId` |A random id that links the plan, the test tasks, and the receipt of one build

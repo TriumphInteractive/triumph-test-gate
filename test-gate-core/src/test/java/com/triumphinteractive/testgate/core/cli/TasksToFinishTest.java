@@ -156,7 +156,7 @@ class TasksToFinishTest {
         project.expect(3, "verify", project.verifyRequest());
         assertTrue(project.errors.contains("Unsupported schemaVersion 1"), project.errors);
         assertFalse(Files.exists(project.root.resolve("build/receipt.json")));
-        rewrite(plan -> plan.put("schemaVersion", 2));
+        rewrite(plan -> plan.put("schemaVersion", 3));
         project.expect(3, "verify", project.verifyRequest());
         assertTrue(project.errors.contains("tasksToFinish"), project.errors);
         assertFalse(Files.exists(project.root.resolve("build/receipt.json")));

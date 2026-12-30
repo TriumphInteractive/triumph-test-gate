@@ -1616,7 +1616,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `POLICY_PATH` | a changed path (old or new name) matches a rule; not for a rule of the core or of an adapter if `policy.ignored` names the file and Git does not track it ("Ignored files" below) |
 | `UNMAPPED_FILE` | not ignored, no class of base or head comes from it, and no contributor declared it; or a `.gitattributes` file in any directory, which no option ignores (section 5) |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
-| `TEST_WEAKENED` | an existing test source changed in a way that is not append-only, was deleted, or was renamed |
+| `TEST_WEAKENED` | only with `enforceAppendOnlyTestEdits`: an existing test source changed in a way that is not append-only, was deleted, or was renamed |
 | `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `BOOT_VIEW_CHANGED`, `BOOT_READS_CLASSES` | section 6 (per test task: escalates to `FULL` only when every non-empty task is affected, a task lacks a `bootMethods` entry, or no participating task matches; otherwise selects all tests of the affected tasks) |
 | `FRAMEWORK_CLASS_CHANGED`, `DISCOVERABLE_CLASS`, `INITIALIZER_CHANGED` | section 6 |
 | `MODULE_CHANGED` | a `module-info` class was added, was deleted, or has a different digest |
@@ -1898,6 +1898,13 @@ file has a `POLICY_PATH`; the other messages of `UNMAPPED_FILE` (`.gitattributes
 stay. Reasons with `BOOT_VIEW_CHANGED` for classes with the same top-level class and otherwise the same message are one
 line, which says how many closures and nested classes it stands for. `TEST_WEAKENED` names the file in its message.
 
+**Edited tests (Changed).** `enforceAppendOnlyTestEdits` is `false` by default. The check below runs either way, and
+`editedTests` of `selection.json` has every source that fails it, with the reason. Without the option such an edit is
+no escalation: it selects the tests that it can affect, the plan prints a warning with the files, and `verify` puts one
+into its notices and so into the receipt. A full run cannot tell a weakened test from another one, so it adds cost and
+no protection. With the option the edit is `TEST_WEAKENED`, and there is no warning. Where this document says that
+such an edit is `TEST_WEAKENED`, it means a build with the option.
+
 **Append-only edits.** An existing test source may gain tests, nested test classes, comments, single imports of names it does not
 use, and literal rows at the end of the only table of a Spock feature. Everything else is `TEST_WEAKENED`. The rules
 depend on what an annotation or superclass means. Names are resolved in this order: types of the file, single imports, classes of the
@@ -2045,7 +2052,7 @@ key, with a key where the plan had none, or without the key of the plan (**Chang
 that no other test engine found one. With `SCOPED` it is each task with a candidate that is a selected class, or whose name says that it
 is nested in one. `notLookedAt` maps a task to its selected classes without such a candidate. A listed task without a marker is
 `TASK_NOT_EXECUTED`, for example after a `StopExecutionException` of a `doFirst` action. `verify` does not look at the class files
-again, so what changes after the plan hides no task. `selection.json` has `schemaVersion` 2 for this, and `verify` refuses a plan of
+again, so what changes after the plan hides no task. `selection.json` has a new `schemaVersion` for this (3 since `editedTests`), and `verify` refuses a plan of
 version 1 or without the two members (exit code 3). For a task that runs no test this means the following. Gradle shows a task without a class file as `NO-SOURCE`, or as
 executed if it removed the reports of an earlier build. Its actions do not run in either case.
 
@@ -2085,8 +2092,8 @@ running on its own have separate histories. A display name is evidence for recon
   Without an edit the class total, skips included, must also hold. A disabled container can start reporting
   its methods. **Limit.** If a disabled test disappears without an edit, more results of other methods of
   that class can hide the missing skip. They cannot replace a missing execution.
-- An edit is named if the plan lists the source under `TEST_WEAKENED`, or under changed files when append-only
-  checking is off. Compare both graphs, so moving a source and deleting a method together works. A missing class
+- An edit is named if the plan lists the source under `editedTests`, and with it under `TEST_WEAKENED` if that check is
+  on (**Changed:** without the check any changed file counted). Compare both graphs, so moving a source and deleting a method together works. A missing class
   needs a named deletion of its source or a named edit with compiled output from that source that no longer
   includes the class. A source still on disk that produced no classes is insufficient, even if modified in Git.
   An unresolved source also leaves the class owed. An unexplained loss escalates with `TEST_DISCOVERY_CHANGED`
@@ -2150,8 +2157,8 @@ the class stays as a helper, or its tests get a tag with which another test task
 
 - *No test any more.* The plan does not select a class of the baseline in a task if the graph found a test in it
   for that task at the baseline, finds none in it in any task now, and the plan names an edit of its sources: the
-  class, a nested class, a supertype, or an annotation of the project, in either graph. Named means `TEST_WEAKENED`
-  for that file, or, without the append-only check, a changed file. The graph decides with the same rules both
+  class, a nested class, a supertype, or an annotation of the project, in either graph. Named means
+  that `editedTests` has that file. The graph decides with the same rules both
   times, so this is not the case of a class that another test engine runs: such a class was no test for the graph
   at the baseline either, and it stays selected. Without a base commit no edit is known, the class stays selected,
   and the message says why (section 5). It also stays selected if it **left tests behind** (**Changed**: such a run
@@ -2331,8 +2338,7 @@ and for a member of a suite as for a test that the class declares itself, withou
   message adds the class that ran if the reported class does not say it: `p.Base$Cases (run by p.LowerTest)`.
 - The plan selects a test class for the reasons that every class has. It does not select the other classes that inherit
   the same nested class with it any more (`SHARED_RESULTS` is gone, **Changed**).
-- An edit of the base class that can take tests away (`TEST_WEAKENED` for its source, or a changed file without the
-  append-only check) excuses a test that it removed for every class that inherits from it, as it does for a test that the base
+- An edit of the base class that can take tests away (its source is in `editedTests`) excuses a test that it removed for every class that inherits from it, as it does for a test that the base
   class declares for its subclasses. It does not excuse a class without any result, and no additional skip.
 - A base class in a library needs nothing special: the chain names the test class of the project that ran its nested
   class.

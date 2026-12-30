@@ -17,8 +17,8 @@ import java.util.SortedMap;
  * @param baseCommit       commit that {@code tree} was compared with. With {@code null} the baseline may not narrow
  *                         the run, and says only which tests there are
  * @param weakenedTests    changed test source to the reason why the edit is not append-only
- * @param appendOnlyEnforced whether {@code weakenedTests} names every edit that can remove a test. Without the check,
- *                         any changed source can
+ * @param appendOnlyEnforced whether each of {@code weakenedTests} is an escalation. Without the check, any changed
+ *                         source can remove a test
  * @param killSwitch       why the kill-switch is active, or {@code null}
  * @param libraries        what the annotation types of the libraries are composed of
  */

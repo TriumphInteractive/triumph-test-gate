@@ -5,7 +5,7 @@ A change that requires all tests is called an escalation. `testGatePlan` then pr
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: The existing test source src/integrationTest/java/com/example/OrderFlowTest.java changed: it was deleted or renamed.
+FULL: POLICY_PATH: src/main/resources/db/migration/V2__orders.sql matches the rule flyway-migrations (**/db/migration/**): A database migration changes the schema that every context starts with.
   also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
 ----
 
@@ -40,7 +40,7 @@ Look at the age of the baseline first. A change that was merged after the baseli
 |<<UNMAPPED_FILE>> |Nobody knows what a changed file affects
 |<<UNANALYZABLE_FILE>> |A template can't be analyzed, or nothing names it
 2+|*<<tests,Tests and test tasks>>*
-|<<TEST_WEAKENED>> |An existing test was edited, deleted, renamed, or moved
+|<<TEST_WEAKENED>> |An existing test was edited, deleted, renamed, or moved. Only with `enforceAppendOnlyTestEdits = true`
 |<<TEST_DISCOVERY_CHANGED>> |A test task finds its tests in another way, lost a test class without an edit, or runs on another Java
 |<<TEST_CLASSPATH_CHANGED>> |The libraries of a test task differ, or the jar of the project does
 |<<NEW_TEST_TASK>>, <<TEST_TASK_MISSING>> |The test tasks are not those of the baseline
@@ -191,16 +191,28 @@ Either a scanner gave up on the file, for example because it can't be parsed or 
 [#TEST_WEAKENED]
 === `TEST_WEAKENED`
 
-An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted, renamed, or moved. This is a full run, not a failure: the edit is allowed, and all tests run because of it. The check is strict on purpose: an edit of a test can make it pass without testing anything.
+An existing test file changed in a way that the gate cannot prove to be a pure addition, or it was deleted, renamed, or moved.
 
-These edits of an existing test file stay scoped:
+By default this is no reason for a full run. The tests that the edit can affect run, and the plan and the verification print a warning:
+
+[source,text]
+----
+WARNING: 1 existing test file changed. The gate cannot tell whether the tests still check as much as before, so review the edit:
+  src/test/java/com/example/GreetingTest.java: test 'greetsByName' changed
+----
+
+The receipt has the warning, too. Take it seriously: an edit can make a test pass without testing anything, and a full run would not notice that either.
+
+With `policy.alwaysFullRun.enforceAppendOnlyTestEdits = true` the edit requires all tests, with this code. It is a full run, not a failure. The rest of this section says which edits count, for the warning and for the full run.
+
+These edits of an existing test file are pure additions:
 
 * a new test method or Spock feature, or a new nested test class, while the existing members keep their order
 * a comment
 * a single import of a name that the file did not use before
 * literal rows at the end of the only data table of a Spock feature
 
-Everything else requires all tests. Common cases:
+Everything else counts. Common cases:
 
 * a change to something that exists: a test, an assertion, a helper, a field, an annotation, a signature, the order of members
 * a new member that is not a test: a helper method, a field, a setup or cleanup method (it runs around the existing tests), a static initializer
@@ -210,7 +222,7 @@ Everything else requires all tests. Common cases:
 * in a Spock table: a changed row, a new row that is not at the end, a cell that is not a literal, a second table, or a data pipe
 * a test file that moves, including to the source set of another test task: for the gate, one file was deleted and one was added. All tests of a class that moves between test tasks must still run in one of them, or the run xref:troubleshooting.adoc#missing-tests[fails]
 
-A new test also requires all tests where the gate can't know what the addition does:
+A new test also counts where the gate can't know what the addition does:
 
 * a new JUnit test in a Java class whose superclass or interface comes from a library, or declares a method with the name of the test
 * a new JUnit test in any Groovy class with a superclass or interface
@@ -220,7 +232,7 @@ A new test also requires all tests where the gate can't know what the addition d
 * a test in Kotlin or another language without a verifier: every edit
 * a generated test source that Git does not track and whose classes changed: the gate has no earlier text to compare with
 
-*What to do:* the message says which rule the edit broke. If the edit is right, the full run is the price, and it is over with the next baseline. The full run can still fail: xref:troubleshooting.adoc#missing-tests[a test that vanished or is newly skipped] fails the gate in every mode.
+*What to do:* the message says which rule the edit broke. Let a person review the edit. The run can still fail: xref:troubleshooting.adoc#missing-tests[a test that vanished or is newly skipped] fails the gate in every mode.
 
 [#TEST_DISCOVERY_CHANGED]
 === `TEST_DISCOVERY_CHANGED`
