@@ -19,6 +19,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
@@ -535,7 +536,12 @@ class MainTest {
         assertTrue(project.output.startsWith("FULL: TEST_WEAKENED: The existing test source " + ADDER_TEST
                 + " changed: "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", false);
-        assertEquals("SCOPED", project.plan().get("decision"));
+        Map<String, Object> scoped = project.plan();
+        assertEquals("SCOPED", scoped.get("decision"));
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), scoped.get("selectedTests"));
+        assertEquals(Set.of(ADDER_TEST), ((Map<?, ?>) scoped.get("editedTests")).keySet());
+        assertTrue(project.output.contains("WARNING: 1 existing test file changed."), project.output);
+        assertTrue(project.output.contains("  " + ADDER_TEST + ": "), project.output);
         project.policy.put("enforceAppendOnlyTestEdits", true);
 
         project.repo.delete(ADDER_TEST);

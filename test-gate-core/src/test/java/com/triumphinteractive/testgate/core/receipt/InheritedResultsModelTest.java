@@ -100,7 +100,7 @@ class InheritedResultsModelTest {
                     expected, expected, new TreeMap<>(), new TreeMap<>(), List.of());
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
-                    "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED,
+                    "authoritative", null, "g", "c", "bg", true, new TreeMap<>(), BodyChanges.RECORDED,
                     new TreeMap<>(Map.of("java", "21")), new TreeMap<>(), "app", sources,
                     new TreeMap<>(), "sha256");
             CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),

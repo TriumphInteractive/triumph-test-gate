@@ -452,32 +452,42 @@
             ]
         },
         {
-            "id": "assertion-is-gone",
-            "category": "weakened-test",
-            "expected": "FULL",
+            "id": "discount-for-everyone-with-edited-test",
+            "category": "edited-test",
+            "expected": "SCOPED",
             "edits": [
                 {
+                    "path": "src/main/java/com/example/teashop/pricing/LoyaltyDiscount.java",
+                    "find": "loyalCustomer ? Discounts.LOYALTY_PERCENT : 0",
+                    "replace": "Discounts.LOYALTY_PERCENT"
+                },
+                {
                     "path": "src/test/java/com/example/teashop/pricing/LoyaltyDiscountTest.java",
-                    "find": "        assertEquals(0, new LoyaltyDiscount().percent(1, false));\n",
-                    "replace": ""
+                    "find": "percent(1, true)",
+                    "replace": "percent(2, true)"
                 }
             ],
             "killedBy": [
-
+                "com.example.teashop.pricing.LoyaltyDiscountTest"
             ]
         },
         {
-            "id": "test-is-deleted",
+            "id": "discount-for-everyone-with-deleted-test",
             "category": "deleted-test",
-            "expected": "FULL",
+            "expected": "SCOPED",
             "edits": [
+                {
+                    "path": "src/main/java/com/example/teashop/pricing/LoyaltyDiscount.java",
+                    "find": "loyalCustomer ? Discounts.LOYALTY_PERCENT : 0",
+                    "replace": "Discounts.LOYALTY_PERCENT"
+                },
                 {
                     "path": "src/test/java/com/example/teashop/catalog/TeaTest.java",
                     "delete": true
                 }
             ],
             "killedBy": [
-
+                "com.example.teashop.pricing.LoyaltyDiscountTest"
             ]
         },
         {

@@ -205,6 +205,7 @@ class RealEngineResultsTest {
                     useJUnitPlatform { includeTags 'slow' }
                 }
                 testGate.testTasks = ['test', 'slowTest']
+                testGate.policy.alwaysFullRun.enforceAppendOnlyTestEdits = true
                 """);
         String wordTest = """
                 package demo;
@@ -315,10 +316,9 @@ class RealEngineResultsTest {
 
         project.write(slowTest, tagged.formatted("slwo", "SlowTest", "extends Base", ""));
         BuildResult lost = project.fail(VERIFY);
-        assertEquals("FULL", project.json(SELECTION).get("decision"), project.read(SELECTION));
-        // Gradle ran both tasks and found nothing wrong: the task of the class still has a test to run.
-        assertEquals(fast, project.reports("test"));
-        assertEquals(Set.of("demo.OtherSlowTest"), project.reports("slowTest"));
+        // Nothing of the class is left in either task, whether the edit runs everything or not.
+        assertEquals("SCOPED", project.json(SELECTION).get("decision"), project.read(SELECTION));
+        assertFalse(project.reports("slowTest").stream().anyMatch(report -> report.startsWith(NESTED)));
         assertTrue(lost.getOutput().contains("TEST_NOT_EXECUTED: demo.SlowTest"), lost.getOutput());
         assertFalse(project.passed());
 

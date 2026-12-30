@@ -12,7 +12,7 @@ Include the affected version, a minimal reproduction, expected and observed beha
 
 ## Threat Model
 
-Triumph Test Gate protects against mistakes: stale or mixed-up files, an incomplete recording, a filter that matched nothing, reports of an earlier run, and a weakened test in a scoped run. It is not a sandbox. The build script, the plugins, and the tests are code that runs with the rights of the build.
+Triumph Test Gate protects against mistakes: stale or mixed-up files, an incomplete recording, a filter that matched nothing, and reports of an earlier run. It warns about edits of existing tests, but it cannot tell whether a test was weakened. It is not a sandbox. The build script, the plugins, and the tests are code that runs with the rights of the build.
 
 ### What the Seal Proves
 

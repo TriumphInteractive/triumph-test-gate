@@ -22,7 +22,7 @@ Instructions and invariants for agents implementing **Triumph Test Gate**.
 
 ## 2. Core Engineering Principles
 
-1. **Fail closed everywhere.** Any ambiguity (unparseable file, missing baseline, stale or unsealed receipt, uncertain recording, modified build script, unmapped template, unknown file extension, weakened test assertion) must escalate to a **FULL** test run rather than silently skipping tests.
+1. **Fail closed everywhere.** Any ambiguity (unparseable file, missing baseline, stale or unsealed receipt, uncertain recording, modified build script, unmapped template, unknown file extension) must escalate to a **FULL** test run rather than silently skipping tests. An edited or deleted test is no ambiguity: the tests that the edit can affect run, and the plan, the verification, and the receipt warn that a person has to review it. `enforceAppendOnlyTestEdits = true` makes it a full run.
 2. **Never contaminate production classpaths.** The engine and its libraries live in `testGateTools`, which only the engine process uses. The recorder (Java agent and JUnit Platform listener) lives in `testGateRuntime`, which is attached only to `Test` tasks and only while recording. Neither ever goes to `implementation`, `runtimeOnly`, or packaged jars/wars.
 3. **Deterministic & reproducible outputs.** Every JSON artifact (shards, `graph.json`, `coverage.json`, `selection.json`, `receipt.json`, `killswitch.json`) must use canonical key ordering, sorted arrays, normalized forward-slash relative paths, and deterministic SHA-256 digests across Windows, Linux, and macOS.
 4. **Gradle 9+ Configuration Cache clean from Day 1.** Never capture `Project`, `TaskContainer`, or mutable extensions inside task actions; use `Property`/`Provider`/`RegularFileProperty`/`DirectoryProperty` and value sources cleanly.
@@ -34,7 +34,7 @@ Instructions and invariants for agents implementing **Triumph Test Gate**.
    - Never use JaCoCo for recording. It misses methods left by an exception before their first probe, and its reset can lose hits of other threads.
 6. **Prove safety with automated tests & mutation kills.** Every safety claim must be backed by automated Gradle TestKit tests on real sample Java/Spring Boot/Grails apps AND a mutation-testing proof suite verifying that:
    - Scoped production mutants are caught red by the selected subset (`0` escaped mutants).
-   - Boundary mutants (configuration, SQL and migrations, security, layouts, weakened tests, and changed boot methods that ran in every test task) escalate cleanly to `FULL`.
+   - Boundary mutants (configuration, SQL and migrations, security, layouts, and changed boot methods that ran in every test task) escalate cleanly to `FULL`.
 
 ---
 

@@ -278,7 +278,7 @@ class OwedTestsModelTest {
                 new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
         SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
-                "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                "authoritative", null, "g", "c", "bg", true, new TreeMap<>(), BodyChanges.RECORDED, new TreeMap<>(),
                 new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(), counts(project, before, "p.ATest"), new TreeMap<>());
@@ -583,7 +583,7 @@ class OwedTestsModelTest {
                 selected, selected, new TreeMap<>(), new TreeMap<>(), List.of());
         String sources = SourcesDigest.of(new TreeMap<>());
         SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
-                "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                "authoritative", null, "g", "c", "bg", true, new TreeMap<>(), BodyChanges.RECORDED, new TreeMap<>(),
                 new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
         CoverageBaseline baseline = new CoverageBaseline("b", new TreeMap<>(), new TreeMap<>(), new TreeSet<>(),
                 new TreeMap<>(), new TreeSet<>(),
@@ -655,7 +655,7 @@ class OwedTestsModelTest {
             }
             String sources = SourcesDigest.of(new TreeMap<>());
             SelectionDocument plan = new SelectionDocument(selection, RunVerifierTest.runnable(selection), "plan",
-                    "authoritative", null, "g", "c", "bg", true, BodyChanges.RECORDED, new TreeMap<>(),
+                    "authoritative", null, "g", "c", "bg", true, new TreeMap<>(), BodyChanges.RECORDED, new TreeMap<>(),
                     new TreeMap<>(), "app", sources, new TreeMap<>(), "sha256");
             SortedMap<String, String> markers = new TreeMap<>();
             head.tests.keySet().forEach(task -> markers.put(task, "plan"));

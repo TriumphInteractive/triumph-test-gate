@@ -49,15 +49,17 @@
       {"path": "grails-app/i18n/messages.properties", "find": "Welcome to the store", "replace": "Welcome"}]},
     {"id": "build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "build.gradle", "find": "maxHeapSize = '1g'", "replace": "maxHeapSize = '900m'"}]},
-    {"id": "weakened-spec", "category": "weakened-test", "expected": "FULL", "killedBy": [], "edits": [
-      {"path": "src/test/groovy/com/example/store/BulkPricingPolicySpec.groovy", "find": "        policy.discount(10) == 0.1G\n", "replace": ""}]},
+    {"id": "edited-spec", "category": "edited-test", "expected": "SCOPED", "killedBy": ["com.example.store.PricingServiceSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/PricingService.groovy", "find": "(1.0G - policy", "replace": "(1.0G + policy"},
+      {"path": "src/test/groovy/com/example/store/PricingServiceSpec.groovy", "find": "service.lineTotal(4.50G, 2) == 9.00G", "replace": "service.lineTotal(4.50G, 3) == 13.50G"}]},
     {"id": "feature-added-to-unit-spec", "category": "added-test", "expected": "SCOPED", "killedBy": ["com.example.store.PricingServiceSpec"], "edits": [
       {"path": "grails-app/services/com/example/store/PricingService.groovy", "find": "(1.0G - policy", "replace": "(1.0G + policy"},
       {"path": "src/test/groovy/com/example/store/PricingServiceSpec.groovy", "find": "class PricingServiceSpec extends Specification implements ServiceUnitTest<PricingService> {\n", "replace": "class PricingServiceSpec extends Specification implements ServiceUnitTest<PricingService> {\n\n    void 'nothing costs nothing'() {\n        expect:\n        service.lineTotal(4.50G, 0) == 0.00G\n    }\n"}]},
     {"id": "feature-added-to-integration-spec", "category": "added-test", "expected": "SCOPED", "killedBy": ["com.example.store.StockSpec"], "edits": [
       {"path": "grails-app/services/com/example/store/StockService.groovy", "find": "stock < 5", "replace": "stock < 2"},
       {"path": "src/integration-test/groovy/com/example/store/StockSpec.groovy", "find": "    StockService stockService\n", "replace": "    StockService stockService\n\n    void 'the pot is found'() {\n        expect:\n        stockService.findBySku('POT-1')\n    }\n"}]},
-    {"id": "deleted-spec", "category": "weakened-test", "expected": "FULL", "killedBy": [], "edits": [
+    {"id": "deleted-spec", "category": "deleted-test", "expected": "SCOPED", "killedBy": ["com.example.store.StockSpec"], "edits": [
+      {"path": "grails-app/services/com/example/store/StockService.groovy", "find": "stock < 5", "replace": "stock < 2"},
       {"path": "src/test/groovy/com/example/store/SkuSpec.groovy", "delete": true}]},
     {"id": "added-artefact-with-spec", "category": "added-artefact", "expected": "FULL", "killedBy": [], "edits": [
       {"path": "grails-app/controllers/com/example/store/ReportController.groovy", "create": "package com.example.store\n\nclass ReportController {\n\n    def index() {\n        render(text: 'report')\n    }\n}\n"},

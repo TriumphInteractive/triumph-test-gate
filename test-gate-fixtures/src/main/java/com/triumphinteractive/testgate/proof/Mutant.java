@@ -14,6 +14,13 @@ import java.util.TreeSet;
 /** One deliberate defect, or one change that must not be scoped. */
 record Mutant(String id, String category, String expected, SortedSet<String> killedBy, List<Edit> edits) {
 
+    /** Whether an edit deletes the source file of this top-level class. No run can have a report of it then. */
+    boolean deletes(String className) {
+        String source = "/" + className.replace('.', '/');
+        return edits.stream().filter(edit -> edit.find() == null && edit.replacement() == null)
+                .anyMatch(edit -> edit.path().endsWith(source + ".java") || edit.path().endsWith(source + ".groovy"));
+    }
+
     /** Replaces {@code find}, or creates the file if {@code find} is null, or deletes it if both texts are null. */
     record Edit(String path, String find, String replacement) {
 

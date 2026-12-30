@@ -232,14 +232,15 @@ testGate {
 
 `./gradlew testGateVerify -PgateTasks=test` then controls only `test`. Two things follow:
 
-* A baseline that has results of `integrationTest` then requires all tests of the remaining tasks. If the task has a source set of its own, its test sources are gone for the gate as well, so the plan names two reasons:
+* A baseline that has results of `integrationTest` then requires all tests of the remaining tasks. The plan names the reason:
 +
 [source,text]
 ----
 > Task :testGatePlan
-FULL: TEST_WEAKENED: The existing test source src/integrationTest/java/com/example/OrderFlowTest.java changed: it was deleted or renamed.
-  also: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
+FULL: TEST_TASK_MISSING: The baseline has results of the test task :integrationTest, which does not take part any more.
 ----
++
+If the task has a source set of its own, its test sources are gone for the gate as well, and it warns that they were deleted.
 +
 For scoped runs, record the local baseline with the same property.
 * The receipt of such a run covers only `test`. <<receipts,`testGateCheckReceipt`>> of a build with both tasks refuses it:

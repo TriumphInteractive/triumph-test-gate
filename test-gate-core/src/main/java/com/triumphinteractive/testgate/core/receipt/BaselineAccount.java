@@ -90,7 +90,7 @@ final class BaselineAccount {
         this.edits = selection.baseCommit() == null ? Set.of() : input.plan().appendOnlyEnforced()
                 ? selection.escalations().stream().filter(reason -> reason.code().equals("TEST_WEAKENED"))
                         .map(Reason::subject).collect(Collectors.toSet())
-                : selection.changedFiles().stream().map(NodeIds::fileNode).collect(Collectors.toSet());
+                : input.plan().editedTests().keySet().stream().map(NodeIds::fileNode).collect(Collectors.toSet());
         if (!edits.isEmpty()) {
             // Without any compiled class from that file the plan cannot confirm what the edit removed.
             selection.escalations().stream().filter(reason -> reason.code().equals("TEST_DISCOVERY_CHANGED"))

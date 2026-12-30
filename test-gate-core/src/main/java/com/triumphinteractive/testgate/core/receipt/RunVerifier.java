@@ -72,6 +72,10 @@ public final class RunVerifier {
         account.compare();
         problems.addAll(account.problems());
         notices.addAll(account.notices());
+        if (!input.plan().appendOnlyEnforced() && !input.plan().editedTests().isEmpty()) {
+            notices.add("WARNING: existing tests changed, and the gate cannot tell whether they still check as much as "
+                    + "before. Review the edits: " + String.join(", ", input.plan().editedTests().keySet()) + ".");
+        }
         SortedMap<String, SortedSet<String>> missed = missedInParts != null ? missedInParts
                 : sameSources ? missedFailures(selection, input.infrastructureFailures(), reports, finishedTasks())
                 : new TreeMap<>();

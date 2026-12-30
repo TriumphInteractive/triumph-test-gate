@@ -102,7 +102,7 @@ class RequestTest {
         Map<?, ?> policy = (Map<?, ?>) plan.get("policy");
         assertEquals(true, policy.get("escalateOnBootSetTouch"));
         assertEquals("recorded", policy.get("bodyChanges"));
-        assertEquals(true, policy.get("enforceAppendOnlyTestEdits"));
+        assertEquals(false, policy.get("enforceAppendOnlyTestEdits"));
         assertEquals(true, project.request("verify").get("tripOnMissedFailure"));
         assertTrue(((String) plan.get("killSwitch")).endsWith("/.test-gate/killswitch.json"));
     }
