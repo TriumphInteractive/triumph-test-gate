@@ -136,7 +136,8 @@ final class Commands {
         Path auditLog = Request.path(request, "auditLog");
         StartedRun startedRun = request.has("startRun") ? StartedRun.parse(request.object("startRun")) : null;
         Path repeatedRun = request.has("repeatRun") ? Request.path(request, "repeatRun") : null;
-        List<Path> unrelatedDirs = request.has("unrelatedDirs") ? Request.paths(request, "unrelatedDirs") : List.of();
+        List<Path> unrelatedDirs = Request.optionalPaths(request, "unrelatedSourceDirs");
+        List<Path> notFollowedDirs = Request.optionalPaths(request, "notFollowedDirs");
         Path output = Request.path(request, "output");
         request.end();
         if (!MODES.contains(mode)) {
@@ -153,7 +154,9 @@ final class Commands {
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
-        Predicate<String> unrelated = paths.below(unrelatedDirs);
+        // Anything else in these directories, such as a data file, can be read by whoever finds it.
+        Predicate<String> unrelated = paths.below(unrelatedDirs).and(
+                path -> path.endsWith(".java") || path.endsWith(".groovy"));
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
@@ -179,7 +182,8 @@ final class Commands {
                     baseline.problems(), testTasks, baseline.commit(), tree, weakened, enforceAppendOnly,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
-                            escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles, unrelated),
+                            escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles, unrelated,
+                            paths.below(notFollowedDirs)),
                     switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
         SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),

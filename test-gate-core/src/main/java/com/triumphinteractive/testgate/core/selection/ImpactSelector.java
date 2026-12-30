@@ -315,7 +315,7 @@ public final class ImpactSelector {
         for (ChangedFile change : changes) {
             String path = change.path();
             boolean ignored = matches(userIgnored, path);
-            boolean unrelated = isUnrelated(path);
+            boolean unrelated = isUnrelated(change);
             for (PolicyRule rule : input.policy().rules()) {
                 if (!Glob.of(rule.glob()).matches(path) || unrelated && !PolicyRules.appliesToUnrelated(rule)) {
                     continue;
@@ -397,9 +397,17 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
+            } else if (input.policy().notFollowed().test(path) && !explained.contains(path)) {
+                if (matches(userIgnored, path)) {
+                    ignoredChanges.add(path);
+                } else {
+                    problem = path + " changed. The build does more with the sources of that project than compile them, "
+                            + "so it is not known what uses the change. The output of testGatePlan has a note that "
+                            + "says why.";
+                }
             } else if (!modeled.contains(path) && !explained.contains(path)
                     && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
-                if (!matches(userIgnored, path) && !isUnrelated(path)) {
+                if (!matches(userIgnored, path) && !isUnrelated(change)) {
                     problem = NOTHING_KNOWN + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
                     ignoredChanges.add(path);
@@ -411,9 +419,14 @@ public final class ImpactSelector {
         }
     }
 
-    /** A file that the graph or the baseline knows is none, whatever the build says about its directory. */
-    private boolean isUnrelated(String path) {
-        return input.policy().unrelated().test(path) && !modeled.contains(path) && !inInventory(path);
+    /**
+     * A file that the graph or the baseline knows is none, whatever the build says about its directory. Neither is a
+     * deleted one: the build looked at the files that tasks read, and one that is gone may have been among them.
+     */
+    private boolean isUnrelated(ChangedFile change) {
+        String path = change.path();
+        return input.policy().unrelated().test(path) && change.status() != Status.DELETED && !modeled.contains(path)
+                && !inInventory(path);
     }
 
     private boolean inInventory(String path) {

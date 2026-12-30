@@ -117,7 +117,7 @@ class ImpactSelectorTest {
                 new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals,
-                        path -> path.startsWith("elsewhere/")),
+                        path -> path.startsWith("elsewhere/"), path -> path.startsWith("src/main/java/read/")),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 
@@ -344,28 +344,38 @@ class ImpactSelectorTest {
     @Test
     void fileOfAnUnrelatedProjectIsNoReasonForAFullRun() {
         changed("elsewhere/src/main/java/x/X.java");
-        changed("elsewhere/src/main/resources/META-INF/services/x");
-        changed("elsewhere/notes.md");
+        changes.add(new ChangedFile("elsewhere/src/main/java/x/New.java", Status.ADDED));
         Selection selection = scoped();
-        assertEquals(List.of("elsewhere/src/main/java/x/X.java", "elsewhere/src/main/resources/META-INF/services/x"),
+        assertEquals(List.of("elsewhere/src/main/java/x/New.java", "elsewhere/src/main/java/x/X.java"),
                 selection.ignoredChanges());
 
-        // Its build script can configure other projects, and the user can name any file.
-        changed("elsewhere/build.gradle");
+        // The user can name any file. One that is gone may have been read before.
         alwaysFull.add("elsewhere/shared/**");
-        changed("elsewhere/shared/a.txt");
-        changed("elsewhere/.gitattributes");
+        changed("elsewhere/shared/A.java");
+        changes.add(new ChangedFile("elsewhere/src/main/java/x/Gone.java", Status.DELETED));
         Selection full = full("POLICY_PATH", "UNMAPPED_FILE");
-        assertEquals(Set.of("file:elsewhere/build.gradle", "file:elsewhere/shared/a.txt", "file:elsewhere/.gitattributes"),
+        assertEquals(Set.of("file:elsewhere/shared/A.java", "file:elsewhere/src/main/java/x/Gone.java"),
                 full.escalations().stream().map(Reason::subject).collect(Collectors.toSet()));
         assertEquals(selection.ignoredChanges(), full.ignoredChanges());
+    }
+
+    /** The graph knows the class, but not what else the build makes of its source. */
+    @Test
+    void sourceThatTheBuildAlsoUsesInAnotherWayRunsEverything() {
+        base.put("read/Word", "src/main/java/read/Word.java", false);
+        changed("src/main/java/read/Word.java");
+        Reason reason = full("UNMAPPED_FILE").escalations().iterator().next();
+        assertTrue(reason.message().contains("does more with the sources of that project than compile them"),
+                reason.message());
+        ignored.add("src/main/java/read/**");
+        assertEquals(List.of("src/main/java/read/Word.java"), select().ignoredChanges());
     }
 
     /** A test that reads a file of another project selects it as for every other file. */
     @Test
     void fileOfAnUnrelatedProjectStillSelectsTheTestsThatReadIt() {
-        readers.put("p.WebTest", List.of("elsewhere/data/**"));
-        changed("elsewhere/data/x.json");
+        readers.put("p.WebTest", List.of("elsewhere/src/**"));
+        changed("elsewhere/src/main/java/x/X.java");
         assertEquals("SOURCE_READING_TEST", scoped("p.WebTest").testReasons().get("p.WebTest").code());
     }
 

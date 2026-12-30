@@ -68,7 +68,7 @@ class BodyChangeReachTest {
                 GraphJson.parse(GraphJson.write(project.graph())), List.of(), new TreeMap<>(), "b",
                 new WorkingTree("h", true, List.of(new ChangedFile(changed, status)), new TreeMap<>()),
                 new TreeMap<>(), true, new SelectionPolicy(List.of(), List.of(), true, bodyChanges, new TreeSet<>(),
-                        new TreeMap<>(), path -> false, path -> false),
+                        new TreeMap<>(), path -> false, path -> false, path -> false),
                 null, false, false, LibraryAnnotations.none()));
         assertEquals(List.of(), selection.escalations());
         return selection;

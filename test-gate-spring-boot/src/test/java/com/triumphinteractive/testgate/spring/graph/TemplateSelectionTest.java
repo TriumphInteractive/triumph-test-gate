@@ -176,7 +176,7 @@ class TemplateSelectionTest {
         WorkingTree tree = new WorkingTree("b", true, List.of(new ChangedFile(changed, ChangedFile.Status.MODIFIED)),
                 new TreeMap<>(Map.of(changed, "changed")));
         SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED,
-                new TreeSet<>(), new TreeMap<>(), path -> false, path -> false);
+                new TreeSet<>(), new TreeMap<>(), path -> false, path -> false, path -> false);
         return ImpactSelector.select(new SelectionInput(baseline, base, head, List.of(), new TreeMap<>(), "b", tree,
                 new TreeMap<>(), true, policy, null, false, false, LibraryAnnotations.none()));
     }

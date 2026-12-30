@@ -129,7 +129,8 @@ final class SyntheticApp {
                 List.of(root.resolve("grails-app/controllers"), root.resolve("grails-app/services"),
                         root.resolve("grails-app/taglib"), root.resolve("src/main/groovy"),
                         root.resolve("src/main/java")),
-                List.of(root.resolve("src/test/groovy")), List.of(), List.of(), new TreeSet<>(List.of("grails")));
+                List.of(root.resolve("src/test/groovy")), List.of(), List.of(), new TreeSet<>(List.of("grails")),
+                otherClassDirs);
         graph = GraphBuilder.build(layout, null, List.of(new GrailsGraphContributor()));
         return this;
     }

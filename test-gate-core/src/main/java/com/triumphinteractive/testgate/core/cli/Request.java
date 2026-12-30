@@ -22,7 +22,7 @@ final class Request {
         ProjectLayout layout = new ProjectLayout(path(in, "repoRoot"), path(in, "projectDir"),
                 paths(in, "mainClassDirs"), in.map("testClassDirs", Request::paths), paths(in, "mainSourceDirs"),
                 paths(in, "testSourceDirs"), paths(in, "mainResourceDirs"), paths(in, "testResourceDirs"),
-                in.set("adapters"));
+                in.set("adapters"), optionalPaths(in, "dependencyClassDirs"));
         in.end();
         return layout;
     }
@@ -38,6 +38,11 @@ final class Request {
 
     static List<Path> paths(StrictObject in, String member) {
         return paths(in.take(member), member);
+    }
+
+    /** Empty if the member is missing. */
+    static List<Path> optionalPaths(StrictObject in, String member) {
+        return in.has(member) ? paths(in, member) : List.of();
     }
 
     static SortedMap<String, Path> pathMap(StrictObject in, String member) {

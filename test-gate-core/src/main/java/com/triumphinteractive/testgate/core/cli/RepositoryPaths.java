@@ -1,7 +1,11 @@
 package com.triumphinteractive.testgate.core.cli;
 
 import com.triumphinteractive.testgate.core.ProjectLayout;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -39,10 +43,23 @@ final class RepositoryPaths {
         return new HashSet<>(relative(files))::contains;
     }
 
-    /** Matches the files below the given directories. The repository itself is never one of them. */
-    Predicate<String> below(Collection<Path> directories) {
-        List<String> prefixes = relative(directories).stream().filter(directory -> !directory.isEmpty())
-                .map(directory -> directory + "/").toList();
+    /** Matches the files below the given directories. A request can spell a directory in another case than Git does. */
+    Predicate<String> below(Collection<Path> directories) throws IOException {
+        Path root = onDisk(layout.repoRoot());
+        List<String> prefixes = new ArrayList<>();
+        for (Path directory : directories) {
+            Path found = onDisk(directory);
+            if (found.equals(root)) {
+                prefixes.add("");
+            } else if (found.startsWith(root)) {
+                prefixes.add(root.relativize(found).toString().replace('\\', '/') + "/");
+            }
+        }
         return path -> prefixes.stream().anyMatch(path::startsWith);
+    }
+
+    private static Path onDisk(Path path) throws IOException {
+        return Files.exists(path, LinkOption.NOFOLLOW_LINKS) ? path.toRealPath(LinkOption.NOFOLLOW_LINKS)
+                : path.normalize();
     }
 }

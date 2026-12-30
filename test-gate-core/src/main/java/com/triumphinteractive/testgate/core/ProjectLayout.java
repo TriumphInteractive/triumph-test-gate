@@ -17,6 +17,7 @@ import java.util.SortedSet;
  * @param mainResourceDirs production resource directories
  * @param testResourceDirs test resource directories
  * @param adapters         enabled adapters: {@code spring-boot}, {@code grails}
+ * @param dependencyClassDirs those of {@code mainClassDirs} that belong to other projects of the build
  */
 public record ProjectLayout(
         Path repoRoot,
@@ -27,5 +28,14 @@ public record ProjectLayout(
         List<Path> testSourceDirs,
         List<Path> mainResourceDirs,
         List<Path> testResourceDirs,
-        SortedSet<String> adapters) {
+        SortedSet<String> adapters,
+        List<Path> dependencyClassDirs) {
+
+    /** A project that uses no other one of its build. */
+    public ProjectLayout(Path repoRoot, Path projectDir, List<Path> mainClassDirs,
+            SortedMap<String, List<Path>> testClassDirs, List<Path> mainSourceDirs, List<Path> testSourceDirs,
+            List<Path> mainResourceDirs, List<Path> testResourceDirs, SortedSet<String> adapters) {
+        this(repoRoot, projectDir, mainClassDirs, testClassDirs, mainSourceDirs, testSourceDirs, mainResourceDirs,
+                testResourceDirs, adapters, List.of());
+    }
 }

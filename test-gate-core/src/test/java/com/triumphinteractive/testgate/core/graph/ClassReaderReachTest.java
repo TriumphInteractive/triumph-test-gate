@@ -92,7 +92,7 @@ class ClassReaderReachTest {
         return ImpactSelector.select(new SelectionInput(baseline, base, project.graph(), List.of(), new TreeMap<>(),
                 "b", new WorkingTree("h", true, List.copyOf(changes), new TreeMap<>()), new TreeMap<>(), true,
                 new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED, new TreeSet<>(),
-                        new TreeMap<>(), path -> false, path -> false),
+                        new TreeMap<>(), path -> false, path -> false, path -> false),
                 null, false, false, LibraryAnnotations.none()));
     }
 

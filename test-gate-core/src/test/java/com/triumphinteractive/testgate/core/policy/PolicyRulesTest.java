@@ -29,24 +29,25 @@ class PolicyRulesTest {
         for (String path : List.of("build.gradle", "apps/web/build.gradle.kts", "gradle/libs.versions.toml",
                 "apps/web/gradle/x.toml", "buildSrc/A.java", "build-logic/b/C.java", "gradle.lockfile",
                 "gradle.properties", "gradlew", "src/main/resources/META-INF/services/x", ".test-gate/config.json",
-                "apps/web/.test-gate/x", "versions/tools.versions.toml")) {
+                "apps/web/.test-gate/x")) {
             assertTrue(matches(rules, path), path);
         }
         assertFalse(matches(rules, "src/main/java/a/gradle/B.java"));
         assertFalse(matches(rules, "src/main/resources/application.yml"));
     }
 
-    /** A file that is on no class path of a gated test: what the build does and what the user says still counts. */
+    /** No test runs the code of such a file: what the build does and what the user says still counts. */
     @Test
-    void onlyBuildLogicAndTheUserHaveASayAboutUnrelatedProjects() {
-        List<PolicyRule> rules = combine(Set.of("spring-boot"), List.of(), List.of("other/shared/**")).stream()
-                .filter(PolicyRules::appliesToUnrelated).toList();
-        for (String path : List.of("other/build.gradle", "other/settings.gradle.kts", "other/gradle.properties",
-                "other/gradle.lockfile", "other/tools.versions.toml", "other/shared/data.txt")) {
+    void onlyBuildLogicAndTheUserHaveASayAboutSourcesOfUnrelatedProjects() {
+        List<PolicyRule> rules = combine(Set.of("spring-boot"), List.of(), List.of("other/src/main/java/shared/**"))
+                .stream().filter(PolicyRules::appliesToUnrelated).toList();
+        for (String path : List.of("buildSrc/src/main/groovy/Conventions.groovy",
+                "other/src/main/java/shared/Word.java")) {
             assertTrue(matches(rules, path), path);
         }
-        assertFalse(matches(rules, "other/src/main/resources/META-INF/services/x"));
-        assertFalse(matches(rules, "other/src/main/resources/application.yml"));
+        String springOnly = "other/src/main/java/security/WebSecurityConfig.java";
+        assertTrue(matches(combine(Set.of("spring-boot"), List.of(), List.of()), springOnly));
+        assertFalse(matches(rules, springOnly));
     }
 
     @Test

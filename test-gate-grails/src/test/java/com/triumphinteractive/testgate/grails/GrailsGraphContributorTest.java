@@ -243,11 +243,14 @@ class GrailsGraphContributorTest {
         assertEquals(project.files, project.unanalyzable.keySet());
     }
 
-    /** The directory of the other project comes last in the layout, and one of its pages has the same name. */
+    /**
+     * The other project is in a directory of the application, as in a build whose root project has the gate, so the place
+     * of its pages says nothing. One of them has the same name.
+     */
     @Test
     void thePagesOfTheProjectWinOverThoseOfAProjectThatItDependsOn() throws IOException {
         Path root = directory.toRealPath();
-        Path other = Files.createDirectories(root.resolve("library/build/gsp-classes/main/gsp"));
+        Path other = Files.createDirectories(root.resolve("app/library/build/gsp-classes/main/gsp"));
         Files.writeString(other.resolve("views.properties"), "/WEB-INF/grails-app/views/shared/_row.gsp=gsp_other_row_gsp\n"
                 + "/WEB-INF/grails-app/views/only/there.gsp=gsp_other_there_gsp\n");
         SyntheticApp app = new SyntheticApp(root.resolve("app")).other(other.getParent())

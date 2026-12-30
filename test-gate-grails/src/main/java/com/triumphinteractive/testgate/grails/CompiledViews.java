@@ -32,8 +32,8 @@ final class CompiledViews {
     static CompiledViews load(GraphContext context) throws IOException {
         CompiledViews views = new CompiledViews();
         // A project that this one depends on can have pages too. Those of this project come first.
-        List<Path> directories = context.layout().mainClassDirs().stream().sorted(Comparator.comparing(
-                directory -> !directory.startsWith(context.layout().projectDir()))).toList();
+        List<Path> directories = context.layout().mainClassDirs().stream()
+                .sorted(Comparator.comparing(context.layout().dependencyClassDirs()::contains)).toList();
         for (Path directory : directories) {
             Path manifest = directory.resolve(MANIFEST);
             if (Files.isRegularFile(manifest)) {
