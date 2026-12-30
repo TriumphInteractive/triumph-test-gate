@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -29,7 +31,10 @@ final class CompiledViews {
 
     static CompiledViews load(GraphContext context) throws IOException {
         CompiledViews views = new CompiledViews();
-        for (Path directory : context.layout().mainClassDirs()) {
+        // A project that this one depends on can have pages too. Those of this project come first.
+        List<Path> directories = context.layout().mainClassDirs().stream().sorted(Comparator.comparing(
+                directory -> !directory.startsWith(context.layout().projectDir()))).toList();
+        for (Path directory : directories) {
             Path manifest = directory.resolve(MANIFEST);
             if (Files.isRegularFile(manifest)) {
                 views.manifestFound = true;
@@ -44,13 +49,13 @@ final class CompiledViews {
                 }
                 for (String key : properties.stringPropertyNames()) {
                     if (key.startsWith(KEY_PREFIX) && key.endsWith(".gsp")) {
-                        views.classes.put(key.substring(KEY_PREFIX.length(), key.length() - 4),
-                                properties.getProperty(key).replace('.', '/'));
+                        String page = properties.getProperty(key).replace('.', '/');
+                        views.classes.putIfAbsent(key.substring(KEY_PREFIX.length(), key.length() - 4), page);
+                        views.pages.add(page);
                     }
                 }
             }
         }
-        views.pages.addAll(views.classes.values());
         return views;
     }
 

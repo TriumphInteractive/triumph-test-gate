@@ -42,16 +42,30 @@ class SummaryTest {
         SortedMap<String, SortedSet<String>> known = tests(Map.of(":it", List.of("p.W"), ":test",
                 List.of("p.A", "p.B", "p.C"), ":none", List.of()));
         List<String> lines = new ArrayList<>();
-        Summary.print(selection(Decision.SCOPED, chosen, chosen), known, plan, lines::add);
+        Summary.print(selection(Decision.SCOPED, chosen, chosen), known, path -> false, plan, lines::add);
         assertEquals(List.of("SCOPED: 2 of 4 test classes (50.0%)", "  :it 0 of 1, :test 2 of 3", "  p.A", "  p.B",
                 "  Why each was chosen: testReasons in selection.json"), lines);
 
         List<String> many = IntStream.range(10, 21).mapToObj(i -> "p.T" + i).toList();
         lines.clear();
         Summary.print(selection(Decision.FULL, Map.of(":test", many), Map.of(":test", many)),
-                tests(Map.of(":test", many)), plan, lines::add);
+                tests(Map.of(":test", many)), path -> false, plan, lines::add);
         assertEquals(List.of("FULL: SHADOW_MODE: Shadow.", "  The selector alone would have chosen 11 of 11 test classes "
                 + "(100.0%)", "  Why each was chosen: testReasons in selection.json"), lines);
+    }
+
+    @Test
+    void changesThatAreLeftOutSayWhy() {
+        Map<String, List<String>> none = Map.of(":test", List.of());
+        Selection selection = new Selection(Decision.SCOPED, Decision.SCOPED, "b", "h", true, List.of(), List.of(),
+                tests(none), tests(none), new TreeMap<>(), new TreeMap<>(),
+                List.of("design/a.svg", "other/A.java", "other/B.java"));
+        List<String> lines = new ArrayList<>();
+        Summary.print(selection, tests(Map.of(":test", List.of("p.A"))), path -> path.startsWith("other/"),
+                Path.of("selection.json"), lines::add);
+        assertEquals(List.of("SCOPED: 0 of 1 test classes (0.0%)",
+                "  2 changed files belong to no project that a gated test task uses: other/A.java, other/B.java",
+                "  policy.ignored leaves out 1 changed file: design/a.svg"), lines);
     }
 
     /** Two tasks share a directory of classes, and :it leaves out what :test runs. */
@@ -83,7 +97,7 @@ class SummaryTest {
                 List.of(new Reason("SHADOW_MODE", "", "Shadow.", List.of())), all, chosen, new TreeMap<>(),
                 tests(Map.of(":it", List.of("p.X", "p.Y"))), List.of());
         List<String> lines = new ArrayList<>();
-        Summary.print(selection, all, Path.of("selection.json"), lines::add);
+        Summary.print(selection, all, path -> false, Path.of("selection.json"), lines::add);
         assertEquals(List.of("FULL: SHADOW_MODE: Shadow.",
                 "  The selector alone would have chosen 1 of 4 test classes (25.0%)", "  :it 1 of 1, :test 0 of 3",
                 "  Not counted: 2 chosen classes of which no test ran in the recording, for example because a filter "

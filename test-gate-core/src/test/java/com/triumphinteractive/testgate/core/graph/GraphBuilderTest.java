@@ -87,6 +87,30 @@ class GraphBuilderTest {
                 .substring(edge.target().indexOf(':') + 1))));
     }
 
+    /** The application and a project that it depends on, both with a class p.Twin. */
+    @Test
+    void twoProjectsWithOneClassNameAreRefusedUnlessTheClassesAreEqual() throws IOException {
+        Path root = directory.toRealPath();
+        TestProject app = new TestProject(root).write("src/main/java/p/Twin.java", "package p; class Twin { }")
+                .write("src/test/java/p/TwinTest.java", "package p; class TwinTest { Twin twin; }").compile();
+        TestProject library = new TestProject(root.resolve("library"))
+                .write("src/main/java/p/Twin.java", "package p; class Twin { }").compile();
+        ProjectLayout own = app.layout();
+        ProjectLayout both = new ProjectLayout(root, root,
+                List.of(app.classes("java", "main"), library.classes("java", "main")), own.testClassDirs(),
+                List.of(root.resolve("src/main/java"), root.resolve("library/src/main/java")), own.testSourceDirs(),
+                List.of(), List.of(), own.adapters());
+        // Nothing says which of the two sources the class is from, so an edit of either is an unknown file.
+        assertNull(GraphBuilder.build(both, null, List.of()).classes().get("p/Twin").sourceFile());
+
+        library.write("src/main/java/p/Twin.java", "package p; class Twin { int other; }").compile();
+        String message = assertThrows(IOException.class, () -> GraphBuilder.build(both, null, List.of())).getMessage();
+        assertTrue(message.startsWith("Different classes with the same name: "), message);
+        assertTrue(message.contains(app.classes("java", "main").resolve("p/Twin.class").toString())
+                && message.contains(library.classes("java", "main").resolve("p/Twin.class").toString()), message);
+        assertTrue(message.contains("rename one, or take its project off the class path"), message);
+    }
+
     @Test
     void implementationReachesCallersOfTheInterfaceButNotSiblings() throws IOException {
         project.write("src/main/java/p/Api.java", "package p; public interface Api { void run(); }")

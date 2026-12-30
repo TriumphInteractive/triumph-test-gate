@@ -26,6 +26,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassWriter;
@@ -115,7 +116,8 @@ class ImpactSelectorTest {
                 noBaseline ? null : base.data("b"), head().data(null), baselineProblems, testTasks, baseCommit,
                 new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
-                        bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals),
+                        bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals,
+                        path -> path.startsWith("elsewhere/")),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 
@@ -336,6 +338,48 @@ class ImpactSelectorTest {
         scoped();
         ignored.clear();
         head().files.add("data/x.bin");
+        scoped();
+    }
+
+    @Test
+    void fileOfAnUnrelatedProjectIsNoReasonForAFullRun() {
+        changed("elsewhere/src/main/java/x/X.java");
+        changed("elsewhere/src/main/resources/META-INF/services/x");
+        changed("elsewhere/notes.md");
+        Selection selection = scoped();
+        assertEquals(List.of("elsewhere/src/main/java/x/X.java", "elsewhere/src/main/resources/META-INF/services/x"),
+                selection.ignoredChanges());
+
+        // Its build script can configure other projects, and the user can name any file.
+        changed("elsewhere/build.gradle");
+        alwaysFull.add("elsewhere/shared/**");
+        changed("elsewhere/shared/a.txt");
+        changed("elsewhere/.gitattributes");
+        Selection full = full("POLICY_PATH", "UNMAPPED_FILE");
+        assertEquals(Set.of("file:elsewhere/build.gradle", "file:elsewhere/shared/a.txt", "file:elsewhere/.gitattributes"),
+                full.escalations().stream().map(Reason::subject).collect(Collectors.toSet()));
+        assertEquals(selection.ignoredChanges(), full.ignoredChanges());
+    }
+
+    /** A test that reads a file of another project selects it as for every other file. */
+    @Test
+    void fileOfAnUnrelatedProjectStillSelectsTheTestsThatReadIt() {
+        readers.put("p.WebTest", List.of("elsewhere/data/**"));
+        changed("elsewhere/data/x.json");
+        assertEquals("SOURCE_READING_TEST", scoped("p.WebTest").testReasons().get("p.WebTest").code());
+    }
+
+    /** What the graph or the inventory knows takes part in the tests, whatever the build says about its directory. */
+    @Test
+    void knownFileInTheDirectoryOfAnUnrelatedProjectCountsAsEveryOther() {
+        base.unanalyzable.put("elsewhere/x.gsp", "bad syntax");
+        changed("elsewhere/x.gsp");
+        full("UNANALYZABLE_FILE");
+        changes.clear();
+        changed("elsewhere/data.txt");
+        sources.put("elsewhere/data.txt", new FileContent("digest", null, null));
+        full("UNMAPPED_FILE");
+        sources.clear();
         scoped();
     }
 

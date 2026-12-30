@@ -643,7 +643,8 @@ class OwedTestsModelTest {
             WorkingTree tree = new WorkingTree("h", false, edit
                     ? List.of(new ChangedFile(FIRST_SOURCE, ChangedFile.Status.MODIFIED)) : List.of(), new TreeMap<>());
             SelectionPolicy policy = new SelectionPolicy(List.of(), List.of(), true, BodyChanges.RECORDED,
-                    layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false);
+                    layout == Layout.SCOPED ? GraphFixture.set("p.ATest") : new TreeSet<>(), new TreeMap<>(), p -> false,
+                    p -> false);
             Selection selection = ImpactSelector.select(new SelectionInput(baseline, base.data("b"), head.data(null),
                     List.of(), new TreeMap<>(), "b", tree, edits, true, policy, null, false, false,
                     new LibraryAnnotations(List.of())));

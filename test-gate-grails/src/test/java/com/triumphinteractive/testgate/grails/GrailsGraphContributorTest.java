@@ -243,6 +243,20 @@ class GrailsGraphContributorTest {
         assertEquals(project.files, project.unanalyzable.keySet());
     }
 
+    /** The directory of the other project comes last in the layout, and one of its pages has the same name. */
+    @Test
+    void thePagesOfTheProjectWinOverThoseOfAProjectThatItDependsOn() throws IOException {
+        Path root = directory.toRealPath();
+        Path other = Files.createDirectories(root.resolve("library/build/gsp-classes/main/gsp"));
+        Files.writeString(other.resolve("views.properties"), "/WEB-INF/grails-app/views/shared/_row.gsp=gsp_other_row_gsp\n"
+                + "/WEB-INF/grails-app/views/only/there.gsp=gsp_other_there_gsp\n");
+        SyntheticApp app = new SyntheticApp(root.resolve("app")).other(other.getParent())
+                .page("shared/_row", "<li>row</li>").build();
+        assertEquals(Set.of(), app.unanalyzable());
+        assertTrue(app.graph().edges().contains(new Edge("class:gsp_shared__row_gsp",
+                "file:grails-app/views/shared/_row.gsp", "gsp-class")), app.graph().edges().toString());
+    }
+
     @Test
     void servicesAreRegistered() {
         assertTrue(ServiceLoader.load(GraphContributor.class).stream()

@@ -298,7 +298,10 @@ public final class GraphBuilder {
     }
 
     private static IOException collision(ScannedClass first, ScannedClass second) {
-        return new IOException("Different classes with the same name: " + first.file + " and " + second.file);
+        return new IOException("Different classes with the same name: " + first.file + " and " + second.file + ". The "
+                + "test gate knows a class by its name alone, so it cannot tell which of the two a test runs. If one is "
+                + "left from an earlier build, run clean. Otherwise rename one, or take its project off the class path "
+                + "of the gated test tasks.");
     }
 
     private static boolean isInfoClass(String name) {

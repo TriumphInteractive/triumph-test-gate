@@ -136,6 +136,7 @@ final class Commands {
         Path auditLog = Request.path(request, "auditLog");
         StartedRun startedRun = request.has("startRun") ? StartedRun.parse(request.object("startRun")) : null;
         Path repeatedRun = request.has("repeatRun") ? Request.path(request, "repeatRun") : null;
+        List<Path> unrelatedDirs = request.has("unrelatedDirs") ? Request.paths(request, "unrelatedDirs") : List.of();
         Path output = Request.path(request, "output");
         request.end();
         if (!MODES.contains(mode)) {
@@ -152,6 +153,7 @@ final class Commands {
         BaselineFiles.Loaded baseline = baselineFiles.load(seal, git, toolchain);
         Predicate<String> switchFiles = paths.files(List.of(killSwitchFile, auditLog)).or(paths.files(otherGateFiles));
         Predicate<String> gateFiles = switchFiles.or(paths.files(baselineFiles.paths()));
+        Predicate<String> unrelated = paths.below(unrelatedDirs);
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
@@ -177,7 +179,7 @@ final class Commands {
                     baseline.problems(), testTasks, baseline.commit(), tree, weakened, enforceAppendOnly,
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
-                            escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles),
+                            escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles, unrelated),
                     switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
         SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),
@@ -189,7 +191,7 @@ final class Commands {
             startedRun.write(new GatePlan(plan, testTasks, digests(candidates)), seal);
         }
         plan.write(output);
-        Summary.print(selection, Summary.known(selection, head, baseline.recorded()), output, out);
+        Summary.print(selection, Summary.known(selection, head, baseline.recorded()), unrelated, output, out);
     }
 
     /** What a plan has in addition that several builds are going to run in parts. */

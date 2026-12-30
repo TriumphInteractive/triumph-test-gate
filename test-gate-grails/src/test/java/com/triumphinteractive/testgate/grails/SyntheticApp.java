@@ -29,6 +29,7 @@ final class SyntheticApp {
     private static final String VIEWS = "file:grails-app/views/";
 
     private final Path root;
+    private final List<Path> otherClassDirs = new ArrayList<>();
     private final List<Path> librarySources = new ArrayList<>();
     private final List<Path> mainSources = new ArrayList<>();
     private final List<Path> testSources = new ArrayList<>();
@@ -38,6 +39,12 @@ final class SyntheticApp {
 
     SyntheticApp(Path root) {
         this.root = root;
+    }
+
+    /** Adds a class directory of a project that the application depends on. */
+    SyntheticApp other(Path classes) {
+        otherClassDirs.add(classes);
+        return this;
     }
 
     /** @param kind {@code Controller}, {@code Service}, {@code TagLib}, {@code Interceptor}, {@code UrlMappings} */
@@ -116,7 +123,9 @@ final class SyntheticApp {
                 .append(name).append('\n'));
         write("build/classes/groovy/main/gsp/views.properties", manifest.toString());
         SortedMap<String, List<Path>> tests = new TreeMap<>(Map.of(":test", List.of(test)));
-        ProjectLayout layout = new ProjectLayout(root, root, List.of(main), tests,
+        List<Path> mainClassDirs = new ArrayList<>(List.of(main));
+        mainClassDirs.addAll(otherClassDirs);
+        ProjectLayout layout = new ProjectLayout(root, root, mainClassDirs, tests,
                 List.of(root.resolve("grails-app/controllers"), root.resolve("grails-app/services"),
                         root.resolve("grails-app/taglib"), root.resolve("src/main/groovy"),
                         root.resolve("src/main/java")),

@@ -12,6 +12,7 @@ public final class PolicyRules {
 
     /** Identifier of every rule from {@code alwaysFullRun}. */
     public static final String USER_RULE = "user:always-full-run";
+    private static final String META_INF = "core:meta-inf";
 
     private PolicyRules() {
     }
@@ -70,7 +71,7 @@ public final class PolicyRules {
         rules.add(new PolicyRule("core:gradle-properties", "**/gradle.properties", build));
         rules.add(new PolicyRule("core:lock-files", "**/*.lockfile", "Dependency versions can change any behavior."));
         rules.add(new PolicyRule("core:lock-files", "**/*.lock", "Dependency versions can change any behavior."));
-        rules.add(new PolicyRule("core:meta-inf", "**/META-INF/**", "Services and frameworks are discovered from it."));
+        rules.add(new PolicyRule(META_INF, "**/META-INF/**", "Services and frameworks are discovered from it."));
         for (String prefix : projectPath.isEmpty() ? List.of("") : List.of("", projectPath + "/")) {
             rules.add(new PolicyRule("core:gradle-directory", prefix + "gradle/**", build));
             rules.add(new PolicyRule("core:build-logic", prefix + "buildSrc/**", build));
@@ -78,6 +79,16 @@ public final class PolicyRules {
             rules.add(new PolicyRule("core:test-gate-files", prefix + ".test-gate/**",
                     "It configures the gate itself."));
         }
+        // Last, so that a catalog in gradle/ keeps the rule that names it.
+        rules.add(new PolicyRule("core:gradle-files", "**/*.versions.toml", build));
         return rules;
+    }
+
+    /**
+     * Whether a rule holds for a file of a project that no gated test task uses. Such a file is on no class path, so
+     * only the build itself and the user have a say about it.
+     */
+    public static boolean appliesToUnrelated(PolicyRule rule) {
+        return rule.id().equals(USER_RULE) || rule.id().startsWith("core:") && !rule.id().equals(META_INF);
     }
 }

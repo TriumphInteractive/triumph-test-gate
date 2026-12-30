@@ -38,4 +38,11 @@ final class RepositoryPaths {
     Predicate<String> files(Collection<Path> files) {
         return new HashSet<>(relative(files))::contains;
     }
+
+    /** Matches the files below the given directories. The repository itself is never one of them. */
+    Predicate<String> below(Collection<Path> directories) {
+        List<String> prefixes = relative(directories).stream().filter(directory -> !directory.isEmpty())
+                .map(directory -> directory + "/").toList();
+        return path -> prefixes.stream().anyMatch(path::startsWith);
+    }
 }

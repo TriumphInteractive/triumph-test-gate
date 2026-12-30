@@ -16,6 +16,7 @@ import java.util.function.Predicate;
  * @param canaries               tests that are always selected
  * @param sourceReadingTests     test class to globs of the files that it reads
  * @param gateFiles              baseline and kill-switch, which are validated on their own and never count as changes
+ * @param unrelated              files of projects of the build that no gated test task uses; they need no model either
  */
 public record SelectionPolicy(
         List<PolicyRule> rules,
@@ -24,5 +25,6 @@ public record SelectionPolicy(
         BodyChanges bodyChanges,
         SortedSet<String> canaries,
         SortedMap<String, List<String>> sourceReadingTests,
-        Predicate<String> gateFiles) {
+        Predicate<String> gateFiles,
+        Predicate<String> unrelated) {
 }

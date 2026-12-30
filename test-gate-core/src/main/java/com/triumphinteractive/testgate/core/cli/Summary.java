@@ -20,6 +20,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** What a person reads after planning. */
 final class Summary {
@@ -31,9 +32,12 @@ final class Summary {
     private Summary() {
     }
 
-    /** @param plan the file with the plan */
-    static void print(Selection selection, SortedMap<String, SortedSet<String>> known, Path plan,
-            Consumer<String> out) {
+    /**
+     * @param unrelated files of projects that no gated test task uses
+     * @param plan      the file with the plan
+     */
+    static void print(Selection selection, SortedMap<String, SortedSet<String>> known, Predicate<String> unrelated,
+            Path plan, Consumer<String> out) {
         String scoped = share(Commands.count(counted(selection.wouldSelect(), selection)),
                 Commands.count(counted(known, selection)));
         if (selection.decision() == Decision.SCOPED) {
@@ -51,7 +55,12 @@ final class Summary {
                 printTests(selection, known, plan, out);
             }
         }
-        List<String> ignored = selection.ignoredChanges();
+        List<String> elsewhere = selection.ignoredChanges().stream().filter(unrelated).toList();
+        if (!elsewhere.isEmpty()) {
+            out.accept("  " + number(elsewhere.size(), "changed file") + (elsewhere.size() == 1 ? " belongs" : " belong")
+                    + " to no project that a gated test task uses: " + some(elsewhere));
+        }
+        List<String> ignored = selection.ignoredChanges().stream().filter(unrelated.negate()).toList();
         if (!ignored.isEmpty()) {
             out.accept("  policy.ignored leaves out " + number(ignored.size(), "changed file") + ": "
                     + some(ignored));

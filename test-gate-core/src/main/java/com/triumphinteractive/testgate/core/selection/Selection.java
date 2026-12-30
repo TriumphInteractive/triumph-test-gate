@@ -19,7 +19,8 @@ import java.util.SortedSet;
  * @param testReasons     test class to the reason for its selection
  * @param mayNotRun       test task path to classes that had no tests in the baseline and may still have none: they are
  *                        selected if affected, but {@code verify} does not expect them
- * @param ignoredChanges  the changed files for which {@code policy.ignored} left out an escalation
+ * @param ignoredChanges  the changed files that are no escalation only because {@code policy.ignored} names them, or
+ *                        because they belong to no project that a gated test task uses
  */
 public record Selection(
         Decision decision,

@@ -60,12 +60,20 @@ public final class ImpactSelector {
     private final SortedSet<String> ignoredChanges = new TreeSet<>();
     /** Whether the baseline may narrow the run. One that can only be read still says which tests there are. */
     private final boolean comparable;
+    private final List<DependencyGraph> graphs;
+    /** Files that a graph knows as the source of a class, or that an adapter declared. */
+    private final Set<String> modeled = new HashSet<>();
 
     private ImpactSelector(SelectionInput input) {
         this.input = input;
         this.head = input.head();
         this.comparable = input.baseline() != null && input.base() != null && input.baseCommit() != null;
         this.userIgnored = input.policy().ignored().stream().map(Glob::of).toList();
+        this.graphs = comparable ? List.of(input.base(), head) : List.of(head);
+        for (DependencyGraph graph : graphs) {
+            modeled.addAll(graph.declaredFiles());
+            modeled.addAll(ImpactGraph.sources(graph));
+        }
     }
 
     /** @throws ConfigurationException for a canary or a source-reading test that does not exist */
@@ -307,8 +315,9 @@ public final class ImpactSelector {
         for (ChangedFile change : changes) {
             String path = change.path();
             boolean ignored = matches(userIgnored, path);
+            boolean unrelated = isUnrelated(path);
             for (PolicyRule rule : input.policy().rules()) {
-                if (!Glob.of(rule.glob()).matches(path)) {
+                if (!Glob.of(rule.glob()).matches(path) || unrelated && !PolicyRules.appliesToUnrelated(rule)) {
                     continue;
                 }
                 if (ignored && isLocal(path) && !rule.id().equals(PolicyRules.USER_RULE)) {
@@ -362,13 +371,7 @@ public final class ImpactSelector {
      *                  and a second one about the same file would only say that nothing uses it
      */
     private void checkFiles(List<ChangedFile> changes, Set<String> explained) {
-        List<DependencyGraph> graphs = comparable ? List.of(input.base(), input.head()) : List.of(input.head());
         Set<String> headSources = ImpactGraph.sources(head);
-        Set<String> modeled = new HashSet<>();
-        for (DependencyGraph graph : graphs) {
-            modeled.addAll(graph.declaredFiles());
-            modeled.addAll(ImpactGraph.sources(graph));
-        }
         for (ChangedFile change : changes) {
             String path = change.path();
             String node = NodeIds.fileNode(path);
@@ -396,7 +399,7 @@ public final class ImpactSelector {
                 problem = path + " was deleted, but compiled classes still come from it.";
             } else if (!modeled.contains(path) && !explained.contains(path)
                     && (inInventory(path) || !matches(DEFAULT_IGNORED, path))) {
-                if (!matches(userIgnored, path)) {
+                if (!matches(userIgnored, path) && !isUnrelated(path)) {
                     problem = NOTHING_KNOWN + path + "." + (isLocal(path) ? LOCAL : "");
                 } else {
                     ignoredChanges.add(path);
@@ -406,6 +409,11 @@ public final class ImpactSelector {
                 escalations.add(new Reason("UNMAPPED_FILE", node, problem, List.of(node)));
             }
         }
+    }
+
+    /** A file that the graph or the baseline knows is none, whatever the build says about its directory. */
+    private boolean isUnrelated(String path) {
+        return input.policy().unrelated().test(path) && !modeled.contains(path) && !inInventory(path);
     }
 
     private boolean inInventory(String path) {
