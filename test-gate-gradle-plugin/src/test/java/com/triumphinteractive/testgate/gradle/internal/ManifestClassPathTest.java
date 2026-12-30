@@ -46,7 +46,7 @@ class ManifestClassPathTest {
         directory = directory.toRealPath();
         Project project = ProjectBuilder.builder()
                 .withProjectDir(Files.createDirectories(directory.resolve("project")).toFile()).build();
-        classPaths = new TestClassPaths(Map.of(), Map.of(), project.files());
+        classPaths = new TestClassPaths(Map.of(), Map.of(), Map.of(), project.files());
         jar("vendor/support.jar", "nested.jar", "plain");
         jar("vendor/nested.jar", null, "nested of plain");
         jar("vendor/lib/support.jar", "nested.jar", "lib");

@@ -35,6 +35,8 @@ class TestClassPathsTest {
     private File library;
     private File recorder;
     private TestClassPaths classPaths;
+    /** The same files, if the project with the gate only uses them. */
+    private TestClassPaths ofAnotherProject;
 
     @BeforeEach
     void project() throws IOException {
@@ -49,7 +51,10 @@ class TestClassPathsTest {
                 .withProjectDir(Files.createDirectories(directory.resolve("project")).toFile()).build();
         classPaths = new TestClassPaths(
                 Map.of(classes, "build:classes/java/main", resources, "build:resources/main"),
-                Map.of(jar, List.of(classes, resources)), project.files(recorder));
+                Map.of(jar, List.of(classes, resources)), Map.of(), project.files(recorder));
+        ofAnotherProject = new TestClassPaths(
+                Map.of(classes, ":lib/build:classes/java/main", resources, ":lib/build:resources/main"),
+                Map.of(jar, List.of(classes, resources)), Map.of(jar, ":lib/sample.jar"), project.files(recorder));
     }
 
     private File write(String path, String content) throws IOException {
@@ -86,7 +91,7 @@ class TestClassPathsTest {
         File missing = directory.resolve("gone.jar").toFile();
         File notYet = directory.resolve("build/resources/test").toFile();
         TestClassPaths withMore = new TestClassPaths(
-                Map.of(classes, "build:classes/java/main", notYet, "build:resources/test"), Map.of(),
+                Map.of(classes, "build:classes/java/main", notYet, "build:resources/test"), Map.of(), Map.of(),
                 ProjectBuilder.builder().withProjectDir(directory.resolve("project").toFile()).build()
                         .files(recorder));
         assertEquals(List.of("build:resources/test (project)", "library.jar " + ONE, "build:classes/java/main (project)"),
@@ -188,6 +193,39 @@ class TestClassPathsTest {
         assertEquals("sample.jar (project)", own.get(0));
         assertTrue(own.get(1).startsWith("sample.jar!META-INF/MANIFEST.MF "), own.toString());
         assertEquals("sample.jar -> deep one.jar " + digests.of(deep), own.get(2));
+    }
+
+    /** The jar of another project has the path of that project in its name, and whatever it lacks is an entry. */
+    @Test
+    void aJarOfAnotherProjectIsNamedWithThatProject() throws IOException {
+        write("build/resources/main/only-here.txt", "x");
+        write("build/classes/java/main/demo/B.class", "b");
+        jar(entries("META-INF/MANIFEST.MF", "1\n", "demo/A.class", "1\n", "note.txt", "1\n"));
+        assertEquals(List.of(":lib/sample.jar (project)", ":lib/sample.jar!META-INF/MANIFEST.MF " + ONE,
+                ":lib/sample.jar!demo/B.class absent", ":lib/sample.jar!only-here.txt absent",
+                ":lib/build:classes/java/main (project)"), ofAnotherProject(jar, classes));
+        assertEquals(List.of(":lib/sample.jar"), List.copyOf(ofAnotherProject.jarNames()));
+        assertEquals(List.of("sample.jar"), List.copyOf(classPaths.jarNames()));
+    }
+
+    /** Such a jar is a library: any other content of it is another class path. */
+    @Test
+    void aJarOfAnotherProjectWithOtherCodeIsALibrary() throws IOException {
+        for (Map<String, String> content : List.of(entries("demo/A.class", "other"),
+                entries("demo/A.class", "1\n", "demo/D.class", "d"),
+                entries("demo/A.class", "1\n", "META-INF/versions/21/demo/A.class", "1\n"))) {
+            jar(content);
+            assertEquals(List.of(":lib/sample.jar " + new Digests().of(jar)), ofAnotherProject(jar));
+        }
+    }
+
+    @Test
+    void aJarOfAnotherProjectThatIsNotThereIsNoEntry() {
+        assertEquals(List.of(":lib/build:classes/java/main (project)"), ofAnotherProject(jar, classes));
+    }
+
+    private List<String> ofAnotherProject(File... classpath) {
+        return ofAnotherProject.entries(List.of(classpath), ":test", new Digests());
     }
 
     @Test

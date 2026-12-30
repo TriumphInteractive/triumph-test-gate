@@ -189,7 +189,8 @@ public abstract class ProjectEngineTask extends EngineTask {
         if (getOtherProjectsUnknown().get()) {
             getLogger().lifecycle("Isolated projects are on: the test gate cannot see the tasks of other projects "
                     + "that build the class paths of the test tasks, so it does not notice if a condition skips one "
-                    + "of them and its old output is tested.");
+                    + "of them and its old output is tested. It also knows nothing about the code of these "
+                    + "projects, so every change there runs all tests.");
         }
         long start = System.nanoTime();
         Map<String, SortedSet<String>> classFiles = classFiles();

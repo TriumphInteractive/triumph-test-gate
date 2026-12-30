@@ -55,6 +55,9 @@ public abstract class CurrentBuild
 
         /** Those tasks and the tasks between them, each with the tasks that it depends on directly. */
         MapProperty<String, List<String>> getProducerDependencies();
+
+        /** Directories of the build that no test task has to do with, unless one of those tasks reads there. */
+        ListProperty<String> getUnrelatedDirs();
     }
 
     /** The files that the start of a run writes and that the later steps go by. */
@@ -70,6 +73,8 @@ public abstract class CurrentBuild
     /** The task whose verdict this build needs, or {@code null} if it needs none. */
     private volatile String expectedVerdict;
     private final Set<String> reached = ConcurrentHashMap.newKeySet();
+    /** Those of the unrelated directories that a task reads. */
+    private final Set<String> readDirs = ConcurrentHashMap.newKeySet();
     private volatile Map<String, SortedSet<String>> graphClassFiles;
     private volatile ClassBytes graphBytes;
     private volatile String runId;
@@ -232,6 +237,10 @@ public abstract class CurrentBuild
      * one left, if it has such a file among its inputs.
      */
     private void reached(String name, Task task) {
+        List<String> unrelated = getParameters().getUnrelatedDirs().getOrElse(List.of());
+        if (!unrelated.isEmpty()) {
+            readDirs.addAll(ReadDirectories.among(unrelated, task.getInputs().getFiles()));
+        }
         reached.add(name);
         Map<String, List<String>> outputs = producerOutputs();
         Deque<String> open = new ArrayDeque<>(producerDependencies().getOrDefault(name, List.of()));
@@ -288,6 +297,11 @@ public abstract class CurrentBuild
             }
         }
         return null;
+    }
+
+    /** Directories that a task has read which builds something for the test tasks. Ask when these tasks have run. */
+    public Set<String> readDirs() {
+        return Set.copyOf(readDirs);
     }
 
     private Map<String, List<String>> producerOutputs() {

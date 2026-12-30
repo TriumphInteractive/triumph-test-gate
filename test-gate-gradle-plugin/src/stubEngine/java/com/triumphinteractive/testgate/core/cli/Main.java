@@ -270,6 +270,12 @@ public final class Main {
             present.putIfAbsent("head", null);
             present.putIfAbsent("allowDirty", null);
         }
+        if (command.equals("plan") && present.containsKey("unrelatedDirs")) {
+            // Only a build with several projects sends it.
+            List<String> paths = CanonicalJson.strings(present.remove("unrelatedDirs"), "unrelatedDirs");
+            require(!paths.isEmpty(), "unrelatedDirs is empty");
+            paths.forEach(Main::absolute);
+        }
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
         if (command.equals("plan")) {

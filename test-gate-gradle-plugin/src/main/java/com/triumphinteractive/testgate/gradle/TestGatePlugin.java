@@ -11,7 +11,6 @@ import com.triumphinteractive.testgate.gradle.internal.TaskRun;
 import com.triumphinteractive.testgate.gradle.internal.TestClassPaths;
 import com.triumphinteractive.testgate.gradle.internal.TestSetup;
 import java.io.File;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -21,13 +20,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.inject.Inject;
 import org.gradle.api.Action;
 import org.gradle.api.GradleException;
@@ -184,6 +183,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         private final BuildEventsListenerRegistry listeners;
         private final PluginInfo info;
         private final SourceLayout sources;
+        private final DependencyProjects others;
         private final Provider<Directory> output;
         private final boolean recording;
         /** The file that says what this build has of a split recording or of a gate run in parts. */
@@ -226,8 +226,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             this.features = features;
             this.listeners = listeners;
             this.info = info;
-            this.sources = new SourceLayout(project, this::testTasks,
-                    () -> extension.getAdapters().get().contains("grails"));
+            Supplier<Boolean> grails = () -> extension.getAdapters().get().contains("grails");
+            this.sources = new SourceLayout(project, this::testTasks, grails);
+            this.others = new DependencyProjects(project, sources, this::testTasks, grails, isolated());
             this.output = project.getLayout().getBuildDirectory().dir("test-gate");
             this.recording = flag("testGateCollect");
             this.partFile = project.getLayout().getProjectDirectory().file(
@@ -242,6 +243,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         spec.getParameters().getProducerOutputs().set(project.provider(() -> producerOutputs));
                         spec.getParameters().getProducerDependencies().set(
                                 project.provider(() -> producerDependencies));
+                        spec.getParameters().getUnrelatedDirs().set(project.provider(this::unrelatedDirs));
                     });
         }
 
@@ -283,6 +285,11 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getSelectionFile().set(file("selection.json"));
+                        task.getNotCovered().set(project.provider(others::notCovered));
+                        task.getUnrelatedDirs().set(project.provider(this::unrelatedDirs));
+                        // The input files of nothing else are of interest, so not all of them are asked for.
+                        task.getLaterInputs().from((Callable<Object>) () -> others.get().unrelated().isEmpty()
+                                ? List.of() : others.get().laterInputs());
                         task.dependsOn((Callable<Object>) this::classpaths);
                     });
             verify = projectTask("testGateVerify", TestGateVerify.class,
@@ -456,11 +463,15 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private void describeLayout(ProjectLayoutSpec layout, Function<Test, TestTaskSpec> testTask) {
             layout.getProjectDirectory().set(project.getLayout().getProjectDirectory());
-            layout.getGrailsAppDirectory().set(project.getLayout().getProjectDirectory().dir("grails-app"));
-            layout.getMainClassesDirs().from((Callable<Object>) sources::mainClassesDirs);
-            layout.getMainSourceDirs().from((Callable<Object>) sources::mainSourceDirs);
+            layout.getGrailsAppDirectories().from(project.getLayout().getProjectDirectory().dir("grails-app"),
+                    (Callable<Object>) () -> others.get().grailsAppDirs());
+            layout.getMainClassesDirs().from((Callable<Object>) sources::mainClassesDirs,
+                    (Callable<Object>) () -> others.get().classesDirs());
+            layout.getMainSourceDirs().from((Callable<Object>) sources::mainSourceDirs,
+                    (Callable<Object>) () -> others.get().sourceDirs());
             layout.getTestSourceDirs().from((Callable<Object>) sources::testSourceDirs);
-            layout.getMainResourceDirs().from((Callable<Object>) sources::mainResourceDirs);
+            layout.getMainResourceDirs().from((Callable<Object>) sources::mainResourceDirs,
+                    (Callable<Object>) () -> others.get().resourceDirs());
             layout.getTestResourceDirs().from((Callable<Object>) sources::testResourceDirs);
             layout.getTestTasks().set(project.provider(() -> testTasks().stream().map(testTask).toList()));
             layout.getAdapters().set(extension.getAdapters());
@@ -494,7 +505,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return spec;
         }
 
+        /** Of the project and of the projects that its test tasks use. */
         private List<Object> classesDirs() {
+            List<Object> result = ownClassesDirs();
+            result.addAll(others.get().classesDirs());
+            return result;
+        }
+
+        private List<Object> ownClassesDirs() {
             List<Object> result = new ArrayList<>(sources.mainClassesDirs());
             for (Test test : testTasks()) {
                 result.add(test.getTestClassesDirs());
@@ -502,11 +520,14 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return result;
         }
 
-        // A task that changes class files after the compiler hangs there. The resources do, too.
         private List<Task> classesTasks() {
-            return sources.sourceSetsWithTests().stream()
-                    .map(sourceSet -> project.getTasks().findByName(sourceSet.getClassesTaskName()))
-                    .filter(Objects::nonNull).toList();
+            List<Task> result = new ArrayList<>(sources.classesTasks());
+            result.addAll(others.get().classesTasks());
+            return result;
+        }
+
+        private List<String> unrelatedDirs() {
+            return others.get().unrelated().stream().map(File::getAbsolutePath).toList();
         }
 
         private List<Object> classpaths() {
@@ -528,7 +549,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 // Isolated projects may not ask for dependencies.
                 return result;
             }
-            declaredWriters = builders(null, project.files(classesDirs()));
+            declaredWriters = builders(null, project.files(ownClassesDirs()));
             Set<File> known = new HashSet<>();
             for (SourceSet sourceSet : sources.sourceSetsWithTests()) {
                 known.addAll(sourceSet.getOutput().getClassesDirs().getFiles());
@@ -538,7 +559,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 Set<File> plain = new HashSet<>(test.getTestClassesDirs().getFiles());
                 plain.removeAll(known);
                 plain.removeIf(directory -> builders.stream()
-                        .anyMatch(task -> declaresOutputIn(task, Set.of(directory))));
+                        .anyMatch(task -> TaskOutputs.areIn(task, Set.of(directory))));
                 if (!plain.isEmpty()) {
                     result.addAll(writersBefore(test, plain));
                 }
@@ -568,7 +589,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             || !seen.add(dependency)) {
                         continue;
                     }
-                    if (writes(dependency, directories)) {
+                    if (TaskOutputs.mayBeIn(dependency, directories)) {
                         result.add(dependency);
                     }
                     open.add(dependency);
@@ -583,77 +604,17 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         /** Tells what the entries of a test class path are. A gate run has no recorder. */
         private TestClassPaths classPaths() {
-            return new TestClassPaths(outputDirs(), ownJars(), recording ? runtime : project.files());
+            DependencyProjects.Found used = others.get();
+            Map<File, String> directories = outputDirs();
+            used.directoryNames().forEach(directories::putIfAbsent);
+            Map<File, List<File>> jars = new HashMap<>(used.jars());
+            jars.putAll(sources.jars(false));
+            return new TestClassPaths(directories, jars, used.jarNames(), recording ? runtime : project.files());
         }
 
-        /**
-         * The class and resource directories that the graph and the recorder know about, each with its name. The
-         * name stands for the directory on a class path, so two directories must not have one name: the order of
-         * the two could change without a trace.
-         */
+        /** Those of the project itself. */
         private Map<File, String> outputDirs() {
-            Map<File, String> result = new HashMap<>();
-            for (SourceSet sourceSet : sources.sourceSetsWithTests()) {
-                for (File classes : sourceSet.getOutput().getClassesDirs().getFiles()) {
-                    result.putIfAbsent(classes, name(classes, sourceSet.getName() + ":classes:"));
-                }
-                File resources = sourceSet.getOutput().getResourcesDir();
-                if (resources != null) {
-                    result.putIfAbsent(resources, name(resources, sourceSet.getName() + ":resources:"));
-                }
-            }
-            // Class directories of a test task that are of no source set, and compiled views.
-            for (File directory : project.files(classesDirs()).getFiles()) {
-                result.putIfAbsent(directory, name(directory, ""));
-            }
-            Map<String, File> byName = new HashMap<>();
-            new TreeMap<>(result).forEach((directory, name) -> {
-                File other = byName.put(name, directory);
-                if (other != null) {
-                    throw new GradleException("The test gate cannot tell " + other + " and " + directory + " apart on "
-                            + "a class path: both are outside of " + project + " and would be called '" + name
-                            + "'. Put the classes and resources of the project below its directory, or give the two "
-                            + "directories different names.");
-                }
-            });
-            return result;
-        }
-
-        /**
-         * The same on every machine, wherever the project and its build directory are.
-         *
-         * @param role source set and kind of a directory, which tell directories outside of the project apart
-         */
-        private String name(File directory, String role) {
-            Path path = directory.toPath();
-            Path build = project.getLayout().getBuildDirectory().get().getAsFile().toPath();
-            Path root = project.getProjectDir().toPath();
-            if (path.startsWith(build)) {
-                return "build:" + build.relativize(path).toString().replace(File.separatorChar, '/');
-            }
-            if (path.startsWith(root)) {
-                return "project:" + root.relativize(path).toString().replace(File.separatorChar, '/');
-            }
-            return "outside:" + role + directory.getName();
-        }
-
-        /**
-         * The jar of a source set with the directories of that source set that the graph knows. A directory that a
-         * build script adds to the output of the source set is not among them, so what the jar has from there counts
-         * as content of the jar.
-         */
-        private Map<File, List<File>> ownJars() {
-            Map<File, List<File>> result = new HashMap<>();
-            for (SourceSet sourceSet : sources.mainSourceSets()) {
-                if (project.getTasks().findByName(sourceSet.getJarTaskName()) instanceof AbstractArchiveTask jar) {
-                    List<File> builtFrom = new ArrayList<>(sourceSet.getOutput().getClassesDirs().getFiles());
-                    if (sourceSet.getOutput().getResourcesDir() != null) {
-                        builtFrom.add(sourceSet.getOutput().getResourcesDir());
-                    }
-                    result.put(jar.getArchiveFile().get().getAsFile(), builtFrom);
-                }
-            }
-            return result;
+            return sources.outputDirs(ownClassesDirs());
         }
 
         private List<Test> testTasks() {
@@ -712,6 +673,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private void activate(TaskExecutionGraph taskGraph) {
+            others.close();
             boolean gating = isPlanned(taskGraph, verify);
             boolean part = isPlanned(taskGraph, recordPart);
             boolean starting = isPlanned(taskGraph, startParts);
@@ -994,7 +956,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<Task> before = isolated ? Set.of() : dependencies(List.of(graph.get()), task -> true).keySet();
             // Includes a shared suite compiled by another project, also behind a task that only depends on others.
             writers.addAll(declaredWriters);
-            before.stream().filter(task -> !(task instanceof EngineTask) && declaresOutputIn(task, outputs))
+            before.stream().filter(task -> !(task instanceof EngineTask) && TaskOutputs.areIn(task, outputs))
                     .forEach(writers::add);
             if (!isolated) {
                 requireNoLateWriters(planned, before);
@@ -1005,7 +967,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     continue;
                 }
                 Task task = project.getTasks().getByName(name);
-                if (!(task instanceof EngineTask) && writes(task, outputs)) {
+                if (!(task instanceof EngineTask) && TaskOutputs.mayBeIn(task, outputs)) {
                     if (!isolated && !before.contains(task)) {
                         throw new GradleException(task.getPath() + " writes to the classes or resources of " + project
                                 + ", but the test gate cannot know when. Let the classes task of the source set "
@@ -1040,7 +1002,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 Set<File> directories = test.getTestClassesDirs().getFiles();
                 for (Task task : dependencies(List.of(test), task -> true).keySet()) {
                     if (!before.contains(task) && !task.getProject().equals(project)
-                            && declaresOutputIn(task, directories)) {
+                            && TaskOutputs.areIn(task, directories)) {
                         throw new GradleException(taskName(task) + " writes to the classes of " + test.getPath()
                                 + ", but testGateGraph does not wait for it. " + DECLARE_PRODUCER);
                     }
@@ -1056,7 +1018,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             for (Test test : testTasks()) {
                 List<String> unknown = test.getTestClassesDirs().getFiles().stream()
                         .filter(directory -> writers.stream()
-                                .noneMatch(task -> declaresOutputIn(task, Set.of(directory))))
+                                .noneMatch(task -> TaskOutputs.areIn(task, Set.of(directory))))
                         .map(File::getAbsolutePath).sorted().toList();
                 if (!unknown.isEmpty()) {
                     unknownProducers.put(test.getPath(), unknown);
@@ -1097,7 +1059,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 String name = taskName(task);
                 candidates.add(name);
                 if (!producerOutputs.containsKey(name)) {
-                    producerOutputs.put(name, outputs(task));
+                    producerOutputs.put(name, TaskOutputs.of(task));
                     if (!writers.contains(name)) {
                         CurrentBuild.observe(task, name, current);
                     }
@@ -1151,31 +1113,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             return result;
         }
 
-        /** The files and directories that a task declares as its outputs. */
-        private static List<String> outputs(Task task) {
-            try {
-                return task.getOutputs().getFiles().getFiles().stream().map(File::getAbsolutePath).sorted().toList();
-            } catch (RuntimeException e) {
-                return List.of(CurrentBuild.UNKNOWN);
-            }
-        }
-
-        /** Also if its outputs are not known yet: it may be one that writes there. */
-        private static boolean writes(Task task, Set<File> directories) {
-            List<String> files = outputs(task);
-            return files.contains(CurrentBuild.UNKNOWN) || overlap(files, directories);
-        }
-
-        private static boolean declaresOutputIn(Task task, Set<File> directories) {
-            List<String> files = outputs(task);
-            return !files.contains(CurrentBuild.UNKNOWN) && overlap(files, directories);
-        }
-
-        private static boolean overlap(List<String> files, Set<File> directories) {
-            return files.stream().map(Path::of).anyMatch(file -> directories.stream().map(File::toPath)
-                    .anyMatch(directory -> file.startsWith(directory) || directory.startsWith(file)));
-        }
-
         private static boolean ignoresErrors(Task task) {
             return task instanceof JavaCompile java && !java.getOptions().isFailOnError()
                     || task instanceof GroovyCompile groovy && !(groovy.getOptions().isFailOnError()
@@ -1196,7 +1133,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     result.add(archive.getArchiveFile().get().getAsFile());
                 }
             }
-            result.removeAll(ownJars().keySet());
+            result.removeAll(sources.jars(false).keySet());
             return result;
         }
 

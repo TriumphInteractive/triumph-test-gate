@@ -89,7 +89,7 @@ class ProjectShapesTest {
     }
 
     @Test
-    void changeInAnotherProjectRunsEverything() throws Exception {
+    void changeInAProjectThatItUsesSelectsTheTestsOfIt() throws Exception {
         TestProject project = fixture("dependencies { implementation project(':lib') }");
         project.append("settings.gradle", "\ninclude 'lib'\n");
         String gated = project.read("build.gradle").replaceAll("(?m)^dependencies \\{ implementation project.*$", "");
@@ -114,7 +114,8 @@ class ProjectShapesTest {
         BuildResult result = project.fail(VERIFY, "--continue");
         assertTrue(result.getOutput().contains("TEST_FAILED: demo.PartTest"), result.getOutput());
         assertTrue(result.getOutput().contains("TEST_FAILED: demo.WholeTest"), result.getOutput());
-        assertEquals("FULL", decision(project, ""));
+        assertEquals("SCOPED", decision(project, ""));
+        assertEquals(Set.of("demo.WholeTest"), project.reports("test"));
         assertEquals("SCOPED", decision(project, "lib/"));
     }
 

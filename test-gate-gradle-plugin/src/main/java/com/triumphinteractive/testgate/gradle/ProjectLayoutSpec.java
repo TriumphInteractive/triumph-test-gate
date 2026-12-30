@@ -20,7 +20,7 @@ import org.gradle.api.tasks.Nested;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 
-/** Where the parts of the gated project are. */
+/** Where the parts of the gated project are, and those of the projects that its test tasks use. */
 public abstract class ProjectLayoutSpec {
 
     @Internal
@@ -46,9 +46,9 @@ public abstract class ProjectLayoutSpec {
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getTestResourceDirs();
 
-    /** {@code grails-app}. Its subdirectories are listed when a task runs. */
+    /** {@code grails-app} of each project. The subdirectories are listed when a task runs. */
     @Internal
-    public abstract DirectoryProperty getGrailsAppDirectory();
+    public abstract ConfigurableFileCollection getGrailsAppDirectories();
 
     @Nested
     public abstract ListProperty<TestTaskSpec> getTestTasks();
@@ -86,13 +86,15 @@ public abstract class ProjectLayoutSpec {
 
     // Grails puts most of grails-app into its source sets, but not views, assets, and migrations.
     private void addGrailsDirectories(List<String> sources, List<String> resources) {
-        File[] directories = getGrailsAppDirectory().get().getAsFile().listFiles(File::isDirectory);
-        if (directories == null) {
-            return;
-        }
-        for (String directory : paths(List.of(directories))) {
-            if (!sources.contains(directory) && !resources.contains(directory)) {
-                resources.add(directory);
+        for (File grailsApp : getGrailsAppDirectories()) {
+            File[] directories = grailsApp.listFiles(File::isDirectory);
+            if (directories == null) {
+                continue;
+            }
+            for (String directory : paths(List.of(directories))) {
+                if (!sources.contains(directory) && !resources.contains(directory)) {
+                    resources.add(directory);
+                }
             }
         }
         resources.sort(null);

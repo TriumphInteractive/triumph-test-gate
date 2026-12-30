@@ -27,6 +27,8 @@ import org.gradle.api.file.FileCollection;
  * <li>The jar of a source set of the project. Its classes must be the compiled classes, or the task fails: the graph
  * and the recorder know the code of the project by its class directories. Whatever else the jar has, apart from
  * copies of files in the directories, is listed by name and digest.</li>
+ * <li>The jar of another project whose code the graph knows. The same, with the path of that project in the name.
+ * But if its classes are not the compiled ones, it is a library like any other.</li>
  * <li>A jar of the recorder, which only a recording has. It is left out.</li>
  * <li>Anything else is a library: its name and the digest of its content.</li>
  * </ul>
@@ -49,18 +51,23 @@ public final class TestClassPaths {
 
     private final Map<File, String> directories;
     private final Map<File, List<File>> jars;
+    private final Map<File, String> dependencies;
     private final FileCollection recorder;
 
     /**
      * @param directories class and resource directories that the graph knows, each with a name that does not depend
      *                    on the machine
      * @param jars        jar of a source set to those of the directories that it is built from, in their order
+     * @param dependencies those of the jars that are of another project, each with a name that has the path of that
+     *                    project
      * @param recorder    jars of the recorder; empty in a gate run, which does not need them
      */
-    public TestClassPaths(Map<File, String> directories, Map<File, List<File>> jars, FileCollection recorder) {
+    public TestClassPaths(Map<File, String> directories, Map<File, List<File>> jars, Map<File, String> dependencies,
+            FileCollection recorder) {
         // Plain collections: the configuration cache stores this object with the actions of the test tasks.
         this.directories = new HashMap<>(directories);
         this.jars = new HashMap<>(jars);
+        this.dependencies = new HashMap<>(dependencies);
         this.recorder = recorder;
     }
 
@@ -91,7 +98,7 @@ public final class TestClassPaths {
                 // Also if it does not exist yet: the first resource of a source set does not change the class path.
                 result.add(element.owner() + directories.get(file) + OWN);
             } else if (jars.containsKey(file)) {
-                jar(file, jars.get(file), task, digests).forEach(entry -> result.add(element.owner() + entry));
+                jar(file, task, digests).forEach(entry -> result.add(element.owner() + entry));
             } else if (file.exists()) {
                 result.add(element.owner() + file.getName() + " " + digests.of(file));
             }
@@ -131,11 +138,15 @@ public final class TestClassPaths {
         }
     }
 
-    /** The names of the jars of the project, sorted. An entry for something in such a jar starts with one and "!". */
+    /** The names of the jars of source sets, sorted. An entry for something in such a jar starts with one and "!". */
     public SortedSet<String> jarNames() {
         SortedSet<String> result = new TreeSet<>();
-        jars.keySet().forEach(jar -> result.add(jar.getName()));
+        jars.keySet().forEach(jar -> result.add(nameOf(jar)));
         return result;
+    }
+
+    private String nameOf(File jar) {
+        return dependencies.getOrDefault(jar, jar.getName());
     }
 
     /** What an entry is called in a message. */
@@ -143,14 +154,19 @@ public final class TestClassPaths {
         return entry.substring(0, entry.lastIndexOf(' '));
     }
 
-    private static List<String> jar(File jar, List<File> builtFrom, String task, Digests digests) {
+    private List<String> jar(File jar, String task, Digests digests) {
+        boolean dependency = dependencies.containsKey(jar);
+        String jarName = nameOf(jar);
         if (!jar.isFile()) {
+            if (dependency) {
+                return List.of();
+            }
             throw new GradleException("The test gate cannot follow " + task + ": its class path has " + jar.getName()
                     + " of this project, but there is no such file. Did the task that builds it do its work?");
         }
         // The first directory wins, as on a class path.
         SortedMap<String, Path> built = new TreeMap<>();
-        for (File directory : builtFrom) {
+        for (File directory : jars.get(jar)) {
             TestSetup.files(directory.toPath()).forEach(built::putIfAbsent);
         }
         Digests.Archive archive = digests.ofArchive(jar);
@@ -176,12 +192,16 @@ public final class TestClassPaths {
             }
         });
         built.keySet().stream().filter(name -> !archive.entries().containsKey(name)).forEach(name -> {
-            if (name.endsWith(CLASS)) {
+            // The tests of this project do not run a class of another one that its jar leaves out.
+            if (name.endsWith(CLASS) && !dependency) {
                 problems.add(name + " is not in the jar");
             } else {
                 others.put(name, List.of(ABSENT));
             }
         });
+        if (!problems.isEmpty() && dependency) {
+            return List.of(jarName + " " + digests.of(jar));
+        }
         if (!problems.isEmpty()) {
             problems.sort(null);
             int more = problems.size() - SHOWN_DIFFERENCES;
@@ -194,8 +214,8 @@ public final class TestClassPaths {
                     + "jar (sourceSets.main.output for the main source set). Other files in the jar, such as a "
                     + "license or a filtered resource, are fine.");
         }
-        List<String> result = new ArrayList<>(List.of(jar.getName() + OWN));
-        others.forEach((name, values) -> values.forEach(value -> result.add(jar.getName() + "!" + name + value)));
+        List<String> result = new ArrayList<>(List.of(jarName + OWN));
+        others.forEach((name, values) -> values.forEach(value -> result.add(jarName + "!" + name + value)));
         return result;
     }
 }

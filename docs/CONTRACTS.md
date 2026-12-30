@@ -3414,8 +3414,9 @@ builds it if nothing is left of it (section 10).
 
 **When it is found out.** While Gradle puts the task graph together, because only then a task of another project can be asked for its
 dependencies. The task actions get directories and names, never a project or a task, so the configuration cache keeps the result, and a change of
-a build script finds it anew. `testGateGraph` depends on the classes of the covered source sets. With isolated projects none of this is allowed: no other project is
-covered or unrelated, every change there is `UNMAPPED_FILE`, and the plan says so.
+a build script finds it anew. `testGateGraph` depends on the classes of the covered source sets. With isolated projects none of this is allowed, and with configure on demand
+Gradle evaluates the other projects too late for it. Then no other project is covered or unrelated, every change there is `UNMAPPED_FILE`, and
+the plan says so.
 
 **What a scoped run can miss now**, where the change was a full run before:
 
