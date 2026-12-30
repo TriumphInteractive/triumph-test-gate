@@ -46,6 +46,10 @@ public abstract class ProjectLayoutSpec {
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getTestResourceDirs();
 
+    /** Those of the main class directories that are of other projects. */
+    @Internal
+    public abstract ConfigurableFileCollection getDependencyClassesDirs();
+
     /** {@code grails-app} of each project. The subdirectories are listed when a task runs. */
     @Internal
     public abstract ConfigurableFileCollection getGrailsAppDirectories();
@@ -75,6 +79,10 @@ public abstract class ProjectLayoutSpec {
         json.put("repoRoot", Json.path(repositoryRoot(projectDir)));
         json.put("projectDir", Json.path(projectDir));
         json.put("mainClassDirs", existing(getMainClassesDirs().getFiles()));
+        List<String> ofDependencies = existing(getDependencyClassesDirs().getFiles());
+        if (!ofDependencies.isEmpty()) {
+            json.put("dependencyClassDirs", ofDependencies);
+        }
         json.put("testClassDirs", testClassDirs);
         json.put("mainSourceDirs", mainSources);
         json.put("testSourceDirs", paths(getTestSourceDirs().getFiles()));

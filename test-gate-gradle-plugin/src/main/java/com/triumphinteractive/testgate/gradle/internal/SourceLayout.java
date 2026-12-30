@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.gradle.api.GradleException;
 import org.gradle.api.Project;
@@ -183,17 +184,23 @@ public final class SourceLayout {
         return "outside:" + role + directory.getName();
     }
 
+    /** The jars of the project itself, without its compiled Grails views. */
+    public Map<File, List<File>> jars() {
+        return jars(project.getTasks()::findByName, false);
+    }
+
     /**
      * The jar of a source set with the directories of that source set that the graph knows. A directory that a
      * build script adds to the output of the source set is not among them, so what the jar has from there counts
      * as content of the jar.
      *
+     * @param jarTasks  name of a jar task to the task, or to {@code null}
      * @param withViews whether the jar of the main classes can have the compiled Grails views
      */
-    public Map<File, List<File>> jars(boolean withViews) {
+    public Map<File, List<File>> jars(Function<String, Task> jarTasks, boolean withViews) {
         Map<File, List<File>> result = new HashMap<>();
         for (SourceSet sourceSet : mainSourceSets()) {
-            if (project.getTasks().findByName(sourceSet.getJarTaskName()) instanceof AbstractArchiveTask jar) {
+            if (jarTasks.apply(sourceSet.getJarTaskName()) instanceof AbstractArchiveTask jar) {
                 List<File> builtFrom = new ArrayList<>(sourceSet.getOutput().getClassesDirs().getFiles());
                 if (sourceSet.getOutput().getResourcesDir() != null) {
                     builtFrom.add(sourceSet.getOutput().getResourcesDir());
@@ -212,7 +219,8 @@ public final class SourceLayout {
         return sourceSets == null ? List.of() : sourceSets;
     }
 
-    private static Set<File> sourceDirs(List<SourceSet> sourceSets) {
+    /** Without the resource directories. */
+    public static Set<File> sourceDirs(List<SourceSet> sourceSets) {
         Set<File> result = new TreeSet<>();
         for (SourceSet sourceSet : sourceSets) {
             result.addAll(sourceSet.getAllSource().getSrcDirs());

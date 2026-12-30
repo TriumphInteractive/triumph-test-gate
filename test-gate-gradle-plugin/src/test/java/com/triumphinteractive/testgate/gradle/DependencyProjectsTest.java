@@ -27,8 +27,18 @@ class DependencyProjectsTest {
     private static final List<String> OWN = List.of("app/build/classes/java/main");
     private static final List<String> ALL = List.of("app/build/classes/java/main", "base/build/classes/java/main",
             "lib/build/classes/java/main");
-    private static final List<String> LIBRARY_TESTS = List.of("base/src/test/java", "base/src/test/resources",
-            "lib/src/test/java", "lib/src/test/resources");
+    private static final List<String> LIBRARIES = List.of("base/src/main/java", "lib/src/main/java");
+    private static final List<String> LIBRARY_TESTS = List.of("base/src/test/java", "lib/src/test/java");
+    private static final List<String> UNRELATED = List.of("base/src/test/java", "lib/src/test/java",
+            "tools/src/main/java", "tools/src/test/java");
+
+    /** Lets the tests use the class directories of other projects in the place of their jars. */
+    private static final String CLASS_DIRECTORIES = """
+            configurations.testRuntimeClasspath.attributes {
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                        objects.named(LibraryElements, LibraryElements.CLASSES))
+            }
+            """;
 
     @TempDir
     Path directory;
@@ -54,7 +64,6 @@ class DependencyProjectsTest {
         project.write("lib/src/main/java/lib/Greeting.java",
                 "package lib;\npublic class Greeting { public static String text() { return base.Word.text(); } }\n");
         project.write("tools/src/main/java/tools/Tool.java", "package tools;\npublic class Tool { }\n");
-        project.write("tools/data/value.txt", "1\n");
         project.write("app/src/main/java/demo/App.java",
                 "package demo;\npublic class App { public static String text() { return lib.Greeting.text(); } }\n");
         project.write("app/src/test/java/demo/AppTest.java", """
@@ -81,10 +90,19 @@ class DependencyProjectsTest {
         return relative(project, ((Map<?, ?>) request(project, command).get("project")).get(member));
     }
 
-    /** What the engine may ignore, or {@code null} if the plugin names nothing. */
+    private static List<String> planned(TestProject project, String member) {
+        Object directories = request(project, "plan").get(member);
+        return directories == null ? List.of() : relative(project, directories);
+    }
+
+    /** Where the engine may leave out an edit of a source file. */
     private static List<String> unrelated(TestProject project) {
-        Object directories = request(project, "plan").get("unrelatedDirs");
-        return directories == null ? null : relative(project, directories);
+        return planned(project, "unrelatedSourceDirs");
+    }
+
+    /** Where every edit runs everything, although the graph has the classes. */
+    private static List<String> notFollowed(TestProject project) {
+        return planned(project, "notFollowedDirs");
     }
 
     /** The entries of the other projects on the class path of the tests, without digests. */
@@ -104,6 +122,8 @@ class DependencyProjectsTest {
         BuildResult first = project.run(GRAPH);
         assertNotNull(first.task(":base:classes"), first.getOutput());
         assertEquals(ALL, layout(project, "graph", "mainClassDirs"));
+        assertEquals(List.of("base/build/classes/java/main", "lib/build/classes/java/main"),
+                layout(project, "graph", "dependencyClassDirs"));
 
         BuildResult result = project.runTwice(VERIFY);
         assertEquals(ALL, layout(project, "plan", "mainClassDirs"));
@@ -114,8 +134,9 @@ class DependencyProjectsTest {
         assertEquals(List.of("app/src/test/java"), layout(project, "plan", "testSourceDirs"));
         assertEquals(List.of(":lib/lib.jar (project)", ":lib/lib.jar!META-INF/MANIFEST.MF",
                 ":base/base.jar (project)", ":base/base.jar!META-INF/MANIFEST.MF"), classPath(project));
-        assertEquals(List.of("base/src/test/java", "base/src/test/resources", "lib/src/test/java",
-                "lib/src/test/resources", "tools"), unrelated(project));
+        assertEquals(UNRELATED, unrelated(project));
+        // The compilers read the sources of the libraries, and that is no reason.
+        assertEquals(List.of(), notFollowed(project));
         assertFalse(result.getOutput().contains("Note: every change in"), result.getOutput());
 
         // The recorder needs the same class directories, and a test task then waits for the graph of them.
@@ -126,12 +147,7 @@ class DependencyProjectsTest {
 
     @Test
     void coversProjectsThatComeAsClassDirectories() {
-        TestProject project = build("""
-                configurations.testRuntimeClasspath.attributes {
-                    attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-                            objects.named(LibraryElements, LibraryElements.CLASSES))
-                }
-                """);
+        TestProject project = build(CLASS_DIRECTORIES);
         BuildResult result = project.runTwice(VERIFY);
         assertEquals(null, result.task(":lib:jar"), result.getOutput());
         assertEquals(ALL, layout(project, "plan", "mainClassDirs"));
@@ -147,45 +163,101 @@ class DependencyProjectsTest {
         project.append("base/build.gradle", "dependencies { implementation project(':tools') }\n");
         project.runTwice(VERIFY);
         assertTrue(layout(project, "plan", "mainClassDirs").contains("tools/build/classes/java/main"));
-        assertFalse(unrelated(project).contains("tools"));
-        assertTrue(unrelated(project).contains("tools/src/test/java"));
+        assertEquals(List.of("base/src/test/java", "lib/src/test/java", "tools/src/test/java"), unrelated(project));
     }
 
-    /** Whoever declares an input there reads it: before the plan, after it, and on the class path. */
+    /**
+     * Whoever declares an input there reads it: the tests, what builds their class path, a task without outputs
+     * before the classes, a task after the plan, and one that only comes after another task.
+     */
     @ParameterizedTest
     @ValueSource(strings = {
-            "test.inputs.dir(rootProject.file('tools/data'))",
-            "test.inputs.files(rootProject.fileTree('tools') { include '**/*.txt' })",
-            "test.classpath += files('../tools/data')",
-            "processResources.from(rootProject.file('tools/data'))",
-            """
-            def fetch = tasks.register('fetch') {
-                inputs.file(rootProject.file('tools/data/value.txt'))
-                doLast { }
-            }
-            test.dependsOn fetch"""})
+            "test.inputs.dir(rootProject.file('tools/src/main/java'))",
+            "test.inputs.files(rootProject.fileTree('tools') { include '**/*.java' })",
+            "test.classpath += files('../tools/src/main/java')",
+            "processResources.from(rootProject.file('tools/src/main/java'))",
+            "testClasses.dependsOn seed",
+            "test.dependsOn seed",
+            "compileJava.finalizedBy seed"})
     void aDirectoryThatATaskReadsIsNotUnrelated(String script) {
-        TestProject project = build(script + "\n");
+        TestProject project = build("""
+                def seed = tasks.register('seed') {
+                    inputs.file(rootProject.file('tools/src/main/java/tools/Tool.java'))
+                    doLast { }
+                }
+                """ + script + "\n");
+        project.runTwice(VERIFY);
+        assertEquals(List.of("base/src/test/java", "lib/src/test/java", "tools/src/test/java"), unrelated(project));
+    }
+
+    /**
+     * Nothing says that the tests need such a task, and it can still run before them and leave something. This is known
+     * only when the task graph is ready.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "test.mustRunAfter ':tools:seed'", "test.shouldRunAfter ':tools:seed'"})
+    void aProjectWithAnotherScheduledTaskIsNotUnrelated(String order) {
+        TestProject project = build(order + "\n");
+        project.append("tools/build.gradle", "tasks.register('seed') { doLast { } }\n");
+        project.runTwice(VERIFY, ":tools:seed");
+        assertEquals(LIBRARY_TESTS, unrelated(project));
+        project.runTwice(VERIFY, ":lib:compileTestJava");
+        assertEquals(List.of("base/src/test/java", "tools/src/main/java", "tools/src/test/java"), unrelated(project));
+        project.runTwice(VERIFY);
+        assertEquals(UNRELATED, unrelated(project));
+    }
+
+    /** A finalizer brings its project along, with everything that it needs. */
+    @Test
+    void theProjectOfAFinalizerIsNotUnrelated() {
+        TestProject project = build("compileJava.finalizedBy ':tools:seed'\n");
+        project.append("tools/build.gradle", "tasks.register('seed') { doLast { } }\n");
         project.runTwice(VERIFY);
         assertEquals(LIBRARY_TESTS, unrelated(project));
     }
 
-    /** What such a project changes besides its classes cannot be told, so the engine must not know it at all. */
+    /** What such a project changes besides its classes cannot be told. */
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
             "dependencies { annotationProcessor project(':lib') } "
-                    + "| on the annotation processor path of :app:compileJava",
+                    + "| the annotation processors of :app:compileJava use it",
             "processResources.dependsOn ':lib:jar' "
-                    + "| :app:processResources needs it and writes classes or resources"})
-    void aProjectThatCanChangeResourcesIsNotCovered(String script, String reason) {
+                    + "| :app:processResources needs it and writes classes or resources",
+            "compileJava { mustRunAfter ':lib:jar'; "
+                    + "options.annotationProcessorPath = files('../lib/build/libs/lib.jar') } "
+                    + "| an annotation processor path has a file that this build makes"})
+    void aProjectThatCanChangeResourcesIsNotFollowed(String script, String reason) {
         TestProject project = build(script + "\n");
         BuildResult result = project.runTwice(VERIFY);
-        assertEquals(OWN, layout(project, "plan", "mainClassDirs"));
-        assertEquals(List.of("tools"), unrelated(project));
+        assertEquals(ALL, layout(project, "plan", "mainClassDirs"));
+        assertEquals(LIBRARIES, notFollowed(project));
         for (String library : List.of(":lib", ":base")) {
-            assertTrue(result.getOutput().contains("Note: every change in " + library + " (" + reason
-                    + ") runs all tests"), result.getOutput());
+            assertTrue(result.getOutput().contains("Note: every change in " + library + " runs all tests: " + reason),
+                    result.getOutput());
         }
+    }
+
+    /** The resource has the text of the source, and the classes say nothing about a comment in it. */
+    @Test
+    void aLibraryWhoseSourcesAreCopiedIsNotFollowed() {
+        TestProject project = build("processResources.from(rootProject.file('lib/src/main/java/lib/Greeting.java'))\n");
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(List.of("lib/src/main/java"), notFollowed(project));
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :app:processResources reads "
+                + "its sources."), result.getOutput());
+    }
+
+    /** The tests need the compiler of the library only, so waiting for all of its classes would be a circle. */
+    @Test
+    void aLibraryWhoseClassesTaskNeedsTheTestsIsNotCovered() {
+        TestProject project = build(CLASS_DIRECTORIES);
+        project.append("lib/build.gradle", "classes.dependsOn ':app:test'\n");
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(List.of("app/build/classes/java/main", "base/build/classes/java/main"),
+                layout(project, "plan", "mainClassDirs"));
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :lib:classes needs "),
+                result.getOutput());
+        project.runTwice(MERGE, COLLECT);
     }
 
     /** The compiler puts constants of it into the classes, so it matters, but no test runs its code. */
@@ -197,16 +269,13 @@ class DependencyProjectsTest {
         assertEquals(LIBRARY_TESTS, unrelated(project));
     }
 
+    /** Such a directory has more than sources, for example the build script. */
     @Test
-    void aProjectWithAUsedOneBelowItIsNotUnrelated() {
-        TestProject project = build("dependencies { implementation project(':tools:inner') }\n");
-        project.append("settings.gradle", "include 'tools:inner'\n");
-        project.write("tools/inner/build.gradle", "plugins { id 'java-library' }\n");
-        project.write("tools/inner/src/main/java/inner/Part.java", "package inner;\npublic class Part { }\n");
+    void aWholeProjectDirectoryIsNotUnrelated() {
+        TestProject project = build("");
+        project.append("tools/build.gradle", "sourceSets.main.java.srcDirs = ['.']\n");
         project.runTwice(VERIFY);
-        assertTrue(layout(project, "plan", "mainClassDirs").contains("tools/inner/build/classes/java/main"));
-        assertFalse(unrelated(project).contains("tools"), unrelated(project).toString());
-        assertTrue(unrelated(project).contains("tools/inner/src/test/java"), unrelated(project).toString());
+        assertEquals(List.of("base/src/test/java", "lib/src/test/java", "tools/src/test/java"), unrelated(project));
     }
 
     @Test
@@ -214,7 +283,7 @@ class DependencyProjectsTest {
         TestProject project = build("");
         BuildResult result = project.runTwice(VERIFY, "-Dorg.gradle.unsafe.isolated-projects=true");
         assertEquals(OWN, layout(project, "plan", "mainClassDirs"));
-        assertEquals(null, unrelated(project));
+        assertEquals(List.of(), unrelated(project));
         assertEquals(List.of(), classPath(project));
         assertTrue(result.getOutput().contains("It also knows nothing about the code of these projects, so every "
                 + "change there runs all tests."), result.getOutput());
@@ -226,8 +295,8 @@ class DependencyProjectsTest {
         TestProject project = build("").withoutConfigurationCache();
         BuildResult result = project.run(PLAN, "--configure-on-demand");
         assertEquals(OWN, layout(project, "plan", "mainClassDirs"));
-        assertEquals(null, unrelated(project));
-        assertTrue(result.getOutput().contains("Note: every change in other projects (Gradle configures on demand, so "
-                + "their tasks are known too late) runs all tests"), result.getOutput());
+        assertEquals(List.of(), unrelated(project));
+        assertTrue(result.getOutput().contains("Note: every change in other projects runs all tests: Gradle "
+                + "configures on demand, so their tasks are known too late."), result.getOutput());
     }
 }

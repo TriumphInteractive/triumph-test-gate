@@ -2,8 +2,8 @@ package com.triumphinteractive.testgate.gradle;
 
 import com.triumphinteractive.testgate.gradle.internal.CurrentBuild;
 import com.triumphinteractive.testgate.gradle.internal.Json;
+import com.triumphinteractive.testgate.gradle.internal.OtherProjects;
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
-import com.triumphinteractive.testgate.gradle.internal.ReadDirectories;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
 import java.io.File;
@@ -14,10 +14,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.gradle.api.GradleException;
-import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
-import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.SetProperty;
@@ -109,17 +107,9 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @Input
     public abstract MapProperty<String, List<String>> getSourceReadingTests();
 
-    /** Projects on the class paths of the test tasks whose changes run everything, each with the reason. */
+    /** What the tasks before the tests have to do with the other projects of the build. */
     @Internal
-    public abstract ListProperty<String> getNotCovered();
-
-    /** Directories of this build that no test task has to do with, as far as its dependencies tell. */
-    @Internal
-    public abstract ListProperty<String> getUnrelatedDirs();
-
-    /** Inputs of the test tasks, and of the tasks that may run after this one. */
-    @Internal
-    public abstract ConfigurableFileCollection getLaterInputs();
+    public abstract Property<OtherProjects> getOtherProjects();
 
     @Internal
     public abstract RegularFileProperty getKillSwitch();
@@ -202,17 +192,12 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         if (getRepeatedRun().isPresent()) {
             request.put("repeatRun", Json.path(getRepeatedRun().get().getAsFile()));
         }
-        Set<String> unrelated = new TreeSet<>(getUnrelatedDirs().get());
-        unrelated.removeAll(getCurrentBuild().get().readDirs());
-        unrelated.removeAll(ReadDirectories.among(unrelated, getLaterInputs()));
-        if (!unrelated.isEmpty()) {
-            request.put("unrelatedDirs", unrelated.stream().map(directory -> Json.path(new File(directory))).toList());
-        }
+        OtherProjects.Answer others = getOtherProjects().get().ask();
+        putDirectories(request, "unrelatedSourceDirs", others.unrelatedDirs());
+        putDirectories(request, "notFollowedDirs", others.notFollowedDirs());
+        others.notes().forEach((project, reason) -> getLogger().lifecycle(
+                "Note: every change in {} runs all tests: {}.", project, reason));
         request.put("output", path(getSelectionFile()));
-        for (String project : getNotCovered().get()) {
-            getLogger().lifecycle("Note: every change in {} runs all tests: the test gate cannot tell what it "
-                    + "can reach.", project);
-        }
         runProjectEngine("plan", request);
         if (!getPreview().get()) {
             File selection = getSelectionFile().get().getAsFile();
@@ -235,6 +220,12 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         if (!getBaselineCoverage().get().getAsFile().isFile()) {
             getLogger().lifecycle("There is no baseline at {}. Record one at a clean commit with: "
                     + "testGateMergeCoverage -PtestGateCollect=true", getBaselineCoverage().get().getAsFile());
+        }
+    }
+
+    private static void putDirectories(Map<String, Object> request, String member, Set<String> directories) {
+        if (!directories.isEmpty()) {
+            request.put(member, directories.stream().map(directory -> Json.path(new File(directory))).toList());
         }
     }
 

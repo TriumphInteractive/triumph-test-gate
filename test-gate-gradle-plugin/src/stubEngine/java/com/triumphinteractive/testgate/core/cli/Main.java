@@ -270,11 +270,9 @@ public final class Main {
             present.putIfAbsent("head", null);
             present.putIfAbsent("allowDirty", null);
         }
-        if (command.equals("plan") && present.containsKey("unrelatedDirs")) {
-            // Only a build with several projects sends it.
-            List<String> paths = CanonicalJson.strings(present.remove("unrelatedDirs"), "unrelatedDirs");
-            require(!paths.isEmpty(), "unrelatedDirs is empty");
-            paths.forEach(Main::absolute);
+        if (command.equals("plan")) {
+            optionalDirectories(present, "unrelatedSourceDirs");
+            optionalDirectories(present, "notFollowedDirs");
         }
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
@@ -310,7 +308,8 @@ public final class Main {
         switch (name) {
             case "schemaVersion" -> { }
             case "project" -> {
-                Map<String, Object> project = object(value);
+                Map<String, Object> project = new TreeMap<>(object(value));
+                optionalDirectories(project, "dependencyClassDirs");
                 keys(project, Set.of("repoRoot", "projectDir", "mainClassDirs", "testClassDirs", "mainSourceDirs",
                         "testSourceDirs", "mainResourceDirs", "testResourceDirs", "adapters"));
                 absolute(project.get("repoRoot"));
@@ -382,6 +381,15 @@ public final class Main {
                 }
             }
             default -> absolute(value);
+        }
+    }
+
+    /** Only a build with several projects sends such a member. */
+    private static void optionalDirectories(Map<String, Object> members, String name) {
+        if (members.containsKey(name)) {
+            List<String> paths = CanonicalJson.strings(members.remove(name), name);
+            require(!paths.isEmpty(), name + " is empty");
+            paths.forEach(Main::absolute);
         }
     }
 

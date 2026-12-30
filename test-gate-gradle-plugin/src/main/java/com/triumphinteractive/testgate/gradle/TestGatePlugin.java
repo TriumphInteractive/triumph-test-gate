@@ -243,7 +243,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         spec.getParameters().getProducerOutputs().set(project.provider(() -> producerOutputs));
                         spec.getParameters().getProducerDependencies().set(
                                 project.provider(() -> producerDependencies));
-                        spec.getParameters().getUnrelatedDirs().set(project.provider(this::unrelatedDirs));
                     });
         }
 
@@ -285,11 +284,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getSelectionFile().set(file("selection.json"));
-                        task.getNotCovered().set(project.provider(others::notCovered));
-                        task.getUnrelatedDirs().set(project.provider(this::unrelatedDirs));
-                        // The input files of nothing else are of interest, so not all of them are asked for.
-                        task.getLaterInputs().from((Callable<Object>) () -> others.get().unrelated().isEmpty()
-                                ? List.of() : others.get().laterInputs());
+                        task.getOtherProjects().set(project.provider(others::others));
                         task.dependsOn((Callable<Object>) this::classpaths);
                     });
             verify = projectTask("testGateVerify", TestGateVerify.class,
@@ -467,6 +462,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     (Callable<Object>) () -> others.get().grailsAppDirs());
             layout.getMainClassesDirs().from((Callable<Object>) sources::mainClassesDirs,
                     (Callable<Object>) () -> others.get().classesDirs());
+            layout.getDependencyClassesDirs().from((Callable<Object>) () -> others.get().classesDirs());
             layout.getMainSourceDirs().from((Callable<Object>) sources::mainSourceDirs,
                     (Callable<Object>) () -> others.get().sourceDirs());
             layout.getTestSourceDirs().from((Callable<Object>) sources::testSourceDirs);
@@ -524,10 +520,6 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             List<Task> result = new ArrayList<>(sources.classesTasks());
             result.addAll(others.get().classesTasks());
             return result;
-        }
-
-        private List<String> unrelatedDirs() {
-            return others.get().unrelated().stream().map(File::getAbsolutePath).toList();
         }
 
         private List<Object> classpaths() {
@@ -608,7 +600,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Map<File, String> directories = outputDirs();
             used.directoryNames().forEach(directories::putIfAbsent);
             Map<File, List<File>> jars = new HashMap<>(used.jars());
-            jars.putAll(sources.jars(false));
+            jars.putAll(sources.jars());
             return new TestClassPaths(directories, jars, used.jarNames(), recording ? runtime : project.files());
         }
 
@@ -673,7 +665,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private void activate(TaskExecutionGraph taskGraph) {
-            others.close();
+            others.close(isPlanned(taskGraph, plan) ? taskGraph.getAllTasks() : null);
             boolean gating = isPlanned(taskGraph, verify);
             boolean part = isPlanned(taskGraph, recordPart);
             boolean starting = isPlanned(taskGraph, startParts);
@@ -1133,7 +1125,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     result.add(archive.getArchiveFile().get().getAsFile());
                 }
             }
-            result.removeAll(sources.jars(false).keySet());
+            result.removeAll(sources.jars().keySet());
             return result;
         }
 

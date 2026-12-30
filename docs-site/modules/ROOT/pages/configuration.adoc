@@ -242,7 +242,7 @@ A changed file that matches one of these globs requires all tests, with the code
 |===
 |Id |Matches
 2+|*Every project*
-|`core:gradle-files` |`+**/*.gradle+`, `+**/*.gradle.*+`, `+**/gradlew+`, `+**/gradlew.bat+`, `+**/*.versions.toml+`
+|`core:gradle-files` |`+**/*.gradle+`, `+**/*.gradle.*+`, `+**/gradlew+`, `+**/gradlew.bat+`
 |`core:gradle-properties` |`+**/gradle.properties+`
 |`core:gradle-directory` |`+gradle/**+` in the repository root and in the project
 |`core:build-logic` |`+buildSrc/**+` and `+build-logic/**+` in the repository root and in the project
@@ -279,7 +279,7 @@ A change to one of these files affects no test, without any setting:
 
 Two exceptions: a file below a source or resource directory is not ignored, and if a test class contains the name of such a file in a string, a change to the file selects that test.
 
-In a build with several projects, a change in <<projects,a project that no gated test task uses>> is no reason to run tests either.
+In a build with several projects, a new or changed source file of <<projects,a project that no gated test task uses>> is no reason to run tests either.
 
 Every other file that the gate knows nothing about requires all tests, also one that has nothing to do with tests. A `.gitattributes` file always does, and no option changes that: it decides which bytes a checkout writes for other files.
 
@@ -290,7 +290,7 @@ Every other file that the gate knows nothing about requires all tests, also one 
 
 For a committed file, an entry here does not turn off a <<rules,rule>>. `alwaysFullRun` and `sourceReadingTests` always win over `ignored`.
 
-The plan shows what an entry left out: `ignoredChanges` in `selection.json` lists the changed files that are no reason for a full run because of it (and those of <<projects,unrelated projects>>), and the output of `testGatePlan` names up to five of them. When you are not sure about an entry, keep the full run.
+The plan shows what an entry left out: `ignoredChanges` in `selection.json` lists the changed files that are no reason for a full run because of it (and source files of <<projects,unrelated projects>>), and the output of `testGatePlan` names up to five of them. When you are not sure about an entry, keep the full run.
 
 [#shadow]
 == `shadow`
@@ -486,25 +486,31 @@ Apply the plugin to each project whose tests you want to select. There is nothin
 |===
 |Where the change is |What happens
 |A project on the class path of a gated test task, also one that it uses only through another project |It selects tests like a change in the project itself. The recording covers the classes of these projects too, whether they come as a jar or as class directories
-|A project that no gated test task depends on |No test runs for it
-|The tests of a project that is only used as a library |No test runs for them, unless a gated task depends on them too
+|A `.java` or `.groovy` file in a source directory of a project that no gated test task depends on |No test runs for a new or changed file. All tests run for a deleted, renamed, or moved one
+|Such a file among the tests of a project that is only used as a library |The same
+|Any other file of these projects, such as a resource or a data file |All tests run
 |A build script, `gradle.properties`, a lock file, or a version catalog, in any project |All tests run
-|The root project, `buildSrc`, `build-logic`, an included build, and a file that belongs to no project |As before: a file that nothing is known about requires all tests
+|`buildSrc`, `build-logic`, an included build, and a file that belongs to no project |As before: a file that nothing is known about requires all tests
 |A project that is only compiled against, an annotation processor, or a code generator |All tests run
 |===
 
-A project counts as used if a gated test task depends on one of its tasks, directly or through others. It also counts if a task on that way, or the test task itself, declares an input in its directory. So declare what a test reads:
+A project counts as used if a gated test task depends on one of its tasks, directly or through others. A task that runs in the same build for another reason counts too, because it can run before the tests: `./gradlew :app:testGateVerify` leaves out more than `./gradlew testGateVerify` for all projects. A source directory also counts if a task before the tests, or the test task itself, declares an input there. So declare what a test reads:
 
 [source,groovy]
 ----
 tasks.named('test') {
-    inputs.dir(rootProject.file('samples'))
+    inputs.dir(rootProject.file('samples/src/main/java'))
 }
 ----
 
 A test that reads such a file without this line xref:known-limitations.adoc#missed[can be missed].
 
-If the plan can't tell what the code of a library changes, it prints `Note: every change in :lib (...) runs all tests` with the reason. That is so if the library is on the path of an annotation processor, or if a task other than a compiler needs it and writes classes or resources.
+If the plan can't tell what the code of a library changes, it prints `Note: every change in :lib runs all tests` with the reason:
+
+* An annotation processor uses the library, or an annotation processor path has a file that the build makes without a declared dependency on its task.
+* A task other than a compiler needs the library and writes classes or resources.
+* A task other than a compiler, or a gated test task, has the sources of the library among its inputs, for example `processResources` that copies one, or a coverage report over several projects that finalizes the tests.
+* The `classes` task of the library needs a gated test task.
 
 With isolated projects and with configure on demand, the gate knows nothing about other projects, and every change there runs all tests. The plan says so.
 

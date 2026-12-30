@@ -1,5 +1,7 @@
 package com.triumphinteractive.testgate.gradle;
 
+import com.triumphinteractive.testgate.gradle.internal.CurrentBuild;
+import com.triumphinteractive.testgate.gradle.internal.OtherProjects;
 import com.triumphinteractive.testgate.gradle.internal.SourceLayout;
 import java.io.File;
 import java.nio.file.Path;
@@ -17,11 +19,13 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.SourceSet;
+import org.gradle.api.tasks.TaskDependency;
 import org.gradle.api.tasks.compile.AbstractCompile;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.GroovyCompile;
@@ -32,13 +36,14 @@ import org.gradle.api.tasks.testing.Test;
  * What the participating test tasks use of the other projects of their build, by the rules of docs/CONTRACTS.md,
  * section 14. Whatever it cannot decide on stays unknown to the engine, which then runs everything.
  *
- * <p>It asks the test tasks and everything before them for their dependencies. Gradle answers that only while it puts
- * the task graph together, and never with isolated projects.
+ * <p>It asks tasks for their dependencies. Gradle answers that only while it puts the task graph together, and never
+ * with isolated projects. {@link #get} is part of that, because the graph of the gate depends on the classes that it
+ * finds. Everything that does not add a dependency waits for {@link #close}, when nothing can change any more.
  */
 final class DependencyProjects {
 
     private static final Found NOTHING = new Found(List.of(), Set.of(), Set.of(), List.of(), List.of(), Map.of(),
-            Map.of(), Map.of(), List.of(), Set.of(), List.of());
+            Map.of(), Map.of());
 
     private final Project project;
     private final SourceLayout own;
@@ -46,21 +51,22 @@ final class DependencyProjects {
     private final Supplier<Boolean> grails;
     private final boolean isolated;
     private final Map<Task, Set<Task>> dependencies = new HashMap<>();
+    private final SortedMap<Project, SourceLayout> covered = new TreeMap<>();
+    /** Projects on a class path that stay unknown, each with the reason. */
+    private final SortedMap<String, String> notCovered = new TreeMap<>();
     private boolean ready;
     private boolean searching;
     private Found found;
+    private OtherProjects others;
 
     /**
-     * What the gate takes from the covered projects, and what it can leave out.
+     * What the gate takes from the covered projects.
      *
      * @param classesDirs    class directories, with the tasks that build them
      * @param classesTasks   tasks after which the classes are complete
      * @param directoryNames class and resource directories, with their names on a class path
      * @param jars           jar to the directories that it is built from
      * @param jarNames       the same jars with their names on a class path
-     * @param notCovered     projects on a class path that stay unknown, each with the reason
-     * @param unrelated      directories that no participating test task has to do with
-     * @param laterInputs    of the test tasks and of the tasks that may run after the plan
      */
     record Found(
             List<Object> classesDirs,
@@ -70,10 +76,7 @@ final class DependencyProjects {
             List<Task> classesTasks,
             Map<File, String> directoryNames,
             Map<File, List<File>> jars,
-            Map<File, String> jarNames,
-            List<String> notCovered,
-            Set<File> unrelated,
-            List<FileCollection> laterInputs) {
+            Map<File, String> jarNames) {
     }
 
     DependencyProjects(Project project, SourceLayout own, Supplier<List<Test>> testTasks, Supplier<Boolean> grails,
@@ -104,24 +107,33 @@ final class DependencyProjects {
         return found == null ? NOTHING : found;
     }
 
-    /** Projects whose changes run everything although the test tasks may use them, each with the reason. */
-    List<String> notCovered() {
-        Found result = get();
-        // The plan has a message of its own for isolated projects.
-        if (result == NOTHING && !isolated && project.getRootProject().getAllprojects().size() > 1) {
-            return List.of("other projects (Gradle configures on demand, so their tasks are known too late)");
+    /**
+     * The task graph is ready.
+     *
+     * @param scheduled all tasks of this build that are going to run, or {@code null} if there is no plan to make
+     */
+    void close(Collection<Task> scheduled) {
+        ready = false;
+        if (scheduled == null) {
+            return;
         }
-        return result.notCovered();
+        if (found != null) {
+            others = examine(new HashSet<>(scheduled));
+            dependencies.clear();
+        } else {
+            // The plan has a message of its own for isolated projects.
+            others = new OtherProjects(isolated || project.getRootProject().getAllprojects().size() == 1 ? Map.of()
+                    : Map.of("other projects", "Gradle configures on demand, so their tasks are known too late"));
+        }
     }
 
-    /** The task graph is ready. */
-    void close() {
-        ready = false;
+    /** What the plan has to know. Ask after {@link #close}. */
+    OtherProjects others() {
+        return others;
     }
 
     private Found search() {
         List<Test> tests = testTasks.get();
-        SortedSet<Task> walk = upstream(tests);
         Set<Task> suppliers = new HashSet<>();
         Set<File> testClasses = new HashSet<>();
         for (Test test : tests) {
@@ -136,21 +148,12 @@ final class DependencyProjects {
             }
             for (SourceSet sourceSet : SourceLayout.sourceSets(owner)) {
                 if (builds(supplier, sourceSet) && Collections.disjoint(testClasses,
-                        sourceSet.getOutput().getClassesDirs().getFiles())) {
+                        sourceSet.getOutput().getClassesDirs().getFiles()) && !waitsForGate(owner, sourceSet, tests)) {
                     supplied.computeIfAbsent(owner, key -> new HashSet<>()).add(sourceSet.getName());
                 }
             }
         }
-        SortedMap<Project, SourceLayout> covered = new TreeMap<>();
         supplied.forEach((owner, names) -> covered.put(owner, new SourceLayout(owner, names, () -> List.of(), grails)));
-        Map<Project, String> obstacles = obstacles(walk, tests, covered.values());
-        List<String> notCovered = new ArrayList<>();
-        for (Project owner : supplied.keySet()) {
-            if (obstacles.containsKey(owner)) {
-                covered.remove(owner);
-                notCovered.add(owner.getPath() + " (" + obstacles.get(owner) + ")");
-            }
-        }
 
         List<Object> classesDirs = new ArrayList<>();
         Set<File> sourceDirs = new TreeSet<>();
@@ -169,82 +172,127 @@ final class DependencyProjects {
             classesTasks.addAll(layout.classesTasks());
             layout.outputDirs(layout.mainClassesDirs()).forEach(
                     (directory, name) -> directoryNames.putIfAbsent(directory, prefix + name));
-            layout.jars(true).forEach((jar, builtFrom) -> {
-                jars.put(jar, builtFrom);
-                jarNames.put(jar, prefix + jar.getName());
-            });
+            // Only a jar that the class paths need anyway: asking the project for its jar task would create one.
+            layout.jars(name -> suppliers.stream().filter(task -> task.getProject().equals(owner)
+                    && task.getName().equals(name)).findFirst().orElse(null), true).forEach((jar, builtFrom) -> {
+                        jars.put(jar, builtFrom);
+                        jarNames.put(jar, prefix + jar.getName());
+                    });
         });
-        SortedSet<Task> later = new TreeSet<>(walk);
-        later.removeAll(upstream(suppliers));
         return new Found(classesDirs, sourceDirs, resourceDirs, grailsAppDirs, classesTasks, directoryNames, jars,
-                jarNames, notCovered, unrelated(walk, covered),
-                later.stream().map(task -> task.getInputs().getFiles()).toList());
+                jarNames);
     }
 
     /**
-     * Projects whose code changes more than the classes that the graph compares: a resource that a task or an
-     * annotation processor makes with it looks the same to the graph, whatever is in it.
+     * The graph of the gate waits for the classes task, and the tests wait for the graph. A test task that needs only
+     * the compiler of the source set can come before its classes task, and all of that would be a circle.
      */
-    private Map<Project, String> obstacles(Set<Task> walk, List<Test> tests, Collection<SourceLayout> supplied) {
-        Set<File> outputs = new HashSet<>(own.outputDirs(own.mainClassesDirs()).keySet());
-        supplied.forEach(layout -> outputs.addAll(layout.outputDirs(layout.mainClassesDirs()).keySet()));
-        SortedMap<Project, String> result = new TreeMap<>();
-        for (Task task : walk) {
-            CompileOptions options = task instanceof JavaCompile java ? java.getOptions()
-                    : task instanceof GroovyCompile groovy ? groovy.getOptions() : null;
-            if (options != null && options.getAnnotationProcessorPath() != null) {
-                for (Task builder : builders(options.getAnnotationProcessorPath(), task)) {
-                    result.putIfAbsent(builder.getProject(), "on the annotation processor path of " + task.getPath());
-                }
-            }
-            if (!(task instanceof AbstractCompile) && !tests.contains(task) && TaskOutputs.mayBeIn(task, outputs)) {
-                for (Task needed : upstream(Set.of(task))) {
-                    if (!needed.getProject().equals(task.getProject())) {
-                        result.putIfAbsent(needed.getProject(), task.getPath()
-                                + " needs it and writes classes or resources");
-                    }
-                }
+    private boolean waitsForGate(Project owner, SourceSet sourceSet, List<Test> tests) {
+        Task classes = owner.getTasks().findByName(sourceSet.getClassesTaskName());
+        if (classes == null) {
+            return false;
+        }
+        for (Task task : closure(List.of(classes), this::dependencies)) {
+            if (tests.contains(task) || task instanceof EngineTask && task.getProject().equals(project)) {
+                notCovered.put(owner.getPath(), classes.getPath() + " needs " + task.getPath());
+                return true;
             }
         }
-        return result;
+        return false;
     }
 
-    private Set<File> unrelated(Set<Task> walk, Map<Project, SourceLayout> covered) {
-        // By path: Gradle can hand out more than one object for a project.
-        SortedMap<String, Path> related = new TreeMap<>();
-        walk.forEach(task -> related.put(task.getProject().getPath(), task.getProject().getProjectDir().toPath()));
-        related.put(project.getPath(), project.getProjectDir().toPath());
-        related.put(project.getRootProject().getPath(), project.getRootProject().getProjectDir().toPath());
-        List<Path> used = new ArrayList<>(related.values());
-        project.getGradle().getIncludedBuilds().forEach(build -> used.add(build.getProjectDir().toPath()));
-        Set<File> known = new HashSet<>(own.testSourceDirs());
-        known.addAll(own.testResourceDirs());
-        List<SourceLayout> layouts = new ArrayList<>(covered.values());
-        layouts.add(own);
-        for (SourceLayout layout : layouts) {
-            known.addAll(layout.mainSourceDirs());
-            known.addAll(layout.mainResourceDirs());
-        }
+    private OtherProjects examine(Set<Task> scheduled) {
+        List<Test> tests = testTasks.get();
+        SortedSet<Task> walk = closure(tests, task -> before(task, scheduled));
+        SortedMap<String, String> sources = new TreeMap<>();
+        covered.forEach((owner, layout) -> layout.mainSourceDirs().forEach(
+                directory -> sources.put(directory.getAbsolutePath(), owner.getPath())));
 
-        Set<File> result = new TreeSet<>();
-        for (Project other : project.getRootProject().getAllprojects()) {
-            if (!related.containsKey(other.getPath())) {
-                result.add(other.getProjectDir());
+        List<FileCollection> compilers = new ArrayList<>();
+        SortedMap<String, FileCollection> readers = new TreeMap<>();
+        for (Task task : walk) {
+            if (isCompiler(task)) {
+                compilers.add(task.getInputs().getFiles());
+            } else {
+                readers.put(task.getPath(), task.getInputs().getFiles());
             }
         }
-        // The tests of a library, for example. If one of its tasks is in the walk, something uses it.
+
+        SortedMap<String, String> notFollowed = new TreeMap<>();
+        List<FileCollection> processorPaths = new ArrayList<>();
+        Set<String> declaredProcessors = new TreeSet<>();
+        for (Task task : walk) {
+            FileCollection processors = processorPath(task);
+            if (processors != null) {
+                processorPaths.add(processors);
+                Set<Task> builders = builders(processors, task);
+                builders.forEach(builder -> declaredProcessors.addAll(TaskOutputs.of(builder)));
+                upstream(builders).forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
+                        "the annotation processors of " + task.getPath() + " use it"));
+            }
+        }
+        // A resource that a task makes with the code of a project looks the same to the graph, whatever is in it.
+        Set<File> outputs = new HashSet<>(own.outputDirs(own.mainClassesDirs()).keySet());
+        covered.values().forEach(layout -> outputs.addAll(layout.outputDirs(layout.mainClassesDirs()).keySet()));
+        for (Task task : walk) {
+            if (!(task instanceof AbstractCompile) && !tests.contains(task) && TaskOutputs.mayBeIn(task, outputs)) {
+                upstream(List.of(task)).stream().filter(needed -> !needed.getProject().equals(task.getProject()))
+                        .forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
+                                task.getPath() + " needs it and writes classes or resources"));
+            }
+        }
+        notFollowed.keySet().retainAll(sources.values());
+
+        Set<String> built = new TreeSet<>();
+        project.getRootProject().getAllprojects().forEach(other -> built.add(
+                other.getLayout().getBuildDirectory().get().getAsFile().getAbsolutePath()));
+        scheduled.forEach(task -> built.addAll(TaskOutputs.of(task)));
+        walk.forEach(task -> built.addAll(TaskOutputs.of(task)));
+        built.remove(CurrentBuild.UNKNOWN);
+        return new OtherProjects(notCovered, sources, notFollowed, unrelated(walk, scheduled),
+                project.files(compilers), readers, project.files(processorPaths), declaredProcessors, built);
+    }
+
+    /**
+     * Source directories that no task of the walk belongs to. Nobody orders a task that is scheduled but not in the
+     * walk, so it can run before a test and leave something that the test finds: then its project is not unrelated.
+     */
+    private Set<String> unrelated(Set<Task> walk, Set<Task> scheduled) {
+        // By path: Gradle can hand out more than one object for a project.
+        Set<String> related = new HashSet<>();
+        Set<String> busy = new HashSet<>();
+        walk.forEach(task -> related.add(task.getProject().getPath()));
+        scheduled.stream().filter(task -> !walk.contains(task)).forEach(task -> busy.add(task.getProject().getPath()));
+
+        List<SourceSet> unused = new ArrayList<>();
+        List<Path> projects = new ArrayList<>();
+        for (Project other : project.getRootProject().getAllprojects()) {
+            projects.add(other.getProjectDir().toPath());
+            if (!related.contains(other.getPath()) && !busy.contains(other.getPath())) {
+                SourceLayout.sourceSets(other).forEach(unused::add);
+            }
+        }
+        // The tests of a library, for example.
         for (Project owner : covered.keySet()) {
             for (SourceSet sourceSet : SourceLayout.sourceSets(owner)) {
-                if (walk.stream().noneMatch(task -> task.getProject().equals(owner) && builds(task, sourceSet))) {
-                    result.addAll(sourceSet.getAllSource().getSrcDirs());
+                if (!busy.contains(owner.getPath()) && walk.stream().noneMatch(
+                        task -> task.getProject().equals(owner) && builds(task, sourceSet))) {
+                    unused.add(sourceSet);
                 }
             }
         }
-        result.removeIf(directory -> {
+        List<Path> builds = project.getGradle().getIncludedBuilds().stream()
+                .map(build -> build.getProjectDir().toPath()).toList();
+        projects.addAll(builds);
+        Set<String> result = new TreeSet<>();
+        for (File directory : SourceLayout.sourceDirs(unused)) {
             Path path = directory.toPath();
-            return used.stream().anyMatch(other -> other.startsWith(path)) || known.stream().map(File::toPath)
-                    .anyMatch(other -> other.startsWith(path) || path.startsWith(other));
-        });
+            // Build logic, or the whole directory of a project: it has more than the sources of this source set.
+            if (projects.stream().noneMatch(other -> other.startsWith(path))
+                    && builds.stream().noneMatch(path::startsWith)) {
+                result.add(directory.getAbsolutePath());
+            }
+        }
         return result;
     }
 
@@ -254,22 +302,58 @@ final class DependencyProjects {
                 || TaskOutputs.areIn(task, sourceSet.getOutput().getClassesDirs().getFiles());
     }
 
-    /** The given tasks and everything that they depend on in this build. The tasks of the gate take no part. */
-    private SortedSet<Task> upstream(Collection<? extends Task> roots) {
+    // By name for Kotlin: the plugin must work without the Kotlin plugin on its class path.
+    private static boolean isCompiler(Task task) {
+        return task instanceof AbstractCompile
+                || task.getClass().getName().startsWith("org.jetbrains.kotlin.gradle.tasks.");
+    }
+
+    private static FileCollection processorPath(Task task) {
+        CompileOptions options = task instanceof JavaCompile java ? java.getOptions()
+                : task instanceof GroovyCompile groovy ? groovy.getOptions() : null;
+        return options == null ? null : options.getAnnotationProcessorPath();
+    }
+
+    /** The given tasks and everything that they depend on in this build, without the tasks of the gate. */
+    private SortedSet<Task> upstream(Collection<Task> roots) {
+        return closure(roots, this::dependenciesWithoutGate);
+    }
+
+    /** What has to run before a task, or can run between it and the tests. */
+    private Set<Task> before(Task task, Set<Task> scheduled) {
+        Set<Task> result = new HashSet<>(dependenciesWithoutGate(task));
+        result.addAll(task.getFinalizedBy().getDependencies(task));
+        for (TaskDependency order : List.of(task.getMustRunAfter(), task.getShouldRunAfter())) {
+            order.getDependencies(task).stream().filter(scheduled::contains).forEach(result::add);
+        }
+        result.removeIf(EngineTask.class::isInstance);
+        return result;
+    }
+
+    private Set<Task> dependenciesWithoutGate(Task task) {
+        Set<Task> result = new HashSet<>(dependencies(task));
+        result.removeIf(EngineTask.class::isInstance);
+        return result;
+    }
+
+    private Set<Task> dependencies(Task task) {
+        Set<Task> result = dependencies.get(task);
+        if (result == null) {
+            result = new HashSet<>(task.getTaskDependencies().getDependencies(task));
+            dependencies.put(task, result);
+        }
+        return result;
+    }
+
+    /** Stays in this build: Gradle does not let it ask for the dependencies of a task of another one. */
+    private SortedSet<Task> closure(Collection<? extends Task> roots, Function<Task, Set<Task>> next) {
         SortedSet<Task> result = new TreeSet<>();
         Deque<Task> open = new ArrayDeque<>(roots);
         while (!open.isEmpty()) {
             Task task = open.remove();
-            if (task instanceof EngineTask || task.getProject().getGradle() != project.getGradle()
-                    || !result.add(task)) {
-                continue;
+            if (task.getProject().getGradle() == project.getGradle() && result.add(task)) {
+                open.addAll(next.apply(task));
             }
-            Set<Task> direct = dependencies.get(task);
-            if (direct == null) {
-                direct = new HashSet<>(task.getTaskDependencies().getDependencies(task));
-                dependencies.put(task, direct);
-            }
-            open.addAll(direct);
         }
         return result;
     }

@@ -34,6 +34,10 @@ class RealEngineProjectsTest {
      * {@code GreetingTest} runs code of all three projects, {@code NumberTest} of two, and {@code OwnTest} of one.
      */
     private TestProject recorded() throws Exception {
+        return recorded("");
+    }
+
+    private TestProject recorded(String script) throws Exception {
         String repository = "maven { url = uri('" + Path.of(System.getProperty("testgate.mavenRepo")).toUri() + "') }";
         Files.writeString(directory.resolve("settings.gradle"), """
                 pluginManagement { repositories { %s; gradlePluginPortal(); mavenCentral() } }
@@ -50,7 +54,7 @@ class RealEngineProjectsTest {
                 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
                 repositories { %s; mavenCentral() }
                 dependencies { implementation project(':lib') }
-                """.formatted(TestProject.VERSION, repository) + TestProject.JUNIT);
+                """.formatted(TestProject.VERSION, repository) + TestProject.JUNIT + script);
         for (String name : List.of("lib", "base", "tools")) {
             project.write(name + "/build.gradle", """
                     plugins { id 'java-library' }
@@ -160,14 +164,12 @@ class RealEngineProjectsTest {
         TestProject project = recorded();
         project.append("tools/src/main/java/tools/Tool.java", "// changed\n");
         project.write("tools/src/main/java/tools/More.java", type("tools", "More", "\"more\""));
-        project.write("tools/notes.txt", "1\n");
         project.append("lib/src/test/java/lib/LibTest.java", "// changed\n");
         BuildResult result = project.runTwice(VERIFY);
         scoped(project);
-        assertEquals(List.of("lib/src/test/java/lib/LibTest.java", "tools/notes.txt",
-                "tools/src/main/java/tools/More.java", "tools/src/main/java/tools/Tool.java"),
-                project.json(SELECTION).get("ignoredChanges"));
-        assertTrue(result.getOutput().contains("  4 changed files belong to no project that a gated test task uses: "),
+        assertEquals(List.of("lib/src/test/java/lib/LibTest.java", "tools/src/main/java/tools/More.java",
+                "tools/src/main/java/tools/Tool.java"), project.json(SELECTION).get("ignoredChanges"));
+        assertTrue(result.getOutput().contains("  3 changed files belong to no project that a gated test task uses: "),
                 result.getOutput());
 
         // Together with a change that matters, only that one counts.
@@ -177,10 +179,37 @@ class RealEngineProjectsTest {
         scoped(project, "NumberTest");
         project.write(NUMBER, number);
 
-        // It belongs to the root project, and nothing is known about that.
-        project.write("notes.txt", "1\n");
+        // Only source files are left out, and only while they are there: who read a deleted one is not known.
+        for (String other : List.of("notes.txt", "tools/notes.txt", "tools/src/main/java/tools/notes.txt",
+                "tools/src/main/resources/tool.txt")) {
+            project.write(other, "1\n");
+            project.run(VERIFY);
+            full(project, "UNMAPPED_FILE");
+            Files.delete(directory.resolve(other));
+        }
+        Files.delete(directory.resolve("tools/src/main/java/tools/Tool.java"));
+        for (int run = 0; run < 2; run++) {
+            project.run(VERIFY);
+            full(project, "UNMAPPED_FILE");
+        }
+    }
+
+    /** The app has the text of a library class as a resource, and a test reads it. The classes do not show a comment. */
+    @Test
+    void commentInALibrarySourceThatIsAResourceTooRunsEverything() throws Exception {
+        TestProject project = recorded(
+                "processResources.from(rootProject.file('lib/src/main/java/lib/Number.java'))\n");
         project.run(VERIFY);
+        scoped(project);
+        project.append(NUMBER, "// changed\n");
+        project.runTwice(VERIFY);
         full(project, "UNMAPPED_FILE");
+
+        // The sources of another library are only compiled.
+        project.write(NUMBER, project.read(NUMBER).replace("// changed\n", ""));
+        project.append(WORD, "// changed\n");
+        project.run(VERIFY);
+        scoped(project);
     }
 
     /** Build logic escalates wherever it is, and so does what no rule and no graph knows in a library. */
@@ -197,7 +226,7 @@ class RealEngineProjectsTest {
         for (String file : List.of("lib/gradle.properties", "tools/more.versions.toml", "gradle/more.versions.toml")) {
             project.write(file, "# new\n");
             project.run(VERIFY);
-            full(project, "POLICY_PATH");
+            assertEquals("FULL", project.json(SELECTION).get("decision"), file);
             Files.delete(directory.resolve(file));
         }
         project.write("lib/src/main/resources/lib.txt", "2\n");
