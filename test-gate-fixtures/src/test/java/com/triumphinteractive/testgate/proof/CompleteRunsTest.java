@@ -254,6 +254,23 @@ class CompleteRunsTest {
         assertNull(archive.find(MUTANT, TASKS), "failed for something else than a test");
     }
 
+    /** Only the class of a deleted file can be missing. An edited one still has to report. */
+    @Test
+    void aTestThatTheMutantDeletesNeedsNoReport() throws Exception {
+        Run withoutTwo = new Run(new TreeSet<>(Set.of(ONE)), new TreeSet<>(Set.of(ONE)), 1, "c0");
+        Files.writeString(directory.resolve("m.full.log"), "BUILD");
+        for (String path : List.of("src/test/java/p/TwoTest.java", "src/test/groovy/p/TwoTest.groovy",
+                "src/test/java/p/OtherTwoTest.java", "src/test/java/q/TwoTest.java")) {
+            Mutant deleting = new Mutant("d", "deleted-test", "SCOPED", new TreeSet<>(),
+                    List.of(new Mutant.Edit(path, null, null)));
+            Result result = ProveMutations.crossCheck(null, false, deleting, INVENTORY, new TreeSet<>(Set.of(ONE)),
+                    directory.resolve("m.full.log"), new TreeMap<>(), () -> withoutTwo);
+            assertEquals(path.contains("/p/Two") ? Outcome.PASSED : Outcome.FAILED, result.outcome(), path);
+        }
+        assertFalse(new Mutant("e", "edited-test", "SCOPED", new TreeSet<>(),
+                List.of(new Mutant.Edit("src/test/java/p/TwoTest.java", "a", "b"))).deletes("p.TwoTest"));
+    }
+
     /** Also if it did so after the last report, when everything looks complete, and also without an archive. */
     @Test
     void aCompleteRunThatLostItsDaemonNeverPasses() throws Exception {

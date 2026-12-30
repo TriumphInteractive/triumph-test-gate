@@ -468,7 +468,8 @@ public final class ProveMutations {
             throws IOException, InterruptedException {
         SortedSet<String> known = new TreeSet<>();
         inventory.forEach((task, tests) ->
-                CanonicalJson.object(tests, "inventory").keySet().forEach(test -> known.add(id(task, test))));
+                CanonicalJson.object(tests, "inventory").keySet().stream()
+                        .filter(test -> !mutant.deletes(test)).forEach(test -> known.add(id(task, test))));
         CompleteRuns.Run archived = archive == null ? null : archive.find(mutant, inventory.keySet());
         if (archived != null && !control) {
             Result result = compare(mutant, archived, known, selected, "the archive", data);
