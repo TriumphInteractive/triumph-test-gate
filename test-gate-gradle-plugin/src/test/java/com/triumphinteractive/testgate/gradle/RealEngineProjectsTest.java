@@ -107,9 +107,9 @@ class RealEngineProjectsTest {
         assertEquals(Set.of(tests), executed(project));
     }
 
-    private static void full(TestProject project, String code) {
+    private static void full(TestProject project, String... codes) {
         assertEquals("FULL", project.json(SELECTION).get("decision"), project.read(SELECTION));
-        assertEquals(List.of(code), RealEngineSelectionTest.codes(project, SELECTION), project.read(SELECTION));
+        assertEquals(List.of(codes), RealEngineSelectionTest.codes(project, SELECTION), project.read(SELECTION));
         assertEquals(Set.of("GreetingTest", "NumberTest", "OwnTest"), executed(project));
     }
 
@@ -220,7 +220,8 @@ class RealEngineProjectsTest {
             String before = project.read(script);
             project.append(script, "// changed\n");
             project.run(VERIFY);
-            full(project, "POLICY_PATH");
+            // The rule says why it matters, and no graph has the file, as for the build script of the app.
+            full(project, "POLICY_PATH", "UNMAPPED_FILE");
             project.write(script, before);
         }
         for (String file : List.of("lib/gradle.properties", "tools/more.versions.toml", "gradle/more.versions.toml")) {

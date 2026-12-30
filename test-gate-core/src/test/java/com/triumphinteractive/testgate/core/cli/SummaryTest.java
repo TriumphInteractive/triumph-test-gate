@@ -63,7 +63,7 @@ class SummaryTest {
         List<String> lines = new ArrayList<>();
         Summary.print(selection, tests(Map.of(":test", List.of("p.A"))), path -> path.startsWith("other/"),
                 Path.of("selection.json"), lines::add);
-        assertEquals(List.of("SCOPED: 0 of 1 test classes (0.0%)",
+        assertEquals(List.of("SCOPED: 0 of 1 test class (0.0%)",
                 "  2 changed files belong to no project that a gated test task uses: other/A.java, other/B.java",
                 "  policy.ignored leaves out 1 changed file: design/a.svg"), lines);
     }

@@ -19,7 +19,8 @@ class PolicyRulesTest {
 
         @Override
         public List<PolicyRule> rules() {
-            return List.of(new PolicyRule("spring-boot:config", "**/application*.yml", "Configuration."));
+            return List.of(new PolicyRule("spring-boot:config", "**/application*.yml", "Configuration."),
+                    new PolicyRule("spring-boot:security", "**/*SecurityConfig.java", "Security."));
         }
     };
 
