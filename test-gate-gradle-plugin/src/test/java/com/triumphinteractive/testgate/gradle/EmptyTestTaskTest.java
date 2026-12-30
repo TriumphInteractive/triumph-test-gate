@@ -74,6 +74,7 @@ class EmptyTestTaskTest {
                 """);
         project.append("settings.gradle", "\ninclude 'shared'\n");
         project.write("shared/build.gradle", "plugins { id 'java-library' }\n"
+                + "java.toolchain.languageVersion = JavaLanguageVersion.of(21)\n"
                 + "dependencies { testImplementation project(':') }\n" + TestProject.JUNIT);
         project.write("shared/src/test/java/shared/FlowTest.java", """
                 package shared;

@@ -22,7 +22,7 @@ final class LocalTestDouble {
     private LocalTestDouble() {
     }
 
-    /** No constructor in the chain may publish the receiver. Allow javac's optional outer field assignment. */
+    /** No constructor in the chain may publish the receiver. Allow javac's null check and assignment of the outer object. */
     static boolean plainConstructor(ClassNode node, String outer) {
         String descriptor = outer == null ? "()V" : "(L" + outer + ";)V";
         for (MethodNode method : node.methods) {
@@ -30,6 +30,9 @@ final class LocalTestDouble {
                 continue;
             }
             AbstractInsnNode op = next(method.instructions.getFirst());
+            if (outer != null) {
+                op = afterNullCheck(op);
+            }
             if (outer != null && load(op, 0) && load(op.getNext(), 1)
                     && op.getNext().getNext() instanceof FieldInsnNode put && put.getOpcode() == Opcodes.PUTFIELD
                     && put.owner.equals(node.name) && put.name.equals("this$0")) {
@@ -47,6 +50,19 @@ final class LocalTestDouble {
     private static AbstractInsnNode next(AbstractInsnNode op) {
         while (op != null && op.getOpcode() < 0) {
             op = op.getNext();
+        }
+        return op;
+    }
+
+    /** Since Java 25, javac starts with Objects.requireNonNull(outer), which sees nothing of the new object. */
+    private static AbstractInsnNode afterNullCheck(AbstractInsnNode op) {
+        if (load(op, 1) && op.getNext() != null && op.getNext().getOpcode() == Opcodes.DUP
+                && op.getNext().getNext() instanceof MethodInsnNode check && check.getOpcode() == Opcodes.INVOKESTATIC
+                && check.owner.equals("java/util/Objects") && check.name.equals("requireNonNull")
+                && check.desc.equals("(Ljava/lang/Object;)Ljava/lang/Object;")
+                && check.getNext() != null && check.getNext().getOpcode() == Opcodes.POP
+                && check.getNext().getNext() != null && check.getNext().getNext().getOpcode() == Opcodes.POP) {
+            return next(check.getNext().getNext().getNext());
         }
         return op;
     }
