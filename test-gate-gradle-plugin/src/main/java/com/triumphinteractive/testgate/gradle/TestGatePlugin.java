@@ -665,7 +665,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private void activate(TaskExecutionGraph taskGraph) {
-            others.close(isPlanned(taskGraph, plan) ? taskGraph.getAllTasks() : null);
+            others.close(isPlanned(taskGraph, plan) ? taskGraph : null);
             boolean gating = isPlanned(taskGraph, verify);
             boolean part = isPlanned(taskGraph, recordPart);
             boolean starting = isPlanned(taskGraph, startParts);

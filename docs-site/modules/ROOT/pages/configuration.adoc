@@ -509,10 +509,10 @@ If the plan can't tell what the code of a library changes, it prints `Note: ever
 
 * An annotation processor uses the library, or an annotation processor path has a file that the build makes without a declared dependency on its task.
 * A task other than a compiler needs the library and writes classes or resources.
-* A task other than a compiler, or a gated test task, has the sources of the library among its inputs, for example `processResources` that copies one, or a coverage report over several projects that finalizes the tests.
+* A task other than a compiler, or a gated test task, has the sources of the library among its inputs, for example `processResources` that copies one. A task that the tests do not depend on, such as a coverage or style report, counts only if something that the tests need reads its result, or if it declares no outputs.
 * The `classes` task of the library needs a gated test task.
 
-With isolated projects and with configure on demand, the gate knows nothing about other projects, and every change there runs all tests. The plan says so.
+With isolated projects and with configure on demand, the gate knows nothing about other projects, and every change there runs all tests. The plan says so. The same happens if Gradle fails to answer what the tests depend on: the note then has the error.
 
 Use the gate of each project for the tests of that project. A gate does not run the tests of the projects that it uses.
 

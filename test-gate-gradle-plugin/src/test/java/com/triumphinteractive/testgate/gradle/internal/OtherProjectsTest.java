@@ -39,7 +39,7 @@ class OtherProjectsTest {
 
     private OtherProjects.Answer ask(FileCollection compilers, FileCollection readers, FileCollection processors) {
         return new OtherProjects(Map.of(), Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(path("tools/src")),
-                compilers, Map.of(":app:processResources", readers), processors,
+                compilers, Map.of(":app:processResources", readers), Map.of(), processors,
                 Set.of(path("lib/build/libs/declared.jar")), Set.of(path("lib/build"), path("app/build"))).ask();
     }
 
@@ -63,6 +63,27 @@ class OtherProjectsTest {
         OtherProjects.Answer answer = ask(files(), files("lib/src/A.java"), files());
         assertNotFollowed(true, answer);
         assertEquals(Map.of(":lib", ":app:processResources reads its sources"), answer.notes());
+    }
+
+    /** {@code :lib:report} reads the sources, and the tests do not depend on it. {@code :lib:pack} is like it. */
+    private OtherProjects.Answer askLoose(List<String> outputs, FileCollection compilers, FileCollection pack,
+            FileCollection test) {
+        return new OtherProjects(Map.of(), Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(), compilers,
+                Map.of(":lib:report", files("lib/src"), ":lib:pack", pack, ":app:test", test),
+                Map.of(":lib:report", outputs.stream().map(this::path).toList(),
+                        ":lib:pack", List.of(path("lib/pack"))),
+                files(), Set.of(), Set.of()).ask();
+    }
+
+    @Test
+    void aReaderThatTheTestsDoNotDependOnCountsIfSomethingCanReachThem() {
+        List<String> report = List.of("lib/report");
+        assertNotFollowed(false, askLoose(report, files(), files(), files()));
+        assertNotFollowed(false, askLoose(report, files(), files("lib/report"), files()));
+        assertNotFollowed(true, askLoose(report, files(), files("lib/report"), files("lib/pack")));
+        assertNotFollowed(true, askLoose(report, files(), files(), files("lib/report/index.txt")));
+        assertNotFollowed(true, askLoose(report, files("lib"), files(), files()));
+        assertNotFollowed(true, askLoose(List.of(), files(), files(), files()));
     }
 
     /** A plain file that this build makes does not say which project it is made from. */

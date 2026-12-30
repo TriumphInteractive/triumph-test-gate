@@ -207,6 +207,32 @@ class DependencyProjectsTest {
         assertEquals(UNRELATED, unrelated(project));
     }
 
+    /** The tests are not scheduled then, and what they depend on counts all the same. */
+    @Test
+    void aPlanAloneKnowsWhatTheTestsDependOn() {
+        TestProject project = build("test.dependsOn ':tools:seed'\n");
+        project.append("tools/build.gradle", """
+                tasks.register('seed') {
+                    inputs.dir(rootProject.file('lib/src/main/java'))
+                    doLast { }
+                }
+                """);
+        project.runTwice(PLAN);
+        assertEquals(LIBRARY_TESTS, unrelated(project));
+        assertEquals(List.of("lib/src/main/java"), notFollowed(project));
+    }
+
+    /** Gradle itself never asks for the dependencies of the tests in such a build. */
+    @Test
+    void dependenciesThatCannotBeFoundLeaveTheOtherProjectsUnknown() {
+        TestProject project = build("test.dependsOn { throw new IllegalStateException('not known') }\n");
+        BuildResult result = project.runTwice(PLAN);
+        assertEquals(OWN, layout(project, "plan", "mainClassDirs"));
+        assertEquals(List.of(), unrelated(project));
+        assertTrue(result.getOutput().contains("Note: every change in other projects runs all tests: Gradle does not "
+                + "say what the tests use of them ("), result.getOutput());
+    }
+
     /** A finalizer brings its project along, with everything that it needs. */
     @Test
     void theProjectOfAFinalizerIsNotUnrelated() {
@@ -214,6 +240,32 @@ class DependencyProjectsTest {
         project.append("tools/build.gradle", "tasks.register('seed') { doLast { } }\n");
         project.runTwice(VERIFY);
         assertEquals(LIBRARY_TESTS, unrelated(project));
+    }
+
+    /**
+     * A report about the sources of a library changes nothing that a test can find, and one that needs the tests comes
+     * after them. It is another matter if the tests read what the task makes, or if nobody knows what that is.
+     */
+    @ParameterizedTest
+    @CsvSource({"false, , ", "true, , inputs.dir('../lib/build/report')", "true, -outputs, ", "false, -outputs, late"})
+    void aLooseTaskThatReadsSourcesCountsIfTheTestsCanFindItsResult(boolean counts, String without, String test) {
+        boolean late = "late".equals(test);
+        TestProject project = build(test == null || late ? ""
+                : "test { " + test + "; mustRunAfter ':lib:report' }\n");
+        project.append("lib/build.gradle", """
+                compileJava.finalizedBy tasks.register('report') {
+                    inputs.dir('src/main/java')
+                    %s
+                    %s
+                    def report = layout.buildDirectory.file('report/index.txt')
+                    doLast { report.get().asFile.tap { parentFile.mkdirs() }.text = 'report' }
+                }
+                """.formatted(without == null ? "outputs.dir(layout.buildDirectory.dir('report'))" : "",
+                late ? "dependsOn ':app:test'" : ""));
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(counts ? List.of("lib/src/main/java") : List.of(), notFollowed(project));
+        assertEquals(counts, result.getOutput().contains(
+                "Note: every change in :lib runs all tests: :lib:report reads its sources."), result.getOutput());
     }
 
     /** What such a project changes besides its classes cannot be told. */

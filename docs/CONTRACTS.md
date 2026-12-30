@@ -3356,16 +3356,17 @@ against a baseline of an older version is `FULL` (`TEST_CLASSPATH_CHANGED`) if a
 optional members: `project.dependencyClassDirs` names those of `mainClassDirs` that are of other projects, and a `plan` request has
 `unrelatedSourceDirs` (rule 7) and `notFollowedDirs` (rules 2 and 3).
 
-**Words.** *The walk* is every task of this build that comes before a participating test task: its dependencies, the
-finalizers of a task of the walk, the tasks after which such a task must or should run if they are scheduled, and the dependencies of all these.
-The tasks of the gate are left out, and those of an included build are not followed.
+**Words.** *The walk* is every task of this build that a participating test task or a task of this gate depends on, directly or not, and these
+test tasks. A *loose* task is any other task of this build that is scheduled, for example a finalizer or one that must only run in some order, unless it depends on all
+participating test tasks and so comes after them. Nothing tells whether it runs before a test. The tasks of the gate are neither, and those of
+an included build are not followed.
 
 - A source set of another project is **covered** if one of its tasks (`classes`, `processResources`, the jar, or a task that writes its
   classes) is a direct build dependency of the class path of a participating test task. Gradle puts the projects that a dependency
   depends on in turn on the same class path, so that is transitive. A source set whose class directories are those of
   a participating test task has tests and no production code, and is handled as before (section 10).
 - A source set is **unrelated** if its project has no task in the walk, or if its project is covered and no task of the walk builds the source
-  set, for example the tests of a library. In both cases no other task of the project may be scheduled.
+  set, for example the tests of a library. In both cases the project must have no loose task.
 
 **What selects.** The class, source, and resource directories of the covered source sets, the subdirectories of `grails-app` of a
 covered project, and with the Grails adapter its compiled views go into the graph and into the recording, exactly like those
@@ -3388,7 +3389,9 @@ compiled pages of two projects name a class for the same page, that of the proje
    outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read.
 3. *A covered source that is read as text.* If a task of the walk that is no compiler, or a participating test task, has an input in a source directory of
    a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. Kotlin's compile tasks count as
-   compilers here. If the inputs of such a task cannot be determined, this holds for all covered projects.
+   compilers here. If the inputs of such a task cannot be determined, this holds for all covered projects. A loose task counts too if a task of the walk
+   or a compiler has something of its declared outputs as an input, directly or through other loose tasks, or if it declares no outputs or they cannot be
+   determined. So a coverage or style report about a library does not count, although it reads the sources.
 4. *Build logic, wherever it is.* The core rules for Gradle files, `gradle.properties`, and lock files name files in every directory, so the
    build script of a dependency and also that of an unrelated project escalates. `gradle/**`, `buildSrc/**`, and `build-logic/**` in the repository root escalate as
    before.
@@ -3405,14 +3408,14 @@ compiled pages of two projects name a class for the same page, that of the proje
 **What is ignored.**
 
 7. *A new or changed `.java` or `.groovy` file below a source directory of an unrelated source set* is no reason for a full run, unless one of these
-   holds: a task of the walk, also a compiler, has an input in that source directory or one that contains it, or its inputs cannot be determined; the directory contains the directory of a
+   holds: a task of the walk or a loose one, also a compiler, has an input in that source directory or one that contains it, or its inputs cannot be determined; the directory contains the directory of a
    project or is in an included build; a core rule or an `alwaysFullRun` path matches the file; a graph models it; or it is in the source inventory of the
    baseline or of this checkout. The rules of the adapters do not apply there, because no participating test runs the code. It still selects through
    `sourceReadingTests` and through edges of kind `reads`. `ignoredChanges` lists it, and the summary says
    `  <n> changed files belong to no project that a gated test task uses: <path>, ...`.
 
 Every other file of such a project, and every deleted file, runs everything. A deletion leaves no trace in the inputs of a task that names a directory or a pattern.
-A rename is a deletion too. A scheduled task that is not in the walk can run at any time, also between the tests, so any such task makes its project count as used:
+A rename is a deletion too. A loose task can run at any time, also between the tests, so it makes its project count as used:
 `testGateVerify` for several projects in one build leaves out less than for one of them.
 
 Inputs and directories are compared as they are written and as real paths, and the links inside of an input directory are followed. So a link, a junction,
@@ -3423,13 +3426,15 @@ for a jar whose classes are the compiled ones, and `:lib/lib.jar!<entry> <digest
 not in the jar, also a class, is `:lib/lib.jar!<entry> absent`. A jar that does not exist is no entry, as for every library: a condition may skip the task that
 builds it if nothing is left of it (section 10).
 
-**When it is found out.** While Gradle puts the task graph together, the plugin finds the covered source sets, because `testGateGraph` depends on their classes. All the rest is decided
-when the task graph is ready, against the tasks that are scheduled and with their dependencies of that moment. A project that a build script added to a class path in between is in the walk then
+**When it is found out.** While Gradle puts the task graph together, the plugin finds the covered source sets, because `testGateGraph` depends on their classes, and
+asks the tasks for their dependencies: later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
+when the task graph is ready, with these answers and with what the graph itself says about the scheduled tasks. A project that a build script added to a class path in between is in the walk then
 and not covered, so it is unknown. The inputs are read when `testGatePlan` runs. The task actions get paths, names, and file collections, never a
 project or a task, so the configuration cache keeps the result, and a change of
 a build script finds it anew. With isolated projects none of this is allowed, and with configure on demand
 Gradle evaluates the other projects too late for it. Then no other project is covered or unrelated, every change there is `UNMAPPED_FILE`, and
-the plan says so.
+the plan says so. The same happens, with the error in the note, if Gradle does not answer one of these questions. If that is only when the task graph is ready, the classes of
+the covered projects are in the graph already, and every change below their source directories is `UNMAPPED_FILE`. The gate does not fail the build for either.
 
 **What a scoped run can miss now**, where the change was a full run before:
 
@@ -3439,6 +3444,7 @@ the plan says so.
 - a deleted source file of a covered project that a task other than a compiler read through a pattern or a directory, if nothing else there is still among its inputs;
 - a task that runs code of a covered project and writes a file that a test reads, but neither to the class or resource directories nor to the class path. The same
   is true of code of the project itself;
+- a loose task that has a source file of a covered project as an input and writes a file that a test reads, if the test task does not declare it as an input;
 - a generator inside of a covered project that runs code of the same project and writes resources directly into its output. Also as in the project itself;
 - a gate run in parts whose later builds schedule other tasks of an unrelated project: the plan knows only the build that made it;
 - everything that sections 6 to 8 name as a limit for the code of the project (state in the JVM, reflection, other processes), now for the code of a library, too.

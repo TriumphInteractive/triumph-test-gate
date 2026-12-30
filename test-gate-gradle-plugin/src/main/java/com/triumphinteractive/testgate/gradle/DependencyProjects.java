@@ -23,9 +23,9 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
+import org.gradle.api.execution.TaskExecutionGraph;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.SourceSet;
-import org.gradle.api.tasks.TaskDependency;
 import org.gradle.api.tasks.compile.AbstractCompile;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.GroovyCompile;
@@ -38,7 +38,7 @@ import org.gradle.api.tasks.testing.Test;
  *
  * <p>It asks tasks for their dependencies. Gradle answers that only while it puts the task graph together, and never
  * with isolated projects. {@link #get} is part of that, because the graph of the gate depends on the classes that it
- * finds. Everything that does not add a dependency waits for {@link #close}, when nothing can change any more.
+ * finds. The rest waits for {@link #close}, when it is known which other tasks run.
  */
 final class DependencyProjects {
 
@@ -54,6 +54,10 @@ final class DependencyProjects {
     private final SortedMap<Project, SourceLayout> covered = new TreeMap<>();
     /** Projects on a class path that stay unknown, each with the reason. */
     private final SortedMap<String, String> notCovered = new TreeMap<>();
+    /** What the tests and the gate need, filled by the search. */
+    private final Set<Task> needed = new HashSet<>();
+    private final Map<Task, Set<Task>> processorBuilders = new HashMap<>();
+    private String problem;
     private boolean ready;
     private boolean searching;
     private Found found;
@@ -99,9 +103,12 @@ final class DependencyProjects {
             searching = true;
             try {
                 found = search();
+            } catch (RuntimeException e) {
+                // If it matters to the build, Gradle comes across it as well and says so.
+                problem = describe(e);
+                found = NOTHING;
             } finally {
                 searching = false;
-                dependencies.clear();
             }
         }
         return found == null ? NOTHING : found;
@@ -110,21 +117,51 @@ final class DependencyProjects {
     /**
      * The task graph is ready.
      *
-     * @param scheduled all tasks of this build that are going to run, or {@code null} if there is no plan to make
+     * @param taskGraph {@code null} if there is no plan to make
      */
-    void close(Collection<Task> scheduled) {
+    void close(TaskExecutionGraph taskGraph) {
         ready = false;
-        if (scheduled == null) {
+        if (taskGraph == null) {
             return;
         }
-        if (found != null) {
-            others = examine(new HashSet<>(scheduled));
-            dependencies.clear();
+        // The plan has a message of its own for isolated projects, which may not even look at the tasks of others.
+        if (isolated || project.getRootProject().getAllprojects().size() == 1) {
+            others = new OtherProjects(Map.of());
+        } else if (found == null) {
+            others = unknown("Gradle configures on demand, so their tasks are known too late");
+        } else if (problem != null) {
+            others = unknown(problem);
         } else {
-            // The plan has a message of its own for isolated projects.
-            others = new OtherProjects(isolated || project.getRootProject().getAllprojects().size() == 1 ? Map.of()
-                    : Map.of("other projects", "Gradle configures on demand, so their tasks are known too late"));
+            try {
+                others = examine(taskGraph);
+            } catch (RuntimeException e) {
+                // The graph has the classes of the covered projects, so each of them needs the reason.
+                SortedMap<String, String> notFollowed = new TreeMap<>();
+                covered.keySet().forEach(owner -> notFollowed.put(owner.getPath(), describe(e)));
+                others = new OtherProjects(notCovered, coveredSources(), notFollowed, Set.of(), project.files(),
+                        Map.of(), Map.of(), project.files(), Set.of(), Set.of());
+            }
         }
+        needed.clear();
+        dependencies.clear();
+        processorBuilders.clear();
+    }
+
+    /** Source directories of the covered projects, each with the path of its project. */
+    private SortedMap<String, String> coveredSources() {
+        SortedMap<String, String> result = new TreeMap<>();
+        covered.forEach((owner, layout) -> layout.mainSourceDirs().forEach(
+                directory -> result.put(directory.getAbsolutePath(), owner.getPath())));
+        return result;
+    }
+
+    private static OtherProjects unknown(String reason) {
+        return new OtherProjects(Map.of("other projects", reason));
+    }
+
+    private String describe(RuntimeException e) {
+        project.getLogger().info("The test gate cannot tell what {} uses of other projects", project, e);
+        return "Gradle does not say what the tests use of them (" + e + ")";
     }
 
     /** What the plan has to know. Ask after {@link #close}. */
@@ -154,6 +191,7 @@ final class DependencyProjects {
             }
         }
         supplied.forEach((owner, names) -> covered.put(owner, new SourceLayout(owner, names, () -> List.of(), grails)));
+        remember(tests);
 
         List<Object> classesDirs = new ArrayList<>();
         Set<File> sourceDirs = new TreeSet<>();
@@ -201,22 +239,60 @@ final class DependencyProjects {
         return false;
     }
 
-    private OtherProjects examine(Set<Task> scheduled) {
-        List<Test> tests = testTasks.get();
-        SortedSet<Task> walk = closure(tests, task -> before(task, scheduled));
-        SortedMap<String, String> sources = new TreeMap<>();
-        covered.forEach((owner, layout) -> layout.mainSourceDirs().forEach(
-                directory -> sources.put(directory.getAbsolutePath(), owner.getPath())));
-
-        List<FileCollection> compilers = new ArrayList<>();
-        SortedMap<String, FileCollection> readers = new TreeMap<>();
-        for (Task task : walk) {
-            if (isCompiler(task)) {
-                compilers.add(task.getInputs().getFiles());
-            } else {
-                readers.put(task.getPath(), task.getInputs().getFiles());
+    /** Everything that the tests and the gate need, as it is known before the task graph is ready. */
+    private void remember(List<Test> tests) {
+        List<Task> roots = new ArrayList<>(tests);
+        roots.addAll(own.classesTasks());
+        covered.values().forEach(layout -> roots.addAll(layout.classesTasks()));
+        needed.addAll(closure(roots, task -> {
+            Set<Task> result = new HashSet<>(dependencies(task));
+            result.removeIf(EngineTask.class::isInstance);
+            return result;
+        }));
+        for (Task task : needed) {
+            FileCollection processors = processorPath(task);
+            if (processors != null) {
+                processorBuilders.put(task, builders(processors, task));
             }
         }
+    }
+
+    /** Only asks the task graph and what {@link #remember} left: no task can say what it depends on any more. */
+    private OtherProjects examine(TaskExecutionGraph taskGraph) {
+        Set<Task> scheduled = new HashSet<>(taskGraph.getAllTasks());
+        Map<Task, Set<Task>> known = new HashMap<>();
+        Function<Task, Set<Task>> direct = task -> known.computeIfAbsent(task, key -> {
+            Set<Task> result = new HashSet<>(dependencies.getOrDefault(key, Set.of()));
+            if (scheduled.contains(key)) {
+                result.addAll(taskGraph.getDependencies(key));
+            }
+            return result;
+        });
+        List<Test> tests = testTasks.get();
+        List<Task> roots = new ArrayList<>(needed);
+        scheduled.stream().filter(task -> tests.contains(task)
+                || task instanceof EngineTask && task.getProject().equals(project)).forEach(roots::add);
+        SortedSet<Task> walk = closure(roots, direct);
+        walk.removeIf(EngineTask.class::isInstance);
+        // Nobody orders these, or only an order that cannot be asked for any more: they can run between the tests.
+        SortedSet<Task> loose = new TreeSet<>(scheduled);
+        loose.removeIf(task -> walk.contains(task) || task instanceof EngineTask
+                || scheduled.containsAll(tests) && closure(List.of(task), direct).containsAll(tests));
+
+        SortedMap<String, String> sources = coveredSources();
+        List<FileCollection> compilers = new ArrayList<>();
+        SortedMap<String, FileCollection> readers = new TreeMap<>();
+        SortedMap<String, List<String>> looseOutputs = new TreeMap<>();
+        for (Collection<Task> tasks : List.of(walk, loose)) {
+            for (Task task : tasks) {
+                if (isCompiler(task)) {
+                    compilers.add(task.getInputs().getFiles());
+                } else {
+                    readers.put(task.getPath(), task.getInputs().getFiles());
+                }
+            }
+        }
+        loose.forEach(task -> looseOutputs.put(task.getPath(), TaskOutputs.of(task)));
 
         SortedMap<String, String> notFollowed = new TreeMap<>();
         List<FileCollection> processorPaths = new ArrayList<>();
@@ -225,9 +301,10 @@ final class DependencyProjects {
             FileCollection processors = processorPath(task);
             if (processors != null) {
                 processorPaths.add(processors);
-                Set<Task> builders = builders(processors, task);
+                // Without an answer from before, the files on the path count as undeclared.
+                Set<Task> builders = processorBuilders.getOrDefault(task, Set.of());
                 builders.forEach(builder -> declaredProcessors.addAll(TaskOutputs.of(builder)));
-                upstream(builders).forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
+                closure(builders, direct).forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
                         "the annotation processors of " + task.getPath() + " use it"));
             }
         }
@@ -236,7 +313,7 @@ final class DependencyProjects {
         covered.values().forEach(layout -> outputs.addAll(layout.outputDirs(layout.mainClassesDirs()).keySet()));
         for (Task task : walk) {
             if (!(task instanceof AbstractCompile) && !tests.contains(task) && TaskOutputs.mayBeIn(task, outputs)) {
-                upstream(List.of(task)).stream().filter(needed -> !needed.getProject().equals(task.getProject()))
+                closure(List.of(task), direct).stream().filter(needed -> !needed.getProject().equals(task.getProject()))
                         .forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
                                 task.getPath() + " needs it and writes classes or resources"));
             }
@@ -249,20 +326,21 @@ final class DependencyProjects {
         scheduled.forEach(task -> built.addAll(TaskOutputs.of(task)));
         walk.forEach(task -> built.addAll(TaskOutputs.of(task)));
         built.remove(CurrentBuild.UNKNOWN);
-        return new OtherProjects(notCovered, sources, notFollowed, unrelated(walk, scheduled),
-                project.files(compilers), readers, project.files(processorPaths), declaredProcessors, built);
+        return new OtherProjects(notCovered, sources, notFollowed, unrelated(walk, loose),
+                project.files(compilers), readers, looseOutputs, project.files(processorPaths), declaredProcessors,
+                built);
     }
 
     /**
-     * Source directories that no task of the walk belongs to. Nobody orders a task that is scheduled but not in the
-     * walk, so it can run before a test and leave something that the test finds: then its project is not unrelated.
+     * Source directories that no task of the walk belongs to. A loose task can run before a test and leave something
+     * that the test finds, so its project is not unrelated.
      */
-    private Set<String> unrelated(Set<Task> walk, Set<Task> scheduled) {
+    private Set<String> unrelated(Set<Task> walk, Set<Task> loose) {
         // By path: Gradle can hand out more than one object for a project.
         Set<String> related = new HashSet<>();
         Set<String> busy = new HashSet<>();
         walk.forEach(task -> related.add(task.getProject().getPath()));
-        scheduled.stream().filter(task -> !walk.contains(task)).forEach(task -> busy.add(task.getProject().getPath()));
+        loose.forEach(task -> busy.add(task.getProject().getPath()));
 
         List<SourceSet> unused = new ArrayList<>();
         List<Path> projects = new ArrayList<>();
@@ -314,28 +392,7 @@ final class DependencyProjects {
         return options == null ? null : options.getAnnotationProcessorPath();
     }
 
-    /** The given tasks and everything that they depend on in this build, without the tasks of the gate. */
-    private SortedSet<Task> upstream(Collection<Task> roots) {
-        return closure(roots, this::dependenciesWithoutGate);
-    }
-
-    /** What has to run before a task, or can run between it and the tests. */
-    private Set<Task> before(Task task, Set<Task> scheduled) {
-        Set<Task> result = new HashSet<>(dependenciesWithoutGate(task));
-        result.addAll(task.getFinalizedBy().getDependencies(task));
-        for (TaskDependency order : List.of(task.getMustRunAfter(), task.getShouldRunAfter())) {
-            order.getDependencies(task).stream().filter(scheduled::contains).forEach(result::add);
-        }
-        result.removeIf(EngineTask.class::isInstance);
-        return result;
-    }
-
-    private Set<Task> dependenciesWithoutGate(Task task) {
-        Set<Task> result = new HashSet<>(dependencies(task));
-        result.removeIf(EngineTask.class::isInstance);
-        return result;
-    }
-
+    /** Only while the task graph is put together: later, Gradle cannot look up a task of another project by path. */
     private Set<Task> dependencies(Task task) {
         Set<Task> result = dependencies.get(task);
         if (result == null) {
