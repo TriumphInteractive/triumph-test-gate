@@ -39,6 +39,9 @@
 |`-PproofWorkers=N`
 |Number of copies that run at the same time (default 3). Each is a Gradle build with its own test JVM.
 
+|`-PproofArchive=directory`
+|Keeps the result of each complete run in this directory, and reuses it later for the same mutant, if the files of the fixture, Java, Gradle, the system, and the environment are the same. That saves time because such a run does not use the gate. The decision of the gate is always made again, and a few archived runs are repeated as a control. The report names how many runs were reused, and from which commit. Use a directory outside of the checkout. It needs a checkout without changes, and a `JAVA_HOME` with Java 21.
+
 |`-PrecordingParts=N`
 |Records the baseline in N builds, each in a copy of its own, and merges the parts (default 1). The classes of each task go to the parts in turn. The result must have the inventory of a recording in one build, which is made first.
 |===

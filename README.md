@@ -35,9 +35,9 @@ Spring Boot 3 and Grails 7 are not supported. A target is not a verified version
 
 ## Proof and Measurements
 
-A [mutation proof](docs-site/modules/ROOT/pages/contributing.adoc) changes two fixture applications in both lanes and checks that the gate misses no failing test. At commit `22a5dba`, 762 mutant runs were made locally (the same mutants in both lanes), and none escaped: 450 were decided as scoped runs, and 312 as full runs. For a full run, the harness checks only the decision and does not run the tests.
+A [mutation proof](docs-site/modules/ROOT/pages/contributing.adoc) changes two fixture applications in both lanes and checks that the gate misses no failing test. At commit `b89aa17`, 1,194 mutant runs were made locally (the same mutants in both lanes), and none escaped: 718 were decided as scoped runs, of which 606 broke a test, and 476 as full runs. For a full run, the harness checks only the decision and does not run the tests.
 
-Recording a baseline took 5% (Spring) and 14% (Grails) longer than a plain test run. After a small edit, the gated build took 5% less time (Spring) and 17% more time (Grails): these suites are too small to gain from skipping tests. The [proof report](docs/PROOF-REPORT.md) has the method, all results, and what they do not show.
+At the earlier commit `22a5dba`, recording a baseline took 5% (Spring) and 14% (Grails) longer than a plain test run. After a small edit, the gated build took 5% less time (Spring) and 17% more time (Grails): these suites are too small to gain from skipping tests. The [proof report](docs/PROOF-REPORT.md) has the method, all results, and what they do not show.
 
 ## Setup
 
