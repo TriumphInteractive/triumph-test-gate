@@ -305,7 +305,7 @@ If the engine ended with 3, the cause is the line above it. It begins with the c
 |`The sources changed after the graph was built` |A source file changed while the build ran. Run again
 |`The files of ... changed while the gate compared them with a commit` |Something writes to the working tree during the build. Run again when nothing else does
 |A message that ends with `Add ... to .gitignore`, or with `If a build writes it, add it to .gitignore` |An untracked file could not be read. If it is output of a build, ignore it as the message says. The gate then doesn't look at it any more
-|`Cannot read ...`, `... is in the wrong file`, `Different classes with the same name`, `Not a class file` |A file is locked, damaged, or left from an earlier build. Run `./gradlew clean`, and build again. Two source sets must not have a class with the same name
+|`Cannot read ...`, `... is in the wrong file`, `Different classes with the same name`, `Not a class file` |A file is locked, damaged, or left from an earlier build. Run `./gradlew clean`, and build again. Two source sets, and two projects on the class path of the tests, must not have different classes with the same name: rename one
 |`Cannot read the test report ...` |The JUnit XML report of a test is damaged. Run again, and look for something that writes into the report directory
 |`The link ... leads to ..., which contains it` |A symbolic link in a source directory points to a directory above it. Remove it
 |`git ... failed with exit code ...`, `Cannot read ... at ...`, `The repository has a file name that is not valid UTF-8`, `Interrupted while git was running` |The command `git` failed, or its answer is not usable. If Git gave a message, it follows. Try the same command in the checkout
@@ -540,7 +540,8 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`The test gate cannot follow ...: its class path has ... of this project, but there is no such file` |The task that builds the jar did not run, or wrote it to another place. Let it run
 |`The test gate cannot tell ... and ... apart on a class path` |Two directories outside of the project would get the same name. Put the output of the project below its directory, or give the two different names
 |`The test gate cannot tell which file the manifest of ... adds to the class path` |The `Class-Path` of that jar has a percent sign that starts no escape. Correct the manifest, or take the jar off the class path of the tests
-|`Isolated projects are on: ...` |Not a failure. With isolated projects the gate cannot see skipped tasks of other projects. See xref:known-limitations.adoc#outside[what the gate does not check]
+|`Isolated projects are on: ...` |Not a failure. With isolated projects the gate cannot see skipped tasks of other projects, and every change in them runs all tests. See xref:known-limitations.adoc#outside[what the gate does not check]
+|`Note: every change in ... runs all tests: ...` |Not a failure. The brackets say why the gate cannot tell what a change in that project can reach. See xref:configuration.adoc#projects[several projects in one build]
 |===
 
 [#deleted]

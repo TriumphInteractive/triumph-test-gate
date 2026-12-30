@@ -103,8 +103,16 @@ Build logic that the gate can't see::
 A task that a condition skips is noticed if it declares what it writes and reads. Not noticed: a task that writes into a class or resource directory without declaring it as an output, a task that reads a file without declaring it as an input, an action that ends its task with `StopExecutionException`, a condition that a `whenReady` hook adds very late, and an edit in the moments between compilation and `testGateGraph`. With Gradle's isolated projects, skipped tasks of other projects are not checked at all. +
 *What to do:* xref:configuration.adoc#producers[declare inputs and outputs], and don't edit files while the gate runs.
 
+Tests and build logic that read files of an unrelated project::
+In a build with several projects, a change in a project that no gated test task uses xref:configuration.adoc#projects[selects nothing]. The same holds for the tests of a library. The gate goes by the task dependencies and the declared inputs of the tasks. A test that opens such a file itself, a build script that reads one while Gradle configures the build, and a task that reads one without declaring it are not noticed. +
+*What to do:* declare the file as an input of the test task, for example `test.inputs.dir(rootProject.file('samples'))`. Or name it in `sourceReadingTests` or `alwaysFullRun`.
+
+Files that a task makes with the code of a library::
+If a task runs code of a covered project and writes a file that a test reads, and that file is neither on the class path of the tests nor in a class or resource directory, an edit of that code selects only the tests that ran it. The same is true of code of the project itself. A generator within a library that writes resources with the code of that library is not noticed either. +
+*What to do:* add the sources of such a generator to `alwaysFullRun`.
+
 Libraries::
-Only project classes are recorded. A changed dependency is covered by full runs for build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis. +
+Only classes of the project and of xref:configuration.adoc#projects[the projects that it uses] are recorded. Any other changed dependency is covered by full runs for build files, lock files, and xref:escalations.adoc#TEST_CLASSPATH_CHANGED[a different test class path], not by analysis. +
 *What to do:* keep versions fixed, so that a dependency changes only with a build file.
 
 Additions to a test file that hide something::
@@ -243,8 +251,13 @@ Values in the jar that change with every build::
 If a test task uses the jar of the project and its manifest has a build time or a commit, xref:configuration.adoc#project-jar[every run is a full run]. +
 *What to do:* add such values only to the archive that is released.
 
-One project per gate::
-Changes in other Gradle projects of the repository are unknown files and require all tests. The plugin does not follow dependencies between projects.
+Other projects of the build::
+One gate covers one project, together with the projects that its test tasks use. All tests run after a change in a project that is only compiled against, in an annotation processor, a code generator, or an included build, and after an edit of a page of a Grails plugin project. They also run after every change in a library if a task needs that library to write classes or resources. xref:configuration.adoc#projects[Several projects in one build] has the list. No fixture application covers a Grails plugin project or a Spring Boot library project; the tests of this project use small Java builds. +
+*What to do:* nothing. The plan names the reason.
+
+Two classes with one name::
+A class with another content under the same name, in the project and in a project that it uses or in two of these, fails `testGateGraph`. That is also true of a test class that takes the place of a class of a library. +
+*What to do:* rename one of the two.
 
 Kotlin::
 Kotlin classes are mapped to their files like other classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test requires all tests. No fixture application covers Kotlin; the tests of this project use generated classes instead.
@@ -266,7 +279,7 @@ Most of these stop the build or the recording with a message. xref:troubleshooti
 * A test task of `testTasks` that is disabled, skipped by a condition, or excluded with `-x`, and a gate or recording with `--tests`. `-x` on a task that the gate doesn't need is fine.
 * Compilers with `failOnError = false`.
 * Plugins that replace how a test task runs its tests. `org.gradle.test-retry` 1.6.6 is tested, but a flaky test that passes in its retry xref:troubleshooting.adoc#flaky[still fails a gate run]. Test distribution and predictive test selection of Develocity are not, and nothing is claimed for them.
-* Gradle's isolated projects, for the checks of skipped tasks in other projects.
+* Gradle's isolated projects and configure on demand, for everything that concerns other projects: every change there runs all tests. With isolated projects the gate also does not notice skipped tasks of other projects.
 * Several machines. A xref:split-recordings.adoc[recording] and a xref:split-gate-runs.adoc[gate run] can be divided over several builds, and all tests of this project do that on one machine.
 * Gradle on a Java older than 21.
 * A project outside a Git repository, a repository without a commit, and a machine without the `git` command.

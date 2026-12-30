@@ -3429,5 +3429,5 @@ the plan says so.
 - a generator inside of a covered project that runs code of the same project and writes resources directly into its output. Also as in the project itself;
 - everything that sections 6 to 8 name as a limit for the code of the project (state in the JVM, reflection, other processes), now for the code of a library, too.
 
-**Proof.** The tests are `ImpactSelectorTest`, `UnrelatedFilesTest`, and `TestClassPathsTest` for the rules, `DependencyProjectsTest` for the discovery with small builds, and
+**Proof.** The tests are `ImpactSelectorTest`, `UnrelatedFilesTest`, `ReadDirectoriesTest`, and `TestClassPathsTest` for the rules, `DependencyProjectsTest` for the discovery with small builds, and
 `RealEngineProjectsTest` with the engine and the recorder. Open: a Grails plugin project and a Spring Boot library in the fixtures, a mutation proof, and Kotlin.

@@ -22,7 +22,7 @@ Spring Boot 4.1 or 4.2 and Grails 8 or 9 are the xref:compatibility.adoc[targets
 [#apply]
 == 1. Apply the Plugin
 
-Apply it to the Gradle project that contains the tests. One gate covers one project.
+Apply it to the Gradle project that contains the tests. One gate covers one project, together with xref:configuration.adoc#projects[the projects of the build that its tests use].
 
 [#unreleased]
 === Until the Release: Build the Plugin from Source

@@ -51,7 +51,7 @@ IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the ru
 |`notLookedAt` |Selected classes that the include and exclude patterns of a test task leave out, by test task. The task cannot run them
 |`changedFiles` |The files that differ from the baseline, including uncommitted and untracked ones, and files in the source directories that Git ignores
 |`changedFileDigests` |The SHA-256 of each file that Git reports as changed, and `null` for a deleted one. The check compares them after the tests
-|`ignoredChanges` |The changed files that are no reason for a full run only because xref:configuration.adoc#ignored[`policy.ignored`] names them
+|`ignoredChanges` |The changed files that are no reason for a full run only because xref:configuration.adoc#ignored[`policy.ignored`] names them, or because they belong to xref:configuration.adoc#projects[a project that no gated test task uses]
 |`sourceFilesSha256` |One digest over every file of the source and resource directories. The check computes it again after the tests, so an edit of a file that Git ignores is found too
 |`localFiles` |The files of the source and resource directories that the current commit does not contain, with their digests: ignored files and files that are not added yet. They were part of what was tested
 |`project` |The directory of the Gradle project in the repository, empty for the root. It tells the plans of several gates in one build apart

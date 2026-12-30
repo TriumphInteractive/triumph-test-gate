@@ -42,7 +42,7 @@ Look at the age of the baseline first. A change that was merged after the baseli
 2+|*<<tests,Tests and test tasks>>*
 |<<TEST_WEAKENED>> |An existing test was edited, deleted, renamed, or moved
 |<<TEST_DISCOVERY_CHANGED>> |A test task finds its tests in another way, lost a test class without an edit, or runs on another Java
-|<<TEST_CLASSPATH_CHANGED>> |The libraries of a test task differ, or the jar of the project does
+|<<TEST_CLASSPATH_CHANGED>> |The libraries of a test task differ, or the jar of the project or of one that it uses does
 |<<NEW_TEST_TASK>>, <<TEST_TASK_MISSING>> |The test tasks are not those of the baseline
 |<<UNMAPPED_TEST>> |The baseline has a test that is not a class of the project
 2+|*<<startup-code,Startup code>>*
@@ -120,7 +120,7 @@ For a file that your build writes with other content each time and that Git does
 [#UNMAPPED_FILE]
 === `UNMAPPED_FILE`
 
-Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. Resource files, static files, test data, front-end sources, scripts, CI workflows, and files of other Gradle projects in the repository are typical.
+Nobody knows what the file affects: no class is compiled from it, and no adapter knows it. Resource files, static files, test data, front-end sources, scripts, CI workflows, and files of xref:configuration.adoc#projects[other Gradle projects that the gate does not cover] are typical.
 
 *What to do:*
 
@@ -252,7 +252,7 @@ The class path of a test task differs from the recording: the content, the name,
 |Snapshots, dynamic versions, versions from the command line |Use fixed versions
 |Jars of included builds |Build them reproducibly
 |A file that the manifest of a jar names (`Class-Path`) appeared or changed |It is part of the class path, although Gradle does not list it
-|The jar of the project itself, with an entry such as `app.jar!META-INF/MANIFEST.MF` |See below
+|The jar of the project itself, with an entry such as `app.jar!META-INF/MANIFEST.MF`, or that of a project that it uses, such as `:lib/lib.jar!META-INF/MANIFEST.MF` |See below
 |===
 
 If a test task uses the project as a jar, as the test suites of Gradle do, the gate compares everything in that jar that is not a compiled class or a plain resource: the manifest, an index, a filtered resource, and files such as `LICENSE` and `NOTICE`. Files that stay the same are fine. A value that is new in every build, such as a build time or a commit in the manifest, makes every run a full run. The plan then prints a note that says so.
