@@ -67,12 +67,15 @@ final class ClassDigests {
      * of Java, the lifecycle of beans and domain classes, and Groovy, which finds private methods too, for a property, a
      * missing member, a condition, or an operator. Other calls by a name are in {@link DependencyGraph#calledNames}.
      */
-    private static final Pattern CALLED_BY_NAME = Pattern.compile("(get|set|is|before|after|on)[^a-z].*|get|set|main"
+    private static final Pattern CALLED_BY_NAME = Pattern.compile("(set|before|after|on)[^a-z].*|getAt|getProperty|isCase|get|set|main"
             + "|init|destroy|close|configure|call|doCall|(property|method)Missing|invokeMethod"
             + "|readObject|readObjectNoData|writeObject|readResolve|writeReplace|readExternal|writeExternal"
             + "|equals|compareTo|compare|hashCode|toString|clone|finalize|as[^a-z].*|to[^a-z].*|iterator|size|length"
             + "|plus|minus|multiply|div|intdiv|mod|remainder|power|next|previous|positive|negative|bitwiseNegate"
             + "|and|or|xor|implies|leftShift|rightShift|rightShiftUnsigned|contains|containsKey|putAt|.*[$<].*");
+
+    /** A property has these only without a parameter. */
+    private static final Pattern GETTER = Pattern.compile("(get|is)[^a-z].*");
 
     private final ClassNode node;
     private final Map<String, MethodNode> syntheticMethods = new HashMap<>();
@@ -183,6 +186,7 @@ final class ClassDigests {
     static boolean isHelper(MethodNode method) {
         return (method.access & Opcodes.ACC_PRIVATE) != 0 && (method.access & Opcodes.ACC_SYNTHETIC) == 0
                 && hasBody(method) && !CALLED_BY_NAME.matcher(method.name).matches()
+                && !(method.desc.startsWith("()") && GETTER.matcher(method.name).matches())
                 && method.visibleAnnotations == null && method.invisibleAnnotations == null
                 && method.visibleTypeAnnotations == null && method.invisibleTypeAnnotations == null
                 && method.visibleParameterAnnotations == null && method.invisibleParameterAnnotations == null;
