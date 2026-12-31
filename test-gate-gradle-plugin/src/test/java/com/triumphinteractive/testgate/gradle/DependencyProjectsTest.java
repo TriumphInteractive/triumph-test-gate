@@ -301,6 +301,27 @@ class DependencyProjectsTest {
         assertEquals(UNRELATED, unrelated(project));
     }
 
+    /** A resource task reads what a disabled task left, through a directory and an order alone. */
+    @Test
+    void aDisabledLooseTaskLeftAnInputOfAnotherTask() throws Exception {
+        TestProject project = build("""
+                def seed = tasks.register('seed') {
+                    inputs.file('../tools/src/main/java/tools/Tool.java')
+                    outputs.file('build/staging/message.txt')
+                    enabled = false
+                }
+                processTestResources { from 'build/staging'; mustRunAfter seed }
+                """);
+        project.write("app/build/staging/message.txt", "left by seed");
+        project.runTwice(":app:seed", VERIFY);
+        assertEquals(List.of(), unrelated(project));
+        assertEquals(LIBRARIES, notFollowed(project));
+        Files.delete(directory.resolve("app/build/staging/message.txt"));
+        project.run(":app:seed", VERIFY);
+        assertEquals(UNRELATED, unrelated(project));
+        assertEquals(List.of(), notFollowed(project));
+    }
+
     /** A library often has such a task, and many builds switch it off on the machines of the developers. */
     @Test
     void aDisabledTaskThatNobodyNeedsReadsNothing() {
@@ -416,6 +437,51 @@ class DependencyProjectsTest {
         BuildResult result = project.runTwice(VERIFY, "build");
         assertNotNull(result.task(":app:distZip"), result.getOutput());
         assertNotNull(result.task(":app:war"), result.getOutput());
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** The Groovy compiler follows that of Java, and the library runs its own tests. */
+    @Test
+    void theTestsOfALibraryInACompleteBuildAreNoReason() {
+        TestProject project = build("");
+        project.append("lib/build.gradle", """
+                apply plugin: 'groovy'
+                dependencies { testImplementation localGroovy() }
+                """ + TestProject.JUNIT);
+        project.write("lib/src/test/java/lib/LibraryTest.java", """
+                package lib;
+                class LibraryTest {
+                    @org.junit.jupiter.api.Test void works() { Greeting.text(); }
+                }
+                """);
+        BuildResult result = project.runTwice("build", VERIFY);
+        assertNotNull(result.task(":lib:test"));
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** The compiler of the tests of the library can make more than the classes of those tests. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "processTestResources { from '../lib/build/headers'; mustRunAfter ':lib:compileTestJava' }",
+            "test { inputs.file('../lib/build/headers/Wire.h'); mustRunAfter ':lib:compileTestJava' }"})
+    void anInputFromALooseTestCompilerCounts(String script) {
+        TestProject project = build(script + "\n");
+        project.append("lib/build.gradle", """
+                compileTestJava.options.headerOutputDirectory = layout.buildDirectory.dir('headers')
+                """);
+        project.write("lib/src/test/java/Wire.java", "public class Wire { public native int read(); }\n");
+        BuildResult result = project.runTwice(":lib:compileTestJava", VERIFY);
+        assertTrue(project.exists("lib/build/headers/Wire.h"));
+        assertEquals(LIBRARIES, notFollowed(project), result.getOutput());
+    }
+
+    /** A convention applies Groovy even where there are only Java sources and no Groovy dependency. */
+    @Test
+    void anIdleGroovyCompilerInACompleteBuildReadsNothing() {
+        TestProject project = build("");
+        project.write("build.gradle", "configure([project(':tools')]) { apply plugin: 'groovy' }\n");
+        BuildResult result = project.runTwice("build", VERIFY);
+        assertEquals(TaskOutcome.NO_SOURCE, result.task(":tools:compileGroovy").getOutcome());
         assertEquals(List.of(), notFollowed(project), result.getOutput());
     }
 

@@ -32,6 +32,7 @@ public final class TaskInputs {
     private final HashSet<String> declaredProcessors;
     private final TreeMap<String, FileCollection> kept = new TreeMap<>();
     private final TreeMap<String, FileCollection> keptProcessors = new TreeMap<>();
+    private final TreeMap<String, FileCollection> groovySources = new TreeMap<>();
     private final HashSet<String> keptUsers = new HashSet<>();
 
     /**
@@ -71,8 +72,11 @@ public final class TaskInputs {
     }
 
     /** For a task that can run after the plan. The parameters are those of {@link #observe}. */
-    public void keep(Task task, boolean user, boolean processors) {
+    public void keep(Task task, boolean user, boolean processors, boolean mayHaveNoGroovy) {
         kept.put(task.getPath(), task.getInputs().getFiles());
+        if (mayHaveNoGroovy && task instanceof GroovyCompile compiler) {
+            groovySources.put(task.getPath(), compiler.getSource());
+        }
         if (user) {
             keptUsers.add(task.getPath());
         }
@@ -109,21 +113,30 @@ public final class TaskInputs {
         @Override
         public boolean isSatisfiedBy(Task task) {
             FileCollection files = task.getInputs().getFiles();
-            boolean noGroovy = mayHaveNoGroovy && task instanceof GroovyCompile compiler
-                    && compiler.getSource().isEmpty() && !canBeFound(files);
-            build.get().read(task.getPath(), noGroovy ? new Reads(Set.of(), false) : new Reads(
+            FileCollection sources = mayHaveNoGroovy && task instanceof GroovyCompile compiler
+                    ? compiler.getSource() : null;
+            build.get().read(task.getPath(), idle(sources, files) ? new Reads(Set.of(), false) : new Reads(
                     ReadDirectories.among(directories, files),
                     built != null && isUndeclared(built, processorPath(task), declaredProcessors)));
             return true;
         }
+    }
 
-        private static boolean canBeFound(FileCollection files) {
-            try {
-                files.getFiles();
-                return true;
-            } catch (RuntimeException e) {
+    /** Without Groovy the compiler still works if it has no source, but Gradle cannot tell its class path. */
+    private static boolean idle(FileCollection sources, FileCollection files) {
+        try {
+            if (sources == null || !sources.isEmpty()) {
                 return false;
             }
+        } catch (RuntimeException e) {
+            // An unknown source tree is no proof that there is no source.
+            return false;
+        }
+        try {
+            files.getFiles();
+            return false;
+        } catch (RuntimeException e) {
+            return true;
         }
     }
 
@@ -137,7 +150,8 @@ public final class TaskInputs {
 
     /** Looks at the inputs that were kept. Ask when the tasks that build something for the tests have run. */
     public void look(CurrentBuild build) {
-        kept.forEach((task, files) -> build.read(task, new Reads(
+        kept.forEach((task, files) -> build.read(task, idle(groovySources.get(task), files)
+                ? new Reads(Set.of(), false) : new Reads(
                 ReadDirectories.among(directories(keptUsers.contains(task)), files),
                 keptProcessors.containsKey(task)
                         && isUndeclared(built, keptProcessors.get(task), declaredProcessors))));

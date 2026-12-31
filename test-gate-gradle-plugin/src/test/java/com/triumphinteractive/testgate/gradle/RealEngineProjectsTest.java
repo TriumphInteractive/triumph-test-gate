@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
@@ -38,6 +39,10 @@ class RealEngineProjectsTest {
     }
 
     private TestProject recorded(String script) throws Exception {
+        return recorded(script, project -> { });
+    }
+
+    private TestProject recorded(String script, Consumer<TestProject> extra) throws Exception {
         String repository = "maven { url = uri('" + Path.of(System.getProperty("testgate.mavenRepo")).toUri() + "') }";
         Files.writeString(directory.resolve("settings.gradle"), """
                 pluginManagement { repositories { %s; gradlePluginPortal(); mavenCentral() } }
@@ -74,6 +79,7 @@ class RealEngineProjectsTest {
         test(project, "GreetingTest", "\"one\", App.text()");
         test(project, "NumberTest", "\"1\", lib.Number.text()");
         test(project, "OwnTest", "\"own\", Own.text()");
+        extra.accept(project);
         RealEngineClassPathTest.commit(directory);
         project.runTwice(MERGE, COLLECT);
         assertTrue(project.exists("app/.test-gate/baseline/receipt.json"));
@@ -90,7 +96,7 @@ class RealEngineProjectsTest {
                 package demo;
                 class %s {
                     @org.junit.jupiter.api.Test
-                    void works() { org.junit.jupiter.api.Assertions.assertEquals(%s); }
+                    void works() throws Exception { org.junit.jupiter.api.Assertions.assertEquals(%s); }
                 }
                 """.formatted(name, arguments));
     }
@@ -211,6 +217,103 @@ class RealEngineProjectsTest {
         project.append(WORD, "// changed\n");
         project.run(VERIFY);
         scoped(project);
+    }
+
+    /** The test declares the file by path. Only an order connects it to the task that left the file. */
+    @Test
+    void aDisabledLooseTaskLeftAnInputOfTheTest() throws Exception {
+        TestProject project = recorded("""
+                def seed = tasks.register('seed') {
+                    def source = rootProject.file('tools/src/main/java/tools/Tool.java')
+                    def message = layout.buildDirectory.file('test-data/message.txt')
+                    inputs.file(source)
+                    outputs.file(message)
+                    enabled = !providers.gradleProperty('reuse').present
+                    doLast { message.get().asFile.text = source.text }
+                }
+                test.inputs.file(layout.buildDirectory.file('test-data/message.txt'))
+                test.mustRunAfter seed
+                if (!providers.gradleProperty('reuse').present) { test.dependsOn seed }
+                """, fixture -> test(fixture, "MessageTest", "false, java.nio.file.Files.readString("
+                        + "java.nio.file.Path.of(\"build/test-data/message.txt\")).contains(\"changed\")"));
+        String[] arguments = {":app:seed", VERIFY, "-Preuse", "-PtestGateMode=shadow"};
+        project.run(arguments);
+        project.append("tools/src/main/java/tools/Tool.java", "// changed\n");
+        project.run(":app:seed");
+        BuildResult result = project.fail(arguments);
+        assertTrue(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+        failsOnMessage(project, result);
+    }
+
+    /** The compiler inlines a constant into a native header. Its classes are in no source set. */
+    @Test
+    void aCompilerOutsideTheGraphMakesATestResource() throws Exception {
+        String version = "base/src/main/java/base/Protocol.java";
+        TestProject project = recorded("""
+                def headers = layout.buildDirectory.dir('headers')
+                def fixture = tasks.register('compileFixture', JavaCompile) {
+                    source = fileTree('fixture')
+                    classpath = files('../base/build/libs/base.jar')
+                    mustRunAfter ':base:jar'
+                    destinationDirectory = layout.buildDirectory.dir('fixture')
+                    options.headerOutputDirectory = headers
+                }
+                processTestResources { dependsOn fixture; from headers }
+                """, fixture -> {
+                    fixture.write(version, "package base;\npublic class Protocol { public static final int V = 7; }\n");
+                    fixture.write("app/fixture/Wire.java", """
+                            public class Wire {
+                                @java.lang.annotation.Native public static final int V = base.Protocol.V;
+                                public native int read();
+                            }
+                            """);
+                    test(fixture, "MessageTest", "true, " + resource("Wire.h") + ".contains(\"Wire_V 7L\")");
+                });
+        project.write(version, project.read(version).replace("7", "8"));
+        failsOnMessage(project, project.fail(VERIFY, "-PtestGateMode=shadow"));
+    }
+
+    /** The jar that runs the generator is not the one on the test class path. */
+    @Test
+    void aLibraryRunsItsOwnGeneratorFromAnotherJar() throws Exception {
+        String generator = "base/src/main/java/base/Generator.java";
+        TestProject project = recorded("", fixture -> {
+            fixture.append("base/build.gradle", """
+                    def generatorJar = tasks.register('generatorJar', Jar) {
+                        archiveClassifier = 'generator'
+                        from compileJava.destinationDirectory
+                    }
+                    def message = tasks.register('message', JavaExec) {
+                        classpath = files(generatorJar)
+                        mainClass = 'base.Generator'
+                        def output = layout.buildDirectory.file('staging/message.txt')
+                        outputs.file(output)
+                        args output.get().asFile.absolutePath
+                    }
+                    processResources.from(message)
+                    """);
+            fixture.write(generator, """
+                    package base;
+                    public class Generator {
+                        public static void main(String[] args) throws Exception {
+                            java.nio.file.Files.writeString(java.nio.file.Path.of(args[0]), "one");
+                        }
+                    }
+                    """);
+            test(fixture, "MessageTest", "\"one\", " + resource("message.txt"));
+        });
+        project.write(generator, project.read(generator).replace("one", "two"));
+        failsOnMessage(project, project.fail(VERIFY, "-PtestGateMode=shadow"));
+    }
+
+    private static String resource(String name) {
+        return "new String(getClass().getResourceAsStream(\"/" + name + "\").readAllBytes())";
+    }
+
+    private static void failsOnMessage(TestProject project, BuildResult result) {
+        assertTrue(result.getOutput().contains("TEST_FAILED: demo.MessageTest"), result.getOutput());
+        assertFalse(result.getOutput().contains("MISSED_FAILURE"), result.getOutput());
+        assertEquals("FULL", project.json(SELECTION).get("decision"), project.read(SELECTION));
     }
 
     /** Build logic escalates wherever it is, and so does what no rule and no graph knows in a library. */

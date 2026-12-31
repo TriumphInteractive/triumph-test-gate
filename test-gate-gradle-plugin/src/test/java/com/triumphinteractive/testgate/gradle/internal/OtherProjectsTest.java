@@ -61,14 +61,14 @@ class OtherProjectsTest {
     private void reads(String owner, boolean compiler, boolean user, FileCollection files) {
         Task task = project.getTasks().register("task" + tasks++, DefaultTask.class).get();
         task.getInputs().files(files);
-        inputs.keep(task, user, false);
+        inputs.keep(task, user, false, false);
         add(task, owner, compiler, user, null);
     }
 
     private void processors(FileCollection files) {
         JavaCompile task = project.getTasks().register("task" + tasks++, JavaCompile.class).get();
         task.getOptions().setAnnotationProcessorPath(files);
-        inputs.keep(task, false, true);
+        inputs.keep(task, false, true, false);
         add(task, ":app", true, false, null);
     }
 
@@ -76,7 +76,7 @@ class OtherProjectsTest {
         inputs.look(build);
         return new OtherProjects(Map.of(path("lib/src"), ":lib"), Map.of(), Map.of(path("tools/src"), ":tools"),
                 BUILT.entrySet().stream().collect(Collectors.toMap(entry -> path(entry.getKey()), Map.Entry::getValue)),
-                Set.of(path("lib/build/classes")), readers).ask(build.reads());
+                Set.of(path("lib/build/classes")), readers, List.of()).ask(build.reads());
     }
 
     private void assertNotFollowed(boolean expected) {
@@ -109,7 +109,7 @@ class OtherProjectsTest {
         assertUnrelated(true);
         for (boolean compiler : List.of(true, false)) {
             project.getTasks().named("task0").configure(task -> task.getInputs().files(files("tools/src/T.java")));
-            inputs.keep(project.getTasks().getByName("task0"), false, false);
+            inputs.keep(project.getTasks().getByName("task0"), false, false, false);
             add(project.getTasks().getByName("task0"), ":app", compiler, false, null);
             assertUnrelated(false);
         }

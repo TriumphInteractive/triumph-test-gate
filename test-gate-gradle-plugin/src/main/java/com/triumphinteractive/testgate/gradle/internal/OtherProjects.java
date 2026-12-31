@@ -26,6 +26,16 @@ public final class OtherProjects {
     private final TreeMap<String, String> built;
     private final TreeSet<String> code;
     private final ArrayList<Reader> readers;
+    private final ArrayList<Output> checked;
+
+    /** What a disabled task left, or what a loose compiler makes for its own tests. */
+    public record Output(String task, String path, boolean disabled, Set<String> expectedReaders) {
+        private boolean used(Map<String, TaskInputs.Reads> seen) {
+            return path.equals(CurrentBuild.UNKNOWN) || seen.entrySet().stream().anyMatch(entry ->
+                    !entry.getKey().equals(task) && !expectedReaders.contains(entry.getKey())
+                            && entry.getValue().directories().contains(path));
+        }
+    }
 
     /**
      * A task that can run before a test.
@@ -64,7 +74,7 @@ public final class OtherProjects {
      * @param unknown the reason, or {@code null} if nobody has to read it
      */
     public OtherProjects(String unknown) {
-        this(unknown, Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), List.of());
+        this(unknown, Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), List.of(), List.of());
     }
 
     /**
@@ -73,15 +83,16 @@ public final class OtherProjects {
      * @param unrelated   source directories that no task before the tests belongs to, each with the path of its project
      * @param built       what this build makes, each with the path of its project
      * @param code        those of them that have the classes of a covered project
+     * @param checked     outputs that matter only if a task reads them
      */
     public OtherProjects(Map<String, String> sources, Map<String, String> notFollowed, Map<String, String> unrelated,
-            Map<String, String> built, Collection<String> code, Collection<Reader> readers) {
-        this(null, sources, notFollowed, unrelated, built, code, readers);
+            Map<String, String> built, Collection<String> code, Collection<Reader> readers, Collection<Output> checked) {
+        this(null, sources, notFollowed, unrelated, built, code, readers, checked);
     }
 
     private OtherProjects(String unknown, Map<String, String> sources, Map<String, String> notFollowed,
             Map<String, String> unrelated, Map<String, String> built, Collection<String> code,
-            Collection<Reader> readers) {
+            Collection<Reader> readers, Collection<Output> checked) {
         this.unknown = unknown;
         this.sources = new TreeMap<>(sources);
         this.notFollowed = new TreeMap<>(notFollowed);
@@ -89,12 +100,23 @@ public final class OtherProjects {
         this.built = new TreeMap<>(built);
         this.code = new TreeSet<>(code);
         this.readers = new ArrayList<>(readers);
+        this.checked = new ArrayList<>(checked);
     }
 
     /** @param seen what the tasks read, by their paths. One that is not there may read everything */
     public Answer ask(Map<String, TaskInputs.Reads> seen) {
         SortedMap<String, String> notes = new TreeMap<>(notFollowed);
         Set<String> unrelatedDirs = new TreeSet<>(unrelated.keySet());
+        Map<String, Boolean> used = new TreeMap<>();
+        for (Output output : checked) {
+            if (!output.disabled()) {
+                used.merge(output.task(), output.used(seen), Boolean::logicalOr);
+            } else if (output.used(seen) && (output.path().equals(CurrentBuild.UNKNOWN)
+                    || Files.exists(Path.of(output.path()), LinkOption.NOFOLLOW_LINKS))) {
+                unrelatedDirs.clear();
+                noteAll(notes, output.task() + " is switched off, and a task reads what it left");
+            }
+        }
         for (Reader reader : readers) {
             TaskInputs.Reads reads = seen.get(reader.path());
             if (reads == null) {
@@ -108,12 +130,16 @@ public final class OtherProjects {
             }
             unrelatedDirs.removeAll(reads.directories());
             // The compiler of a project reads its sources, and what that changes is in its classes.
-            reads.directories().stream().filter(sources::containsKey).filter(directory -> !reader.compiler()
+            boolean compiler = reader.compiler() || Boolean.FALSE.equals(used.get(reader.path()));
+            reads.directories().stream().filter(sources::containsKey).filter(directory -> !compiler
                     || !sources.get(directory).equals(reader.project())).forEach(directory -> notes.putIfAbsent(
                             sources.get(directory), reader.path() + " reads its sources"));
             if (reads.undeclaredProcessor()) {
                 noteAll(notes, "an annotation processor path has a file that this build makes, and does not declare "
                         + "the task that does, or cannot be read");
+            }
+            if (compiler) {
+                continue;
             }
             // Whatever it makes says nothing about the code in it. Nobody knows whose code that is and who finds it.
             for (String directory : reads.directories()) {
@@ -124,7 +150,7 @@ public final class OtherProjects {
                     noteAll(notes, reader.path() + " reads what " + owner + " builds");
                 }
                 if (!own && reader.user()) {
-                    unrelatedDirs.removeIf(unused -> unrelated.get(unused).equals(owner));
+                    unrelatedDirs.removeIf(path -> unrelated.get(path).equals(owner));
                 }
             }
         }
