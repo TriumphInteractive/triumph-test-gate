@@ -95,6 +95,25 @@ class TestOwnersTest {
         }
     }
 
+    /** On Linux, Gradle reports nothing else about a test JVM that ends with exit code 0 before its tests do. */
+    @Test
+    void knowsTheTestJvmsThatEndedBeforeTheirTests() {
+        for (ResultType healthy : List.of(ResultType.SUCCESS, ResultType.FAILURE)) {
+            TestOwners owners = new TestOwners();
+            TestDescriptor testClass = descriptor("p.OffTest", "p.OffTest", WORKER);
+            owners.beforeSuite(WORKER);
+            owners.beforeSuite(testClass);
+            owners.afterSuite(testClass, result(ResultType.SKIPPED));
+            owners.afterSuite(WORKER, result(healthy));
+            owners.afterSuite(RUN, result(ResultType.SKIPPED));
+            assertEquals(Set.of(), owners.lostJvms());
+        }
+        TestOwners owners = new TestOwners();
+        owners.beforeSuite(WORKER);
+        owners.afterSuite(WORKER, result(ResultType.SKIPPED));
+        assertEquals(Set.of("Gradle Test Executor 3"), owners.lostJvms());
+    }
+
     @Test
     void hasEveryResultWithItsChainOfClasses() {
         TestOwners owners = new TestOwners();

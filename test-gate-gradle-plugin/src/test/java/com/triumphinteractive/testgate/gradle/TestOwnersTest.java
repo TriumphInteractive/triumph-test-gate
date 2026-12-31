@@ -269,12 +269,15 @@ class TestOwnersTest {
         assertEquals(ALL, TestLedger.rows(project));
 
         // A test JVM that ends in the middle of the tests fails the task, whatever the gate lets tests do.
-        project.test("test", "CrashTest", "Runtime.getRuntime().halt(7);");
-        BuildResult crashed = project.fail(VERIFY);
-        assertEquals(FAILED, crashed.task(":test").getOutcome());
-        assertFalse(project.exists(OWNERS));
-        assertFalse(project.exists(MARKER));
-        assertFalse(project.passed());
+        // Gradle itself lets it pass on Linux if the exit code is 0.
+        for (String end : List.of("Runtime.getRuntime().halt(7);", "System.exit(0);")) {
+            project.test("test", "CrashTest", end);
+            BuildResult crashed = project.fail(VERIFY);
+            assertEquals(FAILED, crashed.task(":test").getOutcome());
+            assertFalse(project.exists(OWNERS));
+            assertFalse(project.exists(MARKER));
+            assertFalse(project.passed());
+        }
         Files.delete(project.directory.resolve("src/test/java/demo/CrashTest.java"));
 
         // A test that fails is a result like any other: the task goes on, and testGateVerify fails the build.

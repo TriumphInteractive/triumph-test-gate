@@ -879,10 +879,14 @@ class SplitGateRunTest {
         assertTrue(project.errors.contains("KILLSWITCH_ACTIVE: The kill-switch was tripped after"), project.errors);
     }
 
-    /** Another build does it at that moment. Here a filter does, which Git runs when it compares the file. */
+    /**
+     * Another build does it at that moment. Here a filter does, which Git runs when it compares the file. It writes
+     * the file once: Git runs it for each look at the tree, and a look at a file that is just being written again
+     * differs from the one before.
+     */
     private void tripWhenGitReadsTheTree() throws Exception {
         assertFalse(tripped());
-        project.repo.git("config", "filter.trip.clean", "echo {} > .test-gate/killswitch.json; cat");
+        project.repo.git("config", "filter.trip.clean", "test -s .test-gate/killswitch.json || echo {} > .test-gate/killswitch.json; cat");
         project.repo.write(".git/info/attributes", "src/main/resources/names.txt filter=trip\n");
     }
 

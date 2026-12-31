@@ -9,9 +9,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.gradle.api.tasks.testing.TestDescriptor;
 import org.gradle.api.tasks.testing.TestListener;
 import org.gradle.api.tasks.testing.TestResult;
+import org.gradle.api.tasks.testing.TestResult.ResultType;
 
 /**
  * Notes every result of a test task with the classes that lead to it (section 9 of the contract, test owners). A
@@ -36,6 +38,8 @@ final class TestOwners implements TestListener {
     /** The composites that have a child, until they end. By identity: Gradle passes the same object each time. */
     private final Set<TestDescriptor> parents = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<Chain, Results> results = new TreeMap<>();
+    /** Test JVMs that ended without saying so. */
+    private final Set<String> lostJvms = new TreeSet<>();
     private int testJvms;
 
     @Override
@@ -59,6 +63,11 @@ final class TestOwners implements TestListener {
 
     @Override
     public synchronized void afterSuite(TestDescriptor suite, TestResult result) {
+        // A test JVM that says that it is done succeeds or fails, also if all its tests were skipped or it had none.
+        // Gradle closes the level as skipped if the JVM never said it.
+        if (suite.getParent() != null && isRunOrJvm(suite) && result.getResultType() == ResultType.SKIPPED) {
+            lostJvms.add(displayName(suite));
+        }
         if (!parents.remove(suite) && !isRunOrJvm(suite)) {
             count(results(suite).childless.computeIfAbsent(
                     new Childless(reported(displayName(suite)), reported(suite.getName())), key -> new int[3]), result);
@@ -68,6 +77,15 @@ final class TestOwners implements TestListener {
     @Override
     public synchronized void afterTest(TestDescriptor test, TestResult result) {
         count(results(test).tests.computeIfAbsent(reported(displayName(test)), key -> new int[3]), result);
+    }
+
+    /**
+     * The test JVMs that ended in the middle of the tests. Gradle fails the task for an exit code other than 0. On
+     * Linux it lets a test JVM pass that ends with 0, for example by {@code System.exit(0)} in a test, and the tests
+     * that this JVM still had to run have no result at all.
+     */
+    synchronized Set<String> lostJvms() {
+        return new TreeSet<>(lostJvms);
     }
 
     /** The two outermost levels: the run of the task, and a test JVM. A JVM that got no class has no child. */
