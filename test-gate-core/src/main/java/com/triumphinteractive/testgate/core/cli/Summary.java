@@ -190,13 +190,18 @@ final class Summary {
 
     /** To the nearest tenth of a percent. A selection never shows as 0.0%, and less than everything never as 100.0%. */
     static String share(int selected, int all) {
+        return selected + " of " + number(all, "test class") + " (" + percent(selected, all) + ")";
+    }
+
+    /** Percentage formatted to the nearest tenth, with the same edge clamping as {@link #share}. */
+    static String percent(int selected, int all) {
         long tenths = all == 0 ? 0 : (selected * 2000L + all) / (2L * all);
         if (selected > 0 && tenths == 0) {
             tenths = 1;
         } else if (selected < all && tenths == 1000) {
             tenths = 999;
         }
-        return selected + " of " + number(all, "test class") + " (" + tenths / 10 + "." + tenths % 10 + "%)";
+        return tenths / 10 + "." + tenths % 10 + "%";
     }
 
     /** @param noun singular; its plural ends in {@code s}, or in {@code es} after an {@code s} */
@@ -205,7 +210,7 @@ final class Summary {
     }
 
     /** Without the classes that may have nothing to run: they would make every number larger than what runs. */
-    private static SortedMap<String, SortedSet<String>> counted(SortedMap<String, SortedSet<String>> tests,
+    static SortedMap<String, SortedSet<String>> counted(SortedMap<String, SortedSet<String>> tests,
             Selection selection) {
         SortedMap<String, SortedSet<String>> result = new TreeMap<>();
         tests.forEach((task, inTask) -> {

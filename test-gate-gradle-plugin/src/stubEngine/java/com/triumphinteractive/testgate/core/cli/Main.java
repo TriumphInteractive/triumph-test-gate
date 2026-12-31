@@ -78,7 +78,18 @@ public final class Main {
         selection.put("planId", UUID.randomUUID().toString());
         selection.put("headGraphSha256", sha256(file("headGraph")));
         CanonicalJson.writeFile(file("output"), selection);
+        writeSummary("stub plan: " + selection.get("decision") + "\n");
         System.out.println("stub plan: " + selection.get("decision"));
+    }
+
+    private void writeSummary(String text) throws IOException {
+        if (request.get("summary") instanceof String path) {
+            Path file = Path.of(path);
+            if (file.getParent() != null) {
+                Files.createDirectories(file.getParent());
+            }
+            Files.writeString(file, text);
+        }
     }
 
     private void verify() throws Exception {
@@ -114,11 +125,13 @@ public final class Main {
         }
         if (!problems.isEmpty()) {
             CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "outcome", "FAILED", "problems", problems));
+            writeSummary("stub verify: FAILED\n");
             problems.forEach(System.err::println);
             System.exit(2);
         }
         CanonicalJson.writeFile(file("output"), Map.of("type", "RUN", "outcome", "PASSED", "executed", executed,
                 "sealKey", System.getenv("TEST_GATE_SEAL_KEY") != null));
+        writeSummary("stub verify: PASSED\n");
     }
 
     private void merge() throws Exception {
@@ -274,6 +287,17 @@ public final class Main {
             optionalDirectories(present, "unrelatedSourceDirs");
             optionalDirectories(present, "notFollowedDirs");
             optionalDirectories(present, "dependencySourceDirs");
+        }
+        if (command.equals("plan") || command.equals("verify")) {
+            if (present.containsKey("summary")) {
+                Object summary = present.remove("summary");
+                if (summary != null) {
+                    absolute(summary);
+                }
+            }
+            if (present.containsKey("appendStepSummary")) {
+                CanonicalJson.bool(present.remove("appendStepSummary"), "appendStepSummary");
+            }
         }
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");

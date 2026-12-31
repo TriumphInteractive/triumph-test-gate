@@ -284,6 +284,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getKillSwitch().set(shadow.getKillSwitchFile());
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getSelectionFile().set(file("selection.json"));
+                        task.getSummaryFile().set(file("summary.md"));
                         task.getOtherProjects().set(project.provider(others::others));
                         task.getTaskInputs().set(project.provider(() -> others.inputs(project.getPath())));
                         task.dependsOn((Callable<Object>) this::classpaths, (Callable<Object>) others::lookers);
@@ -293,6 +294,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     "Runs the planned tests, checks that all of them ran and passed, and writes the receipt.", task -> {
                         giveVerdict(task);
                         task.getReceiptFile().set(file("receipt.json"));
+                        task.getSummaryFile().set(file("summary.md"));
                         task.dependsOn((Callable<Object>) this::testTasks);
                     });
             prepare = projectTask("testGatePrepareRecording",
@@ -370,6 +372,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                                 .map(ids -> List.of(ids.split("\\s*,\\s*"))).orElse(List.of()));
                         // The one of testGateVerify, also if a build script moves it, and no dependency on that task.
                         task.getReceiptFile().convention(project.provider(() -> verify.get().getReceiptFile().get()));
+                        task.getSummaryFile().convention(project.provider(() -> verify.get().getSummaryFile().get()));
                     });
             projectTask("testGateExplain", TestGateExplain.class,
                     "Explains how a changed file (--file) and a test (--test) are connected.", task -> {

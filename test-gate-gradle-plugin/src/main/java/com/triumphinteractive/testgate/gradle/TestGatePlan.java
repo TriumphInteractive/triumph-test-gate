@@ -125,9 +125,16 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @OutputFile
     public abstract RegularFileProperty getSelectionFile();
 
+    /** Concise Markdown report for pull request and CI summaries. */
+    @Internal
+    public abstract RegularFileProperty getSummaryFile();
+
     @TaskAction
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
+        if (getSummaryFile().isPresent()) {
+            RunFiles.delete(getSummaryFile().get().getAsFile());
+        }
         boolean inParts = getStartedRun().isPresent() || getRepeatedRun().isPresent();
         if (!getPreview().get()) {
             getCurrentBuild().get().removeEarlierResult();
@@ -208,6 +215,10 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         others.notes().forEach((project, reason) -> getLogger().lifecycle(
                 "Note: every change in {} runs all tests: {}.", project, reason));
         request.put("output", path(getSelectionFile()));
+        if (getSummaryFile().isPresent()) {
+            request.put("summary", path(getSummaryFile()));
+        }
+        request.put("appendStepSummary", getPreview().get());
         runProjectEngine("plan", request);
         if (!getPreview().get()) {
             File selection = getSelectionFile().get().getAsFile();

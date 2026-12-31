@@ -60,7 +60,7 @@ public final class Main {
             request.schemaVersion(Request.SCHEMA_VERSION);
             // One line for each message, on both streams.
             Commands commands = new Commands(Seal.fromEnvironment(environment), clock,
-                    line -> out.println(oneLine(line)));
+                    line -> out.println(oneLine(line)), stepSummary(environment));
             switch (args[0]) {
                 case "graph" -> commands.graph(request);
                 case "plan" -> commands.plan(request);
@@ -101,7 +101,18 @@ public final class Main {
     private static void deleteOutput(String command, Map<String, Object> request) throws IOException {
         boolean part = command.equals("merge");
         Object holder = part ? request.get("part") : WRITE_ONE_OUTPUT.contains(command) ? request : null;
-        if (!(holder instanceof Map<?, ?> members) || !(members.get("output") instanceof String output)) {
+        if (!(holder instanceof Map<?, ?> members)) {
+            return;
+        }
+        deleteMemberOutput(members, request, part, "output");
+        if (command.equals("plan") || command.equals("verify") || command.equals("verify-parts")) {
+            deleteMemberOutput(members, request, false, "summary");
+        }
+    }
+
+    private static void deleteMemberOutput(Map<?, ?> members, Map<String, Object> request, boolean part, String member)
+            throws IOException {
+        if (!(members.get(member) instanceof String output)) {
             return;
         }
         Path file = absolute(output);
@@ -110,15 +121,27 @@ public final class Main {
             return;
         }
         Map<Object, Object> rest = new HashMap<>(members);
-        rest.remove("output");
+        rest.remove(member);
         Map<String, Object> others = new TreeMap<>(request);
         others.remove("part");
         if (names(rest, file) || part && names(others, file)) {
-            throw new JsonException("'output' is " + file + ", which the request also names as a file to read or to "
-                    + "keep. Nothing was deleted.");
+            throw new JsonException("'" + member + "' is " + file + ", which the request also names as a file to read "
+                    + "or to keep. Nothing was deleted.");
         }
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             Files.delete(file);
+        }
+    }
+
+    private static Path stepSummary(Map<String, String> environment) {
+        String value = environment.get("GITHUB_STEP_SUMMARY");
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Path.of(value.trim());
+        } catch (InvalidPathException e) {
+            return null;
         }
     }
 

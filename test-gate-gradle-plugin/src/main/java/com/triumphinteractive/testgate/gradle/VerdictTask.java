@@ -53,6 +53,9 @@ public abstract class VerdictTask extends ProjectEngineTask {
     @OutputFile
     public abstract RegularFileProperty getReceiptFile();
 
+    @OutputFile
+    public abstract RegularFileProperty getSummaryFile();
+
     /** What a request has whatever the results come from. */
     Map<String, Object> request() {
         Map<String, Object> request = new TreeMap<>();
@@ -68,6 +71,8 @@ public abstract class VerdictTask extends ProjectEngineTask {
         request.put("tripOnMissedFailure", getTripOnMissedFailure().get());
         request.put("infrastructureFailures", new ArrayList<>(new TreeSet<>(getInfrastructureFailures().get())));
         request.put("output", path(getReceiptFile()));
+        request.put("summary", path(getSummaryFile()));
+        request.put("appendStepSummary", true);
         return request;
     }
 

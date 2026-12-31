@@ -82,17 +82,25 @@ final class Commands {
     private final Seal seal;
     private final Clock clock;
     private final Consumer<String> out;
+    private final Path stepSummary;
 
     Commands(Seal seal, Clock clock, Consumer<String> out) {
+        this(seal, clock, out, null);
+    }
+
+    Commands(Seal seal, Clock clock, Consumer<String> out, Path stepSummary) {
         this.seal = seal;
         this.clock = clock;
         this.out = out;
+        this.stepSummary = stepSummary;
     }
 
     void graph(StrictObject request) throws IOException {
         ProjectLayout layout = Request.project(request);
         List<Path> gateFiles = Request.paths(request, "gateFiles");
         Path output = Request.path(request, "output");
+        Path summary = request.has("summary") ? Request.nullablePath(request, "summary") : null;
+        boolean appendStepSummary = request.has("appendStepSummary") && request.bool("appendStepSummary");
         request.end();
 
         RepositoryPaths paths = new RepositoryPaths(layout);
@@ -142,6 +150,8 @@ final class Commands {
         List<Path> notFollowedDirs = Request.optionalPaths(request, "notFollowedDirs");
         List<Path> dependencySourceDirs = Request.optionalPaths(request, "dependencySourceDirs");
         Path output = Request.path(request, "output");
+        Path summary = request.has("summary") ? Request.nullablePath(request, "summary") : null;
+        boolean appendStepSummary = request.has("appendStepSummary") && request.bool("appendStepSummary");
         request.end();
         if (!MODES.contains(mode)) {
             throw new JsonException("Unknown mode '" + mode + "'");
@@ -209,10 +219,13 @@ final class Commands {
             startedRun.write(new GatePlan(plan, testTasks, digests(candidates)), seal);
         }
         plan.write(output);
-        Summary.print(selection, Summary.known(selection, head, baseline.recorded()), unrelated, output, out);
+        SortedMap<String, SortedSet<String>> knownTests = Summary.known(selection, head, baseline.recorded());
+        Summary.print(selection, knownTests, unrelated, output, out);
         if (!enforceAppendOnly) {
             Summary.printEditedTests(weakened, out);
         }
+        MarkdownSummary.write(summary, appendStepSummary ? stepSummary : null,
+                MarkdownSummary.forPlan(plan, knownTests), out);
     }
 
     /** What a plan has in addition that several builds are going to run in parts. */
@@ -453,6 +466,8 @@ final class Commands {
         List<Path> gateFiles = Request.paths(request, "gateFiles");
         SortedMap<String, TestTaskSetup> testTasks = testTasks(request, layout);
         Path output = Request.path(request, "output");
+        Path summary = request.has("summary") ? Request.nullablePath(request, "summary") : null;
+        boolean appendStepSummary = request.has("appendStepSummary") && request.bool("appendStepSummary");
         request.end();
 
         Checkout checkout = checkout(layout, headGraph, gateFiles, "The list of the tests");
@@ -475,6 +490,8 @@ final class Commands {
         GateRun.Start run = request.has("run") ? GateRun.Start.parse(request.object("run"), testTasks, gateFiles)
                 : null;
         Path output = Request.path(request, "output");
+        Path summary = request.has("summary") ? Request.nullablePath(request, "summary") : null;
+        boolean appendStepSummary = request.has("appendStepSummary") && request.bool("appendStepSummary");
         request.end();
 
         PartFile file = PartFile.read(partFile);
@@ -682,7 +699,7 @@ final class Commands {
     private record Verification(ProjectLayout layout, Path selection, Path headGraph, Path baselineGraph,
             Path baselineCoverage, SortedMap<String, String> toolchain, Path killSwitchFile, Path auditLog,
             List<Path> otherGateFiles, boolean tripOnMissedFailure, SortedSet<String> infrastructureFailures,
-            Path output) {
+            Path output, Path summary, boolean appendStepSummary) {
 
         static Verification parse(StrictObject request) {
             return new Verification(Request.project(request), Request.path(request, "selection"),
@@ -690,7 +707,9 @@ final class Commands {
                     Request.nullablePath(request, "baselineCoverage"), RecordingPolicy.toolchain(request),
                     Request.path(request, "killSwitch"), Request.path(request, "auditLog"),
                     Request.paths(request, "otherGateFiles"), request.bool("tripOnMissedFailure"),
-                    request.set("infrastructureFailures"), Request.path(request, "output"));
+                    request.set("infrastructureFailures"), Request.path(request, "output"),
+                    request.has("summary") ? Request.nullablePath(request, "summary") : null,
+                    request.has("appendStepSummary") && request.bool("appendStepSummary"));
         }
 
         /**
@@ -743,19 +762,29 @@ final class Commands {
         SelectionDocument plan = SelectionDocument.parse(planFile);
         SortedMap<String, String> markers = markers(executions);
         SortedMap<String, SortedMap<String, TestCounts>> reports = new TreeMap<>();
-        results(junitXml, testOwners, markers).forEach((task, found) -> {
-            if (!found.counts().isEmpty()) {
-                reports.put(task, found.counts());
-            }
-        });
+        try {
+            results(junitXml, testOwners, markers).forEach((task, found) -> {
+                if (!found.counts().isEmpty()) {
+                    reports.put(task, found.counts());
+                }
+            });
+        } catch (GateFailedException e) {
+            MarkdownSummary.write(in.summary(), in.appendStepSummary() ? stepSummary : null,
+                    MarkdownSummary.forVerdictFailure(plan, e.reasons(), new TreeMap<>(), false), out);
+            throw e;
+        }
         KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
         RunInput input = in.input(plan, markers, reports, seal, killSwitch);
         RunVerifier.Result result = RunVerifier.verify(input);
-        if (in.tripOnMissedFailure() && !result.missedFailures().isEmpty()) {
+        boolean tripped = in.tripOnMissedFailure() && !result.missedFailures().isEmpty();
+        if (tripped) {
             killSwitch.trip(plan.selection(), result.missedFailures());
         }
         RunReceipt.write(in.output(), seal, input, result, planFile.sha256(), null);
-        conclude(input, result, failed(reports), "");
+        SortedMap<String, SortedSet<String>> failedTests = failed(reports);
+        MarkdownSummary.write(in.summary(), in.appendStepSummary() ? stepSummary : null,
+                MarkdownSummary.forVerdict(input, result, failedTests, "", tripped), out);
+        conclude(input, result, failedTests, "");
     }
 
     /** @throws GateFailedException if nothing says which class ran what, so that there is nothing to compare */
@@ -835,13 +864,16 @@ final class Commands {
         SortedMap<String, SortedSet<String>> missed = parts.missedFailures(in.infrastructureFailures());
         KillSwitch killSwitch = new KillSwitch(in.killSwitchFile(), clock);
         // Before anything else can end this: a missing part does not make the selection right.
-        if (in.tripOnMissedFailure() && !missed.isEmpty()) {
+        boolean tripped = in.tripOnMissedFailure() && !missed.isEmpty();
+        if (tripped) {
             killSwitch.trip(selection, missed);
         }
         List<String> problems = new ArrayList<>(parts.check(unfinished, tasksWith(candidates)));
         if (!problems.isEmpty()) {
             missed.forEach((task, tests) -> tests.forEach(test -> problems.add("MISSED_FAILURE: " + test + " failed in "
                     + task + ", but the selector would not have chosen it.")));
+            MarkdownSummary.write(in.summary(), in.appendStepSummary() ? stepSummary : null,
+                    MarkdownSummary.forVerdictFailure(started.plan(), problems, missed, tripped), out);
             throw new GateFailedException(problems);
         }
         parts.choose();
@@ -857,7 +889,10 @@ final class Commands {
         CanonicalJson.writeFile(in.selection(), plan);
         RunReceipt.write(in.output(), seal, input, result, Digests.sha256(CanonicalJson.write(plan)),
                 parts.describe());
-        conclude(input, result, parts.failed(), " in " + Summary.number(parts.size(), "part"));
+        String how = " in " + Summary.number(parts.size(), "part");
+        MarkdownSummary.write(in.summary(), in.appendStepSummary() ? stepSummary : null,
+                MarkdownSummary.forVerdict(input, result, parts.failed(), how, tripped), out);
+        conclude(input, result, parts.failed(), how);
     }
 
     private static SortedMap<String, SortedSet<String>> failed(
