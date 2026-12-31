@@ -105,6 +105,11 @@ public final class TaskRun {
         OwnReports.keep(publicReports(test), build.get().reportsBefore(test.getPath()), reports);
         TestOwners listener = build.get().owners(test.getPath());
         test.removeTestListener(listener);
+        if (!listener.lostJvms().isEmpty()) {
+            throw new GradleException(String.join(", ", listener.lostJvms()) + " of " + test.getPath() + " ended in "
+                    + "the middle of the tests, so tests are missing in the results. Something in a test ended the "
+                    + "JVM, for example System.exit(0).");
+        }
         requireSameSetup(test, planned);
         // The marker comes last and has the id that the file has: it says that both are complete.
         try {

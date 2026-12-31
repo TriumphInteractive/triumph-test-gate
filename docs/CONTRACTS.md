@@ -2260,6 +2260,11 @@ then count every result for the test class that ran it.
 - The task writes the file each time it runs for a recording or for the gate, also if it found no test and also if a
   test failed, after its tests and before its execution marker, and with the id of that marker. It is deleted wherever
   the marker is deleted (section 10). A task that writes no marker need not write it.
+- *A test JVM that ends in the middle of the tests* fails the task, and then there is neither the file nor the marker.
+  Gradle does that for every exit code other than 0. On Linux, Gradle 9.0.0 and 9.9.4 let the task pass if the exit code
+  is 0, for example after `System.exit(0)` in a test: the tests that the JVM still had to run have no result, and only
+  the descriptor `Gradle Test Executor ...` ends as `SKIPPED`, which a JVM that finished never does. So the plugin
+  fails the task for that result.
 
 *Request.* `merge` and `verify` have `"testOwners": {task: file}`, with the tasks of `junitXml`. The engine knows no
 default path. A request without the member is a usage error (exit code 3), as for any member.
