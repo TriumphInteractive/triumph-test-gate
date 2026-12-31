@@ -28,7 +28,8 @@ public abstract class TestGateReadInputs extends DefaultTask {
     @TaskAction
     void look() {
         if (getTaskInputs().isPresent()) {
-            getCurrentBuild().get().inputsSeen(getProjectPath().get(), getTaskInputs().get().look());
+            CurrentBuild build = getCurrentBuild().get();
+            build.inputsSeen(getProjectPath().get(), getTaskInputs().get().look(build.reads()));
         }
     }
 }

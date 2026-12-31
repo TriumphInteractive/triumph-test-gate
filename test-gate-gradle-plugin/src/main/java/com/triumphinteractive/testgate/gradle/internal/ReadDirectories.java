@@ -17,9 +17,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import org.gradle.api.logging.Logger;
+import org.gradle.api.logging.Logging;
 
 /** Tells which directories the inputs of tasks are in. */
 final class ReadDirectories {
+
+    private static final Logger LOGGER = Logging.getLogger(ReadDirectories.class);
 
     private ReadDirectories() {
     }
@@ -61,6 +65,7 @@ final class ReadDirectories {
                 }
             }
         } catch (IOException | RuntimeException e) {
+            LOGGER.info("The test gate cannot tell what a task reads, so it may be anything", e);
             result.addAll(directories);
         }
         return result;

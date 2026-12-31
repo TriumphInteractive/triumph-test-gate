@@ -187,6 +187,51 @@ class DependencyProjectsTest {
         assertEquals(List.of(), notFollowed(project));
     }
 
+    /**
+     * The configuration cache stores an input that refers to its own task only with this task. One that runs before the
+     * plan tells what it reads. For any other one of an unknown type nobody can.
+     */
+    @Test
+    void anInputCanReferToItsTask() {
+        TestProject project = build("");
+        project.write("buildSrc/src/main/java/demo/ListTask.java", """
+                package demo;
+                import org.gradle.api.DefaultTask;
+                import org.gradle.api.file.*;
+                import org.gradle.api.provider.Property;
+                import org.gradle.api.tasks.*;
+                public abstract class ListTask extends DefaultTask {
+                    @Input public abstract Property<String> getWord();
+                    @Internal public abstract ConfigurableFileCollection getAll();
+                    @InputFiles public FileCollection getChosen() {
+                        return getAll().filter(file -> file.getName().contains(getWord().get()));
+                    }
+                    @TaskAction void list() { }
+                }
+                """);
+        project.append("lib/build.gradle", """
+                def list = tasks.register('list', demo.ListTask) {
+                    word = providers.gradleProperty('word').orElse('nothing')
+                    all.from(fileTree('src/main/java'))
+                }
+                jar.dependsOn list
+                """);
+        project.runTwice(VERIFY);
+        assertEquals(List.of(), notFollowed(project));
+        BuildResult result = project.runTwice(VERIFY, "-Pword=Greeting");
+        assertEquals(List.of("lib/src/main/java"), notFollowed(project));
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :lib:list reads its "
+                + "sources."), result.getOutput());
+
+        project.write("lib/build.gradle", project.read("lib/build.gradle").replace("jar.dependsOn list",
+                "compileJava.finalizedBy list"));
+        result = project.runTwice(VERIFY);
+        assertEquals(LIBRARIES, notFollowed(project));
+        assertEquals(List.of(), unrelated(project));
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :lib:list can run after "
+                + "testGatePlan, and only it knows whether it reads its sources."), result.getOutput());
+    }
+
     /** A new dependency is another task graph: the configuration cache must not keep the old answer. */
     @Test
     void aChangedBuildScriptIsAskedAgain() {

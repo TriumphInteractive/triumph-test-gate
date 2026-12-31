@@ -78,14 +78,15 @@ public final class OtherProjects {
     /**
      * Looks at the inputs of the own project now. Ask when the tasks that build something for the tests have run.
      *
-     * @param seen what the tasks of the other projects read, by the path of the project
+     * @param observed what the tasks that did run have told
+     * @param seen     what the tasks of the other projects read, by the path of the project
      */
-    public Answer ask(Map<String, TaskInputs.Seen> seen) {
+    public Answer ask(Map<String, TaskInputs.Reads> observed, Map<String, TaskInputs.Seen> seen) {
         SortedMap<String, String> notes = new TreeMap<>(notFollowed);
         Set<String> unrelatedDirs = new TreeSet<>(unrelated);
         SortedMap<String, TaskInputs.Seen> all = new TreeMap<>();
         if (ownInputs != null) {
-            all.put(own, ownInputs.look());
+            all.put(own, ownInputs.look(observed));
         }
         for (String project : elsewhere) {
             if (seen.containsKey(project)) {
@@ -97,16 +98,20 @@ public final class OtherProjects {
         }
         SortedMap<String, Set<String>> read = new TreeMap<>();
         SortedMap<String, Set<String>> used = new TreeMap<>();
+        Set<String> unknownTasks = new HashSet<>();
         all.values().forEach(inputs -> {
             // The compiler of a project reads its sources, and what that changes is in its classes.
             unrelatedDirs.removeAll(inputs.compiled());
             read.putAll(inputs.read());
             used.putAll(inputs.used());
+            unknownTasks.addAll(inputs.unknown());
         });
         read.forEach((task, directories) -> {
             unrelatedDirs.removeAll(directories);
             directories.stream().filter(sources::containsKey).forEach(
-                    directory -> notes.putIfAbsent(sources.get(directory), task + " reads its sources"));
+                    directory -> notes.putIfAbsent(sources.get(directory), task + (unknownTasks.contains(task)
+                            ? " can run after testGatePlan, and only it knows whether it reads its sources"
+                            : " reads its sources")));
         });
         if (all.values().stream().anyMatch(TaskInputs.Seen::undeclaredProcessor)) {
             noteAll(notes, "an annotation processor path has a file that this build makes, and does not declare the "

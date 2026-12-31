@@ -3450,10 +3450,14 @@ builds it if nothing is left of it (section 10).
 **When it is found out.** While Gradle puts the task graph together, the plugin finds the covered source sets, because `testGateGraph` depends on what builds their classes for the class paths, and
 asks the tasks for their dependencies. It adds no `classes` task, which the build may not need and which may come after the tests. That what is on the class path of one participating test task cannot come after another one is no new limit: the plan waits for all these class paths. Later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
 when the task graph is ready, with these answers and with what the graph itself says about the scheduled tasks. A project that a build script added to a class path in between is in the walk then
-and not covered, so it is unknown. The inputs are read after the tasks that build the class paths of the tests: those of the
-own project by `testGatePlan`, and those of every other project by a task there, `testGateReadInputs-<path of the project with the gate>`, on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet,
-such as the class path of the Groovy compiler, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, every change in a covered project is `UNMAPPED_FILE`, no
-source directory is unrelated, and the note says so. The task actions get paths, names, and file collections, never a
+and not covered, so it is unknown. A task on which the plan depends tells what it reads right before it runs or is found up to date, from a
+condition that is always true. If another condition skips it, it reads nothing in this build.
+
+Of every other task, the inputs are stored in the configuration cache and read before the plan: those of the own project by `testGatePlan`, and those of every other project by a task there, `testGateReadInputs-<path of the project with the gate>`,
+on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, every change in a
+covered project is `UNMAPPED_FILE`, no source directory is unrelated, and the note says so. The cache cannot store an input that refers to its own task, for example a filter with a property of it: a Groovy closure is then broken, so everything counts as read, and
+a Java or Kotlin lambda fails the build. So the inputs are stored only for participating test tasks and for task types of Gradle, Spring Boot, Grails, and Kotlin. A task of another type with inputs that the plan does not depend on counts as a reader of everything (rule 3), and the
+note says that only the task knows. The remedies are those of rule 3, and to let the test classes depend on the task. The task actions get paths, names, and file collections, never a
 project or a task, so the configuration cache keeps the result, and a change of
 a build script finds it anew. With isolated projects none of this is allowed, and with configure on demand
 Gradle evaluates the other projects too late for it. Then no other project is covered or unrelated, every change there is `UNMAPPED_FILE`, and
@@ -3474,4 +3478,4 @@ the covered projects are in the graph already, and every change below their sour
 - everything that sections 6 to 8 name as a limit for the code of the project (state in the JVM, reflection, other processes), now for the code of a library, too.
 
 **Proof.** The tests are `ImpactSelectorTest`, `UnrelatedFilesTest`, `ReadDirectoriesTest`, `OtherProjectsTest`, and `TestClassPathsTest` for the rules, `DependencyProjectsTest` for the discovery with small builds, and
-`RealEngineProjectsTest` with the engine and the recorder. Open: a Grails plugin project and a Spring Boot library in the fixtures, a mutation proof, and Kotlin.
+`RealEngineProjectsTest` with the engine and the recorder. The fixtures `spring-boot-projects` and `grails-projects` have an application, a library or a Grails plugin, and a project that nothing uses; `proveMutations` runs their catalogs. Open: Kotlin.

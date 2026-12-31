@@ -37,9 +37,6 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.compile.AbstractCompile;
-import org.gradle.api.tasks.compile.CompileOptions;
-import org.gradle.api.tasks.compile.GroovyCompile;
-import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.testing.Test;
 
 /**
@@ -54,6 +51,9 @@ final class DependencyProjects {
 
     private static final Found NOTHING = new Found(List.of(), Set.of(), Set.of(), List.of(), Set.of(), Map.of(),
             Map.of(), Map.of());
+
+    private static final List<String> KNOWN_TYPES = List.of("org.gradle.", "org.springframework.boot.gradle.",
+            "org.grails.", "org.jetbrains.kotlin.");
 
     private final Project project;
     private final SourceLayout own;
@@ -70,6 +70,7 @@ final class DependencyProjects {
     private boolean searching;
     private Found found;
     private OtherProjects others;
+    private Provider<CurrentBuild> current;
     private final SortedMap<String, TaskInputs> inputs = new TreeMap<>();
     private final List<TaskProvider<TestGateReadInputs>> lookers = new ArrayList<>();
 
@@ -112,6 +113,7 @@ final class DependencyProjects {
      * @param action what the plan waits for, too
      */
     void registerLookers(Provider<CurrentBuild> current, Action<Task> action) {
+        this.current = current;
         if (isolated) {
             return;
         }
@@ -312,7 +314,7 @@ final class DependencyProjects {
             return result;
         }));
         for (Task task : needed) {
-            FileCollection processors = processorPath(task);
+            FileCollection processors = TaskInputs.processorPath(task);
             if (processors != null) {
                 processorBuilders.put(task, builders(processors, task));
             }
@@ -351,7 +353,7 @@ final class DependencyProjects {
         SortedMap<String, String> notFollowed = sharedSources();
         Set<String> declaredProcessors = new TreeSet<>();
         for (Task task : walk) {
-            if (processorPath(task) != null) {
+            if (TaskInputs.processorPath(task) != null) {
                 // Without an answer from before, the files on the path count as undeclared.
                 Set<Task> builders = processorBuilders.getOrDefault(task, Set.of());
                 builders.forEach(builder -> declaredProcessors.addAll(TaskOutputs.of(builder)));
@@ -386,26 +388,23 @@ final class DependencyProjects {
         Set<String> unrelated = unrelated(walk, loose);
         Set<String> directories = new TreeSet<>(sources.keySet());
         directories.addAll(unrelated);
+        Set<Task> earlier = closure(scheduled.stream().filter(
+                task -> task instanceof TestGatePlan && task.getProject().equals(project)).toList(), direct);
         byProject.forEach((path, tasks) -> {
-            List<FileCollection> compilers = new ArrayList<>();
-            List<FileCollection> processorPaths = new ArrayList<>();
-            SortedMap<String, FileCollection> readers = new TreeMap<>();
+            TaskInputs result = new TaskInputs(directories, built.keySet(), declaredProcessors);
             for (Task task : tasks) {
-                if (isCompiler(task)) {
-                    compilers.add(task.getInputs().getFiles());
-                } else {
-                    readers.put(task.getPath(), task.getInputs().getFiles());
-                }
-                FileCollection processors = walk.contains(task) ? processorPath(task) : null;
-                if (processors != null) {
-                    processorPaths.add(processors);
+                TaskInputs.Kind kind = isCompiler(task) ? TaskInputs.Kind.COMPILER
+                        : writers.containsKey(task.getPath()) ? TaskInputs.Kind.WRITER : TaskInputs.Kind.OTHER;
+                boolean processors = walk.contains(task) && TaskInputs.processorPath(task) != null;
+                if (earlier.contains(task) && !task.getState().getExecuted()) {
+                    result.observe(task, kind, processors, current);
+                } else if (tests.contains(task) || isKnownType(task)) {
+                    result.keep(task, kind, processors);
+                } else if (task.getInputs().getHasInputs()) {
+                    result.add(task, kind);
                 }
             }
-            Project owner = tasks.get(0).getProject();
-            Set<String> writing = new TreeSet<>(readers.keySet());
-            writing.retainAll(writers.keySet());
-            inputs.put(path, new TaskInputs(directories, built.keySet(), owner.files(compilers), readers, writing,
-                    owner.files(processorPaths), declaredProcessors));
+            inputs.put(path, result);
         });
         return new OtherProjects(sources, notFollowed, unrelated, writers, built, project.getPath(), inputs);
     }
@@ -475,10 +474,13 @@ final class DependencyProjects {
                 || type.startsWith("org.grails.gradle.plugin.views.gsp.GenerateTagLibraryIndexTask");
     }
 
-    private static FileCollection processorPath(Task task) {
-        CompileOptions options = task instanceof JavaCompile java ? java.getOptions()
-                : task instanceof GroovyCompile groovy ? groovy.getOptions() : null;
-        return options == null ? null : options.getAnnotationProcessorPath();
+    /**
+     * The inputs of a task that can run after the plan have to be stored with another task. An input that refers to its
+     * own task, as a type of the user or of any plugin can have it, would make the configuration cache fail the build.
+     */
+    private static boolean isKnownType(Task task) {
+        String type = task.getClass().getName();
+        return KNOWN_TYPES.stream().anyMatch(type::startsWith);
     }
 
     /** Only while the task graph is put together: later, Gradle cannot look up a task of another project by path. */

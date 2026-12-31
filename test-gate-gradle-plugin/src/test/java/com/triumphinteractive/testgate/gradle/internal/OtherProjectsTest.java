@@ -8,8 +8,13 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import org.gradle.api.DefaultTask;
 import org.gradle.api.Project;
+import org.gradle.api.Task;
 import org.gradle.api.file.FileCollection;
+import org.gradle.api.provider.Provider;
+import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.testfixtures.ProjectBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +24,8 @@ import org.junit.jupiter.api.io.TempDir;
 class OtherProjectsTest {
 
     private static final List<String> SOURCES = List.of("lib/src", "tools/src");
+    private static final Map<String, String> BUILT = Map.of("lib/build", ":lib", "lib/custom", ":lib",
+            "app/build", ":app", "tools/build", ":tools");
 
     @TempDir
     Path directory;
@@ -39,20 +46,36 @@ class OtherProjectsTest {
         return project.files(List.of(names).stream().map(this::path).toList());
     }
 
-    private OtherProjects.Answer ask(FileCollection compilers, FileCollection readers, FileCollection processors) {
-        TaskInputs inputs = new TaskInputs(SOURCES.stream().map(this::path).toList(),
-                Set.of(path("lib/build"), path("app/build")), compilers, Map.of(":app:processResources", readers),
-                Set.of(), processors, Set.of(path("lib/build/libs/declared.jar")));
-        OtherProjects.Answer own = others(Map.of(), Map.of(":app", inputs)).ask(Map.of());
+    private TaskInputs inputs() {
+        return new TaskInputs(SOURCES.stream().map(this::path).toList(), BUILT.keySet().stream().map(this::path).toList(),
+                Set.of(path("lib/build/libs/declared.jar")));
+    }
+
+    private Task task(Class<? extends Task> type, Object... files) {
+        Task task = project.getTasks().register("task" + project.getTasks().size(), type).get();
+        task.getInputs().files(files);
+        return task;
+    }
+
+    /** A compiler, another task, and a compiler with annotation processors. Each reads its files. */
+    private OtherProjects.Answer ask(Object compiler, Object reader, Object processors) {
+        TaskInputs inputs = inputs();
+        inputs.keep(task(DefaultTask.class, compiler), TaskInputs.Kind.COMPILER, false);
+        inputs.keep(task(DefaultTask.class, reader), TaskInputs.Kind.OTHER, false);
+        JavaCompile compile = (JavaCompile) task(JavaCompile.class);
+        compile.getOptions().setAnnotationProcessorPath(project.files(processors));
+        inputs.keep(compile, TaskInputs.Kind.COMPILER, true);
+        OtherProjects.Answer own = others(Map.of(), Map.of(":app", inputs)).ask(Map.of(), Map.of());
         // It makes no difference which project the tasks belong to.
-        assertEquals(own, others(Map.of(), Map.of(":tools", inputs)).ask(Map.of(":tools", inputs.look())));
+        assertEquals(own, others(Map.of(), Map.of(":tools", inputs))
+                .ask(Map.of(), Map.of(":tools", inputs.look(Map.of()))));
         return own;
     }
 
     private OtherProjects others(Map<String, String> writers, Map<String, TaskInputs> inputs) {
         return new OtherProjects(Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(path("tools/src")), writers,
-                Map.of(path("lib/build"), ":lib", path("lib/custom"), ":lib", path("app/build"), ":app",
-                        path("tools/build"), ":tools"), ":app", inputs);
+                BUILT.entrySet().stream().collect(Collectors.toMap(entry -> path(entry.getKey()), Map.Entry::getValue)),
+                ":app", inputs);
     }
 
     private void assertNotFollowed(boolean expected, OtherProjects.Answer answer) {
@@ -74,7 +97,7 @@ class OtherProjectsTest {
     void anyOtherReaderOfASourceIsAReason() {
         OtherProjects.Answer answer = ask(files(), files("lib/src/A.java"), files());
         assertNotFollowed(true, answer);
-        assertEquals(Map.of(":lib", ":app:processResources reads its sources"), answer.notes());
+        assertEquals(Map.of(":lib", ":task1 reads its sources"), answer.notes());
     }
 
     /** Such a task writes classes or resources, and nothing says whose code the file has. */
@@ -90,17 +113,40 @@ class OtherProjectsTest {
     }
 
     private OtherProjects.Answer askWriter(String owner, String input) {
-        TaskInputs inputs = new TaskInputs(SOURCES.stream().map(this::path).toList(),
-                Set.of(path("lib/build"), path("lib/custom"), path("app/build"), path("tools/build")), files(),
-                Map.of(":x:write", files(input)), Set.of(":x:write"), files(), Set.of());
-        return others(Map.of(":x:write", owner), Map.of(":app", inputs)).ask(Map.of());
+        TaskInputs inputs = inputs();
+        Task task = task(DefaultTask.class, files(input));
+        inputs.keep(task, TaskInputs.Kind.WRITER, false);
+        return others(Map.of(task.getPath(), owner), Map.of(":app", inputs)).ask(Map.of(), Map.of());
+    }
+
+    /** One that runs before the plan tells itself. If it does not, a condition skipped it. */
+    @Test
+    void onlyATaskThatCanStillRunIsUnknown() {
+        TaskInputs inputs = inputs();
+        inputs.add(task(DefaultTask.class), TaskInputs.Kind.OTHER);
+        OtherProjects others = others(Map.of(), Map.of(":app", inputs));
+        OtherProjects.Answer answer = others.ask(Map.of(), Map.of());
+        assertNotFollowed(true, answer);
+        assertEquals(Map.of(":lib", ":task0 can run after testGatePlan, and only it knows whether it reads its sources"),
+                answer.notes());
+        assertNotFollowed(false, others.ask(Map.of(":task0", new TaskInputs.Reads(Set.of(), false)), Map.of()));
+
+        Provider<CurrentBuild> build = project.getGradle().getSharedServices().registerIfAbsent("build",
+                CurrentBuild.class, spec -> { });
+        TaskInputs earlier = inputs();
+        earlier.observe(task(DefaultTask.class, files("lib/src/A.java")), TaskInputs.Kind.OTHER, false, build);
+        others = others(Map.of(), Map.of(":app", earlier));
+        assertNotFollowed(false, others.ask(Map.of(), Map.of()));
+        assertNotFollowed(true, others.ask(Map.of(":task1", new TaskInputs.Reads(Set.of(path("lib/src")), false)),
+                Map.of()));
+        assertNotFollowed(true, others.ask(Map.of(":task1", new TaskInputs.Reads(Set.of(), true)), Map.of()));
     }
 
     /** For example if somebody excludes the task that looks at them. */
     @Test
     void whatNobodyLookedAtIsAReason() {
-        TaskInputs inputs = new TaskInputs(Set.of(), Set.of(), files(), Map.of(), Set.of(), files(), Set.of());
-        OtherProjects.Answer answer = others(Map.of(), Map.of(":app", inputs, ":tools", inputs)).ask(Map.of());
+        OtherProjects.Answer answer = others(Map.of(), Map.of(":app", inputs(), ":tools", inputs()))
+                .ask(Map.of(), Map.of());
         assertNotFollowed(true, answer);
         assertEquals(Set.of(), answer.unrelatedDirs());
     }
