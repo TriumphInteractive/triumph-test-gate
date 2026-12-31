@@ -240,12 +240,17 @@ class ClassDigestsTest {
             String source = "class A { int f() { return 1; }\n%s\n}";
             String shape = shape(language, source.formatted(""));
             for (String helper : List.of("private int help(int a) { return a; }", "private static int help() { return 1; }",
-                    "private synchronized void help() throws java.io.IOException { }")) {
+                    "private synchronized void help() throws java.io.IOException { }",
+                    // With a parameter it is no property, whatever its name looks like.
+                    "private static boolean isHelp(char a) { return true; }",
+                    "private int getHelp(int a) { return a; }")) {
                 assertEquals(shape, shape(language, source.formatted(helper)), helper);
             }
             for (String other : List.of("int help() { return 1; }", "protected int help() { return 1; }",
                     "@Deprecated private int help() { return 1; }", "private int help(@Deprecated int a) { return a; }",
                     "private int getHelp() { return 1; }", "private boolean isHelp() { return true; }",
+                    "private void setHelp(int a) { }", "private boolean isCase(Object a) { return true; }",
+                    "private Object getAt(int a) { return this; }",
                     "private Object readResolve() { return this; }", "private Object call() { return this; }",
                     "private boolean asBoolean() { return true; }", "private Object plus(Object o) { return o; }",
                     "private void init() { }", "private void beforeInsert() { }",
@@ -254,6 +259,9 @@ class ClassDigestsTest {
             }
         }
         assertNotEquals(shape("java", "class A { }"), shape("java", "class A { private native void help(); }"));
+        // The compiler of Groovy accepts no private one.
+        assertNotEquals(shape("java", "class A { }"),
+                shape("java", "class A { private Object getProperty(String a) { return a; } }"));
         assertNotEquals(java("class A { private void help() { } }").get("p/A").methodDigests(),
                 java("class A { private synchronized void help() { } }").get("p/A").methodDigests());
         String generic = "class A { private static Object help(java.util.List<%s> values) { return values; } }";

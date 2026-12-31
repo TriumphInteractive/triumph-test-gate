@@ -131,7 +131,7 @@ unless the owner did more at boot than being created (section 6).
 - **Private helpers (New):** a private method with a body and without annotations is no part of the shape, only of the
   method digests, with its flags, signature, and exceptions (`ClassDigests.isHelper`). A new one, a deleted one, and another
   signature count as a change of the bodies that call it. Methods that something finds by their names stay in the shape:
-  accessors, conversions, operators, `call`, `main`, and the hooks of serialization, of the lifecycle of beans and domain
+  accessors (a getter only without parameters: a private `isLetter(char)` is no property), conversions, operators, `call`, `main`, and the hooks of serialization, of the lifecycle of beans and domain
   classes, and of Groovy for missing members. A dynamic call of Groovy finds private methods of other classes too. So
   the change counts as one of the shape if a method or field with that name is in the class on both sides or in a class of
   the project above or below it, or if `calledNames` of one of the two graphs has the name (`Relatives`). That list has
