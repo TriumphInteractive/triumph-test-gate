@@ -115,9 +115,22 @@ public final class TaskInputs {
         return options == null ? null : options.getAnnotationProcessorPath();
     }
 
-    /** @param built {@code null} if the annotation processors do not matter */
-    private record Observer(TreeSet<String> directories, TreeSet<String> built, HashSet<String> declaredProcessors,
-            Provider<CurrentBuild> build) implements Spec<Task> {
+    /** No record: the configuration cache of Gradle 9.0 and 9.4 cannot restore one. */
+    private static final class Observer implements Spec<Task> {
+
+        private final TreeSet<String> directories;
+        private final TreeSet<String> built;
+        private final HashSet<String> declaredProcessors;
+        private final Provider<CurrentBuild> build;
+
+        /** @param built {@code null} if the annotation processors do not matter */
+        Observer(TreeSet<String> directories, TreeSet<String> built, HashSet<String> declaredProcessors,
+                Provider<CurrentBuild> build) {
+            this.directories = directories;
+            this.built = built;
+            this.declaredProcessors = declaredProcessors;
+            this.build = build;
+        }
 
         @Override
         public boolean isSatisfiedBy(Task task) {
