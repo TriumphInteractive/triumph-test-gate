@@ -46,6 +46,22 @@ and the test passed. 49 other complete runs of the first attempt were kept, and 
 
 The Spring app has 44 test classes, the Grails app 27. Every generated mutant compiled.
 
+### Builds With Several Projects
+
+Two more fixtures have an application with the gate, a project that it uses, and one that it does not use. In `spring-boot-projects` the application uses a library with beans, templates, and
+plain classes, in `grails-projects` a Grails plugin with services, a tag library, a controller, a domain class, and pages. The mutants are edits in these other projects, and a few in the application.
+These runs are newer than the rest of this section: commit `219aeb3`, 2026-12-30, every complete run live.
+
+| App | Lane | Set | Mutants | `SCOPED` | of these, broke a test | `FULL` | Escaped | Average share of test classes selected (`SCOPED` only) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| spring-boot-projects | `grails8` | catalog | 28 | 17 | 12 | 11 | 0 | 14% |
+| spring-boot-projects | `grails9` | catalog | 28 | 17 | 12 | 11 | 0 | 14% |
+| grails-projects | `grails8` | catalog | 26 | 21 | 16 | 5 | 0 | 21% |
+| grails-projects | `grails9` | catalog | 26 | 21 | 16 | 5 | 0 | 21% |
+
+The `SCOPED` mutants that broke no test are edits that no test has to do with, such as a comment, an unused class, a test of the library, or the project that nothing uses. The gate selected no test for them.
+The applications have 9 and 10 test classes, so the shares say little about a larger suite. There was no generated set for these fixtures.
+
 ## 2. What Does It Cost?
 
 These times were taken at `22a5dba` and not repeated for the current code. The applications had 31 and 23 test classes then.
@@ -76,7 +92,7 @@ only with a reason. All 49 checks passed in lane `grails8` and in lane `grails9`
 
 ## 4. What This Does Not Show
 
-- Two small applications are not your application. Run the gate in shadow mode on your own suite first.
+- Four small builds are not your application. Run the gate in shadow mode on your own suite first.
 - Every generated mutant changes one place in one file.
 - Known gaps are listed in [known limitations](../docs-site/modules/ROOT/pages/known-limitations.adoc).
 
@@ -90,4 +106,4 @@ only with a reason. All 49 checks passed in lane `grails8` and in lane `grails9`
 ./gradlew :test-gate-fixtures:proveKillSwitch -Plane=grails8
 ```
 
-Apps: `spring-boot-app`, `grails-app`. Lanes: `grails8`, `grails9`.
+Apps: `spring-boot-app`, `grails-app`, and for the catalogs also `spring-boot-projects` and `grails-projects`. Lanes: `grails8`, `grails9`.
