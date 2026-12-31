@@ -43,30 +43,43 @@ final class ReadDirectories {
             for (String directory : directories) {
                 places.put(directory, Place.of(Path.of(directory)));
             }
-            Deque<Path> open = new ArrayDeque<>();
-            for (File input : inputs) {
-                open.add(input.toPath().toAbsolutePath().normalize());
-            }
-            Set<Path> seen = new HashSet<>();
-            while (!open.isEmpty()) {
-                Path path = open.remove();
-                if (!seen.add(path)) {
-                    continue;
-                }
-                Place place = Place.of(path);
-                Path real = place.real();
+            for (Place place : places(inputs)) {
                 places.forEach((directory, other) -> {
                     if (place.overlaps(other)) {
                         result.add(directory);
                     }
                 });
-                if (Files.isDirectory(real) && (real.equals(path) || seen.add(real))) {
-                    open.addAll(links(real));
-                }
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.info("The test gate cannot tell what a task reads, so it may be anything", e);
             result.addAll(directories);
+        }
+        return result;
+    }
+
+    /**
+     * Where files and directories are, and where every link inside of these directories leads to.
+     *
+     * @throws IOException if that cannot be told, for example for a link that leads nowhere
+     */
+    static List<Place> places(Iterable<File> inputs) throws IOException {
+        List<Place> result = new ArrayList<>();
+        Deque<Path> open = new ArrayDeque<>();
+        for (File input : inputs) {
+            open.add(input.toPath().toAbsolutePath().normalize());
+        }
+        Set<Path> seen = new HashSet<>();
+        while (!open.isEmpty()) {
+            Path path = open.remove();
+            if (!seen.add(path)) {
+                continue;
+            }
+            Place place = Place.of(path);
+            result.add(place);
+            Path real = place.real();
+            if (Files.isDirectory(real) && (real.equals(path) || seen.add(real))) {
+                open.addAll(links(real));
+            }
         }
         return result;
     }

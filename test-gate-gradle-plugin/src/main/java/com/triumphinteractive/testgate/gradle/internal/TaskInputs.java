@@ -12,7 +12,6 @@ import org.gradle.api.Task;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.specs.Spec;
-import org.gradle.api.tasks.compile.AbstractCompile;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.GroovyCompile;
 import org.gradle.api.tasks.compile.JavaCompile;
@@ -33,12 +32,12 @@ public final class TaskInputs {
     private final HashSet<String> declaredProcessors;
     private final TreeMap<String, FileCollection> kept = new TreeMap<>();
     private final TreeMap<String, FileCollection> keptProcessors = new TreeMap<>();
-    private final HashSet<String> keptMakers = new HashSet<>();
+    private final HashSet<String> keptUsers = new HashSet<>();
 
     /**
      * What the inputs of a task are in.
      *
-     * @param directories         source directories, and for a maker also what the build makes
+     * @param directories         source directories, and what the build makes if that matters
      * @param undeclaredProcessor whether its annotation processor path has a file of this build that no declared
      *                            dependency builds
      */
@@ -59,20 +58,23 @@ public final class TaskInputs {
     /**
      * For a task that the plan waits for. It says nothing if a condition skips it.
      *
-     * @param maker      whether classes or resources are made with what it writes
-     * @param processors whether its annotation processors matter
+     * @param user            whether it matters that it reads what the build makes
+     * @param processors      whether its annotation processors matter
+     * @param mayHaveNoGroovy whether it is the Groovy compiler of a source set. Without a source that one needs no
+     *                        Groovy, and then its inputs cannot be found
      */
-    public void observe(Task task, boolean maker, boolean processors, Provider<CurrentBuild> build) {
+    public void observe(Task task, boolean user, boolean processors, boolean mayHaveNoGroovy,
+            Provider<CurrentBuild> build) {
         task.usesService(build);
-        task.onlyIf("the test gate looks at the inputs of this task", new Observer(directories(maker),
-                processors ? new TreeSet<>(built) : null, declaredProcessors, build));
+        task.onlyIf("the test gate looks at the inputs of this task", new Observer(directories(user),
+                processors ? new TreeSet<>(built) : null, declaredProcessors, mayHaveNoGroovy, build));
     }
 
     /** For a task that can run after the plan. The parameters are those of {@link #observe}. */
-    public void keep(Task task, boolean maker, boolean processors) {
+    public void keep(Task task, boolean user, boolean processors) {
         kept.put(task.getPath(), task.getInputs().getFiles());
-        if (maker) {
-            keptMakers.add(task.getPath());
+        if (user) {
+            keptUsers.add(task.getPath());
         }
         if (processors) {
             keptProcessors.put(task.getPath(), processorPath(task));
@@ -91,31 +93,43 @@ public final class TaskInputs {
         private final TreeSet<String> directories;
         private final TreeSet<String> built;
         private final HashSet<String> declaredProcessors;
+        private final boolean mayHaveNoGroovy;
         private final Provider<CurrentBuild> build;
 
         /** @param built {@code null} if the annotation processors do not matter */
         Observer(TreeSet<String> directories, TreeSet<String> built, HashSet<String> declaredProcessors,
-                Provider<CurrentBuild> build) {
+                boolean mayHaveNoGroovy, Provider<CurrentBuild> build) {
             this.directories = directories;
             this.built = built;
             this.declaredProcessors = declaredProcessors;
+            this.mayHaveNoGroovy = mayHaveNoGroovy;
             this.build = build;
         }
 
         @Override
         public boolean isSatisfiedBy(Task task) {
-            // A compiler without sources does not run. That of Groovy may even have no Groovy to look for.
-            boolean idle = task instanceof AbstractCompile compiler && compiler.getSource().isEmpty();
-            build.get().read(task.getPath(), idle ? new Reads(Set.of(), false) : new Reads(
-                    ReadDirectories.among(directories, task.getInputs().getFiles()),
+            FileCollection files = task.getInputs().getFiles();
+            boolean noGroovy = mayHaveNoGroovy && task instanceof GroovyCompile compiler
+                    && compiler.getSource().isEmpty() && !canBeFound(files);
+            build.get().read(task.getPath(), noGroovy ? new Reads(Set.of(), false) : new Reads(
+                    ReadDirectories.among(directories, files),
                     built != null && isUndeclared(built, processorPath(task), declaredProcessors)));
             return true;
         }
+
+        private static boolean canBeFound(FileCollection files) {
+            try {
+                files.getFiles();
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
     }
 
-    private TreeSet<String> directories(boolean maker) {
+    private TreeSet<String> directories(boolean user) {
         TreeSet<String> result = new TreeSet<>(sources);
-        if (maker) {
+        if (user) {
             result.addAll(built);
         }
         return result;
@@ -124,7 +138,7 @@ public final class TaskInputs {
     /** Looks at the inputs that were kept. Ask when the tasks that build something for the tests have run. */
     public void look(CurrentBuild build) {
         kept.forEach((task, files) -> build.read(task, new Reads(
-                ReadDirectories.among(directories(keptMakers.contains(task)), files),
+                ReadDirectories.among(directories(keptUsers.contains(task)), files),
                 keptProcessors.containsKey(task)
                         && isUndeclared(built, keptProcessors.get(task), declaredProcessors))));
     }

@@ -3369,7 +3369,8 @@ optional members: `project.dependencyClassDirs` names those of `mainClassDirs` t
 
 **Words.** *The walk* is every task of this build that a participating test task or a task of this gate depends on, directly or not, and these
 test tasks. A *loose* task is any other task of this build that is scheduled, for example a finalizer or one that must only run in some order, unless it depends on all
-participating test tasks and so comes after them. Nothing tells whether it runs before a test. The tasks of the gate are neither, and those of
+participating test tasks and so comes after them. Nothing tells whether it runs before a test. A loose task that is switched off (`enabled = false`) and has no output in a class or resource
+directory of rule 2 counts as not scheduled. The tasks of the gate are neither, and those of
 an included build are not followed.
 
 - A source set of another project is **covered** if one of its tasks (`classes`, `processResources`, the jar, or a task that writes its
@@ -3400,12 +3401,14 @@ application needs a compiled class from the manifest of the application. For a p
    if the project is needed by an annotation processor of a compiler of the walk, or by a task of the walk or a loose one that is no compiler (`AbstractCompile`) and
    writes into the class or resource directories of a covered source set or of the project with the gate. The compilers of Kotlin are no `AbstractCompile`, so
    this holds for what a Kotlin project depends on. It holds for every covered project if an annotation processor path has a file in the build directory of a project or among the
-   outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read. It also holds for every covered project if such a task that writes classes or
-   resources, or a task that it depends on, directly or not, has an input in the build directory or among the outputs of the tasks of a covered project other than its own, and the reasons above do not name that project already. So `processResources`
-   with a jar as a plain file and only an order counts.
+   outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read.
+   It also holds for every covered project if a task of the walk or a loose one reads what a covered project builds, whatever it does with it and however it is connected with the tests: it has an input in the
+   build directory or among the outputs of the tasks of a covered project other than its own, or in the class directories or the jar of a covered project, also its own. So a generator that only runs in some order before `processResources` counts, and
+   one of the library itself. These tasks do not count, because the gate compares what they make, or because it is the end of a build and not made for a test: a compiler (rule 3), a participating test task, an archive task of Gradle, Spring Boot, or Grails
+   that reads the classes of its own project, and, if the plan does not depend on them, an archive task or a `Test` task of these, `CreateStartScripts`, `ResolveMainClassName`, and the `FindMainClassTask` of Grails.
 3. *A covered source that is read as text.* If a task of the walk or a loose one that is no compiler, or a participating test task, has an input in a source directory of
-   a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. Kotlin's compile tasks and
-   the task of Grails that writes the index of the tag libraries (`GenerateTagLibraryIndexTask`) count as compilers here: the index is an input of the Groovy compiler and an entry of the jar, and the gate compares both results. If the inputs of such a task cannot be determined, this holds for all covered projects. A loose task counts whatever becomes of its result: at the time of the plan, a
+   a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. A compiler counts too if the sources are of another project than its own. Kotlin's compile tasks and
+   the task of Grails that writes the index of the tag libraries (`GenerateTagLibraryIndexTask`) count as compilers here: the index is an input of the Groovy compiler and an entry of the jar, and the gate compares both results. So does its `GenerateScaffoldedViewsTask`, whose pages only the compiler of the pages reads. If the inputs of such a task cannot be determined, this holds for all covered projects. A loose task counts whatever becomes of its result: at the time of the plan, a
    file tree over an output that is not written yet is empty, so nothing shows who will read it. So a coverage or style report, `javadoc`, or a jar with the sources of a library
    that runs in the same build makes every change in it a full run, unless the task depends on all participating test tasks. Leave it out of that build, or let it depend on the tests.
 4. *A source directory of two projects.* If a source directory of a covered project is one of another covered project or of the project with the gate, or contains one, or is in one, every
@@ -3430,7 +3433,8 @@ application needs a compiled class from the manifest of the application. For a p
 **What is ignored.**
 
 9. *A new or changed `.java` or `.groovy` file below a source directory of an unrelated source set* is no reason for a full run, unless one of these
-   holds: a task of the walk or a loose one, also a compiler, has an input in that source directory or one that contains it, or its inputs cannot be determined; the directory contains the directory of a
+   holds: a task of the walk or a loose one, also a compiler, has an input in that source directory or one that contains it, or its inputs cannot be determined; a task that counts in rule 2 has an input in
+   what that project builds, which can only be left from another build; the directory contains the directory of a
    project or is in an included build; a core rule or an `alwaysFullRun` path matches the file; a graph models it; or it is in the source inventory of the
    baseline or of this checkout. The rules of the adapters do not apply there, because no participating test runs the code. It still selects through
    `sourceReadingTests` and through edges of kind `reads`. `ignoredChanges` lists it, and the summary says
@@ -3452,8 +3456,9 @@ builds it if nothing is left of it (section 10).
 asks the tasks for their dependencies. It adds no `classes` task, which the build may not need and which may come after the tests. That what is on the class path of one participating test task cannot come after another one is no new limit: the plan waits for all these class paths. Later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
 when the task graph is ready, with these answers and with what the graph itself says about the scheduled tasks. A project that a build script added to a class path in between is in the walk then
 and not covered, so it is unknown. A task on which the plan depends tells what it reads right before it runs or is found up to date, from a
-condition that is always true. So it also does if it has no source or comes from the build cache. If another condition skips it, that condition may have read the inputs, and a test may find out whether the task ran: such a task counts as a reader of everything (rule 3).
-A task that is switched off (`enabled = false`) reads nothing. The plan asks at last, when all of these tasks have run.
+condition that is always true. So it also does if it has no source or comes from the build cache. One thing is left out: the Groovy compiler of a source set needs no Groovy if it has no source, and Gradle then
+cannot tell its inputs. It reads nothing. If another condition skips it, that condition may have read the inputs, and a test may find out whether the task ran: such a task counts as a reader of everything (rule 3).
+A task that is switched off (`enabled = false`) reads nothing if none of its declared outputs exists. Otherwise it counts as a reader of everything as well: what is there is of an earlier build, and nobody knows which sources it was made from. The plan asks at last, when all of these tasks have run.
 
 Of every other task, the inputs are stored in the configuration cache and read before the plan: those of the own project by `testGatePlan`, and those of every other project by a task there, `testGateReadInputs-<path of the project with the gate>`,
 on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, the tasks that it looks at count as readers of everything. The cache cannot store an input that refers to its own task, for example a filter with a property of it: a Groovy closure is then broken, so everything counts as read, and
@@ -3470,12 +3475,11 @@ the covered projects are in the graph already, and every change below their sour
 - a test that reads a source file of an unrelated or covered project as text, with its own code and without a declared input. `sourceReadingTests` and
   `alwaysFullRun` name such files; a declared input of the test task is enough too (rules 3 and 9);
 - a task or build logic that reads such a source file without declaring it, also while the build is configured;
-- a task that runs code of a covered project and writes a file that a test reads, but neither to the class or resource directories nor to the class path. The same
-  is true of code of the project itself;
+- a task that runs code of a covered project without having it among its declared inputs, and writes a file that a test reads, but neither to the class or resource directories nor to the class path. Also one of the tasks that
+  rule 2 leaves out, for example an application archive that a test starts. For code of the project itself, this is true of every task;
 - a page or a view template that a task also copies as data, if a test reads that copy: the graph knows only what renders it. The same is true of a page of the project itself. `sourceReadingTests` names such a test;
 - a comment in a source file that an annotation processor copies into a resource in the class directory, for example as the description of a configuration property, if a test reads that resource: the classes are the same.
   The same is true of code of the project itself. An escalation would make each comment in such a class a full run;
-- a generator inside of a covered project that runs code of the same project and writes resources directly into its output. Also as in the project itself;
 - a gate run in parts whose later builds schedule other tasks of an unrelated project: the plan knows only the build that made it;
 - everything that sections 6 to 8 name as a limit for the code of the project (state in the JVM, reflection, other processes), now for the code of a library, too.
 

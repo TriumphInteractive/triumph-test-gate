@@ -8,7 +8,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -284,34 +283,28 @@ public abstract class CurrentBuild
     /**
      * @param roots files and directories that a skipped task declares as its outputs
      * @param used  files and directories that something reads
-     * @return a file or directory that exists and is both below a root and among what is read, or null. A path that
-     *         cannot be resolved counts as one, for example a link that leads nowhere
+     * @return a file or directory that exists and is both below a root and among what is read, or null. Links inside
+     *         of what is read are followed. A path that cannot be resolved counts as one, for example a link that
+     *         leads nowhere
      */
     static String leftover(List<String> roots, Set<File> used) {
-        Map<File, Place> places = new HashMap<>();
-        for (String root : roots) {
-            String path = root;
-            try {
+        try {
+            List<Place> places = ReadDirectories.places(used);
+            for (String root : roots) {
                 Place output = Place.of(Path.of(root));
-                for (File file : used) {
-                    path = file.getPath();
-                    Place place = places.get(file);
-                    if (place == null) {
-                        place = Place.of(file.toPath());
-                        places.put(file, place);
-                    }
-                    if (place.isIn(output) && file.exists()) {
-                        return path;
+                for (Place place : places) {
+                    if (place.isIn(output) && Files.exists(place.path())) {
+                        return place.path().toString();
                     }
                     if (output.isIn(place) && Files.exists(output.path())) {
                         return root;
                     }
                 }
-            } catch (IOException e) {
-                return path;
             }
+            return null;
+        } catch (IOException e) {
+            return e.getMessage();
         }
-        return null;
     }
 
     private Map<String, List<String>> producerOutputs() {

@@ -112,7 +112,7 @@ In a build with several projects, a new or changed source file of a project that
 *What to do:* declare the file as an input of the test task, for example `test.inputs.dir(rootProject.file('samples/src/main/java'))`. Or name it in `sourceReadingTests` or `alwaysFullRun`.
 
 Files that a task makes with the code of a library::
-If a task runs code of a covered project and writes a file that a test reads, and that file is neither on the class path of the tests nor in a class or resource directory, an edit of that code selects only the tests that ran it. The same is true of code of the project itself. A generator within a library that writes resources with the code of that library is not noticed either. +
+If a task declares what it reads of a library, every change of the library xref:configuration.adoc#projects[runs all tests]. If it does not, or if it is an archive that only a test needs, such as `bootJar`, and a test reads or starts what it makes, an edit of that code selects only the tests that ran it. For code of the project itself, that is so even if the task declares it. +
 *What to do:* add the sources of such a generator to `alwaysFullRun`.
 
 Comments that an annotation processor copies::
@@ -257,7 +257,7 @@ If a test task uses the jar of the project and its manifest has a build time or 
 *What to do:* add such values only to the archive that is released.
 
 Other projects of the build::
-One gate covers one project, together with the projects that its test tasks use. All tests run after a change in a project that is only compiled against, in an annotation processor, a code generator, or an included build. Of a project that no test uses, only new and changed `.java` and `.groovy` files are left out: a resource, a data file, or a deleted file there runs all tests. They also run after a source file of a library was deleted, renamed, or moved, after a deleted source file was in a directory that is no source directory any more, and after every change in a library if a task needs that library to write classes or resources, or reads its sources. A report about the library in the same build is such a task. xref:configuration.adoc#projects[Several projects in one build] has the list. The fixtures have one Spring Boot library and one Grails plugin. +
+One gate covers one project, together with the projects that its test tasks use. All tests run after a change in a project that is only compiled against, in an annotation processor, a code generator, or an included build. Of a project that no test uses, only new and changed `.java` and `.groovy` files are left out: a resource, a data file, or a deleted file there runs all tests. They also run after a source file of a library was deleted, renamed, or moved, after a deleted source file was in a directory that is no source directory any more, and after every change in a library if a task needs that library to write classes or resources, or reads its sources or what it builds. A report about the library in the same build is such a task. xref:configuration.adoc#projects[Several projects in one build] has the list. The fixtures have one Spring Boot library and one Grails plugin. +
 *What to do:* nothing. The plan names the reason.
 
 A library with a compiler that waits for the application::

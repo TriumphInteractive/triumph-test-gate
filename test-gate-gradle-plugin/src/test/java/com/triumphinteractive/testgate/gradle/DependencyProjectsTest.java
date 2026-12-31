@@ -272,6 +272,153 @@ class DependencyProjectsTest {
         assertEquals(harmless ? List.of() : LIBRARIES, notFollowed(project));
     }
 
+    /** What an earlier build left can be older or newer than the sources, and nobody looks at the inputs any more. */
+    @ParameterizedTest
+    @ValueSource(strings = {"test.dependsOn seed; testGatePlan.dependsOn seed", "test.dependsOn seed"})
+    void aDisabledTaskThatLeftSomethingMayHaveReadAnything(String order) throws Exception {
+        TestProject project = build("""
+                def seed = tasks.register('seed') {
+                    def source = rootProject.file('tools/src/main/java/tools/Tool.java')
+                    def message = layout.buildDirectory.file('test-data/message.txt')
+                    inputs.file(source)
+                    outputs.file(message)
+                    enabled = !providers.gradleProperty('reuse').present
+                    doLast { message.get().asFile.text = source.text }
+                }
+                test.inputs.files(layout.buildDirectory.file('test-data/message.txt'))
+                """ + order + "\n");
+        project.runTwice(VERIFY, "-Preuse");
+        assertEquals(UNRELATED, unrelated(project));
+        project.run(VERIFY);
+        assertEquals(List.of("base/src/test/java", "lib/src/test/java", "tools/src/test/java"), unrelated(project));
+        BuildResult result = project.runTwice(VERIFY, "-Preuse");
+        assertEquals(List.of(), unrelated(project));
+        assertEquals(LIBRARIES, notFollowed(project));
+        assertTrue(result.getOutput().contains(":app:seed"), result.getOutput());
+        // The configuration cache must not remember that the file was there.
+        Files.delete(directory.resolve("app/build/test-data/message.txt"));
+        project.run(VERIFY, "-Preuse");
+        assertEquals(UNRELATED, unrelated(project));
+    }
+
+    /** A library often has such a task, and many builds switch it off on the machines of the developers. */
+    @Test
+    void aDisabledTaskThatNobodyNeedsReadsNothing() {
+        TestProject project = build("");
+        project.append("lib/build.gradle", """
+                java { withSourcesJar() }
+                sourcesJar.enabled = providers.gradleProperty('release').present
+                """);
+        project.runTwice(VERIFY, ":lib:assemble", "-Prelease");
+        assertEquals(List.of("lib/src/main/java"), notFollowed(project));
+        // It has left its archive.
+        BuildResult result = project.runTwice(VERIFY, ":lib:assemble");
+        assertEquals(TaskOutcome.SKIPPED, result.task(":lib:sourcesJar").getOutcome());
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** The marker is no input of the build script, so the configuration cache keeps the condition and asks it again. */
+    @Test
+    void aConditionIsAskedAgainWithTheConfigurationCache() {
+        TestProject project = build("""
+                testClasses.dependsOn tasks.register('seed') {
+                    def marker = file('marker.txt')
+                    inputs.file(marker)
+                    inputs.file(rootProject.file('tools/src/main/java/tools/Tool.java'))
+                    onlyIf { marker.text == 'run' }
+                    doLast { }
+                }
+                """);
+        project.write("app/marker.txt", "run");
+        project.run(VERIFY);
+        for (boolean run : List.of(true, false, true, false)) {
+            project.write("app/marker.txt", run ? "run" : "skip");
+            BuildResult result = project.run(VERIFY);
+            assertTrue(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+            assertEquals(run ? TaskOutcome.SUCCESS : TaskOutcome.SKIPPED, result.task(":app:seed").getOutcome());
+            assertEquals(run ? List.of("base/src/test/java", "lib/src/test/java", "tools/src/test/java") : List.of(),
+                    unrelated(project));
+            assertEquals(run ? List.of() : LIBRARIES, notFollowed(project));
+        }
+    }
+
+    /** A comment in a file that is no source of the compiler decides whether it has any. */
+    @ParameterizedTest
+    @CsvSource({"tools/src/main/java/tools/Tool.java, base/src/test/java;lib/src/test/java;tools/src/test/java, ''",
+            "lib/src/main/java/lib/Greeting.java, base/src/test/java;lib/src/test/java;tools/src/main/java;"
+                    + "tools/src/test/java, lib/src/main/java"})
+    void whatACompilerReadsBesidesItsSourcesCounts(String marker, String unrelated, String notFollowed) {
+        TestProject project = build("""
+                def fixture = tasks.register('compileFixture', JavaCompile) {
+                    def marker = rootProject.file('%s')
+                    inputs.file(marker)
+                    source = files('fixture').asFileTree.matching { include { marker.text.contains('fixture') } }
+                    classpath = files()
+                    destinationDirectory = layout.buildDirectory.dir('fixture')
+                }
+                processTestResources.from(fixture)
+                """.formatted(marker));
+        project.write("app/fixture/Fixture.java", "class Fixture { }\n");
+        String source = project.read(marker);
+        for (boolean idle : List.of(false, true)) {
+            project.write(marker, source + (idle ? "" : "// with the fixture\n"));
+            project.run(VERIFY);
+            assertEquals(!idle, project.exists("app/build/fixture/Fixture.class"));
+            assertEquals(List.of(unrelated.split(";")), unrelated(project));
+            assertEquals(notFollowed.isEmpty() ? List.of() : List.of(notFollowed), notFollowed(project));
+        }
+    }
+
+    /** What a task makes with a library can be a resource, and the resource says nothing about the library. */
+    @ParameterizedTest
+    @CsvSource({"app, processResources.from(message)",
+            "app, classes.dependsOn message; processResources { from 'build/staging'; mustRunAfter message }",
+            "app, test.dependsOn message",
+            "lib, processResources.from(message)",
+            "lib, classes.dependsOn message; processResources { from 'build/staging'; mustRunAfter message }"})
+    void aTaskThatReadsWhatALibraryBuildsCountsHoweverItIsConnected(String owner, String order) {
+        TestProject project = build("");
+        project.append(owner + "/build.gradle", """
+                def message = tasks.register('message') {
+                    inputs.files(%s)
+                    def text = layout.buildDirectory.file('staging/message.txt')
+                    outputs.file(text)
+                    doLast { text.get().asFile.text = 'made with the library' }
+                }
+                %s
+                """.formatted(owner.equals("app") ? "configurations.runtimeClasspath" : "compileJava", order));
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(LIBRARIES, notFollowed(project), result.getOutput());
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: "), result.getOutput());
+    }
+
+    /** Another build has made the jar, and nothing here says that the task needs that project. */
+    @Test
+    void aProjectWhoseOldJarATaskReadsIsNotUnrelated() {
+        TestProject project = build("""
+                classes.dependsOn tasks.register('message') {
+                    inputs.files('../tools/build/libs/tools.jar')
+                    doLast { }
+                }
+                """);
+        project.run(":tools:jar");
+        project.runTwice(VERIFY);
+        assertEquals(LIBRARY_TESTS, unrelated(project));
+        assertEquals(List.of(), notFollowed(project));
+    }
+
+    /** These run in every complete build beside the gate, and nothing that they make is for the tests. */
+    @Test
+    void theOtherTasksOfACompleteBuildAreNoReason() {
+        TestProject project = build("");
+        project.write("app/build.gradle", project.read("app/build.gradle").replace("id 'java-library'",
+                "id 'java-library'; id 'application'; id 'war'") + "application.mainClass = 'demo.App'\n");
+        BuildResult result = project.runTwice(VERIFY, "build");
+        assertNotNull(result.task(":app:distZip"), result.getOutput());
+        assertNotNull(result.task(":app:war"), result.getOutput());
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
     /** Whatever Gradle finds out by inputs and outputs is no condition. */
     @Test
     void aTaskWithNothingToDoIsHeard() {
@@ -307,12 +454,13 @@ class DependencyProjectsTest {
         BuildResult result = project.runTwice(VERIFY);
         assertEquals(LIBRARIES, notFollowed(project));
         assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :app:message reads what "
-                + "another project builds"), result.getOutput());
+                + ":lib builds"), result.getOutput());
     }
 
-    /** The class path names a link to the class directory, and the compiler names the directory. */
-    @Test
-    void classesThatASkippedCompilerLeftAreFoundBehindALink() throws Exception {
+    /** The class path names a link, or a directory with a link to a package, and the compiler names its directory. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/lib"})
+    void classesThatASkippedCompilerLeftAreFoundBehindALink(String inner) throws Exception {
         TestProject project = build("");
         project.write("app/build.gradle", project.read("app/build.gradle").replace("implementation project(':lib')",
                 "implementation files('../alias').builtBy(':lib:compileJava'); implementation project(':base')"));
@@ -320,9 +468,10 @@ class DependencyProjectsTest {
                 def skip = providers.gradleProperty('skip').present
                 compileJava.onlyIf { !skip }
                 """);
-        Files.createDirectories(directory.resolve("lib/build/classes/java/main"));
+        Files.createDirectories(directory.resolve("lib/build/classes/java/main" + inner));
+        Files.createDirectories(directory.resolve("alias" + inner).getParent());
         try (TestLinks links = new TestLinks()) {
-            links.add(directory.resolve("alias"), directory.resolve("lib/build/classes/java/main"));
+            links.add(directory.resolve("alias" + inner), directory.resolve("lib/build/classes/java/main" + inner));
             project.run(VERIFY);
             BuildResult result = project.fail(VERIFY, "-Pskip");
             assertTrue(result.getOutput().contains("A condition skipped :lib:compileJava, and :app:compileJava "
@@ -452,7 +601,7 @@ class DependencyProjectsTest {
                     + "options.annotationProcessorPath = files('../lib/build/libs/lib.jar') } "
                     + "| an annotation processor path has a file that this build makes",
             "processResources { mustRunAfter ':lib:jar'; from '../lib/build/libs/lib.jar' } "
-                    + "| :app:processResources reads what another project builds"})
+                    + "| :app:processResources reads what :lib builds"})
     void aProjectThatCanChangeResourcesIsNotFollowed(String script, String reason) {
         TestProject project = build(script + "\n");
         BuildResult result = project.runTwice(VERIFY);
@@ -494,6 +643,36 @@ class DependencyProjectsTest {
         project.runTwice(VERIFY);
         assertEquals(List.of(), notFollowed(project));
         assertTrue(classPath(project).contains(":lib/lib.jar!tags.properties"), classPath(project).toString());
+    }
+
+    /** Every Grails build has these tasks. The pages are compiled, and the name is for an archive. */
+    @Test
+    void whatGrailsMakesWithTheClassesOfAPluginIsNoReason() {
+        TestProject project = build("");
+        for (String type : List.of("scaffolding.GenerateScaffoldedViewsTask", "run.FindMainClassTask")) {
+            String name = type.replaceAll(".*\\.", "");
+            project.write("buildSrc/src/main/java/org/grails/gradle/plugin/" + type.replace('.', '/') + ".java", """
+                    package org.grails.gradle.plugin.%s;
+                    public abstract class %s extends org.gradle.api.DefaultTask { }
+                    """.formatted(type.replaceAll("\\..*", ""), name));
+        }
+        String tasks = """
+                def views = tasks.register('views', org.grails.gradle.plugin.scaffolding.GenerateScaffoldedViewsTask) {
+                    inputs.files(sourceSets.main.runtimeClasspath)
+                    doLast { }
+                }
+                def name = tasks.register('name', org.grails.gradle.plugin.run.FindMainClassTask) {
+                    inputs.files(sourceSets.main.runtimeClasspath)
+                    doLast { }
+                }
+                """;
+        project.append("app/build.gradle", tasks + "testClasses.dependsOn views\n");
+        project.append("lib/build.gradle", tasks + "jar.dependsOn views\n");
+        project.runTwice(VERIFY, ":app:name", ":lib:name");
+        assertEquals(List.of(), notFollowed(project));
+        project.append("lib/build.gradle", "jar.dependsOn name\n");
+        project.runTwice(VERIFY);
+        assertEquals(LIBRARIES, notFollowed(project));
     }
 
     /** The tests need the compiler of the library only, so the gate must not wait for more than that. */

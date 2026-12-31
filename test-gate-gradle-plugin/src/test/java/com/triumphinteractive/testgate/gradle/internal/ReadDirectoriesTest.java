@@ -88,6 +88,14 @@ class ReadDirectoriesTest {
         assertEquals(path("tools"), CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("tools")))));
         assertNull(CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("tools/Gone.class")))));
         assertNull(CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("docs")))));
+
+        // A directory of the class path that has a link to a package.
+        Files.createDirectories(directory.resolve("tools/words"));
+        Files.createDirectories(directory.resolve("bundle/inner"));
+        assertNull(CurrentBuild.leftover(List.of(path("tools")), Set.of(new File(path("bundle")))));
+        link("bundle/inner/words", "tools/words");
+        assertEquals(directory.toRealPath().resolve("bundle/inner/words").toString(),
+                CurrentBuild.leftover(List.of(path("tools")), Set.of(new File(path("bundle")))));
     }
 
     @Test
