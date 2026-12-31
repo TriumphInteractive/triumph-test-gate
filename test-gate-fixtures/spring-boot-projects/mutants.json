@@ -37,7 +37,7 @@
       {"path": "catalog/src/main/resources/templates/catalog/card.html", "find": "Grows to", "replace": "Height"}]},
     {"id": "app-template-of-a-library-fragment", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantDetailsTest"], "edits": [
       {"path": "app/src/main/resources/templates/plants/details.html", "find": "${delivery}", "replace": "${watering}"}]},
-    {"id": "app-service-of-a-library-bean", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderServiceTest"], "edits": [
+    {"id": "app-service-of-a-library-bean", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderLimitTest", "com.example.nursery.OrderServiceTest"], "edits": [
       {"path": "app/src/main/java/com/example/nursery/OrderService.java", "find": "prices.total(plant, count)", "replace": "prices.total(plant, 1)"}]},
     {"id": "library-class-that-nothing-uses", "category": "library-unused", "expected": "NOTHING", "killedBy": [], "edits": [
       {"path": "catalog/src/main/java/com/example/nursery/catalog/Barcodes.java", "find": "\"4\"", "replace": "\"5\""}]},
