@@ -16,7 +16,7 @@ public record Place(Path path, Path real) {
     /** @throws IOException for example at a link that leads nowhere */
     public static Place of(Path path) throws IOException {
         Path normalized = path.toAbsolutePath().normalize();
-        return new Place(normalized, real(normalized));
+        return new Place(normalized, real(normalized, Path::toRealPath));
     }
 
     /** Whether one is the other, or in it. */
@@ -35,17 +35,22 @@ public record Place(Path path, Path real) {
         return one.startsWith(other) || other.startsWith(one);
     }
 
+    interface Lookup {
+        Path realPath(Path path) throws IOException;
+    }
+
     /**
      * Also for a file that does not exist: the place where it would be. Without {@code Files.exists}, which Gradle
      * takes for an input of the configuration, so each new output would need a new entry of the configuration cache.
      */
-    private static Path real(Path path) throws IOException {
+    static Path real(Path path, Lookup lookup) throws IOException {
         for (Path there = path; there != null; there = there.getParent()) {
             try {
-                return there.toRealPath().resolve(there.relativize(path));
+                return lookup.realPath(there).resolve(there.relativize(path));
             } catch (NoSuchFileException missing) {
                 if (isThere(there)) {
-                    throw missing;
+                    // A parallel task can have made the directory in between. A broken link still fails.
+                    return lookup.realPath(there).resolve(there.relativize(path));
                 }
             }
         }

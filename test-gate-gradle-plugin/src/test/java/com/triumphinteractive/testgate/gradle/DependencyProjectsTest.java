@@ -440,6 +440,117 @@ class DependencyProjectsTest {
         assertEquals(List.of(), notFollowed(project), result.getOutput());
     }
 
+    /** An unused compiler that a condition skips may have no destination. */
+    @Test
+    void aLooseCompilerWithoutADestinationIsNoReasonOnItsOwn() {
+        TestProject project = build("""
+                tasks.register('compileUnused', JavaCompile) {
+                    source = files()
+                    classpath = files()
+                    onlyIf { false }
+                }
+                """);
+        BuildResult result = project.runTwice(":app:compileUnused", VERIFY);
+        assertEquals(TaskOutcome.SKIPPED, result.task(":app:compileUnused").getOutcome());
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** A library can give its plain jar the name of the disabled application archive. */
+    @Test
+    void aDisabledArchiveNamesTheRuntimeJar() {
+        TestProject project = build("");
+        project.append("lib/build.gradle", """
+                assemble.dependsOn tasks.register('bootJar', Jar) {
+                    archiveClassifier = ''
+                    enabled = false
+                }
+                """);
+        BuildResult result = project.runTwice("build", VERIFY);
+        assertEquals(TaskOutcome.SKIPPED, result.task(":lib:bootJar").getOutcome());
+        assertTrue(project.exists("lib/build/libs/lib.jar"));
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** Only a writer that the reader waits for can replace a disabled one. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSecondWriterOfTheSameFile(boolean before) {
+        TestProject project = build("""
+                def message = layout.buildDirectory.file('staging/message.txt')
+                tasks.register('old') {
+                    inputs.file('../tools/src/main/java/tools/Tool.java')
+                    outputs.file(message)
+                    enabled = false
+                }
+                def fresh = tasks.register('fresh') {
+                    inputs.property('text', 'new')
+                    outputs.file(message)
+                    doLast { message.get().asFile.text = 'new' }
+                }
+                processTestResources { from 'build/staging'; mustRunAfter 'old' }
+                """ + (before ? "processTestResources.dependsOn fresh\n" : "fresh.configure { mustRunAfter test }\n"));
+        project.write("app/build/staging/message.txt", "old");
+        BuildResult result = project.runTwice(":app:old", VERIFY, ":app:fresh");
+        assertEquals(before ? List.of() : LIBRARIES, notFollowed(project), result.getOutput());
+    }
+
+    /** The second consumer packages its own classes and compiles its tests against them. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void twoApplicationsUseTheSameLibrary(boolean both) {
+        TestProject project = build("");
+        project.append("settings.gradle", "include 'app2'\n");
+        project.write("app2/build.gradle", both ? project.read("app/build.gradle") : """
+                plugins { id 'java-library' }
+                dependencies { implementation project(':lib') }
+                """);
+        project.write("app2/src/main/java/Second.java", "class Second { lib.Greeting word; }\n");
+        if (both) {
+            project.write("app2/src/test/java/SecondTest.java",
+                    "class SecondTest { @org.junit.jupiter.api.Test void works() { new Second(); } }\n");
+        }
+        BuildResult result = project.runTwice("build", both ? "testGateVerify" : VERIFY);
+        assertNotNull(result.task(":app2:jar"));
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+        assertFalse(result.getOutput().contains("Note: every change in"), result.getOutput());
+    }
+
+    /** Only the documentation archive uses the old pages. */
+    @Test
+    void aLooseArchiveReadsTheOutputOfDisabledJavadoc() {
+        TestProject project = build("");
+        project.append("lib/build.gradle", "java { withJavadocJar() }\njavadoc.enabled = false\n");
+        project.write("lib/build/docs/javadoc/index.html", "old");
+        BuildResult result = project.runTwice("build", VERIFY);
+        assertEquals(TaskOutcome.SKIPPED, result.task(":lib:javadoc").getOutcome());
+        assertNotNull(result.task(":lib:javadocJar"));
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+    }
+
+    /** Both kinds of output checks survive two reads from the configuration cache. */
+    @ParameterizedTest
+    @ValueSource(strings = {"9.0.0", "9.4.1"})
+    void checksLooseOutputsOnEarlierGradleVersions(String version) {
+        assumeTrue(Runtime.version().feature() < 25 || !version.equals("9.0.0"));
+        TestProject project = build("""
+                tasks.register('seed') {
+                    inputs.file('../tools/src/main/java/tools/Tool.java')
+                    outputs.file('build/staging/message.txt')
+                    enabled = false
+                }
+                test { inputs.files('build/staging/message.txt'); mustRunAfter 'seed' }
+                """).gradleVersion(version);
+        String[] arguments = {":lib:compileTestJava", ":app:seed", VERIFY};
+        project.run(arguments);
+        project.write("app/build/staging/message.txt", "old");
+        BuildResult result = project.run(arguments);
+        assertTrue(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+        assertEquals(LIBRARIES, notFollowed(project), result.getOutput());
+        result = project.run(arguments);
+        assertTrue(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+        assertEquals(List.of(), unrelated(project));
+    }
+
     /** The Groovy compiler follows that of Java, and the library runs its own tests. */
     @Test
     void theTestsOfALibraryInACompleteBuildAreNoReason() {

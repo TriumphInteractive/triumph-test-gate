@@ -112,8 +112,12 @@ In a build with several projects, a new or changed source file of a project that
 *What to do:* declare the file as an input of the test task, for example `test.inputs.dir(rootProject.file('samples/src/main/java'))`. Or name it in `sourceReadingTests` or `alwaysFullRun`.
 
 Files that a task makes with the code of a library::
-A generator that declares the library as an input makes every change of that library xref:configuration.adoc#projects[run all tests]. This includes a generator that a library runs from a second jar of its own and a separate compiler that writes a native header for a test. A compiler whose classes the gate compares can make other files too. If a test reads one of those files, reads the result of an undeclared use of the library, or starts an archive that only a test needs, such as `bootJar`, the gate can miss it. For code of the project itself, a generator can have that effect even if it declares its inputs. +
+A generator that declares the library as an input makes every change of that library xref:configuration.adoc#projects[run all tests]. This includes a generator that a library runs from a second jar of its own and a separate compiler that writes a native header for a test. A compiler whose classes the gate compares can make other files too. If a test reads one of those files or the result of an undeclared use of the library, the gate can miss it. The same holds for an application archive such as `bootJar` that only a test needs, whether the test starts it or a generator runs library code from it and the test reads the result. For code of the project itself, a generator can have that effect even if it declares its inputs. +
 *What to do:* add the sources of such a generator to `alwaysFullRun`.
+
+An empty file tree::
+A test can declare a file tree over a directory that a compiler will fill later. If the plan does not wait for the compiler, the tree can still be empty when the gate looks at the inputs. The gate can miss the test. +
+*What to do:* declare the file or directory directly, or let the plan depend on the compiler.
 
 Comments that an annotation processor copies::
 Some annotation processors write text from comments into a resource. The one of Spring Boot puts the description of each configuration property into `META-INF/spring-configuration-metadata.json`. An edit of only the comment changes no class, so it selects nothing, and a test that reads such a text can be missed. That is true of the code of the project and of the libraries that it uses. +
@@ -261,8 +265,12 @@ One gate covers one project, together with the projects that its test tasks use.
 *What to do:* nothing. The plan names the reason.
 
 Files left by disabled tasks::
-If a disabled task in the same build left a file or directory that another task declares as an input, changes in other projects run all tests. An order alone between the tasks is enough. A disabled sources archive that no task needs can stay on disk. +
+If a disabled task left a file or directory that a gated test or a task it needs declares as an input, changes in other projects run all tests. An order alone between the tasks is enough. A disabled sources archive that no task needs can stay on disk. A library can also give `jar` the file name of its disabled `bootJar` when the tests use the jar that `jar` builds. +
 *What to do:* let the producer run or remove its old output.
+
+A compiler outside the graph::
+If only `integrationTest` participates and it uses the classes of `test`, the compiler of `test` can make every edit of a library a full run. This holds even if the gate compares the digest of those classes on the class path. +
+*What to do:* include both test tasks if both should run under the gate.
 
 A library with a compiler that waits for the application::
 The gate needs all classes of a library that the tests use. If a second compiler of that library, for example the one for Groovy, depends on the tests of the application, Gradle reports a circle. +
@@ -273,7 +281,7 @@ A class with another content under the same name, in the project and in a projec
 *What to do:* rename one of the two.
 
 Kotlin::
-Kotlin classes are mapped to their files like other classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test requires all tests. No fixture application covers Kotlin; the tests of this project use generated classes instead.
+Kotlin is unverified. The tests here use generated classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test requires all tests. With `build testGateVerify`, expect a full run after an edit of a Kotlin library whose test compiler reads its main classes.
 
 Granularity::
 Selection works by test class, not by test method.

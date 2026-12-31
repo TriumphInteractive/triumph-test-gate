@@ -2,12 +2,14 @@ package com.triumphinteractive.testgate.gradle.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.triumphinteractive.testgate.gradle.TestLinks;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -41,6 +43,32 @@ class ReadDirectoriesTest {
         assertEquals(Set.of(path("docs")), among("docs/gone/Word.java"));
         // The name of another directory can start with the same letters.
         assertEquals(Set.of(), among("tools-of-others/Word.java", "app/tools/Word.java", "doc"));
+    }
+
+    /** Another project creates its build directory just before the check for a broken link. */
+    @Test
+    void aTaskCreatesAnOutputWhileAnotherLooksAtItsInputs() throws IOException {
+        Path build = directory.resolve("tools/build");
+        Path classes = build.resolve("classes/java/main");
+        Path result = Place.real(classes, path -> {
+            try {
+                return path.toRealPath();
+            } catch (NoSuchFileException missing) {
+                if (path.equals(build)) {
+                    Files.createDirectories(build);
+                }
+                throw missing;
+            }
+        });
+        assertEquals(build.toRealPath().resolve("classes/java/main"), result);
+    }
+
+    @Test
+    void aPathThatStillCannotBeResolvedCountsAsUnknown() throws IOException {
+        Path build = Files.createDirectory(directory.resolve("build"));
+        assertThrows(NoSuchFileException.class, () -> Place.real(build, path -> {
+            throw new NoSuchFileException(path.toString());
+        }));
     }
 
     /** Through a link to the directory, through one inside of an input, and with a link in the place of the directory. */

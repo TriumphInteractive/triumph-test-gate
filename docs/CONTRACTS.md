@@ -3370,9 +3370,18 @@ optional members: `project.dependencyClassDirs` names those of `mainClassDirs` t
 **Words.** *The walk* is every task of this build that a participating test task or a task of this gate depends on, directly or not, and these
 test tasks. A *loose* task is any other task of this build that is scheduled, for example a finalizer or one that must only run in some order, unless it depends on all
 participating test tasks and so comes after them. Nothing tells whether it runs before a test. A loose task that is switched off (`enabled = false`) and has no output in a class or resource
-directory of rule 2 counts as not scheduled, unless an input of a task of the walk or another loose task overlaps an
-existing output of the disabled task. Then it counts as a reader of everything. The tasks of the gate are neither, and those of
+directory of rule 2 counts as not scheduled, unless a reader below has an input that overlaps an existing output
+of the disabled task. Then it counts as a reader of everything. The tasks of the gate are neither, and those of
 an included build are not followed.
+
+For this check and the outputs of loose compilers in rule 3, every task of the walk counts as a reader. Loose tasks
+count too, except the Java and Groovy compilers of source sets and the usual ends of a build in rule 2 (archives,
+tests, start scripts and the tasks that find the main class). So a second application that also uses the library
+can compile, package and test its classes in the same build.
+
+An enabled task can replace a file of a disabled task if it declares the same output path and the plan and the reader
+both depend on it. A shared directory is insufficient. A runtime jar of a covered project that the plan waits for
+counts as replaced for every reader. For example, a library can give `jar` the same file name as its disabled `bootJar`.
 
 - A source set of another project is **covered** if one of its tasks (`classes`, `processResources`, the jar, or a task that writes its
   classes) is a direct build dependency of the class path of a participating test task. Gradle puts the projects that a dependency
@@ -3411,11 +3420,14 @@ application needs a compiled class from the manifest of the application. For a p
    that reads the classes of its own project, and, if the plan does not depend on them, an archive task or a `Test` task of these, `CreateStartScripts`, `ResolveMainClassName`, and the `FindMainClassTask` of Grails.
 3. *A covered source that is read as text.* If a task of the walk or a loose one that is no compiler, or a participating test task, has an input in a source directory of
    a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. A compiler counts too if the sources are of another project than its own.
-   A compiler here and in rule 2 must write to a class directory of the graph. This includes Kotlin and the compilers of Grails views.
+   A compiler here and in rule 2 must write to a class directory of the graph. This includes the compilers of Grails views.
    A separate `JavaCompile` that makes a native header for a test, for example, counts like any generator.
    A complete build also runs the Java and Groovy compilers of source sets outside the graph. They keep the exemption only if they are loose
-   and no other input overlaps any of their outputs, including headers and generated sources. The classes may go to the loose test task of
-   that source set and the Java classes to its loose Groovy compiler. An input that cannot be determined counts as an overlap.
+   and none of the readers above has an input that overlaps any of their outputs, including headers and generated sources.
+   A compiler of a source set outside the graph that a participating test needs counts even when its classes have a digest on
+   the class path, for example the compiler of `test` when only `integrationTest` participates.
+   A Kotlin compiler counts as a compiler only for a class directory of the graph. So with `build testGateVerify`
+   the Kotlin test compiler of a library can make every edit of that library a full run. Kotlin is unverified.
    Two Grails tasks count as compilers too. The tag library index of `GenerateTagLibraryIndexTask` is an input of the Groovy compiler and an entry of the jar.
    Only the page compiler reads the views of `GenerateScaffoldedViewsTask`. For a page class linked to a GSP file by `gsp-class`, selection goes by
    that file (section 6). The other generated classes are compared by their digests.
@@ -3488,8 +3500,11 @@ the covered projects are in the graph already, and every change below their sour
 - a test that reads a source file of an unrelated or covered project as text, with its own code and without a declared input. `sourceReadingTests` and
   `alwaysFullRun` name such files; a declared input of the test task is enough too (rules 3 and 9);
 - a task or build logic that reads such a source file without declaring it, also while the build is configured;
+- a test that declares a file tree over an output of a loose compiler that does not exist yet when the plan looks.
+  The tree is empty then. Name the output file or directory directly or let the plan depend on the compiler;
 - a task that runs code of a covered project without having it among its declared inputs, and writes a file that a test reads, but neither to the class or resource directories nor to the class path. Also one of the tasks that
-  rule 2 leaves out, for example an application archive that a test starts. For code of the project itself, this is true of every task;
+  rule 2 leaves out, for example an application archive that a test starts or that a generator of the application runs the library from.
+  For code of the project itself, this is true of every task;
 - a page or a view template that a task also copies as data, if a test reads that copy: the graph knows only what renders it. The same is true of a page of the project itself. `sourceReadingTests` names such a test;
 - a comment in a source file that an annotation processor copies into a resource in the class directory, for example as the description of a configuration property, if a test reads that resource: the classes are the same.
   The same is true of code of the project itself. An escalation would make each comment in such a class a full run;

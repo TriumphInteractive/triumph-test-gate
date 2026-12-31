@@ -399,6 +399,9 @@ final class DependencyProjects {
         }
         notFollowed.keySet().retainAll(sources.values());
 
+        Set<Task> earlier = closure(scheduled.stream().filter(
+                task -> task instanceof TestGatePlan && task.getProject().equals(project)).toList(), direct);
+        Map<String, Set<Task>> writers = new HashMap<>();
         SortedMap<String, String> built = new TreeMap<>();
         Set<String> code = new TreeSet<>();
         project.getRootProject().getAllprojects().forEach(other -> built.put(
@@ -408,6 +411,10 @@ final class DependencyProjects {
             // A generator of a library can run its own code from a second jar.
             boolean archive = task instanceof AbstractArchiveTask && covered.containsKey(task.getProject());
             for (String output : TaskOutputs.of(task)) {
+                if (task.getEnabled() && scheduled.contains(task) && earlier.contains(task)
+                        && !output.equals(CurrentBuild.UNKNOWN)) {
+                    writers.computeIfAbsent(output, key -> new HashSet<>()).add(task);
+                }
                 if (archive || !Path.of(output).startsWith(directory)) {
                     built.putIfAbsent(output, task.getProject().getPath());
                 }
@@ -430,30 +437,51 @@ final class DependencyProjects {
         Map<String, String> unrelated = unrelated(walk, loose);
         Set<String> directories = new TreeSet<>(sources.keySet());
         directories.addAll(unrelated.keySet());
+        Set<String> ends = new TreeSet<>();
+        Set<Task> compilers = new TreeSet<>();
+        for (Task task : loose) {
+            if (task instanceof AbstractCompile && task.getEnabled() && sourceSetOf(task) != null) {
+                compilers.add(task);
+                ends.add(task.getPath());
+            } else if (endOfBuild(task)) {
+                ends.add(task.getPath());
+            }
+        }
         List<OtherProjects.Output> checked = new ArrayList<>();
+        for (Task compiler : compilers) {
+            for (String output : TaskOutputs.of(compiler)) {
+                directories.add(output);
+                checked.add(new OtherProjects.Output(compiler.getPath(), output, false, ends, Set.of()));
+            }
+        }
+        Set<Task> replacements = new HashSet<>();
         for (Task task : new TreeSet<>(scheduled)) {
             if (!task.getEnabled() && !isOfGate(task)
                     && (!before.contains(task) || !task.getInputs().getHasInputs())) {
                 for (String output : TaskOutputs.of(task)) {
+                    Set<Task> active = writers.getOrDefault(output, Set.of());
+                    // A library can disable bootJar and give jar the same name. The plan waits for that jar.
+                    if (found.jars().containsKey(new File(output))
+                            && active.stream().anyMatch(writer -> writer instanceof AbstractArchiveTask)) {
+                        continue;
+                    }
+                    replacements.addAll(active);
                     directories.add(output);
-                    checked.add(new OtherProjects.Output(task.getPath(), output, true, Set.of()));
+                    checked.add(new OtherProjects.Output(task.getPath(), output, true, ends,
+                            afterWriter(active, before, direct)));
                 }
             }
         }
-        checkLooseCompilers(loose, directories, checked);
         directories.remove(CurrentBuild.UNKNOWN);
-        Set<Task> earlier = closure(scheduled.stream().filter(
-                task -> task instanceof TestGatePlan && task.getProject().equals(project)).toList(), direct);
         List<OtherProjects.Reader> readers = new ArrayList<>();
         for (Task task : before) {
-            if (!task.getInputs().getHasInputs()) {
+            if (!task.getInputs().getHasInputs() && !replacements.contains(task)) {
                 continue;
             }
             String owner = task.getProject().getPath();
             boolean archive = task instanceof AbstractArchiveTask && isKnownType(task);
             // Before the plan, a task that makes a resource can read what these make.
-            boolean harmless = !earlier.contains(task) && (archive || task instanceof Test && isKnownType(task)
-                    || isOneOf(ENDS_OF_A_BUILD, task));
+            boolean harmless = !earlier.contains(task) && endOfBuild(task);
             boolean compiler = compilesInto(task, classes) || isOneOf(GRAILS_GENERATORS, task);
             boolean user = !compiler && !tests.contains(task) && !harmless;
             boolean processors = walk.contains(task) && TaskInputs.processorPath(task) != null;
@@ -542,41 +570,30 @@ final class DependencyProjects {
 
     private static boolean compilesInto(Task task, Set<File> classes) {
         if (task instanceof AbstractCompile compiler) {
-            return classes.contains(compiler.getDestinationDirectory().get().getAsFile());
+            File destination = compiler.getDestinationDirectory().getAsFile().getOrNull();
+            return destination != null && classes.contains(destination);
         }
         return task.getClass().getName().startsWith("org.jetbrains.kotlin.gradle.tasks.")
                 && TaskOutputs.of(task).stream().map(File::new).anyMatch(classes::contains);
     }
 
-    /** A complete build also compiles and runs the tests of the libraries. Check who else reads the outputs. */
-    private static void checkLooseCompilers(Set<Task> loose, Set<String> directories,
-            List<OtherProjects.Output> checked) {
-        for (Task task : loose) {
-            if (!(task instanceof AbstractCompile) || !task.getEnabled()) {
-                continue;
-            }
-            SourceSet sourceSet = sourceSetOf(task);
-            if (sourceSet == null) {
-                continue;
-            }
-            Set<File> classes = sourceSet.getOutput().getClassesDirs().getFiles();
-            Set<String> expected = new TreeSet<>();
-            for (Task other : loose) {
-                if (!other.getProject().equals(task.getProject())) {
-                    continue;
-                }
-                // Groovy compiles against the Java classes of the same source set. Both go to its test task.
-                if (other instanceof Test test && isKnownType(test) && test.getTestClassesDirs().getFiles().equals(classes)
-                        || other instanceof GroovyCompile && sourceSet.equals(sourceSetOf(other))) {
-                    expected.add(other.getPath());
-                }
-            }
-            for (String output : TaskOutputs.of(task)) {
-                directories.add(output);
-                checked.add(new OtherProjects.Output(task.getPath(), output, false,
-                        classes.contains(new File(output)) ? expected : Set.of()));
+    /** Only a dependency puts the writer before the reader for certain. The plan waits for the writers too. */
+    private Set<String> afterWriter(Set<Task> writers, Set<Task> before, Function<Task, Set<Task>> direct) {
+        if (writers.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> result = new TreeSet<>();
+        for (Task reader : before) {
+            if (!Collections.disjoint(closure(direct.apply(reader), direct), writers)) {
+                result.add(reader.getPath());
             }
         }
+        return result;
+    }
+
+    private static boolean endOfBuild(Task task) {
+        return (task instanceof AbstractArchiveTask || task instanceof Test) && isKnownType(task)
+                || isOneOf(ENDS_OF_A_BUILD, task);
     }
 
     /**

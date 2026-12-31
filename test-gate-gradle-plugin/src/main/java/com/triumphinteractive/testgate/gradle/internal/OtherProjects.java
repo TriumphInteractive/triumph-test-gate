@@ -28,11 +28,13 @@ public final class OtherProjects {
     private final ArrayList<Reader> readers;
     private final ArrayList<Output> checked;
 
-    /** What a disabled task left, or what a loose compiler makes for its own tests. */
-    public record Output(String task, String path, boolean disabled, Set<String> expectedReaders) {
+    /** What a disabled task left, or what a loose compiler makes. A second writer can replace a file, not a tree. */
+    public record Output(String task, String path, boolean disabled, Set<String> ends, Set<String> afterWriter) {
         private boolean used(Map<String, TaskInputs.Reads> seen) {
+            boolean replaced = !afterWriter.isEmpty() && Files.isRegularFile(Path.of(path), LinkOption.NOFOLLOW_LINKS);
             return path.equals(CurrentBuild.UNKNOWN) || seen.entrySet().stream().anyMatch(entry ->
-                    !entry.getKey().equals(task) && !expectedReaders.contains(entry.getKey())
+                    !entry.getKey().equals(task) && !ends.contains(entry.getKey())
+                            && !(replaced && afterWriter.contains(entry.getKey()))
                             && entry.getValue().directories().contains(path));
         }
     }
