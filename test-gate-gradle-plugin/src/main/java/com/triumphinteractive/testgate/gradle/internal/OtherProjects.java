@@ -115,7 +115,7 @@ public final class OtherProjects {
                 noteAll(notes, "an annotation processor path has a file that this build makes, and does not declare "
                         + "the task that does, or cannot be read");
             }
-            // Whatever it makes says nothing about the code in it, and nobody knows who finds that and whose code it is.
+            // Whatever it makes says nothing about the code in it. Nobody knows whose code that is and who finds it.
             for (String directory : reads.directories()) {
                 String owner = built.get(directory);
                 boolean own = reader.project().equals(owner);
