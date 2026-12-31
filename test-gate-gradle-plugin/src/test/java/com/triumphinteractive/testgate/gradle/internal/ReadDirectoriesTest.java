@@ -3,11 +3,11 @@ package com.triumphinteractive.testgate.gradle.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.triumphinteractive.testgate.gradle.TestLinks;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -19,7 +19,7 @@ class ReadDirectoriesTest {
     @TempDir
     Path directory;
 
-    private final List<Path> links = new ArrayList<>();
+    private final TestLinks links = new TestLinks();
 
     private String path(String name) {
         return directory.resolve(name).toFile().getAbsolutePath();
@@ -67,25 +67,13 @@ class ReadDirectoriesTest {
         assertEquals(Set.of(path("tools")), among("TOOLS/word.java"));
     }
 
-    /** A junction on Windows, which needs no rights. */
     private void link(String link, String target) throws Exception {
-        if (File.separatorChar == '\\') {
-            Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", path(link), path(target))
-                    .redirectErrorStream(true).start();
-            String output = new String(process.getInputStream().readAllBytes());
-            assertEquals(0, process.waitFor(), output);
-        } else {
-            Files.createSymbolicLink(directory.resolve(link), directory.resolve(target));
-        }
-        links.add(directory.resolve(link));
+        links.add(directory.resolve(link), directory.resolve(target));
     }
 
-    /** Whoever empties the temporary directory must not go through them. */
     @AfterEach
     void removeLinks() throws IOException {
-        for (Path link : links) {
-            Files.delete(link);
-        }
+        links.close();
     }
 
     @Test

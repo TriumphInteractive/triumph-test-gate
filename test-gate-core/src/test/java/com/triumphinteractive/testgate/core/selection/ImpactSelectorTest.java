@@ -117,7 +117,7 @@ class ImpactSelectorTest {
                 new WorkingTree("h", true, List.copyOf(changes), digests, sources, localFiles), weakened,
                 appendOnly, new SelectionPolicy(PolicyRules.load("", Set.of(), List.of(), alwaysFull), ignored, escalateOnBoot,
                         bodyChanges, canaries, readers, ".test-gate/baseline/graph.json"::equals,
-                        path -> path.startsWith("elsewhere/"), path -> path.startsWith("src/main/java/read/")),
+                        path -> path.startsWith("elsewhere/"), change -> change.path().startsWith("src/main/java/read/")),
                 killSwitch, forceFull, shadow, new LibraryAnnotations(List.of(libraries))));
     }
 

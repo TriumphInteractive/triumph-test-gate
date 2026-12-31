@@ -485,7 +485,7 @@ Apply the plugin to each project whose tests you want to select. There is nothin
 [cols="2,3",options="header"]
 |===
 |Where the change is |What happens
-|A project on the class path of a gated test task, also one that it uses only through another project |It selects tests like a change in the project itself. The recording covers the classes of these projects too, whether they come as a jar or as class directories
+|A project on the class path of a gated test task, also one that it uses only through another project |It selects tests like a change in the project itself. The recording covers the classes of these projects too, whether they come as a jar or as class directories. All tests run for a deleted, renamed, or moved source file
 |A `.java` or `.groovy` file in a source directory of a project that no gated test task depends on |No test runs for a new or changed file. All tests run for a deleted, renamed, or moved one
 |Such a file among the tests of a project that is only used as a library |The same
 |Any other file of these projects, such as a resource or a data file |All tests run
@@ -508,9 +508,19 @@ A test that reads such a file without this line xref:known-limitations.adoc#miss
 If the plan can't tell what the code of a library changes, it prints `Note: every change in :lib runs all tests` with the reason:
 
 * An annotation processor uses the library, or an annotation processor path has a file that the build makes without a declared dependency on its task.
-* A task other than a compiler needs the library and writes classes or resources.
-* A task other than a compiler, or a gated test task, has the sources of the library among its inputs, for example `processResources` that copies one. A task that the tests do not depend on, such as a coverage or style report, counts only if something that the tests need reads its result, or if it declares no outputs.
-* The `classes` task of the library needs a gated test task.
+* A task other than a compiler needs the library and writes classes or resources, or it does that with a file that another project builds and does not declare the task.
+* A task other than a compiler, or a gated test task, has the sources of the library among its inputs, for example `processResources` that copies one. This includes tasks that only run in the same build, such as a coverage or style report, `javadoc`, or `sourcesJar`: the plan can't tell whether a test finds the result.
+* Two projects have the same source directory.
+
+If a report causes these full runs, leave it out of the build that runs the gate, or let it depend on the gated tests:
+
+[source,groovy]
+----
+// in the build script of the library
+tasks.named('checkstyleMain') {
+    dependsOn ':app:test'
+}
+----
 
 With isolated projects and with configure on demand, the gate knows nothing about other projects, and every change there runs all tests. The plan says so. The same happens if Gradle fails to answer what the tests depend on: the note then has the error.
 

@@ -1614,7 +1614,7 @@ Order of checks, all collected (do not stop at the first), decision `FULL` if th
 | `KILLSWITCH_ACTIVE` | the kill-switch file exists, also if it cannot be parsed |
 | `BASELINE_MISSING`, `BASELINE_INVALID`, `BASELINE_UNSEALED`, `BASELINE_COMMIT_UNAVAILABLE`, `TOOLCHAIN_MISMATCH` | section 5 |
 | `POLICY_PATH` | a changed path (old or new name) matches a rule; not for a rule of the core or of an adapter if `policy.ignored` names the file and Git does not track it ("Ignored files" below) |
-| `UNMAPPED_FILE` | not ignored, no source file of an unrelated project (section 14), no class of base or head comes from it, and no contributor declared it; or a source of another project that the build does not only compile (section 14); or a `.gitattributes` file in any directory, which no option ignores (section 5) |
+| `UNMAPPED_FILE` | not ignored, no source file of an unrelated project (section 14), no class of base or head comes from it, and no contributor declared it; or a source of another project that the build does not only compile, or that was deleted (section 14); or a `.gitattributes` file in any directory, which no option ignores (section 5) |
 | `UNANALYZABLE_FILE` | a contributor or scanner gave up on it |
 | `TEST_WEAKENED` | only with `enforceAppendOnlyTestEdits`: an existing test source changed in a way that is not append-only, was deleted, or was renamed |
 | `BOOT_METHOD_CHANGED`, `BOOT_SHAPE_CHANGED`, `BOOT_VIEW_CHANGED`, `BOOT_READS_CLASSES` | section 6 (per test task: escalates to `FULL` only when every non-empty task is affected, a task lacks a `bootMethods` entry, or no participating task matches; otherwise selects all tests of the affected tasks) |
@@ -1980,7 +1980,7 @@ optional inputs are `null`. All members are required.
 | Command | Further request members | Writes |
 |---|---|---|
 | `graph` | `gateFiles` [paths], `output` | `graph.json` |
-| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `candidates` {task: [class files]} (what each task looks at, **Changed**), `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output`, optional `unrelatedSourceDirs` and `notFollowedDirs` [paths] (section 14, **New**) | `selection.json`, summary on stdout |
+| `plan` | `mode` (`preflight`, `shadow`, `authoritative`), `forceFull`, `baseRef`, `headGraph`, `baseline` {`coverage`, `graph`, `receipt`, `requireSealed`}, `otherGateFiles` [paths], `toolchain` {string map}, `testTasks` {task: {`discovery` {string map}, `excluded` [classes], `classpath` [entries, see section 10]}}, `candidates` {task: [class files]} (what each task looks at, **Changed**), `testClasspath` {task: [paths]} (optional, section 6 rule 3), `policy` {`alwaysFullRun` [globs], `disabledRules` [ids], `ignored` [globs], `escalateOnBootSetTouch`, `bodyChanges` (`recorded` or `graph`, section 8), `enforceAppendOnlyTestEdits`, `canaries` [classes], `sourceReadingTests` {class: [globs]}, optional `perCallCallbacks` [strings]}, `killSwitch`, `auditLog`, `output`, optional `dependencySourceDirs`, `unrelatedSourceDirs`, and `notFollowedDirs` [paths] (section 14, **New**) | `selection.json`, summary on stdout |
 | `plan` with the optional `startRun` {`directory`} | the same | also `plan.json` in the directory, before `output` (section 13) |
 | `plan` with the optional `repeatRun` (directory) | the same; the kill-switch is the one of `plan.json` there | `selection.json` |
 | `merge` | `headGraph`, `gateFiles` [paths], `shards` (directory), `junitXml` {task: directory}, `testOwners` {task: file}, `recordingId`, optional recording `policy` (below), `executions` {task: file}, `testTasks` as in `plan`, `candidates` {task: [class files]} (what each task looked at before the tests), `toolchain`, `outputCoverage`, `outputGraph`, `outputReceipt` | the baseline |
@@ -3357,10 +3357,10 @@ whole repository are not part of this stage.
 
 No file format changes. The graph, the baseline, and the plan name classes and files as before, and the classes of a
 covered project are production classes like the own ones. Two things are new for whoever reads them: `ignoredChanges` can
-have files that no option names (rule 7), and a class path has names for what a covered project builds (below). So the first plan
-against a baseline of an older version is `FULL` (`TEST_CLASSPATH_CHANGED`) if a test task uses such a project. Requests have three
+have files that no option names (rule 9), and a class path has names for what a covered project builds (below). So the first plan
+against a baseline of an older version is `FULL` (`TEST_CLASSPATH_CHANGED`) if a test task uses such a project. Requests have four
 optional members: `project.dependencyClassDirs` names those of `mainClassDirs` that are of other projects, and a `plan` request has
-`unrelatedSourceDirs` (rule 7) and `notFollowedDirs` (rules 2 and 3).
+`dependencySourceDirs` (rule 8), `unrelatedSourceDirs` (rule 9), and `notFollowedDirs` (rules 2 to 4).
 
 **Words.** *The walk* is every task of this build that a participating test task or a task of this gate depends on, directly or not, and these
 test tasks. A *loose* task is any other task of this build that is scheduled, for example a finalizer or one that must only run in some order, unless it depends on all
@@ -3376,44 +3376,54 @@ an included build are not followed.
 
 **What selects.** The class, source, and resource directories of the covered source sets, the subdirectories of `grails-app` of a
 covered project, and with the Grails adapter its compiled views go into the graph and into the recording, exactly like those
-of the project itself. So sections 4 to 8 hold for a change there, with the exceptions below: a new, changed, or deleted class
+of the project itself. So sections 4 to 8 hold for a change there, with the exceptions below: a new or changed class
 of a library selects by the same edges, recordings, and rules, and a resource that nothing models is
-`UNMAPPED_FILE`. The pages of a covered Grails plugin are not modeled: an edit of one is `UNMAPPED_FILE`. If the manifests of
-compiled pages of two projects name a class for the same page, that of the project with the gate counts, and the request says which one that is.
+`UNMAPPED_FILE`.
+
+The pages in `grails-app/views` of a covered Grails plugin are nodes like those of the application, with the edges and recordings of "Pages (GSP)" in section 6. If the application and a plugin have a page
+of the same path, whatever renders that path is linked to both files: Grails takes the one of the application, and a new or deleted page of the application changes which one that is. A page of the
+application needs a compiled class from the manifest of the application. For a page of a plugin it is the class of that path in the manifests of the covered projects whose
+`SOURCE_CHECKSUM` is that of the file. Without one, the page is `UNANALYZABLE_FILE`.
 
 **What escalates.** In addition to sections 5, 6, and 8:
 
 1. *Everything that is neither covered nor unrelated.* It is unknown (`UNMAPPED_FILE`), as before: a project that is only
    compiled against, an annotation processor, a code generator, one that delivers only an archive of its own, an included build, and every
-   file that is no source file. A source set also stays unknown if its `classes` task needs a participating test task or a
-   task of this gate: the graph waits for that task, so covering it would be a circle. The plan has a note about it.
+   file that is no source file.
 2. *A covered project whose code can change more than classes.* A resource that a task or a processor makes with it looks the same to the graph,
    whatever is in it. So every change below its source directories is `UNMAPPED_FILE`, and `testGatePlan` prints a note with the project and the reason. This holds
-   if the project is needed by an annotation processor of a compiler of the walk, or by a task of the walk that is no compiler (`AbstractCompile`) and
+   if the project is needed by an annotation processor of a compiler of the walk, or by a task of the walk or a loose one that is no compiler (`AbstractCompile`) and
    writes into the class or resource directories of a covered source set or of the project with the gate. The compilers of Kotlin are no `AbstractCompile`, so
    this holds for what a Kotlin project depends on. It holds for every covered project if an annotation processor path has a file in the build directory of a project or among the
-   outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read.
-3. *A covered source that is read as text.* If a task of the walk that is no compiler, or a participating test task, has an input in a source directory of
-   a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. Kotlin's compile tasks count as
-   compilers here. If the inputs of such a task cannot be determined, this holds for all covered projects. A loose task counts too if a task of the walk
-   or a compiler has something of its declared outputs as an input, directly or through other loose tasks, or if it declares no outputs or they cannot be
-   determined. So a coverage or style report about a library does not count, although it reads the sources.
-4. *Build logic, wherever it is.* The core rules for Gradle files, `gradle.properties`, and lock files name files in every directory, so the
+   outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read. It also holds for every covered project if such a task that writes classes or
+   resources has an input in the build directory or among the outputs of the tasks of a covered project other than its own, and the reasons above do not name that project already. So `processResources`
+   with a jar as a plain file and only an order counts.
+3. *A covered source that is read as text.* If a task of the walk or a loose one that is no compiler, or a participating test task, has an input in a source directory of
+   a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. Kotlin's compile tasks and
+   the task of Grails that writes the index of the tag libraries (`GenerateTagLibraryIndexTask`) count as compilers here: the index is an input of the Groovy compiler and an entry of the jar, and the gate compares both results. If the inputs of such a task cannot be determined, this holds for all covered projects. A loose task counts whatever becomes of its result: at the time of the plan, a
+   file tree over an output that is not written yet is empty, so nothing shows who will read it. So a coverage or style report, `javadoc`, or a jar with the sources of a library
+   that runs in the same build makes every change in it a full run, unless the task depends on all participating test tasks. Leave it out of that build, or let it depend on the tests.
+4. *A source directory of two projects.* If a source directory of a covered project is one of another covered project or of the project with the gate, or contains one, or is in one, every
+   change below the source directories of the covered ones is `UNMAPPED_FILE`, with a note: what reads the file for one project says nothing about the other.
+5. *Build logic, wherever it is.* The core rules for Gradle files, `gradle.properties`, and lock files name files in every directory, so the
    build script of a dependency and also that of an unrelated project escalates. `gradle/**`, `buildSrc/**`, and `build-logic/**` in the repository root escalate as
    before.
-5. *Two different classes with one name* in the class directories of the graph fail `testGateGraph`: the graph and the recording know a class by its name
+6. *Two different classes with one name* in the class directories of the graph fail `testGateGraph`: the graph and the recording know a class by its name
    alone. The message names both files. Two equal files are accepted, but then no source file is known for the class, so an edit of either is
    `UNMAPPED_FILE`. This also refuses a test class that replaces a class of a library under its name, which worked while
    the library was only a file on the class path.
-6. *A jar of a covered project with other code than its class directories.* It is an entry with a digest, like a library, so every difference is
+7. *A jar of a covered project with other code than its class directories.* It is an entry with a digest, like a library, so every difference is
    `TEST_CLASSPATH_CHANGED`. The jar of the project itself still fails the run. If a recorded test runs a class that differs from its
    class file, the recording fails as before (section 7).
 
-`policy.ignored` turns off rules 2 and 3 for the files that it names, like every other `UNMAPPED_FILE`.
+8. *A deleted source file of a covered project* is `UNMAPPED_FILE`, also if it was renamed or moved. A task may have read it through a pattern, and then its inputs show nothing of that.
+   For the project with the gate, sections 4 to 6 decide alone, as before.
+
+`policy.ignored` turns off rules 2, 3, 4, and 8 for the files that it names, like every other `UNMAPPED_FILE`.
 
 **What is ignored.**
 
-7. *A new or changed `.java` or `.groovy` file below a source directory of an unrelated source set* is no reason for a full run, unless one of these
+9. *A new or changed `.java` or `.groovy` file below a source directory of an unrelated source set* is no reason for a full run, unless one of these
    holds: a task of the walk or a loose one, also a compiler, has an input in that source directory or one that contains it, or its inputs cannot be determined; the directory contains the directory of a
    project or is in an included build; a core rule or an `alwaysFullRun` path matches the file; a graph models it; or it is in the source inventory of the
    baseline or of this checkout. The rules of the adapters do not apply there, because no participating test runs the code. It still selects through
@@ -3424,18 +3434,21 @@ Every other file of such a project, and every deleted file, runs everything. A d
 A rename is a deletion too. A loose task can run at any time, also between the tests, so it makes its project count as used:
 `testGateVerify` for several projects in one build leaves out less than for one of them.
 
-Inputs and directories are compared as they are written and as real paths, and the links inside of an input directory are followed. So a link, a junction,
-a short name, or another case leads to the same directory. If that fails, for example at a link that leads nowhere, everything counts as read.
+Inputs, outputs, and directories are compared as they are written and as real paths, and the links inside of an input directory are followed. So a link, a junction,
+a short name, or another case leads to the same directory. If that fails, for example at a link that leads nowhere, everything counts as read and as written.
 
 **Class paths.** The names of section 10 with the path of the project in front: `:lib/build:classes/java/main (project)` for a directory, `:lib/lib.jar (project)`
 for a jar whose classes are the compiled ones, and `:lib/lib.jar!<entry> <digest>` for what else is in the jar. A file of the directories that is
 not in the jar, also a class, is `:lib/lib.jar!<entry> absent`. A jar that does not exist is no entry, as for every library: a condition may skip the task that
 builds it if nothing is left of it (section 10).
 
-**When it is found out.** While Gradle puts the task graph together, the plugin finds the covered source sets, because `testGateGraph` depends on their classes, and
-asks the tasks for their dependencies: later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
+**When it is found out.** While Gradle puts the task graph together, the plugin finds the covered source sets, because `testGateGraph` depends on what builds their classes for the class paths, and
+asks the tasks for their dependencies. It adds no `classes` task, which the build may not need and which may come after the tests. That what is on the class path of one participating test task cannot come after another one is no new limit: the plan waits for all these class paths. Later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
 when the task graph is ready, with these answers and with what the graph itself says about the scheduled tasks. A project that a build script added to a class path in between is in the walk then
-and not covered, so it is unknown. The inputs are read when `testGatePlan` runs. The task actions get paths, names, and file collections, never a
+and not covered, so it is unknown. The inputs are read after the tasks that build the class paths of the tests: those of the
+own project by `testGatePlan`, and those of every other project by a task there, `testGateReadInputs-<path of the project with the gate>`, on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet,
+such as the class path of the Groovy compiler, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, every change in a covered project is `UNMAPPED_FILE`, no
+source directory is unrelated, and the note says so. The task actions get paths, names, and file collections, never a
 project or a task, so the configuration cache keeps the result, and a change of
 a build script finds it anew. With isolated projects none of this is allowed, and with configure on demand
 Gradle evaluates the other projects too late for it. Then no other project is covered or unrelated, every change there is `UNMAPPED_FILE`, and
@@ -3445,12 +3458,12 @@ the covered projects are in the graph already, and every change below their sour
 **What a scoped run can miss now**, where the change was a full run before:
 
 - a test that reads a source file of an unrelated or covered project as text, with its own code and without a declared input. `sourceReadingTests` and
-  `alwaysFullRun` name such files; a declared input of the test task is enough too (rules 3 and 7);
+  `alwaysFullRun` name such files; a declared input of the test task is enough too (rules 3 and 9);
 - a task or build logic that reads such a source file without declaring it, also while the build is configured;
-- a deleted source file of a covered project that a task other than a compiler read through a pattern or a directory, if nothing else there is still among its inputs;
 - a task that runs code of a covered project and writes a file that a test reads, but neither to the class or resource directories nor to the class path. The same
   is true of code of the project itself;
-- a loose task that has a source file of a covered project as an input and writes a file that a test reads, if the test task does not declare it as an input;
+- a comment in a source file that an annotation processor copies into a resource in the class directory, for example as the description of a configuration property, if a test reads that resource: the classes are the same.
+  The same is true of code of the project itself. An escalation would make each comment in such a class a full run;
 - a generator inside of a covered project that runs code of the same project and writes resources directly into its output. Also as in the project itself;
 - a gate run in parts whose later builds schedule other tasks of an unrelated project: the plan knows only the build that made it;
 - everything that sections 6 to 8 name as a limit for the code of the project (state in the JVM, reflection, other processes), now for the code of a library, too.

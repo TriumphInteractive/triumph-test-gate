@@ -142,7 +142,7 @@ class RealEngineProjectsTest {
     }
 
     @Test
-    void newAndDeletedClassesOfALibrarySelectTheTestsOfTheirUsers() throws Exception {
+    void aNewClassOfALibrarySelectsTheTestsOfItsUserAndADeletedOneRunsEverything() throws Exception {
         TestProject project = recorded();
         String greeting = project.read(GREETING);
         project.write("lib/src/main/java/lib/Fresh.java", type("lib", "Fresh", "\"new \""));
@@ -151,11 +151,12 @@ class RealEngineProjectsTest {
         scoped(project, "GreetingTest");
         assertTrue(red.getOutput().contains("TEST_FAILED: demo.GreetingTest"), red.getOutput());
 
+        // A task can have read the deleted file through a pattern, and nothing shows that any more.
         Files.delete(directory.resolve("lib/src/main/java/lib/Fresh.java"));
         Files.delete(directory.resolve("lib/src/main/java/lib/Prefix.java"));
         project.write(GREETING, greeting.replace("Prefix.text() + ", ""));
         project.run(VERIFY);
-        scoped(project, "GreetingTest");
+        full(project, "UNMAPPED_FILE");
         assertTrue(project.read("app/build/test-gate/receipt.json").contains("PASSED"));
     }
 

@@ -285,8 +285,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getSelectionFile().set(file("selection.json"));
                         task.getOtherProjects().set(project.provider(others::others));
-                        task.dependsOn((Callable<Object>) this::classpaths);
+                        task.dependsOn((Callable<Object>) this::classpaths, (Callable<Object>) others::lookers);
                     });
+            others.registerLookers(current, task -> task.dependsOn(graph, (Callable<Object>) this::classpaths));
             verify = projectTask("testGateVerify", TestGateVerify.class,
                     "Runs the planned tests, checks that all of them ran and passed, and writes the receipt.", task -> {
                         giveVerdict(task);
@@ -518,7 +519,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
 
         private List<Task> classesTasks() {
             List<Task> result = new ArrayList<>(sources.classesTasks());
-            result.addAll(others.get().classesTasks());
+            result.addAll(others.get().producers());
             return result;
         }
 
@@ -551,7 +552,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 Set<File> plain = new HashSet<>(test.getTestClassesDirs().getFiles());
                 plain.removeAll(known);
                 plain.removeIf(directory -> builders.stream()
-                        .anyMatch(task -> TaskOutputs.areIn(task, Set.of(directory))));
+                        .anyMatch(TaskOutputs.areIn(Set.of(directory))));
                 if (!plain.isEmpty()) {
                     result.addAll(writersBefore(test, plain));
                 }
@@ -570,6 +571,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         /** The tasks that a test task depends on, directly or not, and that write to one of the directories. */
         private Set<Task> writersBefore(Test test, Set<File> directories) {
             Set<Task> result = new HashSet<>();
+            Predicate<Task> writes = TaskOutputs.mayBeIn(directories);
             Set<Task> seen = new HashSet<>(Set.of(test));
             Deque<Task> open = new ArrayDeque<>(seen);
             while (!open.isEmpty()) {
@@ -581,7 +583,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                             || !seen.add(dependency)) {
                         continue;
                     }
-                    if (TaskOutputs.mayBeIn(dependency, directories)) {
+                    if (writes.test(dependency)) {
                         result.add(dependency);
                     }
                     open.add(dependency);
@@ -948,18 +950,19 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             Set<Task> before = isolated ? Set.of() : dependencies(List.of(graph.get()), task -> true).keySet();
             // Includes a shared suite compiled by another project, also behind a task that only depends on others.
             writers.addAll(declaredWriters);
-            before.stream().filter(task -> !(task instanceof EngineTask) && TaskOutputs.areIn(task, outputs))
+            before.stream().filter(task -> !(task instanceof EngineTask)).filter(TaskOutputs.areIn(outputs))
                     .forEach(writers::add);
             if (!isolated) {
                 requireNoLateWriters(planned, before);
             }
+            Predicate<Task> mayWrite = TaskOutputs.mayBeIn(outputs);
             // By name so that no task outside the graph is configured.
             for (String name : project.getTasks().getNames()) {
                 if (!taskGraph.hasTask(project.absoluteProjectPath(name))) {
                     continue;
                 }
                 Task task = project.getTasks().getByName(name);
-                if (!(task instanceof EngineTask) && TaskOutputs.mayBeIn(task, outputs)) {
+                if (!(task instanceof EngineTask) && mayWrite.test(task)) {
                     if (!isolated && !before.contains(task)) {
                         throw new GradleException(task.getPath() + " writes to the classes or resources of " + project
                                 + ", but the test gate cannot know when. Let the classes task of the source set "
@@ -991,10 +994,9 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         /** Tasks of this project are checked by name. These are the others, for example of an included build. */
         private void requireNoLateWriters(List<Test> planned, Set<Task> before) {
             for (Test test : planned) {
-                Set<File> directories = test.getTestClassesDirs().getFiles();
+                Predicate<Task> writes = TaskOutputs.areIn(test.getTestClassesDirs().getFiles());
                 for (Task task : dependencies(List.of(test), task -> true).keySet()) {
-                    if (!before.contains(task) && !task.getProject().equals(project)
-                            && TaskOutputs.areIn(task, directories)) {
+                    if (!before.contains(task) && !task.getProject().equals(project) && writes.test(task)) {
                         throw new GradleException(taskName(task) + " writes to the classes of " + test.getPath()
                                 + ", but testGateGraph does not wait for it. " + DECLARE_PRODUCER);
                     }
@@ -1010,7 +1012,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             for (Test test : testTasks()) {
                 List<String> unknown = test.getTestClassesDirs().getFiles().stream()
                         .filter(directory -> writers.stream()
-                                .noneMatch(task -> TaskOutputs.areIn(task, Set.of(directory))))
+                                .noneMatch(TaskOutputs.areIn(Set.of(directory))))
                         .map(File::getAbsolutePath).sorted().toList();
                 if (!unknown.isEmpty()) {
                     unknownProducers.put(test.getPath(), unknown);

@@ -73,6 +73,20 @@ class UnrelatedFilesTest {
         assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(plan(UNRELATED, "tool/src/main/java")));
     }
 
+    /** The graph knows who used the class, and not who read the file. */
+    @Test
+    void aDeletedSourceFileOfADependencyRunsEverything() throws Exception {
+        String member = "dependencySourceDirs";
+        project.repo.write("tool/src/main/java/t/New.java", "package t; class New { }\n");
+        assertEquals(EngineProject.codes(plan(UNRELATED, "elsewhere")), EngineProject.codes(plan(member, "tool/src")));
+        project.repo.delete("tool/src/main/java/t/New.java");
+        project.repo.delete("tool/src/main/java/t/Tool.java");
+        Map<String, Object> selection = plan(member, "tool/src/main/java");
+        assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection));
+        assertTrue(selection.get("escalations").toString().contains("which leaves no trace of the file"),
+                selection.toString());
+    }
+
     @Test
     void anEditBelowADirectoryThatCannotBeFollowedRunsEverything() throws Exception {
         assertEquals(List.of(), EngineProject.codes(plan("notFollowedDirs", "tool/src/main/java")));

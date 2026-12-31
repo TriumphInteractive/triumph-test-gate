@@ -192,9 +192,10 @@ public abstract class TestGatePlan extends ProjectEngineTask {
         if (getRepeatedRun().isPresent()) {
             request.put("repeatRun", Json.path(getRepeatedRun().get().getAsFile()));
         }
-        OtherProjects.Answer others = getOtherProjects().get().ask();
+        OtherProjects.Answer others = getOtherProjects().get().ask(getCurrentBuild().get().inputsSeen());
         putDirectories(request, "unrelatedSourceDirs", others.unrelatedDirs());
         putDirectories(request, "notFollowedDirs", others.notFollowedDirs());
+        putDirectories(request, "dependencySourceDirs", others.sourceDirs());
         others.notes().forEach((project, reason) -> getLogger().lifecycle(
                 "Note: every change in {} runs all tests: {}.", project, reason));
         request.put("output", path(getSelectionFile()));

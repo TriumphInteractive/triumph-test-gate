@@ -81,6 +81,7 @@ public abstract class CurrentBuild
     private final Set<String> comparedSetups = ConcurrentHashMap.newKeySet();
     private final Map<String, RuntimeException> stopped = new ConcurrentHashMap<>();
     private final Set<String> gatedTests = ConcurrentHashMap.newKeySet();
+    private final Map<String, TaskInputs.Seen> inputsSeen = new ConcurrentHashMap<>();
     private volatile boolean verdict;
     private volatile boolean taskFailed;
 
@@ -94,6 +95,15 @@ public abstract class CurrentBuild
     public static void observe(Task task, String name, Provider<CurrentBuild> service) {
         task.usesService(service);
         task.onlyIf("the test gate observes this task", new Observer(name, service));
+    }
+
+    /** What the tasks of another project read that can run before the tests. */
+    public void inputsSeen(String project, TaskInputs.Seen seen) {
+        inputsSeen.put(project, seen);
+    }
+
+    public Map<String, TaskInputs.Seen> inputsSeen() {
+        return inputsSeen;
     }
 
     /**

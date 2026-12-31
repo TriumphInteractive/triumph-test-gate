@@ -4,7 +4,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -26,9 +25,6 @@ final class ReadDirectories {
     }
 
     /**
-     * Compares the paths as they are written and the places that they lead to: a link, another case, or a short name
-     * can stand for the same file.
-     *
      * @param directories absolute paths
      * @param inputs      files and directories. Asking for them can fail, for example if a task has yet to make them
      * @return the directories that an input is in or that an input contains, or all of them if that is not known
@@ -39,10 +35,9 @@ final class ReadDirectories {
             return result;
         }
         try {
-            Map<String, List<Path>> places = new TreeMap<>();
+            Map<String, Place> places = new TreeMap<>();
             for (String directory : directories) {
-                Path path = Path.of(directory).normalize();
-                places.put(directory, List.of(path, real(path)));
+                places.put(directory, Place.of(Path.of(directory)));
             }
             Deque<Path> open = new ArrayDeque<>();
             for (File input : inputs) {
@@ -54,9 +49,10 @@ final class ReadDirectories {
                 if (!seen.add(path)) {
                     continue;
                 }
-                Path real = real(path);
-                places.forEach((directory, names) -> {
-                    if (names.stream().anyMatch(name -> overlap(path, name) || overlap(real, name))) {
+                Place place = Place.of(path);
+                Path real = place.real();
+                places.forEach((directory, other) -> {
+                    if (place.overlaps(other)) {
                         result.add(directory);
                     }
                 });
@@ -68,20 +64,6 @@ final class ReadDirectories {
             result.addAll(directories);
         }
         return result;
-    }
-
-    private static boolean overlap(Path one, Path other) {
-        return one.startsWith(other) || other.startsWith(one);
-    }
-
-    /** Also for a file that does not exist: the place where it would be. */
-    private static Path real(Path path) throws IOException {
-        for (Path there = path; there != null; there = there.getParent()) {
-            if (Files.exists(there, LinkOption.NOFOLLOW_LINKS)) {
-                return there.toRealPath().resolve(there.relativize(path));
-            }
-        }
-        return path;
     }
 
     /** The links below a directory. What is behind them is part of the input too. */

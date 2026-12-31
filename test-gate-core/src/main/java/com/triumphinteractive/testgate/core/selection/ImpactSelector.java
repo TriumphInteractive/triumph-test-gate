@@ -396,9 +396,12 @@ public final class ImpactSelector {
                         + "file the same after such a change.";
             } else if (change.status() == Status.DELETED && headSources.contains(path)) {
                 problem = path + " was deleted, but compiled classes still come from it.";
-            } else if (input.policy().notFollowed().test(path) && !explained.contains(path)) {
+            } else if (input.policy().notFollowed().test(change) && !explained.contains(path)) {
                 if (matches(userIgnored, path)) {
                     ignoredChanges.add(path);
+                } else if (change.status() == Status.DELETED) {
+                    problem = path + " was deleted. It belongs to another project, and a task that did more than "
+                            + "compile it can have named a pattern, which leaves no trace of the file.";
                 } else {
                     problem = path + " changed. The build does more with the sources of that project than compile them, "
                             + "so it is not known what uses the change. The output of testGatePlan has a note that "

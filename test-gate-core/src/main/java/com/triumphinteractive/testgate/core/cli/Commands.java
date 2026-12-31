@@ -28,6 +28,7 @@ import com.triumphinteractive.testgate.core.receipt.RunReceipt;
 import com.triumphinteractive.testgate.core.receipt.RunVerifier;
 import com.triumphinteractive.testgate.core.receipt.Seal;
 import com.triumphinteractive.testgate.core.selection.BodyChanges;
+import com.triumphinteractive.testgate.core.selection.ChangedFile;
 import com.triumphinteractive.testgate.core.selection.GitRepository;
 import com.triumphinteractive.testgate.core.graph.DependencyGraph;
 import com.triumphinteractive.testgate.core.graph.FileContent;
@@ -138,6 +139,7 @@ final class Commands {
         Path repeatedRun = request.has("repeatRun") ? Request.path(request, "repeatRun") : null;
         List<Path> unrelatedDirs = Request.optionalPaths(request, "unrelatedSourceDirs");
         List<Path> notFollowedDirs = Request.optionalPaths(request, "notFollowedDirs");
+        List<Path> dependencySourceDirs = Request.optionalPaths(request, "dependencySourceDirs");
         Path output = Request.path(request, "output");
         request.end();
         if (!MODES.contains(mode)) {
@@ -157,6 +159,8 @@ final class Commands {
         // Anything else in these directories, such as a data file, can be read by whoever finds it.
         Predicate<String> unrelated = paths.below(unrelatedDirs).and(
                 path -> path.endsWith(".java") || path.endsWith(".groovy"));
+        Predicate<String> notFollowed = paths.below(notFollowedDirs);
+        Predicate<String> ofDependencies = paths.below(dependencySourceDirs);
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
@@ -183,7 +187,8 @@ final class Commands {
                     new SelectionPolicy(
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles, unrelated,
-                            paths.below(notFollowedDirs)),
+                            change -> notFollowed.test(change.path()) || change.status() == ChangedFile.Status.DELETED
+                                    && ofDependencies.test(change.path())),
                     switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
         SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),

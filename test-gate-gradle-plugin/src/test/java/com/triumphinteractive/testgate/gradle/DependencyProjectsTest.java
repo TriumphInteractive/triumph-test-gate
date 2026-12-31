@@ -137,6 +137,7 @@ class DependencyProjectsTest {
         assertEquals(UNRELATED, unrelated(project));
         // The compilers read the sources of the libraries, and that is no reason.
         assertEquals(List.of(), notFollowed(project));
+        assertEquals(LIBRARIES, planned(project, "dependencySourceDirs"));
         assertFalse(result.getOutput().contains("Note: every change in"), result.getOutput());
 
         // The recorder needs the same class directories, and a test task then waits for the graph of them.
@@ -153,6 +154,37 @@ class DependencyProjectsTest {
         assertEquals(ALL, layout(project, "plan", "mainClassDirs"));
         assertEquals(List.of(":lib/build:classes/java/main (project)", ":base/build:classes/java/main (project)"),
                 classPath(project));
+    }
+
+    /**
+     * In a parallel build only a task of the same project may resolve a configuration. The Groovy compiler makes a new
+     * one, like this, whenever somebody asks for its inputs.
+     */
+    @Test
+    void aParallelBuildReadsTheInputsOfOtherProjects() {
+        TestProject project = build("");
+        project.write("gradle.properties", "org.gradle.parallel=true\n");
+        project.append("lib/build.gradle", """
+                compileJava.inputs.files({
+                    configurations.detachedConfiguration(dependencies.project(path: ':base'))
+                } as java.util.concurrent.Callable)
+                """);
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(List.of(), notFollowed(project), result.getOutput());
+        assertEquals(UNRELATED, unrelated(project));
+        assertFalse(result.getOutput().contains("Note: every change in"), result.getOutput());
+
+        // Without the answer of a project, its tasks may read everything.
+        project.append("lib/build.gradle", "tasks.named { it == 'testGateReadInputs-app' }.configureEach { "
+                + "enabled = !project.hasProperty('blind') }\n");
+        result = project.run(VERIFY, "-Pblind");
+        assertEquals(List.of(), unrelated(project));
+        assertTrue(notFollowed(project).containsAll(LIBRARIES), result.getOutput());
+        assertTrue(result.getOutput().contains("Note: every change in :base runs all tests: the task that looks at "
+                + "what the tasks of :lib read did not run."), result.getOutput());
+
+        project.withoutConfigurationCache().run(VERIFY);
+        assertEquals(List.of(), notFollowed(project));
     }
 
     /** A new dependency is another task graph: the configuration cache must not keep the old answer. */
@@ -243,25 +275,22 @@ class DependencyProjectsTest {
     }
 
     /**
-     * A report about the sources of a library changes nothing that a test can find, and one that needs the tests comes
-     * after them. It is another matter if the tests read what the task makes, or if nobody knows what that is.
+     * Nothing tells when such a report runs and who finds its result, for example through a file tree over an output
+     * that is still empty when the plan is made. One that needs the tests comes after them.
      */
     @ParameterizedTest
-    @CsvSource({"false, , ", "true, , inputs.dir('../lib/build/report')", "true, -outputs, ", "false, -outputs, late"})
-    void aLooseTaskThatReadsSourcesCountsIfTheTestsCanFindItsResult(boolean counts, String without, String test) {
-        boolean late = "late".equals(test);
-        TestProject project = build(test == null || late ? ""
-                : "test { " + test + "; mustRunAfter ':lib:report' }\n");
+    @CsvSource({"true, ''", "false, dependsOn ':app:test'"})
+    void aLooseTaskThatReadsSourcesCountsUnlessItWaitsForTheTests(boolean counts, String order) {
+        TestProject project = build("");
         project.append("lib/build.gradle", """
                 compileJava.finalizedBy tasks.register('report') {
                     inputs.dir('src/main/java')
-                    %s
+                    outputs.dir(layout.buildDirectory.dir('report'))
                     %s
                     def report = layout.buildDirectory.file('report/index.txt')
-                    doLast { report.get().asFile.tap { parentFile.mkdirs() }.text = 'report' }
+                    doLast { report.get().asFile.text = 'report' }
                 }
-                """.formatted(without == null ? "outputs.dir(layout.buildDirectory.dir('report'))" : "",
-                late ? "dependsOn ':app:test'" : ""));
+                """.formatted(order));
         BuildResult result = project.runTwice(VERIFY);
         assertEquals(counts ? List.of("lib/src/main/java") : List.of(), notFollowed(project));
         assertEquals(counts, result.getOutput().contains(
@@ -277,7 +306,9 @@ class DependencyProjectsTest {
                     + "| :app:processResources needs it and writes classes or resources",
             "compileJava { mustRunAfter ':lib:jar'; "
                     + "options.annotationProcessorPath = files('../lib/build/libs/lib.jar') } "
-                    + "| an annotation processor path has a file that this build makes"})
+                    + "| an annotation processor path has a file that this build makes",
+            "processResources { mustRunAfter ':lib:jar'; from '../lib/build/libs/lib.jar' } "
+                    + "| :app:processResources reads what another project builds"})
     void aProjectThatCanChangeResourcesIsNotFollowed(String script, String reason) {
         TestProject project = build(script + "\n");
         BuildResult result = project.runTwice(VERIFY);
@@ -299,17 +330,52 @@ class DependencyProjectsTest {
                 + "its sources."), result.getOutput());
     }
 
-    /** The tests need the compiler of the library only, so waiting for all of its classes would be a circle. */
+    /** Every Grails plugin has this task. What the tests find of it is in the jar, which the gate compares. */
     @Test
-    void aLibraryWhoseClassesTaskNeedsTheTestsIsNotCovered() {
+    void theTagLibraryIndexOfGrailsIsNoOtherReader() {
+        TestProject project = build("");
+        project.write("buildSrc/src/main/java/org/grails/gradle/plugin/views/gsp/GenerateTagLibraryIndexTask.java", """
+                package org.grails.gradle.plugin.views.gsp;
+                public abstract class GenerateTagLibraryIndexTask extends org.gradle.api.DefaultTask { }
+                """);
+        project.append("lib/build.gradle", """
+                def index = tasks.register('index', org.grails.gradle.plugin.views.gsp.GenerateTagLibraryIndexTask) {
+                    def file = layout.buildDirectory.file('index/tags.properties')
+                    inputs.dir('src/main/java')
+                    outputs.file(file)
+                    doLast { file.get().asFile.text = 'tags=stars' }
+                }
+                jar.from(index)
+                """);
+        project.runTwice(VERIFY);
+        assertEquals(List.of(), notFollowed(project));
+        assertTrue(classPath(project).contains(":lib/lib.jar!tags.properties"), classPath(project).toString());
+    }
+
+    /** The tests need the compiler of the library only, so the gate must not wait for more than that. */
+    @ParameterizedTest
+    @ValueSource(strings = {"classes.dependsOn ':app:test'", "classes.mustRunAfter ':app:test'",
+            "jar.mustRunAfter ':app:test'"})
+    void aLibraryTaskAfterTheTestsThatTheyDoNotNeedIsNoCircle(String script) {
         TestProject project = build(CLASS_DIRECTORIES);
-        project.append("lib/build.gradle", "classes.dependsOn ':app:test'\n");
-        BuildResult result = project.runTwice(VERIFY);
-        assertEquals(List.of("app/build/classes/java/main", "base/build/classes/java/main"),
-                layout(project, "plan", "mainClassDirs"));
-        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: :lib:classes needs "),
-                result.getOutput());
+        project.append("lib/build.gradle", script + "\n");
+        project.runTwice(VERIFY);
+        assertEquals(ALL, layout(project, "plan", "mainClassDirs"));
+        assertEquals(List.of(), notFollowed(project));
         project.runTwice(MERGE, COLLECT);
+    }
+
+    /** What reads the file for one of them decides nothing about the other. */
+    @Test
+    void projectsThatShareASourceDirectoryAreNotFollowed() {
+        TestProject project = build("");
+        project.write("common/Shared.java", "class Shared { }\n");
+        project.append("lib/build.gradle", "sourceSets.main.java.srcDir '../common'\n");
+        project.append("base/build.gradle", "sourceSets.main.java.srcDir '../common'\n");
+        BuildResult result = project.runTwice(VERIFY);
+        assertEquals(List.of("base/src/main/java", "common", "lib/src/main/java"), notFollowed(project));
+        assertTrue(result.getOutput().contains("Note: every change in :lib runs all tests: it shares sources with "
+                + ":base."), result.getOutput());
     }
 
     /** The compiler puts constants of it into the classes, so it matters, but no test runs its code. */

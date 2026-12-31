@@ -18,6 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
 /** One covered project {@code :lib} and the sources of the unrelated {@code :tools}. */
 class OtherProjectsTest {
 
+    private static final List<String> SOURCES = List.of("lib/src", "tools/src");
+
     @TempDir
     Path directory;
 
@@ -38,9 +40,19 @@ class OtherProjectsTest {
     }
 
     private OtherProjects.Answer ask(FileCollection compilers, FileCollection readers, FileCollection processors) {
-        return new OtherProjects(Map.of(), Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(path("tools/src")),
-                compilers, Map.of(":app:processResources", readers), Map.of(), processors,
-                Set.of(path("lib/build/libs/declared.jar")), Set.of(path("lib/build"), path("app/build"))).ask();
+        TaskInputs inputs = new TaskInputs(SOURCES.stream().map(this::path).toList(),
+                Set.of(path("lib/build"), path("app/build")), compilers, Map.of(":app:processResources", readers),
+                Set.of(), processors, Set.of(path("lib/build/libs/declared.jar")));
+        OtherProjects.Answer own = others(Map.of(), Map.of(":app", inputs)).ask(Map.of());
+        // It makes no difference which project the tasks belong to.
+        assertEquals(own, others(Map.of(), Map.of(":tools", inputs)).ask(Map.of(":tools", inputs.look())));
+        return own;
+    }
+
+    private OtherProjects others(Map<String, String> writers, Map<String, TaskInputs> inputs) {
+        return new OtherProjects(Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(path("tools/src")), writers,
+                Map.of(path("lib/build"), ":lib", path("lib/custom"), ":lib", path("app/build"), ":app",
+                        path("tools/build"), ":tools"), ":app", inputs);
     }
 
     private void assertNotFollowed(boolean expected, OtherProjects.Answer answer) {
@@ -65,25 +77,32 @@ class OtherProjectsTest {
         assertEquals(Map.of(":lib", ":app:processResources reads its sources"), answer.notes());
     }
 
-    /** {@code :lib:report} reads the sources, and the tests do not depend on it. {@code :lib:pack} is like it. */
-    private OtherProjects.Answer askLoose(List<String> outputs, FileCollection compilers, FileCollection pack,
-            FileCollection test) {
-        return new OtherProjects(Map.of(), Map.of(path("lib/src"), ":lib"), Map.of(), Set.of(), compilers,
-                Map.of(":lib:report", files("lib/src"), ":lib:pack", pack, ":app:test", test),
-                Map.of(":lib:report", outputs.stream().map(this::path).toList(),
-                        ":lib:pack", List.of(path("lib/pack"))),
-                files(), Set.of(), Set.of()).ask();
+    /** Such a task writes classes or resources, and nothing says whose code the file has. */
+    @Test
+    void anUndeclaredUseOfWhatAnotherProjectBuildsIsAReason() {
+        assertNotFollowed(true, askWriter(":app", "lib/build/libs/lib.jar"));
+        assertNotFollowed(true, askWriter(":app", "lib/custom"));
+        assertNotFollowed(false, askWriter(":app", "app/build/generated"));
+        assertNotFollowed(false, askWriter(":app", "tools/build/tool.txt"));
+        assertNotFollowed(false, askWriter(":lib", "lib/build/libs/lib.jar"));
+        // Another task may read it: only this one changes what the tests find.
+        assertNotFollowed(false, ask(files(), files("lib/build/libs/lib.jar"), files()));
     }
 
+    private OtherProjects.Answer askWriter(String owner, String input) {
+        TaskInputs inputs = new TaskInputs(SOURCES.stream().map(this::path).toList(),
+                Set.of(path("lib/build"), path("lib/custom"), path("app/build"), path("tools/build")), files(),
+                Map.of(":x:write", files(input)), Set.of(":x:write"), files(), Set.of());
+        return others(Map.of(":x:write", owner), Map.of(":app", inputs)).ask(Map.of());
+    }
+
+    /** For example if somebody excludes the task that looks at them. */
     @Test
-    void aReaderThatTheTestsDoNotDependOnCountsIfSomethingCanReachThem() {
-        List<String> report = List.of("lib/report");
-        assertNotFollowed(false, askLoose(report, files(), files(), files()));
-        assertNotFollowed(false, askLoose(report, files(), files("lib/report"), files()));
-        assertNotFollowed(true, askLoose(report, files(), files("lib/report"), files("lib/pack")));
-        assertNotFollowed(true, askLoose(report, files(), files(), files("lib/report/index.txt")));
-        assertNotFollowed(true, askLoose(report, files("lib"), files(), files()));
-        assertNotFollowed(true, askLoose(List.of(), files(), files(), files()));
+    void whatNobodyLookedAtIsAReason() {
+        TaskInputs inputs = new TaskInputs(Set.of(), Set.of(), files(), Map.of(), Set.of(), files(), Set.of());
+        OtherProjects.Answer answer = others(Map.of(), Map.of(":app", inputs, ":tools", inputs)).ask(Map.of());
+        assertNotFollowed(true, answer);
+        assertEquals(Set.of(), answer.unrelatedDirs());
     }
 
     /** A plain file that this build makes does not say which project it is made from. */

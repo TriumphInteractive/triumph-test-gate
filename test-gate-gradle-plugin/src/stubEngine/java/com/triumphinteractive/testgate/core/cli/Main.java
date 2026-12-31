@@ -273,6 +273,7 @@ public final class Main {
         if (command.equals("plan")) {
             optionalDirectories(present, "unrelatedSourceDirs");
             optionalDirectories(present, "notFollowedDirs");
+            optionalDirectories(present, "dependencySourceDirs");
         }
         keys(present, all);
         require(CanonicalJson.number(request.get("schemaVersion"), "schemaVersion") == 1, "schemaVersion");
