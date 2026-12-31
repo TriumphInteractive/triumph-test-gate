@@ -77,3 +77,12 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 - [ ] [COMPATIBILITY.md](../COMPATIBILITY.md) lists the verified combinations
 - [ ] Clean-room audit: no private names, hosts, code, or dependencies
 - [ ] Accounts, environments, and secrets, then the steps of [RELEASING.md](../RELEASING.md)
+
+## Potential 0.2.0 Candidates (Not Guaranteed)
+
+Deferred beyond 0.1.0 until real-world CI usage justifies the added complexity and review surface:
+
+- **Named project groups (multi-project CI ergonomics):** optional aggregate layer grouping subprojects into named CI buckets with group-scoped baselines, receipts, cross-group file isolation, and combined summaries (for large 10+ to 100+ subproject builds).
+- **Graph reuse when bytecode has not changed:** avoid rebuilding `graph.json` from scratch when no compiled class or resource changed.
+- **Narrower `<clinit>` / static initializer handling:** investigate whether safe static-initializer changes can be narrowed without risking missed tests across shared JVMs.
+- **Explicit non-goal:** tracing coverage inside Gradle TestKit daemons or spawned child JVMs. Keep existing fail-closed `ProcessStarters` detection, separate `Test` tasks, and `policy.canaries` instead.
