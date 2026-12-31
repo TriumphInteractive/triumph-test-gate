@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -258,6 +260,57 @@ class GrailsGraphContributorTest {
         assertEquals(Set.of(), app.unanalyzable());
         assertTrue(app.graph().edges().contains(new Edge("class:gsp_shared__row_gsp",
                 "file:grails-app/views/shared/_row.gsp", "gsp-class")), app.graph().edges().toString());
+    }
+
+    /** Also if a plugin has compiled the same text under the name, the page of the application was not compiled. */
+    @Test
+    void aCompiledPageOfAPluginIsNoneOfTheApplication() throws IOException {
+        Path root = directory.toRealPath();
+        for (boolean manifest : List.of(true, false)) {
+            SyntheticApp app = new SyntheticApp(root.resolve("app" + manifest))
+                    .pluginPage("one", "shared/_row", "<li>row</li>");
+            Path page = root.resolve("app" + manifest + "/grails-app/views/shared/_row.gsp");
+            Files.createDirectories(page.getParent());
+            Files.writeString(page, "<li>row</li>");
+            if (!manifest) {
+                app.withoutManifest();
+            }
+            assertEquals(Map.of("grails-app/views/shared/_row.gsp", manifest ? "The page has no precompiled class"
+                    : "No gsp/views.properties in the production class directories"),
+                    app.build().graph().unanalyzableFiles());
+        }
+    }
+
+    /**
+     * A tag library names the template, and Grails takes the one of the application if there is one, so both are linked.
+     * Of the two plugins with a page of this name, each one gets the class that was compiled from it.
+     */
+    @Test
+    void pagesOfPluginsAreLinkedLikeThoseOfTheApplication() throws IOException {
+        Path root = directory.toRealPath();
+        SyntheticApp app = new SyntheticApp(root);
+        for (String plugin : List.of("one", "two")) {
+            app.pluginPage(plugin, "shared/_row", "<li>" + plugin + "</li><g:render template=\"/shared/cell\"/>");
+        }
+        app.pluginPage("one", "shared/_cell", "<b>cell</b>");
+        app.page("shared/_row", "<li>row</li>").artefact("TagLib", "RowTagLib",
+                "def row = { out << render(template: '/shared/row') }").build();
+        assertEquals(Set.of(), app.unanalyzable());
+        for (String project : List.of("", "one/", "two/")) {
+            String file = "file:" + project + "grails-app/views/shared/_row.gsp";
+            assertTrue(app.graph().edges().stream().anyMatch(edge -> edge.source().startsWith("class:app/RowTagLib")
+                    && edge.target().equals(file) && edge.kind().equals("renders")), app.graph().edges().toString());
+            List<String> classes = app.graph().edges().stream().filter(edge -> edge.target().equals(file)
+                    && edge.kind().equals("gsp-class")).map(Edge::source).toList();
+            assertEquals(List.of(project.isEmpty() ? "class:gsp_shared__row_gsp"
+                    : "class:gsp_" + project.replace("/", "") + "_shared__row_gsp"), classes);
+        }
+        assertTrue(app.graph().edges().contains(new Edge("file:two/grails-app/views/shared/_row.gsp",
+                "file:one/grails-app/views/shared/_cell.gsp", "renders")), app.graph().edges().toString());
+
+        SyntheticApp stale = new SyntheticApp(root.resolve("stale")).pluginPage("one", "row", "<li>row</li>");
+        Files.writeString(root.resolve("stale/one/grails-app/views/row.gsp"), "<li>changed</li>");
+        assertEquals(Set.of("one/grails-app/views/row.gsp"), stale.build().unanalyzable());
     }
 
     @Test

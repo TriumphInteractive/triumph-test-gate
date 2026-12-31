@@ -35,10 +35,17 @@ final class SyntheticApp {
     private final List<Path> testSources = new ArrayList<>();
     private final List<Path> javaSources = new ArrayList<>();
     private final Map<String, String> pages = new TreeMap<>();
+    private final Map<String, Map<String, String>> pluginPages = new TreeMap<>();
+    private boolean withoutManifest;
     private DependencyGraph graph;
 
     SyntheticApp(Path root) {
         this.root = root;
+    }
+
+    SyntheticApp withoutManifest() {
+        withoutManifest = true;
+        return this;
     }
 
     /** Adds a class directory of a project that the application depends on. */
@@ -86,11 +93,24 @@ final class SyntheticApp {
         write("grails-app/views/" + view + ".gsp", text);
         String name = "gsp_" + view.replaceAll("\\W", "_") + "_gsp";
         pages.put(view, name);
-        String checksum = Digests.sha256(text.getBytes(StandardCharsets.UTF_8));
-        mainSources.add(write("build/page-sources/" + name + ".groovy", "class " + name
-                + " {\nstatic final String SOURCE_CHECKSUM = '" + checksum + "'\n"
-                + (type == null ? "" : "app." + type + " used\n") + "}\n"));
+        mainSources.add(pageClass(name, text, type));
         return this;
+    }
+
+    /** @param plugin directory of a project that the application depends on */
+    SyntheticApp pluginPage(String plugin, String view, String text) throws IOException {
+        write(plugin + "/grails-app/views/" + view + ".gsp", text);
+        String name = "gsp_" + plugin + "_" + view.replaceAll("\\W", "_") + "_gsp";
+        pageClass(name, text, null);
+        pluginPages.computeIfAbsent(plugin, key -> new TreeMap<>()).put(view, name);
+        return this;
+    }
+
+    private Path pageClass(String name, String text, String type) throws IOException {
+        String checksum = Digests.sha256(text.getBytes(StandardCharsets.UTF_8));
+        return write("build/page-sources/" + name + ".groovy", "class " + name
+                + " {\nstatic final String SOURCE_CHECKSUM = '" + checksum + "'\n"
+                + (type == null ? "" : "app." + type + " used\n") + "}\n");
     }
 
     SyntheticApp page(String view, String text) throws IOException {
@@ -118,10 +138,18 @@ final class SyntheticApp {
             }
         }
         compile(testSources, test, List.of(stubs, main));
-        StringBuilder manifest = new StringBuilder();
-        pages.forEach((view, name) -> manifest.append("/WEB-INF/grails-app/views/").append(view).append(".gsp=")
-                .append(name).append('\n'));
-        write("build/classes/groovy/main/gsp/views.properties", manifest.toString());
+        if (!withoutManifest) {
+            manifest(main, pages);
+        }
+        List<Path> otherViews = new ArrayList<>();
+        for (Map.Entry<String, Map<String, String>> plugin : pluginPages.entrySet()) {
+            Path classes = root.resolve(plugin.getKey() + "/build/gsp-classes");
+            compile(plugin.getValue().values().stream()
+                    .map(name -> root.resolve("build/page-sources/" + name + ".groovy")).toList(), classes, List.of());
+            manifest(classes, plugin.getValue());
+            other(classes);
+            otherViews.add(root.resolve(plugin.getKey() + "/grails-app/views"));
+        }
         SortedMap<String, List<Path>> tests = new TreeMap<>(Map.of(":test", List.of(test)));
         List<Path> mainClassDirs = new ArrayList<>(List.of(main));
         mainClassDirs.addAll(otherClassDirs);
@@ -129,10 +157,17 @@ final class SyntheticApp {
                 List.of(root.resolve("grails-app/controllers"), root.resolve("grails-app/services"),
                         root.resolve("grails-app/taglib"), root.resolve("src/main/groovy"),
                         root.resolve("src/main/java")),
-                List.of(root.resolve("src/test/groovy")), List.of(), List.of(), new TreeSet<>(List.of("grails")),
+                List.of(root.resolve("src/test/groovy")), otherViews, List.of(), new TreeSet<>(List.of("grails")),
                 otherClassDirs);
         graph = GraphBuilder.build(layout, null, List.of(new GrailsGraphContributor()));
         return this;
+    }
+
+    private void manifest(Path classes, Map<String, String> compiled) throws IOException {
+        StringBuilder manifest = new StringBuilder();
+        compiled.forEach((view, name) -> manifest.append("/WEB-INF/grails-app/views/").append(view).append(".gsp=")
+                .append(name).append('\n'));
+        write(root.relativize(classes) + "/gsp/views.properties", manifest.toString());
     }
 
     private static void compile(List<Path> sources, Path target, List<Path> classpath) throws IOException {

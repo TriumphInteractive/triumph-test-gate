@@ -34,6 +34,9 @@ import java.util.stream.Stream;
 public final class GrailsGraphContributor implements GraphContributor {
 
     static final String ADAPTER = "grails";
+    private static final Path VIEWS = Path.of("grails-app", "views");
+    private static final String NO_CLASS = "The page has no precompiled class";
+    private static final String OTHER_SOURCE = "The precompiled class does not belong to the current source";
     private static final Pattern NO_NAME = Pattern.compile("[/.\\s]*");
     private static final Pattern PLACEHOLDER = Pattern.compile("[%{]");
 
@@ -62,8 +65,8 @@ public final class GrailsGraphContributor implements GraphContributor {
         private final GraphSink sink;
         private final Path viewsDirectory;
         private final SortedMap<String, ClassStrings> classes = new TreeMap<>();
-        private final Map<String, String> viewFiles = new TreeMap<>();
-        private final Map<String, GspPage> pages = new TreeMap<>();
+        /** View to the nodes of its files and what is in them: a plugin can have a page that the project replaces. */
+        private final Map<String, Map<String, GspPage>> pages = new TreeMap<>();
         private final Map<String, Controller> controllers = new TreeMap<>();
         private final List<TagLib> tagLibs = new ArrayList<>();
         private final Map<Rendering, Set<String>> references = new HashMap<>();
@@ -73,7 +76,7 @@ public final class GrailsGraphContributor implements GraphContributor {
         Run(GraphContext context, GraphSink sink) {
             this.context = context;
             this.sink = sink;
-            this.viewsDirectory = context.layout().projectDir().resolve("grails-app/views");
+            this.viewsDirectory = context.layout().projectDir().resolve(VIEWS);
         }
 
         void execute() throws IOException {
@@ -95,39 +98,51 @@ public final class GrailsGraphContributor implements GraphContributor {
         }
 
         private void readPages() throws IOException {
-            if (Files.isDirectory(viewsDirectory)) {
-                List<Path> files;
-                try (Stream<Path> walk = Files.walk(viewsDirectory)) {
-                    files = walk.filter(Files::isRegularFile).sorted().toList();
-                }
-                for (Path file : files) {
-                    String path = viewsDirectory.relativize(file).toString().replace('\\', '/');
-                    if (path.endsWith(".gsp")) {
-                        readPage(file, path.substring(0, path.length() - 4));
-                    } else {
-                        sink.unanalyzable(context.relativize(file), "Only GSP views are supported");
-                    }
+            readPages(viewsDirectory);
+            for (Path directory : context.layout().mainResourceDirs()) {
+                if (directory.endsWith(VIEWS) && !directory.equals(viewsDirectory)) {
+                    readPages(directory);
                 }
             }
-            views = new Views(viewFiles.keySet());
+            views = new Views(pages.keySet());
         }
 
-        private void readPage(Path file, String view) throws IOException {
+        private void readPages(Path directory) throws IOException {
+            if (!Files.isDirectory(directory)) {
+                return;
+            }
+            List<Path> files;
+            try (Stream<Path> walk = Files.walk(directory)) {
+                files = walk.filter(Files::isRegularFile).sorted().toList();
+            }
+            for (Path file : files) {
+                String path = directory.relativize(file).toString().replace('\\', '/');
+                if (path.endsWith(".gsp")) {
+                    readPage(file, path.substring(0, path.length() - 4), directory.equals(viewsDirectory));
+                } else {
+                    sink.unanalyzable(context.relativize(file), "Only GSP views are supported");
+                }
+            }
+        }
+
+        private void readPage(Path file, String view, boolean own) throws IOException {
             String path = context.relativize(file);
             String node = NodeIds.fileNode(path);
-            viewFiles.put(view, node);
             sink.file(path);
             byte[] source = Files.readAllBytes(file);
-            String problem = linkCompiledPage(view, node, Digests.sha256(source));
+            String checksum = Digests.sha256(source);
+            String problem = own ? linkCompiledPage(view, node, checksum) : linkPluginPage(view, node, checksum);
             if (problem != null) {
                 sink.unanalyzable(path, problem);
             }
+            GspPage page;
             try {
-                pages.put(view, GspPage.parse(new String(source, StandardCharsets.UTF_8)));
+                page = GspPage.parse(new String(source, StandardCharsets.UTF_8));
             } catch (RuntimeException | StackOverflowError e) {
                 sink.unanalyzable(path, "Cannot be parsed: " + e);
-                pages.put(view, GspPage.unknown());
+                page = GspPage.unknown();
             }
+            pages.computeIfAbsent(view, name -> new TreeMap<>()).put(node, page);
         }
 
         /** @return why the compiled page cannot be used, or {@code null} */
@@ -137,8 +152,26 @@ public final class GrailsGraphContributor implements GraphContributor {
             }
             String page = compiled.classOf(view);
             if (page == null || !context.classes().containsKey(page)) {
-                return "The page has no precompiled class";
+                return NO_CLASS;
             }
+            linkCompiledPage(page, node);
+            return checksum.equals(CompiledViews.sourceChecksum(context.classBytes(page))) ? null : OTHER_SOURCE;
+        }
+
+        /**
+         * Nothing says which manifest belongs to the directory of the page. If two plugins have a page of one name, the
+         * class with the checksum of the file is the one, and two equal files are both linked to both classes.
+         */
+        private String linkPluginPage(String view, String node, String checksum) {
+            List<String> compiledPages = compiled.classesOfPlugins(view).stream()
+                    .filter(context.classes()::containsKey).toList();
+            List<String> same = compiledPages.stream()
+                    .filter(page -> checksum.equals(CompiledViews.sourceChecksum(context.classBytes(page)))).toList();
+            same.forEach(page -> linkCompiledPage(page, node));
+            return !same.isEmpty() ? null : compiledPages.isEmpty() ? NO_CLASS : OTHER_SOURCE;
+        }
+
+        private void linkCompiledPage(String page, String node) {
             // The class carries the types that the page uses, the file its text and tags: each depends on the other.
             sink.edge(NodeIds.classNode(page), node, EdgeKinds.GSP_CLASS);
             sink.edge(node, NodeIds.classNode(page), EdgeKinds.GSP_CLASS);
@@ -149,8 +182,6 @@ public final class GrailsGraphContributor implements GraphContributor {
                 sink.edge(NodeIds.classNode(nested), node, EdgeKinds.GSP_CLASS);
                 sink.edge(node, NodeIds.classNode(nested), EdgeKinds.GSP_CLASS);
             }
-            return checksum.equals(CompiledViews.sourceChecksum(context.classBytes(page)))
-                    ? null : "The precompiled class does not belong to the current source";
         }
 
         private void findArtefacts() {
@@ -308,11 +339,11 @@ public final class GrailsGraphContributor implements GraphContributor {
                 for (String view : found) {
                     linkPage(node, view);
                     if (reads) {
-                        sink.edge(node, viewFiles.get(view), EdgeKinds.READS);
+                        linkFiles(node, view, EdgeKinds.READS);
                     }
                 }
                 possible.removeAll(found);
-                possible.forEach(view -> sink.edge(node, viewFiles.get(view), EdgeKinds.MAY_RENDER));
+                possible.forEach(view -> linkFiles(node, view, EdgeKinds.MAY_RENDER));
                 if (renders) {
                     render(node, found, pageContext);
                 }
@@ -343,8 +374,7 @@ public final class GrailsGraphContributor implements GraphContributor {
                         found.addAll(read(string, entry.getValue(), viewContext));
                     }
                 }
-                found.forEach(view ->
-                        sink.edge(NodeIds.classNode(entry.getKey()), viewFiles.get(view), EdgeKinds.READS));
+                found.forEach(view -> linkFiles(NodeIds.classNode(entry.getKey()), view, EdgeKinds.READS));
             }
         }
 
@@ -418,12 +448,11 @@ public final class GrailsGraphContributor implements GraphContributor {
          * each user of a shared page to the pages of all controllers.
          */
         private void linkPages() {
-            for (Map.Entry<String, String> entry : viewFiles.entrySet()) {
-                String view = entry.getKey();
-                linkTags(entry.getValue(), pages.get(view));
-                references(view, directory(view)).forEach(target -> linkPage(entry.getValue(), target));
-                render(entry.getValue(), Set.of(view), directory(view));
-            }
+            pages.forEach((view, files) -> files.forEach((node, page) -> {
+                linkTags(node, page);
+                references(view, directory(view)).forEach(target -> linkPage(node, target));
+                render(node, Set.of(view), directory(view));
+            }));
         }
 
         /** Links a class, route, or page to what it renders, and to what these pages refer to only in this context. */
@@ -446,9 +475,13 @@ public final class GrailsGraphContributor implements GraphContributor {
         }
 
         private void linkPage(String node, String view) {
-            if (!viewFiles.get(view).equals(node)) {
-                sink.edge(node, viewFiles.get(view), "renders");
+            if (!pages.get(view).containsKey(node)) {
+                linkFiles(node, view, "renders");
             }
+        }
+
+        private void linkFiles(String node, String view, String kind) {
+            pages.get(view).keySet().forEach(file -> sink.edge(node, file, kind));
         }
 
         private static String directory(String view) {
@@ -461,9 +494,13 @@ public final class GrailsGraphContributor implements GraphContributor {
             Rendering rendering = new Rendering(view, viewContext);
             Set<String> found = references.get(rendering);
             if (found == null) {
-                GspPage page = pages.get(view);
-                found = references(page, viewContext);
-                if (!page.namesLayout && !Views.isTemplate(view) && !view.startsWith("layouts/")
+                found = new TreeSet<>();
+                boolean namesLayout = true;
+                for (GspPage page : pages.get(view).values()) {
+                    found.addAll(references(page, viewContext));
+                    namesLayout &= page.namesLayout;
+                }
+                if (!namesLayout && !Views.isTemplate(view) && !view.startsWith("layouts/")
                         && isRequestContext(viewContext)) {
                     // The layout comes from a naming convention, a static property, or the configuration.
                     found.addAll(views.layouts(Name.ANY));
@@ -476,7 +513,7 @@ public final class GrailsGraphContributor implements GraphContributor {
         private Set<String> references(GspPage page, String viewContext) {
             Set<String> found = new TreeSet<>();
             if (page.unknown) {
-                found.addAll(viewFiles.keySet());
+                found.addAll(pages.keySet());
             }
             page.templates.forEach(name -> found.addAll(views.templates(name.lookedUp(), viewContext)));
             page.views.forEach(name -> found.addAll(views.views(name.lookedUp(), viewContext)));
@@ -558,7 +595,7 @@ public final class GrailsGraphContributor implements GraphContributor {
         private void linkUnknownMappings(String mappingsClass) {
             String route = NodeIds.httpRoute("*", "/**");
             sink.edge(route, NodeIds.classNode(mappingsClass), "mapping");
-            render(route, viewFiles.keySet(), "");
+            render(route, pages.keySet(), "");
             for (Controller controller : controllers.values()) {
                 sink.edge(route, NodeIds.classNode(controller.className()), "mapping");
                 sink.edge(route, NodeIds.controllerViews(controller.name()), "mapping");

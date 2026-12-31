@@ -5,20 +5,22 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** The pages that {@code compileGroovyPages} produced, from its manifest {@code gsp/views.properties}. */
+/**
+ * The pages that {@code compileGroovyPages} produced for the project and for the Grails plugins of the build that it uses,
+ * from its manifests {@code gsp/views.properties}.
+ */
 final class CompiledViews {
 
     private static final String MANIFEST = "gsp/views.properties";
@@ -26,18 +28,17 @@ final class CompiledViews {
     private static final String CHECKSUM = "SOURCE_CHECKSUM";
 
     private final Map<String, String> classes = new HashMap<>();
+    private final Map<String, Set<String>> classesOfPlugins = new HashMap<>();
     private final Set<String> pages = new HashSet<>();
     private boolean manifestFound;
 
     static CompiledViews load(GraphContext context) throws IOException {
         CompiledViews views = new CompiledViews();
-        // A project that this one depends on can have pages too. Those of this project come first.
-        List<Path> directories = context.layout().mainClassDirs().stream()
-                .sorted(Comparator.comparing(context.layout().dependencyClassDirs()::contains)).toList();
-        for (Path directory : directories) {
+        for (Path directory : context.layout().mainClassDirs()) {
             Path manifest = directory.resolve(MANIFEST);
             if (Files.isRegularFile(manifest)) {
-                views.manifestFound = true;
+                boolean own = !context.layout().dependencyClassDirs().contains(directory);
+                views.manifestFound |= own;
                 Properties properties = new Properties();
                 try (InputStream in = Files.newInputStream(manifest)) {
                     properties.load(in);
@@ -45,12 +46,19 @@ final class CompiledViews {
                     // Without the names of the compiled pages, no page can be analyzed.
                     views.manifestFound = false;
                     views.classes.clear();
+                    views.classesOfPlugins.clear();
                     return views;
                 }
                 for (String key : properties.stringPropertyNames()) {
                     if (key.startsWith(KEY_PREFIX) && key.endsWith(".gsp")) {
                         String page = properties.getProperty(key).replace('.', '/');
-                        views.classes.putIfAbsent(key.substring(KEY_PREFIX.length(), key.length() - 4), page);
+                        String view = key.substring(KEY_PREFIX.length(), key.length() - 4);
+                        // A plugin can have a page of the same name, which says nothing about the one of this project.
+                        if (own) {
+                            views.classes.putIfAbsent(view, page);
+                        } else {
+                            views.classesOfPlugins.computeIfAbsent(view, name -> new TreeSet<>()).add(page);
+                        }
                         views.pages.add(page);
                     }
                 }
@@ -66,6 +74,11 @@ final class CompiledViews {
     /** @return the internal class name, or {@code null} */
     String classOf(String view) {
         return classes.get(view);
+    }
+
+    /** @return the internal class names of all plugins that have such a page */
+    Set<String> classesOfPlugins(String view) {
+        return classesOfPlugins.getOrDefault(view, Set.of());
     }
 
     boolean isPage(String internalName) {
