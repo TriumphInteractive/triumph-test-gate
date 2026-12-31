@@ -6,6 +6,7 @@ import com.triumphinteractive.testgate.gradle.internal.OtherProjects;
 import com.triumphinteractive.testgate.gradle.internal.PlannedTests;
 import com.triumphinteractive.testgate.gradle.internal.RunFiles;
 import com.triumphinteractive.testgate.gradle.internal.RunState;
+import com.triumphinteractive.testgate.gradle.internal.TaskInputs;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +112,10 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @Internal
     public abstract Property<OtherProjects> getOtherProjects();
 
+    /** What tasks of this project read that can still run. Not present if there is no other project. */
+    @Internal
+    public abstract Property<TaskInputs> getTaskInputs();
+
     @Internal
     public abstract RegularFileProperty getKillSwitch();
 
@@ -193,7 +198,10 @@ public abstract class TestGatePlan extends ProjectEngineTask {
             request.put("repeatRun", Json.path(getRepeatedRun().get().getAsFile()));
         }
         CurrentBuild current = getCurrentBuild().get();
-        OtherProjects.Answer others = getOtherProjects().get().ask(current.reads(), current.inputsSeen());
+        if (getTaskInputs().isPresent()) {
+            getTaskInputs().get().look(current);
+        }
+        OtherProjects.Answer others = getOtherProjects().get().ask(current.reads());
         putDirectories(request, "unrelatedSourceDirs", others.unrelatedDirs());
         putDirectories(request, "notFollowedDirs", others.notFollowedDirs());
         putDirectories(request, "dependencySourceDirs", others.sourceDirs());

@@ -3401,7 +3401,7 @@ application needs a compiled class from the manifest of the application. For a p
    writes into the class or resource directories of a covered source set or of the project with the gate. The compilers of Kotlin are no `AbstractCompile`, so
    this holds for what a Kotlin project depends on. It holds for every covered project if an annotation processor path has a file in the build directory of a project or among the
    outputs of a task, and no declared dependency of the path builds it, or if the path cannot be read. It also holds for every covered project if such a task that writes classes or
-   resources has an input in the build directory or among the outputs of the tasks of a covered project other than its own, and the reasons above do not name that project already. So `processResources`
+   resources, or a task that it depends on, directly or not, has an input in the build directory or among the outputs of the tasks of a covered project other than its own, and the reasons above do not name that project already. So `processResources`
    with a jar as a plain file and only an order counts.
 3. *A covered source that is read as text.* If a task of the walk or a loose one that is no compiler, or a participating test task, has an input in a source directory of
    a covered project or one that contains it, every change below the source directories of that project is `UNMAPPED_FILE`, with a note. Kotlin's compile tasks and
@@ -3422,7 +3422,8 @@ application needs a compiled class from the manifest of the application. For a p
    class file, the recording fails as before (section 7).
 
 8. *A deleted source file of a covered project* is `UNMAPPED_FILE`, also if it was renamed or moved. A task may have read it through a pattern, and then its inputs show nothing of that.
-   For the project with the gate, sections 4 to 6 decide alone, as before.
+   For the project with the gate, sections 4 to 6 decide alone, as before. If the graph of the baseline has the file and it was below no source directory of this build, nobody can tell whose it was: a source directory
+   can vanish with its last file. Such a file is `UNMAPPED_FILE` as well, wherever it was. With the Grails adapter, `grails-app` of the project with the gate counts as a source directory here.
 
 `policy.ignored` turns off rules 2, 3, 4, and 8 for the files that it names, like every other `UNMAPPED_FILE`.
 
@@ -3451,13 +3452,13 @@ builds it if nothing is left of it (section 10).
 asks the tasks for their dependencies. It adds no `classes` task, which the build may not need and which may come after the tests. That what is on the class path of one participating test task cannot come after another one is no new limit: the plan waits for all these class paths. Later, Gradle cannot look up a dependency on a task of another project by its path any more. All the rest is decided
 when the task graph is ready, with these answers and with what the graph itself says about the scheduled tasks. A project that a build script added to a class path in between is in the walk then
 and not covered, so it is unknown. A task on which the plan depends tells what it reads right before it runs or is found up to date, from a
-condition that is always true. If another condition skips it, it reads nothing in this build.
+condition that is always true. So it also does if it has no source or comes from the build cache. If another condition skips it, that condition may have read the inputs, and a test may find out whether the task ran: such a task counts as a reader of everything (rule 3).
+A task that is switched off (`enabled = false`) reads nothing. The plan asks at last, when all of these tasks have run.
 
 Of every other task, the inputs are stored in the configuration cache and read before the plan: those of the own project by `testGatePlan`, and those of every other project by a task there, `testGateReadInputs-<path of the project with the gate>`,
-on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, every change in a
-covered project is `UNMAPPED_FILE`, no source directory is unrelated, and the note says so. The cache cannot store an input that refers to its own task, for example a filter with a property of it: a Groovy closure is then broken, so everything counts as read, and
-a Java or Kotlin lambda fails the build. So the inputs are stored only for participating test tasks and for task types of Gradle, Spring Boot, Grails, and Kotlin. A task of another type with inputs that the plan does not depend on counts as a reader of everything (rule 3), and the
-note says that only the task knows. The remedies are those of rule 3, and to let the test classes depend on the task. The task actions get paths, names, and file collections, never a
+on which the plan depends. The plan cannot read them itself: an input can be a configuration that nobody has resolved yet, and in a parallel build Gradle lets only a task of the same project resolve it. If such a task does not run, the tasks that it looks at count as readers of everything. The cache cannot store an input that refers to its own task, for example a filter with a property of it: a Groovy closure is then broken, so everything counts as read, and
+a Java or Kotlin lambda fails the build. So the inputs are stored only for participating test tasks and for task types of Gradle, Spring Boot, Grails, and Kotlin. A task of another type with inputs that the plan does not depend on counts as a reader of everything, too, and the
+note says so. The remedies are those of rule 3, and to let the test classes depend on the task. The task actions get paths, names, and file collections, never a
 project or a task, so the configuration cache keeps the result, and a change of
 a build script finds it anew. With isolated projects none of this is allowed, and with configure on demand
 Gradle evaluates the other projects too late for it. Then no other project is covered or unrelated, every change there is `UNMAPPED_FILE`, and
@@ -3471,6 +3472,7 @@ the covered projects are in the graph already, and every change below their sour
 - a task or build logic that reads such a source file without declaring it, also while the build is configured;
 - a task that runs code of a covered project and writes a file that a test reads, but neither to the class or resource directories nor to the class path. The same
   is true of code of the project itself;
+- a page or a view template that a task also copies as data, if a test reads that copy: the graph knows only what renders it. The same is true of a page of the project itself. `sourceReadingTests` names such a test;
 - a comment in a source file that an annotation processor copies into a resource in the class directory, for example as the description of a configuration property, if a test reads that resource: the classes are the same.
   The same is true of code of the project itself. An escalation would make each comment in such a class a full run;
 - a generator inside of a covered project that runs code of the same project and writes resources directly into its output. Also as in the project itself;

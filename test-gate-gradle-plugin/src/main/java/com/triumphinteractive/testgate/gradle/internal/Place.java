@@ -25,6 +25,12 @@ public record Place(Path path, Path real) {
                 || overlap(real, other.real);
     }
 
+    /** Whether this is the directory, or in it. */
+    public boolean isIn(Place directory) {
+        return path.startsWith(directory.path) || path.startsWith(directory.real) || real.startsWith(directory.path)
+                || real.startsWith(directory.real);
+    }
+
     private static boolean overlap(Path one, Path other) {
         return one.startsWith(other) || other.startsWith(one);
     }

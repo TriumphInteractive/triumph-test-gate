@@ -37,6 +37,7 @@ import com.triumphinteractive.testgate.core.graph.GraphContributor;
 import com.triumphinteractive.testgate.core.graph.GraphJson;
 import com.triumphinteractive.testgate.core.graph.LineEnding;
 import com.triumphinteractive.testgate.core.graph.SourcesDigest;
+import com.triumphinteractive.testgate.core.selection.ImpactGraph;
 import com.triumphinteractive.testgate.core.selection.ImpactSelector;
 import com.triumphinteractive.testgate.core.selection.LibraryAnnotations;
 import com.triumphinteractive.testgate.core.selection.Reason;
@@ -161,6 +162,13 @@ final class Commands {
                 path -> path.endsWith(".java") || path.endsWith(".groovy"));
         Predicate<String> notFollowed = paths.below(notFollowedDirs);
         Predicate<String> ofDependencies = paths.below(dependencySourceDirs);
+        Predicate<String> sourceDirs = paths.below(layout.mainSourceDirs()).or(paths.below(layout.testSourceDirs()));
+        if (layout.adapters().contains("grails")) {
+            // The last file of a kind takes its directory along.
+            sourceDirs = sourceDirs.or(paths.below(List.of(layout.projectDir().resolve("grails-app"))));
+        }
+        Predicate<String> known = sourceDirs;
+        Set<String> recordedSources = baseline.graph() == null ? Set.of() : ImpactGraph.sources(baseline.graph());
         // The plan names these files, so the verification finds an edit that comes after this line.
         SortedMap<String, FileContent> sourceFiles = SourcesDigest.files(layout);
         requireCurrent(head, sourceFiles);
@@ -188,7 +196,8 @@ final class Commands {
                             PolicyRules.load(paths.project(), layout.adapters(), disabledRules, alwaysFullRun), ignored,
                             escalateOnBoot, bodyChanges, canaries, sourceReadingTests, gateFiles, unrelated,
                             change -> notFollowed.test(change.path()) || change.status() == ChangedFile.Status.DELETED
-                                    && ofDependencies.test(change.path())),
+                                    && (ofDependencies.test(change.path()) || recordedSources.contains(change.path())
+                                            && !known.test(change.path()))),
                     switchedOn, forceFull, mode.equals("shadow"), libraries));
         }
         SelectionDocument plan = new SelectionDocument(selection, RunnableTests.of(selection, candidates),

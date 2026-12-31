@@ -36,6 +36,10 @@ Files that a test reads with its own code::
 A test that reads the text of a file of the repository has no connection to that file. The gate finds xref:configuration.adoc#class-readers[tests that read compiled classes with a known library] itself. It does not find a test that lists files with its own code, that uses `ApplicationContext.getResources`, or that uses a library which scans on behalf of its caller. Only the names of documentation files, such as `README.md`, are recognized in the strings of a test class. +
 *What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`]. The list is only as complete as you make it.
 
+Pages that a task copies as data::
+The gate knows what renders a Grails page. If a task also copies the page under another name, for example `processTestResources`, and a test reads the text of the copy, a change of the page does not select that test. This holds for the pages of the application and for those of a Grails plugin in the same build. View templates of Spring Boot follow the same rules. +
+*What to do:* declare the test in xref:configuration.adoc#source-reading-tests[`sourceReadingTests`].
+
 Wrong entries in the configuration::
 `ignored`, `disabledRules`, `perCallCallbacks`, `requireSealed = false`, and `escalateOnBootSetTouch = false` trade full runs for risk, and a test task that you leave out of `testTasks` is not checked at all. The gate can't check whether an ignored file really affects no test, or whether a library really keeps no result. With `escalateOnBootSetTouch = false`, a test class that only reads something that a framework kept can be missed. +
 *What to do:* read xref:configuration.adoc#ignored[the conditions] before each entry, and look at `ignoredChanges` in the plan. When you are not sure, keep the full run.
@@ -253,8 +257,12 @@ If a test task uses the jar of the project and its manifest has a build time or 
 *What to do:* add such values only to the archive that is released.
 
 Other projects of the build::
-One gate covers one project, together with the projects that its test tasks use. All tests run after a change in a project that is only compiled against, in an annotation processor, a code generator, or an included build. Of a project that no test uses, only new and changed `.java` and `.groovy` files are left out: a resource, a data file, or a deleted file there runs all tests. They also run after a source file of a library was deleted, renamed, or moved, and after every change in a library if a task needs that library to write classes or resources, or reads its sources. A report about the library in the same build is such a task. xref:configuration.adoc#projects[Several projects in one build] has the list. The fixtures have one Spring Boot library and one Grails plugin. +
+One gate covers one project, together with the projects that its test tasks use. All tests run after a change in a project that is only compiled against, in an annotation processor, a code generator, or an included build. Of a project that no test uses, only new and changed `.java` and `.groovy` files are left out: a resource, a data file, or a deleted file there runs all tests. They also run after a source file of a library was deleted, renamed, or moved, after a deleted source file was in a directory that is no source directory any more, and after every change in a library if a task needs that library to write classes or resources, or reads its sources. A report about the library in the same build is such a task. xref:configuration.adoc#projects[Several projects in one build] has the list. The fixtures have one Spring Boot library and one Grails plugin. +
 *What to do:* nothing. The plan names the reason.
+
+A library with a compiler that waits for the application::
+The gate needs all classes of a library that the tests use. If a second compiler of that library, for example the one for Groovy, depends on the tests of the application, Gradle reports a circle. +
+*What to do:* move the code of that compiler into a project of its own.
 
 Two classes with one name::
 A class with another content under the same name, in the project and in a project that it uses or in two of these, fails `testGateGraph`. That is also true of a test class that takes the place of a class of a library. +

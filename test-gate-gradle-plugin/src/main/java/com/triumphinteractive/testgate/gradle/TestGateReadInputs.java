@@ -8,10 +8,7 @@ import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
 
-/**
- * Tells the plan of another project what the tasks of this project read. The plan cannot look itself: see
- * {@link TaskInputs}.
- */
+/** Looks for the plan of another project what tasks of this project read. See {@link TaskInputs} for the reason. */
 @UntrackedTask(because = "Its result is for the plan of the same build")
 public abstract class TestGateReadInputs extends DefaultTask {
 
@@ -20,16 +17,12 @@ public abstract class TestGateReadInputs extends DefaultTask {
     public abstract Property<TaskInputs> getTaskInputs();
 
     @Internal
-    public abstract Property<String> getProjectPath();
-
-    @Internal
     public abstract Property<CurrentBuild> getCurrentBuild();
 
     @TaskAction
     void look() {
         if (getTaskInputs().isPresent()) {
-            CurrentBuild build = getCurrentBuild().get();
-            build.inputsSeen(getProjectPath().get(), getTaskInputs().get().look(build.reads()));
+            getTaskInputs().get().look(getCurrentBuild().get());
         }
     }
 }

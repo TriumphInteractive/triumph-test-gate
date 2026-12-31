@@ -1,12 +1,14 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +84,6 @@ public abstract class CurrentBuild
     private final Map<String, RuntimeException> stopped = new ConcurrentHashMap<>();
     private final Set<String> gatedTests = ConcurrentHashMap.newKeySet();
     private final Map<String, TaskInputs.Reads> reads = new ConcurrentHashMap<>();
-    private final Map<String, TaskInputs.Seen> inputsSeen = new ConcurrentHashMap<>();
     private volatile boolean verdict;
     private volatile boolean taskFailed;
 
@@ -98,22 +99,13 @@ public abstract class CurrentBuild
         task.onlyIf("the test gate observes this task", new Observer(name, service));
     }
 
-    /** What a task reads that is about to run. */
+    /** What a task reads that can run before a test. */
     void read(String task, TaskInputs.Reads directories) {
         reads.put(task, directories);
     }
 
     public Map<String, TaskInputs.Reads> reads() {
         return reads;
-    }
-
-    /** What the tasks of another project read that can run before the tests. */
-    public void inputsSeen(String project, TaskInputs.Seen seen) {
-        inputsSeen.put(project, seen);
-    }
-
-    public Map<String, TaskInputs.Seen> inputsSeen() {
-        return inputsSeen;
     }
 
     /**
@@ -292,19 +284,31 @@ public abstract class CurrentBuild
     /**
      * @param roots files and directories that a skipped task declares as its outputs
      * @param used  files and directories that something reads
-     * @return a file or directory that exists and is both below a root and among what is read, or null
+     * @return a file or directory that exists and is both below a root and among what is read, or null. A path that
+     *         cannot be resolved counts as one, for example a link that leads nowhere
      */
     static String leftover(List<String> roots, Set<File> used) {
+        Map<File, Place> places = new HashMap<>();
         for (String root : roots) {
-            Path output = Path.of(root);
-            for (File file : used) {
-                Path path = file.toPath();
-                if (path.startsWith(output) && file.exists()) {
-                    return file.getPath();
+            String path = root;
+            try {
+                Place output = Place.of(Path.of(root));
+                for (File file : used) {
+                    path = file.getPath();
+                    Place place = places.get(file);
+                    if (place == null) {
+                        place = Place.of(file.toPath());
+                        places.put(file, place);
+                    }
+                    if (place.isIn(output) && file.exists()) {
+                        return path;
+                    }
+                    if (output.isIn(place) && Files.exists(output.path())) {
+                        return root;
+                    }
                 }
-                if (output.startsWith(path) && Files.exists(output)) {
-                    return root;
-                }
+            } catch (IOException e) {
+                return path;
             }
         }
         return null;

@@ -87,6 +87,28 @@ class UnrelatedFilesTest {
                 selection.toString());
     }
 
+    /**
+     * The build does not name the directory any more, so nobody knows what read the file there. The class is the same.
+     */
+    @Test
+    void aSourceFileThatLeavesAVanishedSourceDirectoryRunsEverything(@TempDir Path other) throws Exception {
+        project = new EngineProject(other.toRealPath().resolve("repo"));
+        String word = "package p;\npublic class Word { }\n";
+        project.repo.write("optional/feature/p/Word.java", word);
+        project.mainSourceDirs.add("optional/feature");
+        project.createWithBaseline();
+        project.repo.delete("optional/feature/p/Word.java");
+        project.repo.write("src/main/java/p/Word.java", word);
+        project.graph();
+        assertEquals(List.of(), EngineProject.codes(project.plan()));
+        project.mainSourceDirs.remove("optional/feature");
+        project.graph();
+        Map<String, Object> selection = project.plan();
+        assertEquals(List.of("UNMAPPED_FILE"), EngineProject.codes(selection));
+        assertTrue(selection.get("escalations").toString().contains("is in no source directory of this build"),
+                selection.toString());
+    }
+
     @Test
     void anEditBelowADirectoryThatCannotBeFollowedRunsEverything() throws Exception {
         assertEquals(List.of(), EngineProject.codes(plan("notFollowedDirs", "tool/src/main/java")));

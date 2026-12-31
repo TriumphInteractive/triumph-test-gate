@@ -1,6 +1,7 @@
 package com.triumphinteractive.testgate.gradle.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.triumphinteractive.testgate.gradle.TestLinks;
@@ -74,6 +75,19 @@ class ReadDirectoriesTest {
     @AfterEach
     void removeLinks() throws IOException {
         links.close();
+    }
+
+    /** A skipped task left the directory, and a class path names the link, or the other way round. */
+    @Test
+    void leftoversAreFoundThroughLinks() throws Exception {
+        Files.createDirectories(directory.resolve("tools"));
+        Files.writeString(directory.resolve("tools/Word.class"), "");
+        link("alias", "tools");
+        assertEquals(path("alias/Word.class"),
+                CurrentBuild.leftover(List.of(path("tools")), Set.of(new File(path("alias/Word.class")))));
+        assertEquals(path("tools"), CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("tools")))));
+        assertNull(CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("tools/Gone.class")))));
+        assertNull(CurrentBuild.leftover(List.of(path("alias")), Set.of(new File(path("docs")))));
     }
 
     @Test

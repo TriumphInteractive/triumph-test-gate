@@ -128,8 +128,7 @@ final class DependencyProjects {
                     // More than one project can have a gate, and a task name cannot have a colon.
                     lookers.add(other.getTasks().register("testGateReadInputs-" + URLEncoder.encode(
                             project.getPath().substring(1), StandardCharsets.UTF_8), TestGateReadInputs.class, task -> {
-                                task.getTaskInputs().set(project.provider(() -> inputs.get(path)));
-                                task.getProjectPath().set(path);
+                                task.getTaskInputs().set(project.provider(() -> inputs(path)));
                                 task.getCurrentBuild().set(current);
                                 task.usesService(current);
                                 action.execute(task);
@@ -185,8 +184,7 @@ final class DependencyProjects {
                 // The graph has the classes of the covered projects, so each of them needs the reason.
                 SortedMap<String, String> notFollowed = new TreeMap<>();
                 covered.keySet().forEach(owner -> notFollowed.put(owner.getPath(), describe(e)));
-                others = new OtherProjects(coveredSources(), notFollowed, Set.of(), Map.of(), Map.of(),
-                        project.getPath(), Map.of());
+                others = new OtherProjects(coveredSources(), notFollowed, Set.of(), Map.of(), List.of());
             }
         }
         needed.clear();
@@ -242,6 +240,11 @@ final class DependencyProjects {
     /** What the plan has to know. Ask after {@link #close}. */
     OtherProjects others() {
         return others;
+    }
+
+    /** What the tasks of a project have to tell the plan, or {@code null}. Ask after {@link #close}. */
+    TaskInputs inputs(String path) {
+        return inputs.get(path);
     }
 
     private Found search() {
@@ -344,11 +347,8 @@ final class DependencyProjects {
                 || scheduled.containsAll(tests) && closure(List.of(task), direct).containsAll(tests));
 
         SortedMap<String, String> sources = coveredSources();
-        SortedMap<String, List<Task>> byProject = new TreeMap<>();
         Set<Task> before = new TreeSet<>(walk);
         before.addAll(loose);
-        before.forEach(task -> byProject.computeIfAbsent(task.getProject().getPath(), key -> new ArrayList<>())
-                .add(task));
 
         SortedMap<String, String> notFollowed = sharedSources();
         Set<String> declaredProcessors = new TreeSet<>();
@@ -365,15 +365,18 @@ final class DependencyProjects {
         Set<File> outputs = new HashSet<>(own.outputDirs(own.mainClassesDirs()).keySet());
         covered.values().forEach(layout -> outputs.addAll(layout.outputDirs(layout.mainClassesDirs()).keySet()));
         Predicate<Task> mayWrite = TaskOutputs.mayBeIn(outputs);
-        SortedMap<String, String> writers = new TreeMap<>();
+        Set<Task> makers = new HashSet<>();
         for (Task task : before) {
             if (!(task instanceof AbstractCompile) && !tests.contains(task) && mayWrite.test(task)) {
-                if (!isCompiler(task)) {
-                    writers.put(task.getPath(), task.getProject().getPath());
-                }
-                closure(List.of(task), direct).stream().filter(needed -> !needed.getProject().equals(task.getProject()))
-                        .forEach(needed -> notFollowed.putIfAbsent(needed.getProject().getPath(),
-                                task.getPath() + " needs it and writes classes or resources"));
+                closure(List.of(task), direct).forEach(needed -> {
+                    if (!needed.equals(task) || !isCompiler(task)) {
+                        makers.add(needed);
+                    }
+                    if (!needed.getProject().equals(task.getProject())) {
+                        notFollowed.putIfAbsent(needed.getProject().getPath(),
+                                task.getPath() + " needs it and writes classes or resources");
+                    }
+                });
             }
         }
         notFollowed.keySet().retainAll(sources.values());
@@ -390,23 +393,24 @@ final class DependencyProjects {
         directories.addAll(unrelated);
         Set<Task> earlier = closure(scheduled.stream().filter(
                 task -> task instanceof TestGatePlan && task.getProject().equals(project)).toList(), direct);
-        byProject.forEach((path, tasks) -> {
-            TaskInputs result = new TaskInputs(directories, built.keySet(), declaredProcessors);
-            for (Task task : tasks) {
-                TaskInputs.Kind kind = isCompiler(task) ? TaskInputs.Kind.COMPILER
-                        : writers.containsKey(task.getPath()) ? TaskInputs.Kind.WRITER : TaskInputs.Kind.OTHER;
-                boolean processors = walk.contains(task) && TaskInputs.processorPath(task) != null;
-                if (earlier.contains(task) && !task.getState().getExecuted()) {
-                    result.observe(task, kind, processors, current);
-                } else if (tests.contains(task) || isKnownType(task)) {
-                    result.keep(task, kind, processors);
-                } else if (task.getInputs().getHasInputs()) {
-                    result.add(task, kind);
-                }
+        List<OtherProjects.Reader> readers = new ArrayList<>();
+        for (Task task : before) {
+            if (!task.getInputs().getHasInputs()) {
+                continue;
             }
-            inputs.put(path, result);
-        });
-        return new OtherProjects(sources, notFollowed, unrelated, writers, built, project.getPath(), inputs);
+            String owner = task.getProject().getPath();
+            boolean maker = makers.contains(task);
+            boolean processors = walk.contains(task) && TaskInputs.processorPath(task) != null;
+            TaskInputs looker = inputs.computeIfAbsent(owner,
+                    key -> new TaskInputs(directories, built.keySet(), declaredProcessors));
+            if (earlier.contains(task) && !task.getState().getExecuted()) {
+                looker.observe(task, maker, processors, current);
+            } else if (tests.contains(task) || isKnownType(task)) {
+                looker.keep(task, maker, processors);
+            }
+            readers.add(new OtherProjects.Reader(task.getPath(), owner, isCompiler(task), maker, !task.getEnabled()));
+        }
+        return new OtherProjects(sources, notFollowed, unrelated, built, readers);
     }
 
     /** Neither the engine nor what looks for the plan leaves something that a test finds. */

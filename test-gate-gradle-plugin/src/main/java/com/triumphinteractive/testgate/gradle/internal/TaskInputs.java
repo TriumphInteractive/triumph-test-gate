@@ -5,21 +5,20 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.gradle.api.Task;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.specs.Spec;
+import org.gradle.api.tasks.compile.AbstractCompile;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.GroovyCompile;
 import org.gradle.api.tasks.compile.JavaCompile;
 
 /**
- * What the tasks of one project read that can run before a test.
+ * Finds out what the tasks of one project read, and tells it to {@link CurrentBuild}.
  *
  * <p>A task that runs before the plan tells that itself. The inputs of the others are kept for the plan, if they can
  * be: the configuration cache does not store an input that refers to its own task with another task. Only a task of the
@@ -32,41 +31,18 @@ public final class TaskInputs {
     private final TreeSet<String> sources;
     private final TreeSet<String> built;
     private final HashSet<String> declaredProcessors;
-    private final TreeSet<String> tasks = new TreeSet<>();
-    private final TreeSet<String> compilers = new TreeSet<>();
-    private final TreeSet<String> writers = new TreeSet<>();
-    private final TreeSet<String> earlier = new TreeSet<>();
     private final TreeMap<String, FileCollection> kept = new TreeMap<>();
     private final TreeMap<String, FileCollection> keptProcessors = new TreeMap<>();
-
-    /** What a task is to the tests. */
-    public enum Kind {
-        COMPILER, OTHER,
-        /** Can write classes or resources. */
-        WRITER
-    }
+    private final HashSet<String> keptMakers = new HashSet<>();
 
     /**
-     * What the inputs of one task are in.
+     * What the inputs of a task are in.
      *
-     * @param directories         source directories, and for a writer also what the build makes
+     * @param directories         source directories, and for a maker also what the build makes
      * @param undeclaredProcessor whether its annotation processor path has a file of this build that no declared
      *                            dependency builds
      */
     public record Reads(Set<String> directories, boolean undeclaredProcessor) {
-    }
-
-    /**
-     * What the inputs of the tasks of a project are in.
-     *
-     * @param compiled            source directories that a compiler reads
-     * @param read                other task to the source directories that it reads
-     * @param used                writer to the built directories that it reads
-     * @param unknown             those of these tasks that count as readers of everything
-     * @param undeclaredProcessor as in {@link Reads}, for one of the tasks
-     */
-    public record Seen(Set<String> compiled, SortedMap<String, Set<String>> read, SortedMap<String, Set<String>> used,
-            Set<String> unknown, boolean undeclaredProcessor) {
     }
 
     /**
@@ -80,32 +56,26 @@ public final class TaskInputs {
         this.declaredProcessors = new HashSet<>(declaredProcessors);
     }
 
-    /** The plan waits for this task. If a condition skips it, it reads nothing. */
-    public void observe(Task task, Kind kind, boolean processors, Provider<CurrentBuild> build) {
-        add(task, kind);
-        earlier.add(task.getPath());
+    /**
+     * For a task that the plan waits for. It says nothing if a condition skips it.
+     *
+     * @param maker      whether classes or resources are made with what it writes
+     * @param processors whether its annotation processors matter
+     */
+    public void observe(Task task, boolean maker, boolean processors, Provider<CurrentBuild> build) {
         task.usesService(build);
-        task.onlyIf("the test gate looks at the inputs of this task",
-                new Observer(new TreeSet<>(directories(task.getPath())), processors ? new TreeSet<>(built) : null,
-                        declaredProcessors, build));
+        task.onlyIf("the test gate looks at the inputs of this task", new Observer(directories(maker),
+                processors ? new TreeSet<>(built) : null, declaredProcessors, build));
     }
 
-    /** This task can run after the plan. */
-    public void keep(Task task, Kind kind, boolean processors) {
-        add(task, kind);
+    /** For a task that can run after the plan. The parameters are those of {@link #observe}. */
+    public void keep(Task task, boolean maker, boolean processors) {
         kept.put(task.getPath(), task.getInputs().getFiles());
+        if (maker) {
+            keptMakers.add(task.getPath());
+        }
         if (processors) {
             keptProcessors.put(task.getPath(), processorPath(task));
-        }
-    }
-
-    /** Nobody can tell what this task reads. */
-    public void add(Task task, Kind kind) {
-        tasks.add(task.getPath());
-        if (kind == Kind.COMPILER) {
-            compilers.add(task.getPath());
-        } else if (kind == Kind.WRITER) {
-            writers.add(task.getPath());
         }
     }
 
@@ -134,62 +104,29 @@ public final class TaskInputs {
 
         @Override
         public boolean isSatisfiedBy(Task task) {
-            build.get().read(task.getPath(), new Reads(
+            // A compiler without sources does not run. That of Groovy may even have no Groovy to look for.
+            boolean idle = task instanceof AbstractCompile compiler && compiler.getSource().isEmpty();
+            build.get().read(task.getPath(), idle ? new Reads(Set.of(), false) : new Reads(
                     ReadDirectories.among(directories, task.getInputs().getFiles()),
                     built != null && isUndeclared(built, processorPath(task), declaredProcessors)));
             return true;
         }
     }
 
-    private Set<String> directories(String task) {
-        Set<String> result = new TreeSet<>(sources);
-        if (writers.contains(task)) {
+    private TreeSet<String> directories(boolean maker) {
+        TreeSet<String> result = new TreeSet<>(sources);
+        if (maker) {
             result.addAll(built);
         }
         return result;
     }
 
-    /**
-     * Ask when the tasks that build something for the tests have run.
-     *
-     * @param observed what the tasks that did run have told
-     */
-    public Seen look(Map<String, Reads> observed) {
-        Set<String> compiled = new TreeSet<>();
-        SortedMap<String, Set<String>> read = new TreeMap<>();
-        SortedMap<String, Set<String>> used = new TreeMap<>();
-        boolean undeclaredProcessor = false;
-        for (String task : tasks) {
-            Reads reads = observed.containsKey(task) ? observed.get(task) : look(task);
-            undeclaredProcessor |= reads.undeclaredProcessor();
-            Set<String> readSources = new TreeSet<>(reads.directories());
-            readSources.retainAll(sources);
-            if (compilers.contains(task)) {
-                compiled.addAll(readSources);
-            } else {
-                read.put(task, readSources);
-            }
-            if (writers.contains(task)) {
-                Set<String> readBuilt = new TreeSet<>(reads.directories());
-                readBuilt.retainAll(built);
-                used.put(task, readBuilt);
-            }
-        }
-        Set<String> unknown = new TreeSet<>(tasks);
-        unknown.removeAll(observed.keySet());
-        unknown.removeAll(earlier);
-        unknown.removeAll(kept.keySet());
-        return new Seen(compiled, read, used, unknown, undeclaredProcessor);
-    }
-
-    private Reads look(String task) {
-        if (earlier.contains(task)) {
-            return new Reads(Set.of(), false);
-        }
-        Set<String> directories = directories(task);
-        return new Reads(kept.containsKey(task) ? ReadDirectories.among(directories, kept.get(task)) : directories,
+    /** Looks at the inputs that were kept. Ask when the tasks that build something for the tests have run. */
+    public void look(CurrentBuild build) {
+        kept.forEach((task, files) -> build.read(task, new Reads(
+                ReadDirectories.among(directories(keptMakers.contains(task)), files),
                 keptProcessors.containsKey(task)
-                        && isUndeclared(built, keptProcessors.get(task), declaredProcessors));
+                        && isUndeclared(built, keptProcessors.get(task), declaredProcessors))));
     }
 
     private static boolean isUndeclared(Set<String> built, FileCollection processors, Set<String> declared) {

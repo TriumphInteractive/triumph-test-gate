@@ -285,6 +285,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                         task.getAuditLog().set(shadow.getAuditLogFile());
                         task.getSelectionFile().set(file("selection.json"));
                         task.getOtherProjects().set(project.provider(others::others));
+                        task.getTaskInputs().set(project.provider(() -> others.inputs(project.getPath())));
                         task.dependsOn((Callable<Object>) this::classpaths, (Callable<Object>) others::lookers);
                     });
             others.registerLookers(current, task -> task.dependsOn(graph, (Callable<Object>) this::classpaths));
