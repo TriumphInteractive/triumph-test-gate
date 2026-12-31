@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<div th:replace="~{catalog/card :: card(${plant})}">Card</div>
+<p class="water" th:text="${watering}">Water</p>
+<p class="delivery" th:text="${delivery}">Delivery</p>
+</body>
+</html>

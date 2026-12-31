@@ -91,8 +91,12 @@ final class MutantGenerator {
 
     private List<Path> mainSources() throws IOException {
         TreeSet<String> paths = new TreeSet<>();
-        for (String directory : List.of("src/main", "grails-app")) {
-            Path root = project.resolve(directory);
+        List<Path> roots = new ArrayList<>(List.of(project.resolve("src/main"), project.resolve("grails-app")));
+        try (Stream<Path> projects = Files.list(project)) {
+            projects.filter(other -> Files.exists(other.resolve("build.gradle")))
+                    .forEach(other -> roots.addAll(List.of(other.resolve("src/main"), other.resolve("grails-app"))));
+        }
+        for (Path root : roots) {
             if (Files.isDirectory(root)) {
                 try (Stream<Path> files = Files.walk(root)) {
                     files.filter(Files::isRegularFile).map(file -> relative(file))

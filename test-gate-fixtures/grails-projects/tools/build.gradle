@@ -1,0 +1,14 @@
+plugins {
+    id 'groovy'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(javaVersion as int)
+    }
+}
+
+dependencies {
+    implementation platform("org.apache.grails:grails-bom:${grailsVersion}")
+    implementation 'org.apache.groovy:groovy'
+}

@@ -1,0 +1,11 @@
+pluginManagement {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'grails-projects'
+
+// app has the gate and uses the Grails plugin reviews. Nothing uses tools.
+include 'app', 'reviews', 'tools'

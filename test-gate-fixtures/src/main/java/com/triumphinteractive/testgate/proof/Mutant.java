@@ -14,6 +14,9 @@ import java.util.TreeSet;
 /** One deliberate defect, or one change that must not be scoped. */
 record Mutant(String id, String category, String expected, SortedSet<String> killedBy, List<Edit> edits) {
 
+    /** Expected of a change that no test has to do with. */
+    static final String NOTHING = "NOTHING";
+
     /** Whether an edit deletes the source file of this top-level class. No run can have a report of it then. */
     boolean deletes(String className) {
         String source = "/" + className.replace('.', '/');
@@ -51,7 +54,7 @@ record Mutant(String id, String category, String expected, SortedSet<String> kil
             Map<String, Object> mutant = CanonicalJson.object(item, "mutants");
             String id = CanonicalJson.string(mutant.get("id"), "id");
             String expected = CanonicalJson.string(mutant.get("expected"), id + ".expected");
-            if (!expected.equals("SCOPED") && !expected.equals("FULL")) {
+            if (!List.of("SCOPED", "FULL", NOTHING).contains(expected)) {
                 throw new JsonException("Bad expectation of " + id + ": " + expected);
             }
             List<Edit> edits = new ArrayList<>();

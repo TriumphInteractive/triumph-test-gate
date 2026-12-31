@@ -37,11 +37,11 @@ final class SplitRecording {
             copies.add(template.copyTo(work.resolve("part-" + i)));
         }
         run(template, "baseline-in-one-build", "-PtestGateCollect=true", "testGateMergeCoverage");
-        Object inventory = CanonicalJson.readFile(template.file(COVERAGE)).get("inventory");
+        Object inventory = CanonicalJson.readFile(template.projectFile(COVERAGE)).get("inventory");
 
         run(template, "list", "testGateListTests");
         // The next build may write the file again.
-        Path list = Files.copy(template.file("build/test-gate/tests.json"), work.resolve("tests.json"));
+        Path list = Files.copy(template.projectFile("build/test-gate/tests.json"), work.resolve("tests.json"));
         Map<String, Object> tests = CanonicalJson.readFile(list);
         List<SortedMap<String, Object>> assignments = divide(CanonicalJson.object(tests.get("tests"), "tests"), parts);
         Path collected = Files.createDirectories(work.resolve("parts"));
@@ -52,13 +52,13 @@ final class SplitRecording {
             run(copies.get(i), "part-" + i, "-PtestGateCollect=true", "-PtestGatePart=" + file, "testGateRecordPart");
             Path target = Files.createDirectory(collected.resolve("part-" + i));
             for (String name : List.of("coverage.json", "part.json")) {
-                Files.copy(copies.get(i).file("build/test-gate/part/" + name), target.resolve(name));
+                Files.copy(copies.get(i).projectFile("build/test-gate/part/" + name), target.resolve(name));
             }
         }
         // Nothing of the recording in one build may stand in for the merge.
-        Workspace.delete(template.file(".test-gate"));
+        Workspace.delete(template.projectFile(".test-gate"));
         run(template, "merge-parts", "-PtestGateTests=" + list, "-PtestGateParts=" + collected, "testGateMergeParts");
-        if (!inventory.equals(CanonicalJson.readFile(template.file(COVERAGE)).get("inventory"))) {
+        if (!inventory.equals(CanonicalJson.readFile(template.projectFile(COVERAGE)).get("inventory"))) {
             throw new IllegalStateException("The parts have other results than the recording in one build, see " + work);
         }
         System.out.printf("Recorded in %d parts, with the inventory of a recording in one build%n", parts);

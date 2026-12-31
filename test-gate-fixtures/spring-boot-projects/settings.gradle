@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+    plugins {
+        id 'org.springframework.boot' version providers.gradleProperty('springBootVersion').get()
+    }
+}
+
+rootProject.name = 'spring-boot-projects'
+
+// app has the gate and uses catalog. Nothing uses tools.
+include 'app', 'catalog', 'tools'

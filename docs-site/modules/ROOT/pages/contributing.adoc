@@ -10,7 +10,7 @@
 ----
 
 * A change that narrows a rule needs a test for each case that still has to escalate.
-* The mutation proof changes the fixture applications on purpose. A mutant of the catalog that should stay scoped must fail in the selected tests, and a boundary mutant must lead to a full run. The proof covers both lanes and both applications.
+* The mutation proof changes the fixture applications on purpose. A mutant of the catalog that should stay scoped must fail in the selected tests, and a boundary mutant must lead to a full run. The proof covers both lanes and four applications: `spring-boot-app` and `grails-app` are single projects, `spring-boot-projects` and `grails-projects` have a library or a Grails plugin and a project that nothing uses. For a change that no test has to do with, no test may be selected, and a complete run must be green.
 * Report a missed test as a bug, with the change and the test that fails in a full run. Report security issues {repo-url}/SECURITY.md[privately].
 
 == Mutation Proof Options

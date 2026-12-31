@@ -26,7 +26,8 @@ import java.util.stream.Stream;
  * Records a baseline for a fixture application with the published plugins, and then checks for every mutant that the
  * gate behaves as expected. A scoped mutant passes only if the decision is SCOPED, fewer tests than all are selected, and
  * a selected test fails, which the receipt of the gate must report: a build can also fail for other reasons. A boundary
- * mutant passes only if the decision is FULL. A cross-check runs all tests without the
+ * mutant passes only if the decision is FULL. A change that no test has to do with passes only if the decision is
+ * SCOPED, no test is selected, and a complete run is green. A cross-check runs all tests without the
  * gate after that and requires that every test class that fails was selected. A generated mutant may have any decision,
  * but a SCOPED one gets the same cross-check.
  *
@@ -332,21 +333,22 @@ public final class ProveMutations {
     private Result check(Workspace workspace, Mutant mutant) throws IOException, InterruptedException {
         workspace.reset();
         // A plan, report, or receipt of the previous mutant must never be mistaken for this one.
-        Files.deleteIfExists(workspace.file("build/test-gate/selection.json"));
-        Files.deleteIfExists(workspace.file(RECEIPT));
-        Workspace.delete(workspace.file("build/test-results"));
+        Files.deleteIfExists(workspace.projectFile("build/test-gate/selection.json"));
+        Files.deleteIfExists(workspace.projectFile(RECEIPT));
+        Workspace.delete(workspace.projectFile("build/test-results"));
         for (Mutant.Edit edit : mutant.edits()) {
             edit.apply(workspace.file("."));
         }
         boolean generated = mutant.expected().equals(MutantGenerator.GENERATED);
         boolean gated = mutant.expected().equals("SCOPED");
+        boolean nothing = mutant.expected().equals(Mutant.NOTHING);
         long start = System.nanoTime();
         String name = logName(mutant);
         String log = name + ".log";
         int exit = workspace.gradle(logs.resolve(log), gated ? "testGateVerify" : "testGatePlan");
         SortedMap<String, Object> data = data(mutant);
         data.put("seconds", seconds(start));
-        if (!Files.exists(workspace.file("build/test-gate/selection.json"))) {
+        if (!Files.exists(workspace.projectFile("build/test-gate/selection.json"))) {
             if (generated && NOT_COMPILING.matcher(Files.readString(logs.resolve(log))).find()) {
                 return new Result(mutant, Outcome.NOT_COMPILING, null, data);
             }
@@ -376,8 +378,10 @@ public final class ProveMutations {
 
         String problem = null;
         Verdict verdict = null;
-        if (!generated && !mutant.expected().equals(decision)) {
+        if (!generated && !(nothing ? "SCOPED" : mutant.expected()).equals(decision)) {
             problem = "decided " + decision + " " + codes + ", see " + log;
+        } else if (nothing && !selected.isEmpty()) {
+            problem = "selected " + selected + " for a change that no test has to do with";
         } else if (decision.equals("SCOPED") && !selected.equals(would)) {
             problem = "a SCOPED plan must run exactly what it would select";
         } else if (!gated && exit != 0) {
@@ -390,7 +394,7 @@ public final class ProveMutations {
             problem = gated ? notKilledBy(mutant.killedBy(), classes(would), classes(red)) : null;
         }
         // A control runs for a FULL decision, too. All tests are selected then, so only the archive can be wrong.
-        if (problem == null && (decision.equals("SCOPED") && (generated || options.crossCheck())
+        if (problem == null && (decision.equals("SCOPED") && (generated || nothing || options.crossCheck())
                 || controls.contains(mutant.id()))) {
             Path full = logs.resolve(name + ".full.log");
             return crossCheck(archive, controls.contains(mutant.id()), mutant, inventory(workspace), selected, full,
@@ -408,7 +412,7 @@ public final class ProveMutations {
      */
     static Verdict noKill(Workspace workspace, Path log, int exit, Map<String, Object> selection, Reports reports)
             throws IOException {
-        if (!Files.exists(workspace.file(RECEIPT))) {
+        if (!Files.exists(workspace.projectFile(RECEIPT))) {
             Matcher cause = CAUSE.matcher(Files.readString(log));
             return new Verdict(Outcome.FAILED, "the gate build ended without a receipt ("
                     + (cause.find() ? cause.group(1).strip().replaceAll("\\s+", " ") : "its log names no cause")
@@ -446,7 +450,7 @@ public final class ProveMutations {
     private CompleteRuns.Run runAllTests(Workspace workspace, Path log, SortedMap<String, Object> data)
             throws IOException, InterruptedException {
         // The gated run may have failed in the same classes: only new reports count, and none from a cache.
-        Workspace.delete(workspace.file("build/test-results"));
+        Workspace.delete(workspace.projectFile("build/test-results"));
         List<String> arguments = new ArrayList<>(inventory(workspace).keySet());
         arguments.addAll(List.of("--continue", "--no-build-cache"));
         long start = System.nanoTime();
@@ -559,7 +563,7 @@ public final class ProveMutations {
     }
 
     private static Map<String, Object> selection(Workspace workspace) throws IOException {
-        return CanonicalJson.readFile(workspace.file("build/test-gate/selection.json"));
+        return CanonicalJson.readFile(workspace.projectFile("build/test-gate/selection.json"));
     }
 
     static SortedSet<String> tests(Map<String, Object> selection, String member) {
@@ -592,7 +596,7 @@ public final class ProveMutations {
         if (!unselected.isEmpty()) {
             return "tests failed that the plan did not select: " + unselected;
         }
-        if (!Files.exists(workspace.file(RECEIPT))) {
+        if (!Files.exists(workspace.projectFile(RECEIPT))) {
             return "the build failed, but the gate wrote no receipt";
         }
         SortedSet<String> notRun = without(selected, reports.all());
@@ -600,7 +604,7 @@ public final class ProveMutations {
         if (!notRun.isEmpty()) {
             return "the plan selected " + notRun + ", but they have no report";
         }
-        Map<String, Object> receipt = CanonicalJson.readFile(workspace.file(RECEIPT));
+        Map<String, Object> receipt = CanonicalJson.readFile(workspace.projectFile(RECEIPT));
         if (!"FAILED".equals(receipt.get("outcome")) || !selection.get("planId").equals(receipt.get("planId"))) {
             return "the build failed, but the receipt of the plan does not say so";
         }
@@ -633,7 +637,7 @@ public final class ProveMutations {
     }
 
     private static Map<String, Object> inventory(Workspace workspace) throws IOException {
-        Map<String, Object> coverage = CanonicalJson.readFile(workspace.file(".test-gate/baseline/coverage.json"));
+        Map<String, Object> coverage = CanonicalJson.readFile(workspace.projectFile(".test-gate/baseline/coverage.json"));
         return CanonicalJson.object(coverage.get("inventory"), "inventory");
     }
 
@@ -643,12 +647,12 @@ public final class ProveMutations {
     }
 
     /**
-     * Read independently of the engine, so that the proof does not depend on the code that it checks. The fixtures have one
-     * project, and Gradle gives each test task a directory with its name.
+     * Read independently of the engine, so that the proof does not depend on the code that it checks. Gradle gives each
+     * test task of the project a directory with its name.
      */
     static Reports reports(Workspace workspace) throws IOException {
         Reports result = new Reports(new TreeSet<>(), new TreeSet<>());
-        Path directory = workspace.file("build/test-results");
+        Path directory = workspace.projectFile("build/test-results");
         if (!Files.exists(directory)) {
             return result;
         }
@@ -662,7 +666,7 @@ public final class ProveMutations {
                 String name = matcher.group(1);
                 int nested = name.indexOf('$');
                 name = nested < 0 ? name : name.substring(0, nested);
-                String id = id(":" + directory.relativize(file).getName(0), name);
+                String id = id(workspace.task(directory.relativize(file).getName(0).toString()), name);
                 result.all().add(id);
                 if (!(matcher.group(2).equals("0") && matcher.group(3).equals("0"))) {
                     result.red().add(id);

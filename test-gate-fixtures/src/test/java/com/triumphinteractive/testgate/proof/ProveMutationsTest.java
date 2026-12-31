@@ -44,6 +44,16 @@ class ProveMutationsTest {
                 Map.of("wouldSelect", Map.of(":test", List.of("p.SharedTest"), ":strict", List.of())), "wouldSelect"));
     }
 
+    /** The gate names the tasks of a fixture with several projects by their path. */
+    @Test
+    void reportsOfAFixtureWithSeveralProjectsAreThoseOfTheProjectWithTheGate() throws IOException {
+        report("test", "p.OfTheRootTest", 1);
+        report("../../app/build/test-results/test", "p.OfTheAppTest", 1);
+        report("../../lib/build/test-results/test", "p.OfTheLibraryTest", 1);
+        Files.writeString(directory.resolve("app/build.gradle"), "");
+        assertEquals(Set.of(":app:test p.OfTheAppTest"), ProveMutations.reports(workspace()).red());
+    }
+
     /** Left out, it would be neither red nor missing for a mutant that needs no complete run. */
     @Test
     void reportThatCannotBeReadIsAnError() throws IOException {

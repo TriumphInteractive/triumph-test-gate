@@ -65,7 +65,7 @@ jobs:
     strategy:
       matrix:
         lane: [grails8, grails9]
-        app: [spring-boot-app, grails-app]
+        app: [spring-boot-app, spring-boot-projects, grails-app, grails-projects]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

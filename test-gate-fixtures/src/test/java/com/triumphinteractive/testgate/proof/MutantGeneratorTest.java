@@ -96,7 +96,8 @@ class MutantGeneratorTest {
 
     @Test
     void fixturesGiveUniqueRepeatableMutants() throws IOException {
-        for (String app : List.of("spring-boot-app", "grails-app", "java-library-app")) {
+        for (String app : List.of("spring-boot-app", "spring-boot-projects", "grails-app", "grails-projects",
+                "java-library-app")) {
             Path fixture = Path.of(app).toAbsolutePath();
             List<Mutant> mutants = MutantGenerator.generate(fixture);
             assertEquals(mutants, MutantGenerator.generate(fixture));

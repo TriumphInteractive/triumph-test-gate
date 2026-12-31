@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -62,7 +63,8 @@ final class Influences {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 Path relative = template.relativize(file);
                 String name = relative.toString().replace('\\', '/');
-                if (output.contains(relative.getName(0).toString())) {
+                if (Stream.iterate(relative, Objects::nonNull, Path::getParent)
+                        .anyMatch(path -> output.contains(path.getFileName().toString()))) {
                     continue;
                 }
                 if (!name.endsWith(".gradle") && !name.endsWith("gradle.properties")) {

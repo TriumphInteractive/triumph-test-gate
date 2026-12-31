@@ -22,7 +22,7 @@ final class Lanes {
             lanes.load(in);
         }
         List<String> names = new ArrayList<>(List.of("groovy", "spock", "junit"));
-        if (app.equals("grails-app")) {
+        if (app.startsWith("grails-")) {
             names.add("grails");
         }
         SortedMap<String, String> result = new TreeMap<>();
@@ -30,7 +30,7 @@ final class Lanes {
             result.put(name + "Version", required(lanes, lane + "." + name));
         }
         result.put("springBootVersion",
-                required(lanes, lane + (app.equals("grails-app") ? ".grailsSpringBoot" : ".springBoot")));
+                required(lanes, lane + (app.startsWith("grails-") ? ".grailsSpringBoot" : ".springBoot")));
         return result;
     }
 

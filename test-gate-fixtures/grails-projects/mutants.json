@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "mutants": [
+    {"id": "plugin-service", "category": "plugin-service", "expected": "SCOPED", "killedBy": ["com.example.shop.ProductPageSpec"], "edits": [
+      {"path": "reviews/grails-app/services/com/example/reviews/ReviewService.groovy", "find": "setScale(1,", "replace": "setScale(0,"}]},
+    {"id": "plugin-service-query", "category": "plugin-service", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewServiceSpec"], "edits": [
+      {"path": "reviews/grails-app/services/com/example/reviews/ReviewService.groovy", "find": "order: 'desc'", "replace": "order: 'asc'"}]},
+    {"id": "plugin-taglib", "category": "plugin-taglib", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec", "com.example.shop.ReviewTagLibSpec"], "edits": [
+      {"path": "reviews/grails-app/taglib/com/example/reviews/ReviewTagLib.groovy", "find": "('*' *", "replace": "('+' *"}]},
+    {"id": "plugin-controller", "category": "plugin-controller", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewCountSpec"], "edits": [
+      {"path": "reviews/grails-app/controllers/com/example/reviews/ReviewController.groovy", "find": "size()} reviews", "replace": "size()} opinions"}]},
+    {"id": "plugin-domain-method", "category": "plugin-domain", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewServiceSpec"], "edits": [
+      {"path": "reviews/grails-app/domain/com/example/reviews/Review.groovy", "find": "stars >= 4", "replace": "stars > 5"}]},
+    {"id": "plugin-page", "category": "plugin-gsp", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec"], "edits": [
+      {"path": "reviews/grails-app/views/review/index.gsp", "find": "${note}", "replace": ""}]},
+    {"id": "plugin-partial", "category": "plugin-gsp", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec"], "edits": [
+      {"path": "reviews/grails-app/views/review/_line.gsp", "find": "${review.text}", "replace": ""}]},
+    {"id": "plugin-template-of-its-taglib", "category": "plugin-gsp", "expected": "SCOPED", "killedBy": ["com.example.shop.ProductPageSpec"], "edits": [
+      {"path": "reviews/grails-app/views/review/_summary.gsp", "find": "Average", "replace": "Mean"}]},
+    {"id": "plugin-page-that-nothing-renders", "category": "plugin-gsp", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "reviews/grails-app/views/notes/help.gsp", "find": "No test", "replace": "Nobody"}]},
+    {"id": "app-page-with-a-tag-of-the-plugin", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.shop.ProductPageSpec"], "edits": [
+      {"path": "app/grails-app/views/shop/show.gsp", "find": "<review:summary product=\"${name}\"/>", "replace": ""}]},
+    {"id": "app-page-in-place-of-a-plugin-page", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec"], "edits": [
+      {"path": "app/grails-app/views/review/index.gsp", "create": "<p>Reviews are closed</p>\n"}]},
+    {"id": "plugin-startup-class", "category": "plugin-startup", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec"], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewStamp.groovy", "find": "toUpperCase()", "replace": "toLowerCase()"}]},
+    {"id": "plugin-descriptor", "category": "plugin-startup", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewPageSpec"], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewsGrailsPlugin.groovy", "find": "'checked'", "replace": "'seen'"}]},
+    {"id": "plugin-class", "category": "plugin-class", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewTextSpec"], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewText.groovy", "find": "'...'", "replace": "''"}]},
+    {"id": "plugin-constant", "category": "plugin-constant", "expected": "SCOPED", "killedBy": ["com.example.shop.StarRuleSpec"], "edits": [
+      {"path": "reviews/src/main/java/com/example/reviews/ReviewLimits.java", "find": "MOST_STARS = 5", "replace": "MOST_STARS = 6"}]},
+    {"id": "plugin-new-class", "category": "plugin-new-class", "expected": "SCOPED", "killedBy": ["com.example.shop.ReviewTextSpec"], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/TextLimit.groovy", "create": "package com.example.reviews\n\nclass TextLimit {\n\n    static int letters() {\n        10\n    }\n}\n"},
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewText.groovy", "find": "text.take(20)", "replace": "text.take(TextLimit.letters())"}]},
+    {"id": "plugin-new-service", "category": "plugin-new-artefact", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "reviews/grails-app/services/com/example/reviews/PraiseService.groovy", "create": "package com.example.reviews\n\nclass PraiseService {\n\n    String praise() {\n        'Well done'\n    }\n}\n"}]},
+    {"id": "plugin-deleted-class", "category": "plugin-deleted-class", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/StarScale.groovy", "delete": true},
+      {"path": "reviews/src/main/groovy/com/example/reviews/StrictStarScale.groovy", "find": "class StrictStarScale extends StarScale {\n\n    @Override\n    String word(int stars) {\n        stars == 5 ? 'good' : 'fair'\n    }\n}", "replace": "class StrictStarScale extends StarScale {\n}\n\nclass StarScale {\n\n    String word(int stars) {\n        stars >= 4 ? 'good' : 'fair'\n    }\n}"}]},
+    {"id": "plugin-deleted-override", "category": "plugin-deleted-override", "expected": "SCOPED", "killedBy": ["com.example.shop.PriceServiceSpec"], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/StrictStarScale.groovy", "find": "    @Override\n    String word(int stars) {\n        stars == 5 ? 'good' : 'fair'\n    }\n", "replace": ""}]},
+    {"id": "plugin-class-that-nothing-uses", "category": "plugin-unused", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewArchive.groovy", "find": "reviews-", "replace": "old-reviews-"}]},
+    {"id": "plugin-comment", "category": "plugin-comment", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "reviews/src/main/groovy/com/example/reviews/ReviewStamp.groovy", "find": "The plugin makes one", "replace": "Made by the plugin"}]},
+    {"id": "plugin-test", "category": "plugin-test", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "reviews/src/test/groovy/com/example/reviews/ReviewTextSpec.groovy", "find": "== 'fine'", "replace": "== 'bad'"}]},
+    {"id": "unused-project", "category": "unused-project", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "tools/src/main/groovy/com/example/tools/ReviewExport.groovy", "find": "join(';')", "replace": "join(',')"}]},
+    {"id": "plugin-messages", "category": "plugin-resource", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "reviews/grails-app/i18n/reviews.properties", "create": "review.title=Reviews\n"}]},
+    {"id": "plugin-build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "reviews/build.gradle", "find": "version = '1.0'", "replace": "version = '1.1'"}]},
+    {"id": "unused-project-build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "tools/build.gradle", "find": "id 'groovy'", "replace": "id 'groovy'\n    id 'java-library'"}]}
+  ]
+}

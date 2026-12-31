@@ -20,7 +20,10 @@ import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
-/** A standalone copy of a fixture in its own Git repository. */
+/**
+ * A standalone copy of a fixture in its own Git repository. The gate is on the only project of the fixture, or on the
+ * project {@code app} of one with several projects.
+ */
 final class Workspace {
 
     private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
@@ -30,14 +33,27 @@ final class Workspace {
 
     private final Path root;
     private final Path dir;
+    /** With the gate. */
+    private final Path project;
 
     Workspace(Path root, Path dir) {
         this.root = root;
         this.dir = dir;
+        this.project = Files.exists(dir.resolve("app/build.gradle")) ? dir.resolve("app") : dir;
     }
 
     Path file(String path) {
         return dir.resolve(path);
+    }
+
+    /** A file of the project with the gate, for example one that the gate or a test task writes. */
+    Path projectFile(String path) {
+        return project.resolve(path);
+    }
+
+    /** The path of a task of the project with the gate. */
+    String task(String name) {
+        return (project.equals(dir) ? ":" : ":app:") + name;
     }
 
     static Workspace fromFixture(Path root, String app, Path dir, Map<String, String> versions, String pluginVersion)
@@ -47,12 +63,12 @@ final class Workspace {
             return !name.equals("build") && !name.equals(".gradle");
         });
         Workspace workspace = new Workspace(root, dir);
-        String adapter = app.equals("grails-app") ? ".grails" : app.equals("spring-boot-app") ? ".spring-boot" : "";
+        String adapter = app.startsWith("grails-") ? ".grails" : app.startsWith("spring-boot-") ? ".spring-boot" : "";
         String repository = "maven { url = '" + root.resolve("build/test-maven-repo").toUri() + "' }";
 
         Path settings = dir.resolve("settings.gradle");
         replaceFirst(settings, "repositories {", "repositories {\n        " + repository);
-        Path build = dir.resolve("build.gradle");
+        Path build = workspace.projectFile("build.gradle");
         replaceFirst(build, "\nplugins {", "\nplugins {\n    id 'com.triumphinteractive.test-gate" + adapter + "' version '"
                 + pluginVersion + "'");
         Files.writeString(build, "\nrepositories {\n    " + repository + "\n}\n", StandardOpenOption.APPEND);
@@ -83,7 +99,7 @@ final class Workspace {
     void reset() throws IOException, InterruptedException {
         git("reset", "-q", "--hard");
         git("clean", "-q", "-f", "-d");
-        Files.deleteIfExists(file(".test-gate/killswitch.json"));
+        Files.deleteIfExists(projectFile(".test-gate/killswitch.json"));
     }
 
     void git(String... arguments) throws IOException, InterruptedException {

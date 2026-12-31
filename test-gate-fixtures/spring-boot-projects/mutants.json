@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "mutants": [
+    {"id": "library-service", "category": "library-bean", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderServiceTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PriceCalculator.java", "find": "count >= 5", "replace": "count > 5"}]},
+    {"id": "library-component-in-a-list", "category": "library-bean", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantDetailsTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/VanDelivery.java", "find": "return \"van\"", "replace": "return \"truck\""}]},
+    {"id": "library-default-method", "category": "library-bean", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderServiceTest", "com.example.nursery.PlantDetailsTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/DeliveryRule.java", "find": "Delivered by ", "replace": "Sent by "}]},
+    {"id": "library-lazy-bean", "category": "library-bean", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/CatalogConfiguration.java", "find": "With love", "replace": "Regards"}]},
+    {"id": "library-post-construct", "category": "library-startup", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/SeasonCalendar.java", "find": "March to May", "replace": "June"}]},
+    {"id": "library-loads-half-of-the-plants", "category": "library-startup", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PlantCatalog.java", "find": "!line.isBlank()", "replace": "line.startsWith(\"M\")"}]},
+    {"id": "library-plain-class", "category": "library-class", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantDetailsTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/CareGuide.java", "find": "once a week", "replace": "never"}]},
+    {"id": "library-class-behind-another", "category": "library-class", "expected": "SCOPED", "killedBy": ["com.example.nursery.PotAdviceTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PotSize.java", "find": "/ 20", "replace": "/ 10"}]},
+    {"id": "library-groovy-class", "category": "library-class", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantListTest"], "edits": [
+      {"path": "catalog/src/main/groovy/com/example/nursery/catalog/PlantLabel.groovy", "find": " cm)", "replace": ")"}]},
+    {"id": "library-constant", "category": "library-constant", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderLimitTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/OrderLimits.java", "find": "MOST_PLANTS = 12", "replace": "MOST_PLANTS = 13"}]},
+    {"id": "library-new-class", "category": "library-new-class", "expected": "SCOPED", "killedBy": ["com.example.nursery.PotAdviceTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PotTable.java", "create": "package com.example.nursery.catalog;\n\nfinal class PotTable {\n\n    private PotTable() {\n    }\n\n    static int liters(Plant plant) {\n        return plant.height();\n    }\n}\n"},
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PotAdvice.java", "find": "PotSize.liters", "replace": "PotTable.liters"}]},
+    {"id": "library-new-component", "category": "library-new-class", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/BoatDelivery.java", "create": "package com.example.nursery.catalog;\n\nimport org.springframework.core.annotation.Order;\nimport org.springframework.stereotype.Component;\n\n@Component\n@Order(1)\npublic class BoatDelivery implements DeliveryRule {\n\n    @Override\n    public boolean matches(Plant plant) {\n        return true;\n    }\n\n    @Override\n    public String way() {\n        return \"boat\";\n    }\n}\n"}]},
+    {"id": "library-deleted-class", "category": "library-deleted-class", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PotSize.java", "delete": true},
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PotAdvice.java", "find": "PotSize.liters(plant)", "replace": "plant.height()"}]},
+    {"id": "library-deleted-component", "category": "library-deleted-class", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/VanDelivery.java", "delete": true}]},
+    {"id": "library-deleted-override", "category": "library-deleted-override", "expected": "SCOPED", "killedBy": ["com.example.nursery.TreeCareTest"], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/TreeCareGuide.java", "find": "    @Override\n    public String light(Plant plant) {\n        return \"full sun\";\n    }\n", "replace": ""}]},
+    {"id": "library-template", "category": "library-template", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantDetailsTest"], "edits": [
+      {"path": "catalog/src/main/resources/templates/catalog/card.html", "find": "Grows to", "replace": "Height"}]},
+    {"id": "app-template-of-a-library-fragment", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.nursery.PlantDetailsTest"], "edits": [
+      {"path": "app/src/main/resources/templates/plants/details.html", "find": "${delivery}", "replace": "${watering}"}]},
+    {"id": "app-service-of-a-library-bean", "category": "app", "expected": "SCOPED", "killedBy": ["com.example.nursery.OrderServiceTest"], "edits": [
+      {"path": "app/src/main/java/com/example/nursery/OrderService.java", "find": "prices.total(plant, count)", "replace": "prices.total(plant, 1)"}]},
+    {"id": "library-class-that-nothing-uses", "category": "library-unused", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/Barcodes.java", "find": "\"4\"", "replace": "\"5\""}]},
+    {"id": "library-comment", "category": "library-comment", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/java/com/example/nursery/catalog/PriceCalculator.java", "find": "Ten percent less", "replace": "One tenth less"}]},
+    {"id": "library-test", "category": "library-test", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "catalog/src/test/java/com/example/nursery/catalog/PriceCalculatorTest.java", "find": "450", "replace": "500"}]},
+    {"id": "unused-project", "category": "unused-project", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "tools/src/main/groovy/com/example/tools/PlantImporter.groovy", "find": "split(';')", "replace": "split(',')"}]},
+    {"id": "unused-project-new-class", "category": "unused-project", "expected": "NOTHING", "killedBy": [], "edits": [
+      {"path": "tools/src/main/groovy/com/example/tools/PlantExporter.groovy", "create": "package com.example.tools\n\nclass PlantExporter {\n}\n"}]},
+    {"id": "unused-project-deleted-class", "category": "unused-project", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "tools/src/main/groovy/com/example/tools/PlantImporter.groovy", "delete": true}]},
+    {"id": "library-resource", "category": "library-resource", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/resources/catalog/plants.csv", "find": "Lady fern", "replace": "Male fern"}]},
+    {"id": "library-build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/build.gradle", "find": "options.encoding = 'UTF-8'", "replace": "options.encoding = 'ISO-8859-1'"}]},
+    {"id": "unused-project-build-script", "category": "build-script", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "tools/build.gradle", "find": "id 'groovy'", "replace": "id 'groovy'\n    id 'java-library'"}]},
+    {"id": "library-services-file", "category": "services-file", "expected": "FULL", "killedBy": [], "edits": [
+      {"path": "catalog/src/main/resources/META-INF/services/com.example.nursery.catalog.DeliveryRule", "create": "com.example.nursery.catalog.VanDelivery\n"}]}
+  ]
+}
