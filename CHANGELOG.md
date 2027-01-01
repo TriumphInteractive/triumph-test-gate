@@ -20,4 +20,5 @@ Nothing has been released yet. The first planned version is `0.1.0`:
 - Gate runs in parts: `testGateStartParts`, `testGateRunPart`, and `testGateVerifyParts` divide the tests of one plan over several builds and give one verdict.
 - Grails adapter: GSP, layout, tag library, and URL mapping graphs.
 - Fail-closed policy with reason codes, warnings about edited tests, sealed baselines, content-bound receipts, shadow mode, and a kill-switch.
+- Concise Markdown summaries (`build/test-gate/summary.md`) written by `testGatePlan`, `testGateVerify`, and `testGateVerifyParts`, and automatically appended to `GITHUB_STEP_SUMMARY` on GitHub Actions.
 - Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25. See [COMPATIBILITY.md](COMPATIBILITY.md) for what is verified.
