@@ -261,7 +261,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                     });
             plan = projectTask("testGatePlan", TestGatePlan.class,
                     "Decides which tests the changes since the baseline need. Without testGateVerify it is a "
-                            + "preview that leaves the results of the last run alone.", task -> {
+                            + "preview that leaves the receipt and the test reports of the last run alone.", task -> {
                         task.getRequestedMode().set(project.getProviders().gradleProperty(TestGatePlan.MODE_PROPERTY));
                         task.getPreview().convention(false);
                         task.getMode().set(extension.getMode());

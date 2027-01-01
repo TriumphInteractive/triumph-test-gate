@@ -22,9 +22,9 @@ abstract class CheckPublications extends DefaultTask {
     @Input
     abstract SetProperty<String> getModules()
 
-    /** Group and artifact id of each plugin marker, with a colon between them. */
+    /** Marker metadata keyed by "<group>:<artifact>" with value "<displayName>|<description>". */
     @Input
-    abstract SetProperty<String> getMarkers()
+    abstract MapProperty<String, String> getMarkers()
 
     @TaskAction
     void check() {
@@ -34,26 +34,35 @@ abstract class CheckPublications extends DefaultTask {
                 !(it =~ /\.(md5|sha1|sha256|sha512|asc)$/) && !it.endsWith('/maven-metadata.xml')
             }
             def byDirectory = files.groupBy { it.substring(0, it.lastIndexOf('/')) }
+            def version = publishedVersion.get()
+            def snapshot = version.endsWith('-SNAPSHOT')
+            def versionPattern = snapshot
+                    ? "(?:${java.util.regex.Pattern.quote(version)}|${java.util.regex.Pattern.quote(version.substring(0, version.length() - '-SNAPSHOT'.length()))}-\\d{8}\\.\\d{6}-\\d+)"
+                    : java.util.regex.Pattern.quote(version)
             def path = { String group, String artifact ->
-                "${group.replace('.', '/')}/$artifact/${publishedVersion.get()}".toString()
+                "${group.replace('.', '/')}/$artifact/$version".toString()
             }
             def moduleDirectories = modules.get().collectEntries { [path(groupId.get(), it), it] }
-            def markerDirectories = markers.get().collectEntries { def (group, artifact) = it.split(':')
-                [path(group, artifact), [group: group, artifact: artifact]] }
+            def markerDirectories = markers.get().collectEntries { coord, meta ->
+                def (group, artifact) = coord.split(':', 2)
+                def (displayName, description) = meta.split('\\|', 2)
+                [path(group, artifact), [group: group, artifact: artifact, displayName: displayName, description: description]]
+            }
             def expected = (moduleDirectories.keySet() + markerDirectories.keySet()) as Set
             (expected - byDirectory.keySet()).each { problems << "missing: $it" }
             (byDirectory.keySet() - expected).each { problems << "unexpected: $it" }
 
             markerDirectories.findAll { it.key in byDirectory }.each { directory, marker ->
                 def names = byDirectory[directory]
-                def pomFile = names.find { it =~ /\/${java.util.regex.Pattern.quote(marker.artifact)}-[^\/]*\.pom$/ }
+                def pomPattern = /\/${java.util.regex.Pattern.quote(marker.artifact)}-${versionPattern}\.pom$/
+                def pomFile = names.find { it =~ pomPattern }
                 if (pomFile == null) {
-                    problems << "marker ${marker.artifact} has no POM"
+                    problems << "marker ${marker.artifact} has no matching POM for version $version (found $names)"
                 } else {
                     if (names.size() != 1) {
                         problems << "marker ${marker.artifact} has unexpected files: $names"
                     }
-                    checkMarkerPom(pomFile, zip.getInputStream(zip.getEntry(pomFile)), marker.group, marker.artifact, problems)
+                    checkMarkerPom(pomFile, zip.getInputStream(zip.getEntry(pomFile)), marker, problems)
                 }
             }
 
@@ -139,20 +148,22 @@ abstract class CheckPublications extends DefaultTask {
         }
     }
 
-    void checkMarkerPom(String file, InputStream content, String expectedGroup, String expectedArtifact,
-            List<String> problems) {
+    void checkMarkerPom(String file, InputStream content, Map<String, String> marker, List<String> problems) {
         def pom = content.withCloseable { new XmlSlurper(false, false).parse(it) }
-        if (pom.groupId.text() != expectedGroup) {
-            problems << "$file has groupId ${pom.groupId.text()} instead of $expectedGroup"
+        if (pom.groupId.text() != marker.group) {
+            problems << "$file has groupId ${pom.groupId.text()} instead of ${marker.group}"
         }
-        if (pom.artifactId.text() != expectedArtifact) {
-            problems << "$file has artifactId ${pom.artifactId.text()} instead of $expectedArtifact"
+        if (pom.artifactId.text() != marker.artifact) {
+            problems << "$file has artifactId ${pom.artifactId.text()} instead of ${marker.artifact}"
         }
         if (pom.packaging.text() != 'pom') {
             problems << "$file has packaging ${pom.packaging.text()} instead of pom"
         }
-        if (pom.name.text().trim() == 'test-gate-gradle-plugin') {
-            problems << "$file still has generic plugin project name instead of its plugin displayName"
+        if (pom.name.text().trim() != marker.displayName) {
+            problems << "$file has name '${pom.name.text().trim()}' instead of '${marker.displayName}'"
+        }
+        if (pom.description.text().trim() != marker.description) {
+            problems << "$file has description '${pom.description.text().trim()}' instead of '${marker.description}'"
         }
         def deps = pom.dependencies.dependency.collect {
             "${it.groupId.text()}:${it.artifactId.text()}:${it.version.text()}".toString()
@@ -230,8 +241,14 @@ def checkPublications = tasks.register('checkPublications', CheckPublications) {
     groupId = project.group.toString()
     publishedVersion = project.version.toString()
     modules = published*.name
-    markers = ['com.triumphinteractive.test-gate', 'com.triumphinteractive.test-gate.spring-boot',
-               'com.triumphinteractive.test-gate.grails'].collect { "$it:${it}.gradle.plugin".toString() }
+    markers = [
+        'com.triumphinteractive.test-gate:com.triumphinteractive.test-gate.gradle.plugin':
+                'Triumph Test Gate|Runs the tests that a change can affect, and everything when in doubt. For JVM projects.',
+        'com.triumphinteractive.test-gate.spring-boot:com.triumphinteractive.test-gate.spring-boot.gradle.plugin':
+                'Triumph Test Gate for Spring Boot|Triumph Test Gate for Spring Boot projects with shared test contexts.',
+        'com.triumphinteractive.test-gate.grails:com.triumphinteractive.test-gate.grails.gradle.plugin':
+                'Triumph Test Gate for Grails|Triumph Test Gate for Grails projects, including views, tag libraries, and URL mappings.',
+    ]
 }
 
 ['checkRelease': false, 'checkSnapshot': true].each { name, isSnapshot ->

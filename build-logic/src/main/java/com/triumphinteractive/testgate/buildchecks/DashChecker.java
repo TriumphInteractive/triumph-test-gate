@@ -57,7 +57,7 @@ final class DashChecker {
                 continue;
             }
             scanned++;
-            String text = Files.readString(file, StandardCharsets.UTF_8);
+            String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
             if (!PROHIBITED.matcher(text).find()) {
                 continue;
             }

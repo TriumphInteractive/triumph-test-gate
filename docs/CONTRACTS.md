@@ -2523,15 +2523,15 @@ named as limits in this section.
   (`gsp/views.properties`), because a test may write such a file again in every build; the resource directories of
   the project, whose files the graph knows by their sources and into which tests may write; a class file that
   appears after the plan; and what the cache of digests does not notice.
-- In a gate run, `testGatePlan` deletes the run receipt, shards, markers, test owners, and `TEST-*.xml` of all participating tasks, also of
+- In a gate run, `testGatePlan` deletes the run receipt, `summary.md`, shards, markers, test owners, and `TEST-*.xml` of all participating tasks, also of
   tasks that a condition then skips, and no other file: the report directory can belong to something else, too. It also
   empties the directories with the copies of the reports. The start
-  of a recording deletes the same, apart from the receipt. For a part it deletes the files of an earlier part, before
-  anything else. The run receipt and the files of an earlier part go sooner if they can: when the task graph is ready, and in a
+  of a recording deletes the same, apart from the receipt and `summary.md`. For a part it deletes the files of an earlier part, before
+  anything else. The run receipt, `summary.md`, and the files of an earlier part go sooner if they can: when the task graph is ready, and in a
   build from the configuration cache when the first task ends. So a build that fails early leaves none. `testGatePlan` without `testGateVerify` in the task graph is a
   preview: it replaces `selection.json` and `summary.md` and deletes nothing else. With `testGateStartParts` or `testGateVerifyParts` it is none (**New**, section 13):
-  it writes the state of the run and deletes the receipt, and it leaves the markers and the reports, because no test runs in that build.
-  `testGateRunPart` deletes what a gate run deletes, the receipt too.
+  it writes the state of the run and deletes the receipt and `summary.md`, and it leaves the markers and the reports, because no test runs in that build.
+  `testGateRunPart` deletes what a gate run deletes, the receipt and `summary.md` too.
 - The engine reads copies of the reports, one directory of the gate for each task
   (`build/test-gate/reports/<task name>`) (**Changed**). Gradle lets several `Test` tasks write their JUnit XML into one
   directory, and when it writes the reports of a task it removes the `TEST-*.xml` that it finds there. So a task
@@ -2999,8 +2999,8 @@ named as limits in this section.
   and use the same setup as Triumph Reload (Antora, the Node based site generator). The repository checks are the Gradle tasks
   `checkDashes`, `checkLanguages`, and `checkCentral` of `build-logic`.
   Projects that use the plugin may contain Kotlin: its classes map to `.kt` files like those of any JVM language. Kotlin tests have
-  no source-level verifier, so every edit of an existing Kotlin test file is in `editedTests` and in the warning, and it is
-  `TEST_WEAKENED` only with `enforceAppendOnlyTestEdits = true`. We test the mapping without Kotlin code, with generated classes, and
+  no source-level verifier, so every edit of an existing Kotlin test file is in `editedTests` (shown as a warning by default, or
+  escalated as `TEST_WEAKENED` with `enforceAppendOnlyTestEdits = true`). We test the mapping without Kotlin code, with generated classes, and
   no fixture application covers Kotlin.
 - No em or en dashes anywhere. Published code is Java. Four spaces. Comments only where the code cannot say it.
 - Tests assert behavior with real inputs (compiled classes, real Git repositories), not mocks of our own types.

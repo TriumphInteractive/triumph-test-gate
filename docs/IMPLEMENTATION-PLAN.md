@@ -66,7 +66,7 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 - [ ] `:test-gate-fixtures:proveMutations -Plane=grails8|grails9 -Papp=spring-boot-app|spring-boot-projects|grails-app|grails-projects`
   - Scoped mutants in at least 8 categories: service, controller, template, tag library, helper, constant, deleted method, async endpoint. The decision is `SCOPED`, and the selected tests fail
   - Boundary mutants in at least 8 categories: application configuration, migration, security, layout, boot method (when every test task is affected), build script, static initializer, unknown file. The decision is `FULL`
-  - Edited and deleted tests stay `SCOPED` by default: the affected tests run, and the gate warns about the edit
+  - Edited and deleted tests stay `SCOPED` by default (unless another rule escalates, such as removing a suite or suite member): the affected tests run, and the gate warns about the edit
   - Shadow drill: a deliberately missing edge trips the kill-switch and forces full runs until it is cleared
 - [ ] Results and measurements with commit, machine, and command: recording cost against `forkEvery = 1`, selected share, size of the boot set
 

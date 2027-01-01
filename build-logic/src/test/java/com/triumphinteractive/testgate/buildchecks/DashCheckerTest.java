@@ -32,6 +32,8 @@ class DashCheckerTest {
         Files.writeString(temp.resolve(".gitignore"), "ignored.md\n", StandardCharsets.UTF_8);
         Files.writeString(temp.resolve("ignored.md"), EM_DASH, StandardCharsets.UTF_8);
         Files.write(temp.resolve("image.bin"), new byte[] {0, (byte) 0xE2, (byte) 0x80, (byte) 0x94});
+        // Non-UTF-8 text bytes without a NUL byte must not crash decoding and must still allow scanning.
+        Files.write(temp.resolve("latin1.txt"), new byte[] {'c', 'a', 'f', (byte) 0xE9, '\n'});
 
         List<String> accepted = List.of(
                 "A regular hyphen - and --options, mdash without an ampersand, &amp;",

@@ -441,7 +441,7 @@ testGate {
 [WARNING]
 .Values are stored as clear text
 ====
-The gate stores the value of every `+junit.*+` option and of every property in `comparedSystemProperties` as clear text: in `coverage.json` of the baseline, and in working files below `build/test-gate/` and `build/tmp/`. If a value differs from the baseline, the old and the new one are also in `selection.json`, in the log of the build, and in the reasons that `build/test-gate/summary.md` lists. On GitHub Actions the gate appends the text of `summary.md` to the job summary (`GITHUB_STEP_SUMMARY`), which everybody who can see the workflow run can read. Apart from the values, it names test tasks, test classes, files, and short commit ids. Never use these settings for a secret, and look at the values before you xref:ci-setup.adoc#storage[share a baseline], a log, or an artifact.
+The gate stores the value of every `+junit.*+` option and of every property in `comparedSystemProperties` as clear text: in `coverage.json` of the baseline, and in working files below `build/test-gate/` and `build/tmp/`. If a value differs from the baseline, the old and the new one are also in `selection.json`, and may appear in the log of the build and in the reasons that `build/test-gate/summary.md` lists. On GitHub Actions the gate appends the text of `summary.md` to the job summary (`GITHUB_STEP_SUMMARY`), which everybody who can see the workflow run can read. Apart from the values, it names test tasks, test classes, files, and short commit ids. Never use these settings for a secret, and look at the values before you xref:ci-setup.adoc#storage[share a baseline], a log, or an artifact.
 ====
 
 [#project-jar]

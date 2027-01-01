@@ -128,7 +128,7 @@ jobs:
 ----
 
 * Start in shadow mode, as shown. Check once that it took effect: the plan in the artifact has `"mode": "shadow"`, and xref:escalations.adoc#SHADOW_MODE[`SHADOW_MODE`] is among its `escalations`. In the output the code can also stand in an `also:` line, after another reason for the full run.
-* Every `testGateVerify`, `testGateVerifyParts`, and standalone `testGatePlan` run writes a concise Markdown report to `build/test-gate/summary.md` (decision, selected and total counts per task, escalation codes, edited-test warnings, and shadow check result) and automatically appends it to `GITHUB_STEP_SUMMARY` when running on GitHub Actions.
+* Whenever planning or verification runs (`testGateVerify`, `testGateVerifyParts`, or standalone `testGatePlan`), it writes a concise Markdown report to `build/test-gate/summary.md` (decision, selected and total counts per task when available, escalation codes, edited-test warnings, and shadow check result) and automatically appends it to `GITHUB_STEP_SUMMARY` when running on GitHub Actions. A build that fails before planning writes no summary.
 * `fetch-depth: 0` matters: the commit of the baseline must be <<reuse,in the clone>>.
 * The restore key has no exact match on purpose. GitHub then takes the newest entry that begins with `restore-keys`.
 * Without a baseline everything runs, so a missing cache entry is not an error.

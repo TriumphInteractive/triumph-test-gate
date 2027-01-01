@@ -29,7 +29,7 @@ The cost: build files, configuration, migrations, security code, layouts, and ne
 | Java | 21 and 25, for Gradle itself and for the tests. Java 25 needs Gradle 9.1 or later |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
 | Template engines | Thymeleaf, FreeMarker, and Mustache with Spring Boot, and GSP with Grails |
-| Languages | Java and Groovy. Kotlin classes are mapped too, but no fixture application covers Kotlin. There is no source-level verifier for Kotlin tests, so the gate warns about every edit of an existing Kotlin test file. The edit itself requires all tests only with `enforceAppendOnlyTestEdits = true` |
+| Languages | Java and Groovy. Kotlin classes are mapped too, but no fixture application covers Kotlin. There is no source-level verifier for Kotlin tests, so by default the gate warns about every edit of an existing Kotlin test file; with `enforceAppendOnlyTestEdits = true` the edit escalates to all tests instead |
 
 Spring Boot 3 and Grails 7 are not supported. A target is not a verified version.
 

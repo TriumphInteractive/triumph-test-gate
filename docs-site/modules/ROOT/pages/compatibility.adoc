@@ -21,7 +21,7 @@ Grails 9.0.0-M1 is a milestone, so its API can still change.
 |Gradle |9.x. The configuration cache is supported, and not required
 |Java |21 and 25, for Gradle itself and for the tests. Java 25 needs Gradle 9.1 or later
 |Operating systems |Linux and Windows
-|Languages |Java and Groovy. Kotlin classes are mapped like all others, but no fixture application covers Kotlin. There is no source-level verifier for Kotlin tests, so the gate warns about every edit of an existing Kotlin test file. The edit itself requires all tests only with xref:escalations.adoc#TEST_WEAKENED[`enforceAppendOnlyTestEdits = true`]
+|Languages |Java and Groovy. Kotlin classes are mapped like all others, but no fixture application covers Kotlin. There is no source-level verifier for Kotlin tests, so by default the gate warns about every edit of an existing Kotlin test file; with xref:escalations.adoc#TEST_WEAKENED[`enforceAppendOnlyTestEdits = true`], the edit escalates to all tests instead
 |Test engines |JUnit Jupiter and Spock, on the JUnit Platform
 |Template engines |Thymeleaf, FreeMarker, and Mustache with Spring Boot, and GSP with Grails
 |Coverage tools |The recorder does not use JaCoCo and does not need it. The `jacoco` plugin can stay enabled. Its probes are tested with JaCoCo 0.8.13 and 0.8.16

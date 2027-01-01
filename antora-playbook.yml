@@ -22,6 +22,7 @@ antora:
 
 ui:
   bundle:
+    # GitLab expires pinned UI job artifacts after a few weeks, so HEAD of bundle-stable is Antora's recommended URL.
     url: https://gitlab.com/antora/antora-ui-default/-/jobs/artifacts/HEAD/raw/build/ui-bundle.zip?job=bundle-stable
     snapshot: true
   # The default UI ships a header with placeholder links and a footer about itself.

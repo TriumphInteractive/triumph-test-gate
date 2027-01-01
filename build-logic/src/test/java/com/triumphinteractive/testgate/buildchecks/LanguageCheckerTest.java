@@ -25,6 +25,10 @@ class LanguageCheckerTest {
         String initOut = new String(init.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, init.waitFor(), initOut);
 
+        IllegalStateException emptyFailure = assertThrows(IllegalStateException.class,
+                () -> LanguageChecker.check(temp));
+        assertTrue(emptyFailure.getMessage().contains("No files to check"), emptyFailure.getMessage());
+
         List<String> allowed = List.of(
                 "test-gate-core/src/A.java",
                 "test-gate-core/src/ASpec.groovy",

@@ -31,6 +31,10 @@ final class LanguageChecker {
         Set<String> deleted = new HashSet<>(GitFiles.lsFiles(normalized,
                 "--deleted", "--", ":(glob)test-gate-*/**", ":(glob)build-logic/**"));
         paths.removeAll(deleted);
+        if (paths.isEmpty()) {
+            throw new IllegalStateException("No files to check below test-gate-*/ or build-logic/ in "
+                    + normalized + ".");
+        }
 
         List<String> found = new ArrayList<>();
         for (String path : paths) {
