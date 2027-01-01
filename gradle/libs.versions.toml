@@ -9,7 +9,7 @@ jackson = "2.23.1"
 groovyParser = "6.0.2"
 junit = "6.0.3"
 # Lowest supported Spring line: the adapter is compiled against it and tested against both.
-springFramework = "7.0.11"
+springFramework = "7.0.12"
 springBoot = "4.1.3"
 
 [libraries]
