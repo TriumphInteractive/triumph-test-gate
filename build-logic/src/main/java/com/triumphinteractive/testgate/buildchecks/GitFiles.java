@@ -5,9 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 /** Runs {@code git ls-files -z} without shell quoting so every path is returned verbatim. */
 final class GitFiles {
+
+    private static final long TIMEOUT_SECONDS = 30;
 
     private GitFiles() {
     }
@@ -25,20 +30,33 @@ final class GitFiles {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(false);
         Process process = builder.start();
+        process.getOutputStream().close();
+        CompletableFuture<byte[]> stdoutFuture = CompletableFuture.supplyAsync(() -> readAll(process.getInputStream()));
+        CompletableFuture<byte[]> stderrFuture = CompletableFuture.supplyAsync(() -> readAll(process.getErrorStream()));
         byte[] stdout;
         byte[] stderr;
         try {
-            stdout = process.getInputStream().readAllBytes();
-            stderr = process.getErrorStream().readAllBytes();
-            int exit = process.waitFor();
+            if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IllegalStateException("git ls-files timed out after " + TIMEOUT_SECONDS + "s in " + root);
+            }
+            stdout = stdoutFuture.join();
+            stderr = stderrFuture.join();
+            int exit = process.exitValue();
             if (exit != 0) {
                 String err = new String(stderr, StandardCharsets.UTF_8).trim();
                 throw new IllegalStateException("git ls-files failed in " + root
                         + (err.isEmpty() ? "" : ": " + err));
             }
         } catch (InterruptedException e) {
+            process.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while running git ls-files in " + root, e);
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof IOException io) {
+                throw io;
+            }
+            throw new IllegalStateException("Failed reading git ls-files output in " + root, e.getCause());
         } finally {
             process.destroy();
         }
@@ -56,5 +74,13 @@ final class GitFiles {
             result.add(new String(stdout, start, stdout.length - start, StandardCharsets.UTF_8));
         }
         return result;
+    }
+
+    private static byte[] readAll(java.io.InputStream stream) {
+        try (stream) {
+            return stream.readAllBytes();
+        } catch (IOException e) {
+            throw new CompletionException(e);
+        }
     }
 }

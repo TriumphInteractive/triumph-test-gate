@@ -10,8 +10,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.SortedSet;
-import java.util.TreeSet;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
@@ -25,8 +25,8 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 /**
- * Verifies that every published module and every dependency declared in the Gradle plugin POM is already available on
- * Maven Central before publishing to the Gradle Plugin Portal.
+ * Verifies that every published module (POM and JAR) and every dependency declared in the Gradle plugin POM is already
+ * available on Maven Central before publishing to the Gradle Plugin Portal.
  */
 final class CentralChecker {
 
@@ -43,9 +43,9 @@ final class CentralChecker {
         if (version == null || version.endsWith("-SNAPSHOT")) {
             throw new IllegalStateException("Plugin Portal publication requires a release version.");
         }
-        SortedSet<String> coordinates = new TreeSet<>();
+        SortedMap<String, Boolean> required = new TreeMap<>();
         for (String module : modules) {
-            coordinates.add(groupId + ":" + module + ":" + version);
+            required.put(groupId + ":" + module + ":" + version, Boolean.TRUE);
         }
         Element project = parseProject(pluginPom);
         String pomVersion = directChildText(project, "version");
@@ -62,53 +62,72 @@ final class CentralChecker {
                     String depGroup = directChildText(dep, "groupId");
                     String depArtifact = directChildText(dep, "artifactId");
                     String depVersion = directChildText(dep, "version");
-                    coordinates.add(depGroup + ":" + depArtifact + ":" + depVersion);
+                    String coordinate = depGroup + ":" + depArtifact + ":" + depVersion;
+                    required.putIfAbsent(coordinate, Boolean.FALSE);
                 }
             }
         }
-        return checkCoordinates(coordinates, repositoryUrl);
+        return checkArtifacts(required, repositoryUrl);
     }
 
     static List<String> checkCoordinates(Collection<String> coordinates, String repositoryUrl) throws IOException {
+        SortedMap<String, Boolean> required = new TreeMap<>();
+        for (String coordinate : coordinates) {
+            required.put(coordinate, Boolean.FALSE);
+        }
+        return checkArtifacts(required, repositoryUrl);
+    }
+
+    private static List<String> checkArtifacts(SortedMap<String, Boolean> coordinates, String repositoryUrl)
+            throws IOException {
         String base = repositoryUrl.endsWith("/")
                 ? repositoryUrl.substring(0, repositoryUrl.length() - 1) : repositoryUrl;
-        HttpClient client = HttpClient.newBuilder()
+        List<String> results = new ArrayList<>(coordinates.size());
+        try (HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(TIMEOUT)
-                .build();
-        SortedSet<String> unique = new TreeSet<>(coordinates);
-        List<String> results = new ArrayList<>(unique.size());
-        for (String coordinate : unique) {
-            Matcher matcher = COORDINATE.matcher(coordinate);
-            if (!matcher.matches()) {
-                throw new IllegalStateException("Cannot resolve an invalid or unresolved Maven coordinate: "
-                        + coordinate);
+                .build()) {
+            for (var entry : coordinates.entrySet()) {
+                String coordinate = entry.getKey();
+                boolean requireJar = entry.getValue();
+                Matcher matcher = COORDINATE.matcher(coordinate);
+                if (!matcher.matches()) {
+                    throw new IllegalStateException("Cannot resolve an invalid or unresolved Maven coordinate: "
+                            + coordinate);
+                }
+                String groupPath = matcher.group(1).replace('.', '/');
+                String artifact = matcher.group(2);
+                String artifactVersion = matcher.group(3);
+                String prefix = base + "/" + groupPath + "/" + artifact + "/" + artifactVersion + "/"
+                        + artifact + "-" + artifactVersion;
+                requireHttp200(client, coordinate, prefix + ".pom");
+                if (requireJar) {
+                    requireHttp200(client, coordinate, prefix + ".jar");
+                }
+                results.add("PASS Maven Central: " + coordinate + (requireJar ? " (POM+JAR HTTP 200)" : " (HTTP 200)"));
             }
-            String groupPath = matcher.group(1).replace('.', '/');
-            String artifact = matcher.group(2);
-            String artifactVersion = matcher.group(3);
-            String url = base + "/" + groupPath + "/" + artifact + "/" + artifactVersion + "/"
-                    + artifact + "-" + artifactVersion + ".pom";
-            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                    .GET()
-                    .timeout(TIMEOUT)
-                    .build();
-            int status;
-            try {
-                HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
-                status = response.statusCode();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted while checking Maven Central URL " + url, e);
-            }
-            if (status != 200) {
-                throw new IllegalStateException("Maven Central dependency unavailable: " + coordinate
-                        + " returned HTTP " + status + ". Release it to Central before publishing the plugin. URL: "
-                        + url);
-            }
-            results.add("PASS Maven Central: " + coordinate + " (HTTP 200)");
         }
         return results;
+    }
+
+    private static void requireHttp200(HttpClient client, String coordinate, String url) throws IOException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .GET()
+                .timeout(TIMEOUT)
+                .build();
+        int status;
+        try {
+            HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
+            status = response.statusCode();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while checking Maven Central URL " + url, e);
+        }
+        if (status != 200) {
+            throw new IllegalStateException("Maven Central dependency unavailable: " + coordinate
+                    + " returned HTTP " + status + ". Release it to Central before publishing the plugin. URL: "
+                    + url);
+        }
     }
 
     private static Element parseProject(Path pom) throws IOException {

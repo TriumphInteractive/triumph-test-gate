@@ -122,9 +122,6 @@ tasks.named('shadowJar') {
     archiveClassifier = ''
     configurations = [project.configurations.bundled]
     relocate 'org.objectweb.asm', 'com.triumphinteractive.testgate.runtime.asm'
-    from(rootProject.file('LICENSE')) {
-        into 'META-INF'
-    }
     exclude 'module-info.class', 'META-INF/versions/**/module-info.class'
     manifest {
         attributes 'Premain-Class': 'com.triumphinteractive.testgate.runtime.TestGateAgent',

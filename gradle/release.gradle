@@ -39,10 +39,23 @@ abstract class CheckPublications extends DefaultTask {
             }
             def moduleDirectories = modules.get().collectEntries { [path(groupId.get(), it), it] }
             def markerDirectories = markers.get().collectEntries { def (group, artifact) = it.split(':')
-                [path(group, artifact), artifact] }
+                [path(group, artifact), [group: group, artifact: artifact]] }
             def expected = (moduleDirectories.keySet() + markerDirectories.keySet()) as Set
             (expected - byDirectory.keySet()).each { problems << "missing: $it" }
             (byDirectory.keySet() - expected).each { problems << "unexpected: $it" }
+
+            markerDirectories.findAll { it.key in byDirectory }.each { directory, marker ->
+                def names = byDirectory[directory]
+                def pomFile = names.find { it =~ /\/${java.util.regex.Pattern.quote(marker.artifact)}-[^\/]*\.pom$/ }
+                if (pomFile == null) {
+                    problems << "marker ${marker.artifact} has no POM"
+                } else {
+                    if (names.size() != 1) {
+                        problems << "marker ${marker.artifact} has unexpected files: $names"
+                    }
+                    checkMarkerPom(pomFile, zip.getInputStream(zip.getEntry(pomFile)), marker.group, marker.artifact, problems)
+                }
+            }
 
             moduleDirectories.findAll { it.key in byDirectory }.each { directory, module ->
                 def names = byDirectory[directory]
@@ -123,6 +136,30 @@ abstract class CheckPublications extends DefaultTask {
         }
         if (file.contains('/test-gate-runtime/') && dependencies) {
             problems << "$file has dependencies, which would reach the class path of tests"
+        }
+    }
+
+    void checkMarkerPom(String file, InputStream content, String expectedGroup, String expectedArtifact,
+            List<String> problems) {
+        def pom = content.withCloseable { new XmlSlurper(false, false).parse(it) }
+        if (pom.groupId.text() != expectedGroup) {
+            problems << "$file has groupId ${pom.groupId.text()} instead of $expectedGroup"
+        }
+        if (pom.artifactId.text() != expectedArtifact) {
+            problems << "$file has artifactId ${pom.artifactId.text()} instead of $expectedArtifact"
+        }
+        if (pom.packaging.text() != 'pom') {
+            problems << "$file has packaging ${pom.packaging.text()} instead of pom"
+        }
+        if (pom.name.text().trim() == 'test-gate-gradle-plugin') {
+            problems << "$file still has generic plugin project name instead of its plugin displayName"
+        }
+        def deps = pom.dependencies.dependency.collect {
+            "${it.groupId.text()}:${it.artifactId.text()}:${it.version.text()}".toString()
+        }
+        def expectedDep = "${groupId.get()}:test-gate-gradle-plugin:${publishedVersion.get()}".toString()
+        if (deps != [expectedDep]) {
+            problems << "$file depends on $deps instead of [$expectedDep]"
         }
     }
 }
@@ -225,7 +262,9 @@ tasks.named('check') {
 // The tasks that upload, for the whole bundle and for one module. The tasks that users call depend on them.
 allprojects {
     tasks.configureEach {
-        if (name in ['publishPlugins', 'nmcpPublishDeployment'] || name ==~ /nmcpPublish.*ToCentralPortal/) {
+        if (name == 'publishPlugins') {
+            dependsOn ':checkRelease', ':checkCentral'
+        } else if (name == 'nmcpPublishDeployment' || name ==~ /nmcpPublish.*ToCentralPortal/) {
             dependsOn ':checkRelease'
         } else if (name ==~ /nmcpPublish.*ToCentralPortalSnapshots/) {
             dependsOn ':checkSnapshot'

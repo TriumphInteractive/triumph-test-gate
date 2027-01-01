@@ -60,6 +60,7 @@ class CentralCheckerTest {
 
         List<String> requested = new ArrayList<>();
         AtomicReference<String> missingSegment = new AtomicReference<>("");
+        AtomicReference<String> missingSuffix = new AtomicReference<>("");
         AtomicReference<Integer> redirectStatus = new AtomicReference<>(0);
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -70,7 +71,8 @@ class CentralCheckerTest {
             if (redirectStatus.get() != 0) {
                 status = redirectStatus.get();
                 exchange.getResponseHeaders().add("Location", "https://example.invalid/redirect");
-            } else if (!missingSegment.get().isEmpty() && path.contains("/" + missingSegment.get() + "/")) {
+            } else if (!missingSegment.get().isEmpty() && path.contains("/" + missingSegment.get() + "/")
+                    && (missingSuffix.get().isEmpty() || path.endsWith(missingSuffix.get()))) {
                 status = 404;
             }
             exchange.sendResponseHeaders(status, -1);
@@ -83,17 +85,32 @@ class CentralCheckerTest {
             List<String> results = CentralChecker.checkPlugin(
                     "com.triumphinteractive.testgate", "9.8.7-RC1", published, pom, baseUrl);
             assertEquals(published.size() + 1, results.size());
+            for (String module : published) {
+                assertTrue(requested.stream().anyMatch(path -> path.endsWith("/" + module + "-9.8.7-RC1.pom")),
+                        "Missing POM check for " + module + ": " + requested);
+                assertTrue(requested.stream().anyMatch(path -> path.endsWith("/" + module + "-9.8.7-RC1.jar")),
+                        "Missing JAR check for " + module + ": " + requested);
+            }
             assertTrue(requested.stream().anyMatch(path -> path.contains("/pom-dependency/2.0/pom-dependency-2.0.pom")),
                     "Plugin POM dependencies were not checked: " + requested);
 
             for (String module : published) {
                 missingSegment.set(module);
-                IllegalStateException failure = assertThrows(IllegalStateException.class,
+                missingSuffix.set(".pom");
+                IllegalStateException pomFailure = assertThrows(IllegalStateException.class,
                         () -> CentralChecker.checkPlugin(
                                 "com.triumphinteractive.testgate", "9.8.7-RC1", published, pom, baseUrl));
-                assertTrue(failure.getMessage().contains(module + ":9.8.7-RC1 returned HTTP 404"),
-                        "Unavailable module did not fail: " + failure.getMessage());
+                assertTrue(pomFailure.getMessage().contains(module + ":9.8.7-RC1 returned HTTP 404"),
+                        "Unavailable module POM did not fail: " + pomFailure.getMessage());
+
+                missingSuffix.set(".jar");
+                IllegalStateException jarFailure = assertThrows(IllegalStateException.class,
+                        () -> CentralChecker.checkPlugin(
+                                "com.triumphinteractive.testgate", "9.8.7-RC1", published, pom, baseUrl));
+                assertTrue(jarFailure.getMessage().contains(module + ":9.8.7-RC1 returned HTTP 404"),
+                        "Unavailable module JAR did not fail: " + jarFailure.getMessage());
             }
+            missingSuffix.set("");
 
             // Redirects are not followed and must fail.
             missingSegment.set("");

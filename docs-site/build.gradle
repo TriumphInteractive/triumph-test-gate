@@ -12,7 +12,7 @@ antora {
     playbook = file("${rootProject.projectDir}/antora-playbook.yml")
     options = [stacktrace: true, clean: true]
     packages = [
-        '@antora/lunr-extension': '~1.0.0-alpha.13',
+        '@antora/lunr-extension': '1.0.0-alpha.13',
     ]
 }
 

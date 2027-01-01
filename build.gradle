@@ -109,9 +109,9 @@ configure(codeProjects) {
                     from components.java
                 }
             }
-            withType(MavenPublication).configureEach {
+            withType(MavenPublication).configureEach { publication ->
                 pom {
-                    if (!artifactId.endsWith('.gradle.plugin')) {
+                    if (!publication.name.endsWith('PluginMarkerMaven')) {
                         name = project.name
                         description = project.provider { project.description }
                     }

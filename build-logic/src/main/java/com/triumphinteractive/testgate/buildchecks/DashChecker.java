@@ -1,8 +1,10 @@
 package com.triumphinteractive.testgate.buildchecks;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -43,18 +45,19 @@ final class DashChecker {
         List<String> found = new ArrayList<>();
         for (String path : paths) {
             Path file = normalized.resolve(path);
-            if (deleted.contains(path) || Files.isDirectory(file)) {
+            if (deleted.contains(path)
+                    || Files.isSymbolicLink(file)
+                    || Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
                 continue;
             }
-            if (!Files.exists(file)) {
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalStateException("Cannot find a file that git lists: " + path);
             }
-            byte[] bytes = Files.readAllBytes(file);
-            if (isBinary(bytes)) {
+            if (isBinaryPrefix(file)) {
                 continue;
             }
             scanned++;
-            String text = new String(bytes, StandardCharsets.UTF_8);
+            String text = Files.readString(file, StandardCharsets.UTF_8);
             if (!PROHIBITED.matcher(text).find()) {
                 continue;
             }
@@ -82,11 +85,21 @@ final class DashChecker {
         return "PASS checkDashes: " + scanned + " text files contain no em dash, en dash, or HTML dash entity";
     }
 
-    private static boolean isBinary(byte[] bytes) {
-        int limit = Math.min(bytes.length, BINARY_PROBE_BYTES);
-        for (int i = 0; i < limit; i++) {
-            if (bytes[i] == 0) {
-                return true;
+    private static boolean isBinaryPrefix(Path file) throws IOException {
+        byte[] buffer = new byte[BINARY_PROBE_BYTES];
+        int total = 0;
+        try (InputStream stream = Files.newInputStream(file)) {
+            while (total < buffer.length) {
+                int read = stream.read(buffer, total, buffer.length - total);
+                if (read < 0) {
+                    break;
+                }
+                for (int i = total; i < total + read; i++) {
+                    if (buffer[i] == 0) {
+                        return true;
+                    }
+                }
+                total += read;
             }
         }
         return false;

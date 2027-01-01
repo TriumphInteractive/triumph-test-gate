@@ -24,9 +24,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 def repoRoot = layout.projectDirectory.dir('..').asFile.absolutePath
+def rootSettings = layout.projectDirectory.file('../settings.gradle')
 
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
+    inputs.file(rootSettings).withPropertyName('rootSettings').withPathSensitivity(PathSensitivity.NONE)
     systemProperty 'testgate.repoRoot', repoRoot
     testLogging {
         events 'failed', 'skipped'
