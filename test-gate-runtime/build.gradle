@@ -88,7 +88,7 @@ def librariesOfOperations = { String spring, String boot, String jackson, String
          "org.apache.grails.web:grails-web-url-mappings:$grails", 'jakarta.servlet:jakarta.servlet-api:6.1.0',
          "org.apache.tomcat.embed:tomcat-embed-core:$tomcat",
          // Both lanes of Spring Boot manage this version.
-         'org.hibernate.validator:hibernate-validator:9.1.6.Final']
+         'org.hibernate.validator:hibernate-validator:9.2.0.Final']
 }
 
 def librariesOfContracts = { String spring, String security, String data, String groovy, String grails ->
