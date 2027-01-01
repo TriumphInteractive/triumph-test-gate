@@ -124,7 +124,7 @@ class CentralCheckerTest {
             // Snapshots, mismatched POM versions, and invalid coordinates are rejected.
             IllegalStateException snapshotFailure = assertThrows(IllegalStateException.class,
                     () -> CentralChecker.checkPlugin(
-                            "com.triumphinteractive.testgate", "0.1.0-SNAPSHOT", published, pom, baseUrl));
+                            "com.triumphinteractive.testgate", "1.0.0-SNAPSHOT", published, pom, baseUrl));
             assertTrue(snapshotFailure.getMessage().contains("release version"), snapshotFailure.getMessage());
 
             IllegalStateException mismatchFailure = assertThrows(IllegalStateException.class,

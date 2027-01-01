@@ -6,13 +6,13 @@ license: Apache-2.0
 
 # Triumph Test Gate Setup
 
-Use this skill to add [Triumph Test Gate](https://github.com/triumphtestgate/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
+Use this skill to add [Triumph Test Gate](https://github.com/TriumphInteractive/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
 
-**Status:** version `0.1.0` is not released yet, so the version in step 1 does not resolve. Until the release, use a build from source:
+**Status:** version `1.0.0` is not released yet, so the version in step 1 does not resolve. Until the release, use a build from source:
 
 1. In a checkout of the repository, run `./gradlew publishToTestMavenRepo`. Ask the user for the checkout, or before you clone one.
 2. In the project, add `maven { url = 'file:///<checkout>/build/test-maven-repo' }` to `pluginManagement.repositories` in `settings.gradle`, next to `gradlePluginPortal()`, and to `repositories` in `build.gradle`.
-3. Use the version `0.1.0-SNAPSHOT`.
+3. Use the version `1.0.0-SNAPSHOT`.
 
 On Windows the address looks like `file:///C:/work/triumph-test-gate/build/test-maven-repo`. Tell the user that this works only on this machine. Stop if the plugin still doesn't resolve.
 
@@ -29,11 +29,11 @@ Apply it to the Gradle project that contains the tests. One gate covers one proj
 
 ```groovy
 plugins {
-    id 'com.triumphinteractive.test-gate' version '0.1.0'
+    id 'com.triumphinteractive.test-gate' version '1.0.0'
     // Spring Boot:
-    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0'
+    id 'com.triumphinteractive.test-gate.spring-boot' version '1.0.0'
     // Grails, instead of the line above:
-    // id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
+    // id 'com.triumphinteractive.test-gate.grails' version '1.0.0'
 }
 ```
 

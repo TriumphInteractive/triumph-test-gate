@@ -3,7 +3,7 @@ site:
   start_page: ROOT::index.adoc
 
 content:
-  edit_url: 'https://github.com/triumphtestgate/triumph-test-gate/edit/0.1.x/{path}'
+  edit_url: 'https://github.com/TriumphInteractive/triumph-test-gate/edit/1.0.x/{path}'
   sources:
     - url: .
       branches: HEAD
@@ -62,7 +62,7 @@ ui:
               <div class="navbar-end">
                 <a class="navbar-item" href="{{{relativize '/getting-started.html'}}}">Getting started</a>
                 <a class="navbar-item" href="{{{relativize '/troubleshooting.html'}}}">Troubleshooting</a>
-                <a class="navbar-item" href="https://github.com/triumphtestgate/triumph-test-gate">GitHub</a>
+                <a class="navbar-item" href="https://github.com/TriumphInteractive/triumph-test-gate">GitHub</a>
               </div>
             </div>
           </nav>

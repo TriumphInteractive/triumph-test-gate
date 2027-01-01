@@ -27,14 +27,14 @@ Apply it to the Gradle project that contains the tests. One gate covers one proj
 [#unreleased]
 === Until the Release: Build the Plugin from Source
 
-Version `0.1.0` is the first planned release and is *not published yet*. Until it is, no build can resolve it. Build the plugin from a checkout of {repo-url}/README.md[the repository] first:
+Version `1.0.0` is the first planned release and is *not published yet*. Until it is, no build can resolve it. Build the plugin from a checkout of {repo-url}/README.md[the repository] first:
 
 [source,bash]
 ----
 ./gradlew publishToTestMavenRepo
 ----
 
-This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `0.1.0-SNAPSHOT` wherever this page says `0.1.0`. On Windows, the address looks like `+file:///C:/work/triumph-test-gate/build/test-maven-repo+`:
+This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `1.0.0-SNAPSHOT` wherever this page says `1.0.0`. On Windows, the address looks like `+file:///C:/work/triumph-test-gate/build/test-maven-repo+`:
 
 [source,groovy]
 ----
@@ -65,7 +65,7 @@ A snapshot build is not a release. Its behavior and its file formats can change 
 ----
 plugins {
     id 'java'
-    id 'com.triumphinteractive.test-gate' version '0.1.0'
+    id 'com.triumphinteractive.test-gate' version '1.0.0'
 }
 
 // keep the existing repositories, dependencies, and useJUnitPlatform()
@@ -78,8 +78,8 @@ plugins {
 plugins {
     id 'java'
     id 'org.springframework.boot' version '4.1.4'
-    id 'com.triumphinteractive.test-gate' version '0.1.0'
-    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0'
+    id 'com.triumphinteractive.test-gate' version '1.0.0'
+    id 'com.triumphinteractive.test-gate.spring-boot' version '1.0.0'
 }
 
 // keep the existing repositories, dependencies, and useJUnitPlatform()
@@ -93,8 +93,8 @@ The adapter records the start of Spring contexts separately, adds Thymeleaf, Fre
 ----
 plugins {
     // keep the existing plugins
-    id 'com.triumphinteractive.test-gate' version '0.1.0'
-    id 'com.triumphinteractive.test-gate.grails' version '0.1.0'
+    id 'com.triumphinteractive.test-gate' version '1.0.0'
+    id 'com.triumphinteractive.test-gate.grails' version '1.0.0'
 }
 ----
 
@@ -275,7 +275,7 @@ rootProject.name = 'gate-example'
 // build.gradle
 plugins {
     id 'java'
-    id 'com.triumphinteractive.test-gate' version '0.1.0-SNAPSHOT'
+    id 'com.triumphinteractive.test-gate' version '1.0.0-SNAPSHOT'
 }
 
 repositories {
@@ -381,7 +381,7 @@ The setup is packaged as an Agent Skill at {repo-url}/skills/triumph-test-gate-s
 [source,text]
 ----
 Set up Triumph Test Gate in this Gradle project:
-0. The plugin is not released. It was built from source with ./gradlew publishToTestMavenRepo in <checkout>. Add <checkout>/build/test-maven-repo to pluginManagement.repositories in settings.gradle and to repositories in build.gradle, and use version 0.1.0-SNAPSHOT.
+0. The plugin is not released. It was built from source with ./gradlew publishToTestMavenRepo in <checkout>. Add <checkout>/build/test-maven-repo to pluginManagement.repositories in settings.gradle and to repositories in build.gradle, and use version 1.0.0-SNAPSHOT.
 1. Apply com.triumphinteractive.test-gate to the project that has the tests. Add com.triumphinteractive.test-gate.spring-boot for Spring Boot 4.1/4.2, or com.triumphinteractive.test-gate.grails for Grails 8/9.
 2. Add no testGate block and do not set testGate.mode. Choose the mode on the command line: -PtestGateMode=shadow. Only if a test reads the text of project files, declare it in policy.sourceReadingTests.
 3. Do not disable rules and do not ignore files to get fewer full runs. Ask me before you change policy.ignored.

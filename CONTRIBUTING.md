@@ -11,9 +11,9 @@ Read [AGENTS.md](AGENTS.md), [the contracts](docs/CONTRACTS.md), [the architectu
 
 1. Search existing issues. Report security issues through [SECURITY.md](SECURITY.md), never in public.
 2. Open an issue before a larger feature or a change to an escalation rule, so that the contract and the necessary proof are clear.
-3. Create a branch from `0.1.x`. Keep the change focused.
+3. Create a branch from `1.0.x`. Keep the change focused.
 4. Add a test that fails before the change and passes after it. Update the docs if behavior changes.
-5. Open a pull request against `0.1.x` with the exact checks that you ran and anything that you could not verify.
+5. Open a pull request against `1.0.x` with the exact checks that you ran and anything that you could not verify.
 
 Contributions are provided under the [Apache License 2.0](LICENSE).
 

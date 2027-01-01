@@ -267,7 +267,7 @@ These files are in the directory that `-PtestGateRun` names, for a xref:split-ga
   "arch": "amd64",
   "gradle": "9.9.4",
   "os": "Windows 11",
-  "plugin": "0.1.0-SNAPSHOT"
+  "plugin": "1.0.0-SNAPSHOT"
 }
 ----
 

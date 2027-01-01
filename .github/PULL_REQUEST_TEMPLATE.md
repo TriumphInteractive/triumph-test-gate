@@ -24,7 +24,7 @@ List exact commands, versions, results, and anything not verified.
 
 ## Scope
 
-- [ ] Targets `0.1.x` and contains no unrelated changes.
+- [ ] Targets `1.0.x` and contains no unrelated changes.
 - [ ] Never skips a test silently: anything uncertain escalates to `FULL`.
 - [ ] Leaves production configurations and archives unchanged.
 

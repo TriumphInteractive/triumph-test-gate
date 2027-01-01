@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Milestones of the first release. **Status:** the modules, the plugins, the fixtures, and the proof harness exist on `0.1.x`. This plan is not updated in detail: [CONTRACTS.md](CONTRACTS.md) describes what was built and wins where the two differ. A box is ticked only when its exit gate has passed in hosted CI.
+Milestones of the first release. **Status:** the modules, the plugins, the fixtures, and the proof harness exist on `1.0.x`. This plan is not updated in detail: [CONTRACTS.md](CONTRACTS.md) describes what was built and wins where the two differ. A box is ticked only when its exit gate has passed in hosted CI.
 
 Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25, on Linux and Windows.
 
@@ -72,16 +72,16 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 
 **Exit gate:** no scoped mutant escapes and every boundary mutant escalates, in all eight combinations of two lanes and four applications.
 
-## Milestone 7: Release 0.1.0
+## Milestone 7: Release 1.0.0
 
 - [ ] User documentation matches the behavior; every claim has a test
 - [ ] [COMPATIBILITY.md](../COMPATIBILITY.md) lists the verified combinations
 - [ ] Clean-room audit: no private names, hosts, code, or dependencies
 - [ ] Accounts, environments, and secrets, then the steps of [RELEASING.md](../RELEASING.md)
 
-## Potential 0.2.0 Candidates (Not Guaranteed)
+## Potential 1.1.0 Candidates (Not Guaranteed)
 
-Deferred beyond 0.1.0 until real-world CI usage justifies the added complexity and review surface:
+Deferred beyond 1.0.0 until real-world CI usage justifies the added complexity and review surface:
 
 - **Named project groups (multi-project CI ergonomics):** optional aggregate layer grouping subprojects into named CI buckets with group-scoped baselines, receipts, cross-group file isolation, and combined summaries (for large 10+ to 100+ subproject builds).
 - **Graph reuse when bytecode has not changed:** avoid rebuilding `graph.json` from scratch when no compiled class or resource changed.

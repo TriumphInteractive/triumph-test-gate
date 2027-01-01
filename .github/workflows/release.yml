@@ -26,9 +26,9 @@ jobs:
         shell: bash
         run: |
           case "$GITHUB_REF" in
-            refs/heads/0.1.x | refs/tags/v*) ;;
+            refs/heads/1.0.x | refs/tags/v*) ;;
             *)
-              echo "Releases are published only from 0.1.x or a v* tag; found '$GITHUB_REF'." >&2
+              echo "Releases are published only from 1.0.x or a v* tag; found '$GITHUB_REF'." >&2
               exit 1
               ;;
           esac

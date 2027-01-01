@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Troubleshooting
-    url: https://github.com/triumphtestgate/triumph-test-gate/blob/0.1.x/docs-site/modules/ROOT/pages/troubleshooting.adoc
+    url: https://github.com/TriumphInteractive/triumph-test-gate/blob/1.0.x/docs-site/modules/ROOT/pages/troubleshooting.adoc
     about: A red gate, a failed recording, or a tripped kill-switch. Look here first.
   - name: Documentation
-    url: https://github.com/triumphtestgate/triumph-test-gate/tree/0.1.x/docs-site/modules/ROOT/pages
+    url: https://github.com/TriumphInteractive/triumph-test-gate/tree/1.0.x/docs-site/modules/ROOT/pages
     about: Setup, configuration, escalations, and known limitations.
   - name: Report a security vulnerability privately
-    url: https://github.com/triumphtestgate/triumph-test-gate/security/advisories/new
+    url: https://github.com/TriumphInteractive/triumph-test-gate/security/advisories/new
     about: Don't disclose vulnerabilities in public issues.

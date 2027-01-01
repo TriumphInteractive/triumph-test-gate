@@ -43,9 +43,9 @@ At commit `24e9c9b`, recording a baseline took 16% (Spring) and 20% (Grails) lon
 
 ```groovy
 plugins {
-    id 'com.triumphinteractive.test-gate' version '0.1.0' // not released yet
-    id 'com.triumphinteractive.test-gate.spring-boot' version '0.1.0' // only for Spring Boot
-    // id 'com.triumphinteractive.test-gate.grails' version '0.1.0' // Grails, instead of spring-boot
+    id 'com.triumphinteractive.test-gate' version '1.0.0' // not released yet
+    id 'com.triumphinteractive.test-gate.spring-boot' version '1.0.0' // only for Spring Boot
+    // id 'com.triumphinteractive.test-gate.grails' version '1.0.0' // Grails, instead of spring-boot
 }
 ```
 
