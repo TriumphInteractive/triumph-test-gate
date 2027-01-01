@@ -134,9 +134,22 @@ class MarkdownSummaryTest {
                 new TreeMap<>(Map.of("src/test/`weird`|Test.java", "changed | body")));
 
         String md = MarkdownSummary.forPlan(doc, tests(Map.of(":test", List.of("p.AdderTest"))));
+        assertTrue(md.contains("Selected all 1 test class."), md);
+        assertFalse(md.contains("Ran all"), md);
         assertTrue(md.contains("- `POLICY_PATH`: Rule matched a\\|b.yml\\nnext line"), md);
         assertTrue(md.contains("- ``src/test/`weird`|Test.java``: changed \\| body"), md);
         assertFalse(md.contains("\r"), md);
+
+        Selection shadowSelection = new Selection(Decision.FULL, Decision.SCOPED, "aaaaaaa", "bbbbbbb", false,
+                List.of(), List.of(new Reason("SHADOW_MODE", "", "Shadow mode.", List.of())),
+                tests(Map.of(":test", List.of("p.AdderTest", "p.UpperTest"))),
+                tests(Map.of(":test", List.of("p.AdderTest"))), new TreeMap<>(), new TreeMap<>(), List.of());
+        String shadowPlanMd = MarkdownSummary.forPlan(plan(".", "shadow", shadowSelection, false, new TreeMap<>()),
+                tests(Map.of(":test", List.of("p.AdderTest", "p.UpperTest"))));
+        assertTrue(shadowPlanMd.contains(
+                "Selected all 2 test classes (selector alone would have chosen 1 of 2 test classes (50.0%))."),
+                shadowPlanMd);
+        assertTrue(shadowPlanMd.contains("| Task | Selected | Would select | Total | Share |"), shadowPlanMd);
     }
 
     @Test

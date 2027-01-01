@@ -38,7 +38,7 @@ final class MarkdownSummary {
         StringBuilder md = new StringBuilder();
         md.append("### Triumph Test Gate").append(projectLabel(plan.project())).append(": ")
                 .append(selection.decision()).append(" (plan, ").append(plan.mode()).append(")\n\n");
-        appendSelectionSummary(md, selection, known, null);
+        appendSelectionSummary(md, selection, known, null, true);
         appendEscalations(md, selection);
         appendEditedTests(md, plan);
         appendFooter(md, selection);
@@ -60,7 +60,7 @@ final class MarkdownSummary {
             md.append(",").append(how);
         }
         md.append(")\n\n");
-        appendSelectionSummary(md, selection, known, failed);
+        appendSelectionSummary(md, selection, known, failed, false);
         if (plan.mode().equals("shadow")) {
             appendShadowCheck(md, selection, result, failed, killSwitchTripped);
         }
@@ -130,21 +130,23 @@ final class MarkdownSummary {
     }
 
     private static void appendSelectionSummary(StringBuilder md, Selection selection,
-            SortedMap<String, SortedSet<String>> known, SortedMap<String, SortedSet<String>> failed) {
+            SortedMap<String, SortedSet<String>> known, SortedMap<String, SortedSet<String>> failed,
+            boolean planOnly) {
         SortedMap<String, SortedSet<String>> knownCounted = Summary.counted(known, selection);
         SortedMap<String, SortedSet<String>> wouldCounted = Summary.counted(selection.wouldSelect(), selection);
         int totalCount = Commands.count(knownCounted);
         int wouldCount = Commands.count(wouldCounted);
         boolean compareWould = selection.decision() == Decision.FULL && selection.naturalDecision() == Decision.SCOPED;
+        String verb = planOnly ? "Selected" : "Ran";
 
         if (selection.decision() == Decision.SCOPED) {
             md.append("Selected ").append(Summary.share(wouldCount, totalCount)).append(".\n\n");
         } else if (compareWould) {
-            md.append("Ran all ").append(Summary.number(totalCount, "test class"))
+            md.append(verb).append(" all ").append(Summary.number(totalCount, "test class"))
                     .append(" (selector alone would have chosen ").append(Summary.share(wouldCount, totalCount))
                     .append(").\n\n");
         } else {
-            md.append("Ran all ").append(Summary.number(totalCount, "test class")).append(".\n\n");
+            md.append(verb).append(" all ").append(Summary.number(totalCount, "test class")).append(".\n\n");
         }
 
         SortedSet<String> tasks = new TreeSet<>(knownCounted.keySet());
@@ -156,8 +158,8 @@ final class MarkdownSummary {
         if (!tasks.isEmpty()) {
             if (compareWould) {
                 md.append(showFailed
-                        ? "| Task | Ran | Would select | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: | ---: |\n"
-                        : "| Task | Ran | Would select | Total | Share |\n| --- | ---: | ---: | ---: | ---: |\n");
+                        ? "| Task | " + verb + " | Would select | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: | ---: |\n"
+                        : "| Task | " + verb + " | Would select | Total | Share |\n| --- | ---: | ---: | ---: | ---: |\n");
             } else {
                 md.append(showFailed
                         ? "| Task | Selected | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: |\n"
