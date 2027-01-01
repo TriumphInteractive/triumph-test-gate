@@ -3,9 +3,9 @@ apply plugin: 'groovy'
 description = 'Spring Boot adapter: route and template graph contributors, and default rules.'
 
 // The upper lane. The lower one comes from the version catalog.
-def next = [springFramework: '7.1.0', springBoot: '4.2.0', junit: '6.1.3', groovy: '6.0.1', spock: '2.5-groovy-6.0',
+def next = [springFramework: '7.1.0', springBoot: '4.2.0', junit: '6.1.3', groovy: '6.0.2', spock: '2.5-groovy-6.0',
         jackson: '3.3.1', security: '7.2.0']
-def lower = [groovy: '5.1.4', spock: '2.4-groovy-5.0', jackson: '3.1.5', security: '7.1.3']
+def lower = [groovy: '6.0.2', spock: '2.4-groovy-5.0', jackson: '3.3.1', security: '7.1.3']
 
 // The same specifications, compiled with the Groovy and Spock of each lane. The tests launch them on their own.
 sourceSets {
@@ -56,13 +56,13 @@ dependencies {
     // Both lanes of Spring Boot manage this version.
     testImplementation 'org.hibernate.validator:hibernate-validator:9.1.6.Final'
     // With it, the cache aspect of Spring handles reactive results.
-    testImplementation 'io.projectreactor:reactor-core:3.8.10'
+    testImplementation 'io.projectreactor:reactor-core:3.9.1'
     // What a JdbcTemplate, a TransactionTemplate, and Jackson 2 ask each time.
     testImplementation "org.springframework:spring-jdbc:${libs.versions.springFramework.get()}"
-    testImplementation 'com.h2database:h2:2.4.240'
-    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.21.9'
+    testImplementation 'com.h2database:h2:2.6.260'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.23.1'
     // A library that keeps a future, and the reactive filters that Spring asks each time.
-    testImplementation 'com.github.ben-manes.caffeine:caffeine:3.2.3'
+    testImplementation 'com.github.ben-manes.caffeine:caffeine:3.3.1'
     testImplementation "org.springframework:spring-webflux:${libs.versions.springFramework.get()}"
     // What Spring Security asks a reactive application for an exchange, as each lane of Spring Boot manages it.
     testImplementation "org.springframework.security:spring-security-config:${lower.security}"

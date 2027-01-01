@@ -68,7 +68,7 @@ dependencies {
     samplesImplementation platform(libs.junit.bom)
     samplesImplementation libs.junit.jupiter
     samplesImplementation libs.junit.platform.launcher
-    samplesImplementation 'org.mockito:mockito-core:5.23.0'
+    samplesImplementation 'org.mockito:mockito-core:5.25.0'
     samplesImplementation 'org.junit.platform:junit-platform-reporting'
     samplesImplementation 'org.junit.platform:junit-platform-suite'
     samplesCompileOnly sourceSets.main.output
