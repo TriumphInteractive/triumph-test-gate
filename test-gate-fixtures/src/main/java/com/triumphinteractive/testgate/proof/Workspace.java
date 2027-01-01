@@ -115,7 +115,7 @@ final class Workspace {
         return gradle(log, null, arguments);
     }
 
-    /** @param environment all variables of the build, or null for those of this process */
+    /** @param environment all variables of the build, or null to inherit those of this process except its job summary */
     int gradle(Path log, Map<String, String> environment, String... arguments)
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of(
@@ -128,6 +128,8 @@ final class Workspace {
         if (environment != null) {
             builder.environment().clear();
             builder.environment().putAll(environment);
+        } else {
+            builder.environment().remove("GITHUB_STEP_SUMMARY");
         }
         Process process = builder.start();
         process.getOutputStream().close();

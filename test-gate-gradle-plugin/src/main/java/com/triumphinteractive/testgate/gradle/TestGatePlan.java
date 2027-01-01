@@ -32,7 +32,7 @@ import org.gradle.api.tasks.UntrackedTask;
 
 /**
  * Decides which tests have to run. If its tests run in the same build, it first deletes what an earlier run left
- * behind; alone it is a preview that only writes {@code selection.json}.
+ * behind. On its own it updates {@code selection.json} and {@code summary.md} as a preview.
  */
 @UntrackedTask(because = "Depends on the state of the Git repository")
 public abstract class TestGatePlan extends ProjectEngineTask {
@@ -50,7 +50,7 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @Optional
     public abstract Property<String> getRequestedMode();
 
-    /** Whether no test of this plan runs in this build. Then the plan leaves the results of the last run alone. */
+    /** A preview preserves the receipt and test reports of the last run. */
     @Internal
     public abstract Property<Boolean> getPreview();
 
@@ -132,16 +132,14 @@ public abstract class TestGatePlan extends ProjectEngineTask {
     @TaskAction
     void plan() {
         RunFiles.delete(getSelectionFile().get().getAsFile());
+        getCurrentBuild().get().removeEarlierResult();
         if (getSummaryFile().isPresent()) {
             RunFiles.delete(getSummaryFile().get().getAsFile());
         }
         boolean inParts = getStartedRun().isPresent() || getRepeatedRun().isPresent();
-        if (!getPreview().get()) {
-            getCurrentBuild().get().removeEarlierResult();
-            if (!inParts) {
-                // No test runs in this build otherwise, and somebody may still read the reports of a part.
-                deleteEarlierRun();
-            }
+        if (!getPreview().get() && !inParts) {
+            // No test runs in this build otherwise, and somebody may still read the reports of a part.
+            deleteEarlierRun();
         }
         String mode = getMode().get();
         String requested = getRequestedMode().getOrNull();

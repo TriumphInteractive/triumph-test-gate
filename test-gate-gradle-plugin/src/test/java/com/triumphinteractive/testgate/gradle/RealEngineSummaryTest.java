@@ -1,13 +1,19 @@
 package com.triumphinteractive.testgate.gradle;
 
+import static org.gradle.testkit.runner.TaskOutcome.FAILED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * End-to-end check of the Markdown report ({@code build/test-gate/summary.md}) and {@code GITHUB_STEP_SUMMARY} with
@@ -19,6 +25,31 @@ class RealEngineSummaryTest {
 
     @TempDir
     Path directory;
+
+    @Test
+    void childBuildsDoNotInheritTheJobSummary() {
+        Map<String, String> parent = Map.of("GITHUB_STEP_SUMMARY", "/job.md", "CI", "true");
+        assertEquals(Map.of("CI", "true"), TestProject.childEnvironment(parent));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void compilerFailureBeforePlanningRemovesThePreviousPassedSummary(boolean configurationCache) throws Exception {
+        TestProject project = RealEngineResultsTest.project(directory, "", "test { useJUnitPlatform() }");
+        if (!configurationCache) {
+            project.withoutConfigurationCache();
+        }
+        RealEngineClassPathTest.commit(directory);
+        project.run("testGateVerify");
+        assertTrue(project.read(SUMMARY).contains("Triumph Test Gate: PASSED"));
+
+        project.write(RealEngineResultsTest.WORD, "package demo; class Word { broken }");
+        BuildResult failed = project.fail("testGateVerify");
+        assertEquals(configurationCache, failed.getOutput().contains("Reusing configuration cache."), failed.getOutput());
+        assertEquals(FAILED, failed.task(":compileJava").getOutcome());
+        assertNull(failed.task(":testGatePlan"));
+        assertFalse(project.exists(SUMMARY));
+    }
 
     @Test
     void planPreviewAndVerifyWriteMarkdownAndStepSummaryWithoutInvalidatingConfigurationCache() throws Exception {

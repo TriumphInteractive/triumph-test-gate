@@ -649,8 +649,10 @@ public abstract class TestGatePlugin implements Plugin<Project> {
                 return List.of(recordPart.get().getReceiptFile().get(), recordPart.get().getCoverageFile().get());
             }
             RegularFile receipt = verify.get().getReceiptFile().get();
-            // Mostly both are the same file, but a build script can give each a place of its own.
-            return inParts ? List.of(receipt, verifyParts.get().getReceiptFile().get()) : List.of(receipt);
+            RegularFile summary = verify.get().getSummaryFile().get();
+            // A build script can give the verdict of a run in parts its own files.
+            return inParts ? List.of(receipt, verifyParts.get().getReceiptFile().get(), summary,
+                    verifyParts.get().getSummaryFile().get()) : List.of(receipt, summary);
         }
 
         private RegularFile selectionFile() {
@@ -671,17 +673,24 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         private void activate(TaskExecutionGraph taskGraph) {
-            others.close(isPlanned(taskGraph, plan) ? taskGraph : null);
+            boolean planning = isPlanned(taskGraph, plan);
+            others.close(planning ? taskGraph : null);
             boolean gating = isPlanned(taskGraph, verify);
             boolean part = isPlanned(taskGraph, recordPart);
             boolean starting = isPlanned(taskGraph, startParts);
             boolean runningPart = isPlanned(taskGraph, runPart);
             boolean verifyingParts = isPlanned(taskGraph, verifyParts);
-            boolean hasResult = gating || part || starting || runningPart || verifyingParts;
-            if (hasResult) {
-                startRun(part, !gating);
+            List<RegularFile> results = new ArrayList<>();
+            if (gating || part || starting || runningPart || verifyingParts) {
+                results.addAll(resultFiles(part, !gating));
             }
-            if (!(gating || starting || verifyingParts) && isPlanned(taskGraph, plan)) {
+            if (planning && plan.get().getSummaryFile().isPresent()) {
+                results.add(plan.get().getSummaryFile().get());
+            }
+            if (!results.isEmpty()) {
+                startRun(results);
+            }
+            if (!(gating || starting || verifyingParts) && planning) {
                 plan.get().getPreview().set(true);
             }
             boolean merging = isPlanned(taskGraph, merge);
@@ -718,7 +727,7 @@ public abstract class TestGatePlugin implements Plugin<Project> {
             rejectExclusions(taskGraph, planned);
             Map<Test, Set<String>> lateProducers = isPlanned(taskGraph, graph)
                     ? observeProducers(taskGraph, planned) : Map.of();
-            if (hasResult) {
+            if (!results.isEmpty()) {
                 // After the producers are known: the service takes them with it when something asks for it.
                 listeners.onTaskCompletion(current);
             }
@@ -759,13 +768,13 @@ public abstract class TestGatePlugin implements Plugin<Project> {
         }
 
         /**
-         * From here on the receipt of the last run, or of the last part of a recording, must not be mistaken for the
+         * From here on the results of the last run, or of the last part of a recording, must not be mistaken for the
          * result of this one, also if the build fails before a task of the gate runs. Now, because the checks that
          * follow can fail the build, and again when the first task ends, because a build from the configuration cache
          * does not come here. A dry run is no run: it ends no task, and so it deletes nothing here either.
          */
-        private void startRun(boolean recordingPart, boolean inParts) {
-            earlierResult = resultFiles(recordingPart, inParts);
+        private void startRun(List<RegularFile> results) {
+            earlierResult = results.stream().distinct().toList();
             if (!project.getGradle().getStartParameter().isDryRun()) {
                 earlierResult.forEach(file -> RunFiles.delete(file.getAsFile()));
             }

@@ -38,7 +38,7 @@ final class MarkdownSummary {
         StringBuilder md = new StringBuilder();
         md.append("### Triumph Test Gate").append(projectLabel(plan.project())).append(": ")
                 .append(selection.decision()).append(" (plan, ").append(plan.mode()).append(")\n\n");
-        appendSelectionSummary(md, selection, known, null, true);
+        appendSelectionSummary(md, selection, known, null, "Selected");
         appendEscalations(md, selection);
         appendEditedTests(md, plan);
         appendFooter(md, selection);
@@ -60,7 +60,11 @@ final class MarkdownSummary {
             md.append(",").append(how);
         }
         md.append(")\n\n");
-        appendSelectionSummary(md, selection, known, failed, false);
+        boolean incomplete = result.problems().stream().anyMatch(problem -> switch (problem.code()) {
+            case "TASK_NOT_EXECUTED", "STALE_EXECUTION", "TEST_NOT_EXECUTED", "FEWER_TESTS", "NEW_SKIP" -> true;
+            default -> false;
+        });
+        appendSelectionSummary(md, selection, known, failed, incomplete ? "Planned" : "Ran");
         if (plan.mode().equals("shadow")) {
             appendShadowCheck(md, selection, result, failed, killSwitchTripped);
         }
@@ -131,13 +135,12 @@ final class MarkdownSummary {
 
     private static void appendSelectionSummary(StringBuilder md, Selection selection,
             SortedMap<String, SortedSet<String>> known, SortedMap<String, SortedSet<String>> failed,
-            boolean planOnly) {
+            String verb) {
         SortedMap<String, SortedSet<String>> knownCounted = Summary.counted(known, selection);
         SortedMap<String, SortedSet<String>> wouldCounted = Summary.counted(selection.wouldSelect(), selection);
         int totalCount = Commands.count(knownCounted);
         int wouldCount = Commands.count(wouldCounted);
         boolean compareWould = selection.decision() == Decision.FULL && selection.naturalDecision() == Decision.SCOPED;
-        String verb = planOnly ? "Selected" : "Ran";
 
         if (selection.decision() == Decision.SCOPED) {
             md.append("Selected ").append(Summary.share(wouldCount, totalCount)).append(".\n\n");
@@ -161,9 +164,10 @@ final class MarkdownSummary {
                         ? "| Task | " + verb + " | Would select | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: | ---: |\n"
                         : "| Task | " + verb + " | Would select | Total | Share |\n| --- | ---: | ---: | ---: | ---: |\n");
             } else {
+                String column = selection.decision() == Decision.FULL ? verb : "Selected";
                 md.append(showFailed
-                        ? "| Task | Selected | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: |\n"
-                        : "| Task | Selected | Total | Share |\n| --- | ---: | ---: | ---: |\n");
+                        ? "| Task | " + column + " | Total | Share | Failed |\n| --- | ---: | ---: | ---: | ---: |\n"
+                        : "| Task | " + column + " | Total | Share |\n| --- | ---: | ---: | ---: |\n");
             }
             for (String task : tasks) {
                 int total = knownCounted.getOrDefault(task, new TreeSet<>()).size();
@@ -322,6 +326,6 @@ final class MarkdownSummary {
     }
 
     private static String escapeText(String text) {
-        return Main.oneLine(text).replace("|", "\\|");
+        return Main.oneLine(text).replace("&", "&amp;").replace("<", "&lt;").replace("|", "\\|");
     }
 }

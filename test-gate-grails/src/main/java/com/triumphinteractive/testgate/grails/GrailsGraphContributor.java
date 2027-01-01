@@ -150,8 +150,17 @@ public final class GrailsGraphContributor implements GraphContributor {
             if (!compiled.manifestFound()) {
                 return "No gsp/views.properties in the production class directories";
             }
-            String page = compiled.classOf(view);
-            if (page == null || !context.classes().containsKey(page)) {
+            Set<String> mappings = compiled.classesOfApplication(view);
+            if (mappings.size() > 1) {
+                mappings.stream().filter(context.classes()::containsKey).forEach(page -> linkCompiledPage(page, node));
+                return "Conflicting application gsp/views.properties mappings for " + view + ".gsp: "
+                        + String.join(", ", mappings);
+            }
+            if (mappings.isEmpty()) {
+                return NO_CLASS;
+            }
+            String page = mappings.iterator().next();
+            if (!context.classes().containsKey(page)) {
                 return NO_CLASS;
             }
             linkCompiledPage(page, node);

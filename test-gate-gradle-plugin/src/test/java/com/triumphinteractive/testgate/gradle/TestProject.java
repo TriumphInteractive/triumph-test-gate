@@ -36,7 +36,7 @@ final class TestProject {
             """.formatted(System.getProperty("testgate.junit"));
 
     final Path directory;
-    private final Map<String, String> environment = new HashMap<>(System.getenv());
+    private final Map<String, String> environment = childEnvironment(System.getenv());
     private String gradleVersion;
     private boolean configurationCache = true;
     private boolean publishedPlugin;
@@ -171,6 +171,12 @@ final class TestProject {
     TestProject withoutConfigurationCache() {
         configurationCache = false;
         return this;
+    }
+
+    static Map<String, String> childEnvironment(Map<String, String> parent) {
+        Map<String, String> child = new HashMap<>(parent);
+        child.remove("GITHUB_STEP_SUMMARY");
+        return child;
     }
 
     TestProject environment(String name, String value) {

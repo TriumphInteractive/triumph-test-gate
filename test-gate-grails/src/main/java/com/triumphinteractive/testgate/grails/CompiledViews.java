@@ -27,7 +27,7 @@ final class CompiledViews {
     private static final String KEY_PREFIX = "/WEB-INF/grails-app/views/";
     private static final String CHECKSUM = "SOURCE_CHECKSUM";
 
-    private final Map<String, String> classes = new HashMap<>();
+    private final Map<String, Set<String>> classes = new HashMap<>();
     private final Map<String, Set<String>> classesOfPlugins = new HashMap<>();
     private final Set<String> pages = new HashSet<>();
     private boolean manifestFound;
@@ -54,11 +54,8 @@ final class CompiledViews {
                         String page = properties.getProperty(key).replace('.', '/');
                         String view = key.substring(KEY_PREFIX.length(), key.length() - 4);
                         // A plugin can have a page of the same name, which says nothing about the one of this project.
-                        if (own) {
-                            views.classes.putIfAbsent(view, page);
-                        } else {
-                            views.classesOfPlugins.computeIfAbsent(view, name -> new TreeSet<>()).add(page);
-                        }
+                        Map<String, Set<String>> mappings = own ? views.classes : views.classesOfPlugins;
+                        mappings.computeIfAbsent(view, name -> new TreeSet<>()).add(page);
                         views.pages.add(page);
                     }
                 }
@@ -71,9 +68,9 @@ final class CompiledViews {
         return manifestFound;
     }
 
-    /** @return the internal class name, or {@code null} */
-    String classOf(String view) {
-        return classes.get(view);
+    /** @return the internal class names from the application manifests, in sorted order */
+    Set<String> classesOfApplication(String view) {
+        return classes.getOrDefault(view, Set.of());
     }
 
     /** @return the internal class names of all plugins that have such a page */

@@ -28,6 +28,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.tree.ClassNode;
 
 class MainTest {
 
@@ -526,6 +529,45 @@ class MainTest {
         failsVerification("FEWER_TESTS");
         project.report("AdderTest", "one()", "two()");
         project.expect(0, "verify", project.verifyRequest());
+    }
+
+    @Test
+    void editingAnExistingKotlinTestWarnsUnlessAppendOnlyEditsAreEnforced() throws Exception {
+        String source = "src/test/kotlin/p/AdderTest.kt";
+        project.testSourceDirs.add("src/test/kotlin");
+        project.repo.delete(ADDER_TEST);
+        writeKotlinTest(source, "one");
+        project.repo.commit();
+        project.expect(0, "graph", project.graphRequest());
+        project.expect(0, "merge", project.mergeRequest());
+
+        writeKotlinTest(source, "renamed");
+        project.expect(0, "graph", project.graphRequest());
+        project.policy.put("enforceAppendOnlyTestEdits", false);
+        Map<String, Object> scoped = project.plan();
+        assertEquals("SCOPED", scoped.get("decision"), project.output);
+        assertEquals(Map.of(":test", List.of("p.AdderTest")), scoped.get("selectedTests"));
+        assertEquals(Map.of(source, "there is no verifier for this language."), scoped.get("editedTests"));
+        assertTrue(project.output.contains("WARNING: 1 existing test file changed."), project.output);
+        assertTrue(project.output.contains("  " + source + ": "), project.output);
+
+        project.policy.put("enforceAppendOnlyTestEdits", true);
+        Map<String, Object> full = project.plan();
+        assertEquals("FULL", full.get("decision"));
+        assertEquals(List.of("TEST_WEAKENED"), EngineProject.codes(full));
+    }
+
+    /** Give the compiled fixture a Kotlin SourceFile attribute without requiring a Kotlin compiler. */
+    private void writeKotlinTest(String source, String method) throws Exception {
+        Path file = project.repo.write(source, "package p\n// test method " + method + "\n");
+        Path compiled = project.root.resolve("build/classes/test/p/AdderTest.class");
+        ClassNode test = new ClassNode();
+        new ClassReader(Files.readAllBytes(compiled)).accept(test, 0);
+        test.sourceFile = file.getFileName().toString();
+        test.methods.stream().filter(m -> m.name.equals("one")).findFirst().orElseThrow().name = method;
+        ClassWriter writer = new ClassWriter(0);
+        test.accept(writer);
+        Files.write(compiled, writer.toByteArray());
     }
 
     @Test

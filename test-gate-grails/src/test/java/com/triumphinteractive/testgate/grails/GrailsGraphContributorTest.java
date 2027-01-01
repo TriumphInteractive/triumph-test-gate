@@ -160,6 +160,24 @@ class GrailsGraphContributorTest {
     }
 
     @Test
+    void onlyConflictingApplicationManifestEntriesMakeAPageUnanalyzable() throws IOException {
+        copyFixture();
+        Path other = Files.createDirectories(directory.resolve("build/classes/java/main/gsp"));
+        Files.writeString(other.resolve("views.properties"), """
+                /WEB-INF/grails-app/views/product/_details.gsp=gsp_grails_app_fixture_order_summary_gsp
+                /WEB-INF/grails-app/views/order/_summary.gsp=gsp_grails_app_fixture_order_summary_gsp
+                """);
+
+        CompiledProject project = new CompiledProject(directory).contribute();
+        assertEquals(Map.of("grails-app/views/product/_details.gsp",
+                "Conflicting application gsp/views.properties mappings for product/_details.gsp: "
+                        + "gsp_grails_app_fixture_order_summary_gsp, gsp_grails_app_fixture_product_details_gsp"),
+                project.unanalyzable);
+        assertTrue(project.hasEdge("class:gsp_grails_app_fixture_order_summary_gsp", VIEWS + "product/_details.gsp"));
+        assertTrue(project.hasEdge("class:gsp_grails_app_fixture_product_details_gsp", VIEWS + "product/_details.gsp"));
+    }
+
+    @Test
     void missingAndStaleClassesCannotBeAnalyzed() throws IOException {
         copyFixture();
         Files.delete(directory.resolve("build/gsp-classes/main/gsp_grails_app_fixture_order_summary_gsp.class"));

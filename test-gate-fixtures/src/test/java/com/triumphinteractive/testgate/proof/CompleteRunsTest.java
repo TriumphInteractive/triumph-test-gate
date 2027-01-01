@@ -107,9 +107,10 @@ class CompleteRunsTest {
     void completeRunsHaveTheSameEnvironmentInEverySession() {
         Map<String, String> session = variables();
         session.putAll(Map.of("PATH", "/tools", "TEMP", "/session", "SERVER_PORT", "1", "JAVA_TOOL_OPTIONS", "-Dx=y",
-                "TESTGATE_DAEMON_OPTIONS", "-Xmx256m", "GRADLE_OPTS", "-Dx=y"));
+                "TESTGATE_DAEMON_OPTIONS", "-Xmx256m", "GRADLE_OPTS", "-Dx=y", "GITHUB_STEP_SUMMARY", "/job.md"));
         assertEquals(environment, Workspace.environment(session::get));
-        for (String name : List.of("SERVER_PORT", "JAVA_TOOL_OPTIONS", "TESTGATE_DAEMON_OPTIONS", "GRADLE_OPTS")) {
+        for (String name : List.of("SERVER_PORT", "JAVA_TOOL_OPTIONS", "TESTGATE_DAEMON_OPTIONS", "GRADLE_OPTS",
+                "GITHUB_STEP_SUMMARY")) {
             assertFalse(environment.containsKey(name), name);
         }
         if (System.getProperty("os.name").startsWith("Windows")) {

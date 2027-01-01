@@ -31,6 +31,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MarkdownSummaryTest {
 
@@ -124,6 +126,27 @@ class MarkdownSummaryTest {
         assertTrue(md.contains("Baseline `1111111` -> HEAD `2222222` (dirty)"), md);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"TASK_NOT_EXECUTED", "STALE_EXECUTION", "TEST_NOT_EXECUTED", "FEWER_TESTS", "NEW_SKIP"})
+    void incompleteRunReportsThePlanInsteadOfClaimingEveryTestRan(String code) {
+        var all = tests(Map.of(":test", List.of("p.AdderTest", "p.UpperTest")));
+        Selection selection = new Selection(Decision.FULL, Decision.SCOPED, "aaaaaaa", "bbbbbbb", false,
+                List.of(), List.of(), all, tests(Map.of(":test", List.of("p.AdderTest"))),
+                new TreeMap<>(), new TreeMap<>(), List.of());
+        SelectionDocument doc = plan(".", "shadow", selection, false, new TreeMap<>());
+        RunInput input = new RunInput(doc, ".", null, "src-sha", new TreeMap<>(), "unsealed", null, "head-sha",
+                null, null, "cov-sha", new TreeMap<>(), new TreeMap<>(), new TreeMap<>(), new TreeSet<>(), false);
+        RunVerifier.Result result = new RunVerifier.Result(
+                List.of(new Reason(code, ":test", "Incomplete results.", List.of())), new TreeMap<>(), List.of());
+
+        String md = MarkdownSummary.forVerdict(input, result, new TreeMap<>(), "", false);
+        assertTrue(md.contains("FAILED (FULL, shadow)"), md);
+        assertTrue(md.contains("Planned all 2 test classes"), md);
+        assertTrue(md.contains("| Task | Planned | Would select | Total | Share |"), md);
+        assertFalse(md.contains("Ran all"), md);
+        assertFalse(md.contains("Shadow check:"), md);
+    }
+
     @Test
     void escalationsAreDeduplicatedAndEscapedWithoutBreakingMarkdown() {
         Selection selection = new Selection(Decision.FULL, Decision.FULL, "aaaaaaa", "bbbbbbb", false, List.of(),
@@ -131,13 +154,13 @@ class MarkdownSummaryTest {
                 tests(Map.of(":test", List.of("p.AdderTest"))), tests(Map.of(":test", List.of())),
                 new TreeMap<>(), new TreeMap<>(), List.of());
         SelectionDocument doc = plan(".", "authoritative", selection, false,
-                new TreeMap<>(Map.of("src/test/`weird`|Test.java", "changed | body")));
+                new TreeMap<>(Map.of("src/test/`weird`|Test.java", "changed List<String> & body | name")));
 
         String md = MarkdownSummary.forPlan(doc, tests(Map.of(":test", List.of("p.AdderTest"))));
         assertTrue(md.contains("Selected all 1 test class."), md);
         assertFalse(md.contains("Ran all"), md);
         assertTrue(md.contains("- `POLICY_PATH`: Rule matched a\\|b.yml\\nnext line"), md);
-        assertTrue(md.contains("- ``src/test/`weird`|Test.java``: changed \\| body"), md);
+        assertTrue(md.contains("- ``src/test/`weird`|Test.java``: changed List&lt;String> &amp; body \\| name"), md);
         assertFalse(md.contains("\r"), md);
 
         Selection shadowSelection = new Selection(Decision.FULL, Decision.SCOPED, "aaaaaaa", "bbbbbbb", false,
