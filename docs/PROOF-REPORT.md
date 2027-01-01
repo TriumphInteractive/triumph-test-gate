@@ -1,13 +1,12 @@
 # Proof Report
 
-The numbers come from the harness in [`test-gate-fixtures`](../test-gate-fixtures). The mutation proof, the kill-switch drill, and the tests of the project ran at commit `b89aa17` (0.1.0-SNAPSHOT), on 2026-12-30.
-The builds with several projects and the times in section 2 are newer: commit `24e9c9b`, 2026-12-31.
+The numbers come from the harness in [`test-gate-fixtures`](../test-gate-fixtures). All runs in this report ran at commit `24e9c9b` (0.1.0-SNAPSHOT), on 2026-12-31 and 2027-01-01.
 All runs were local. None of them is a hosted CI run, so no version counts as verified yet, see [`COMPATIBILITY.md`](../COMPATIBILITY.md).
 
-Environment: Windows 11, 16 logical processors, 64 GB, Gradle 9.9.4, Java 21.0.11. All runs used 8 of the processors, at low priority, and the mutation proof 3 mutants at a time.
+Environment: Windows 11, 16 logical processors, 64 GB, Gradle 9.9.4, Java 21.0.11. Measurements in section 2, the project checks, the drills, and the first catalogs used 8 of the processors at low priority (4 Gradle workers, 3 mutants at a time); later mutation proofs used 8 to 14 processors and 2 to 5 mutants at a time, all at low priority. A Linux check also ran in WSL on the same machine at `24e9c9b`.
 
-The tests of the project (`./gradlew check --rerun-tasks`) had 2,877 results each on Java 21 and on Java 25, and none failed. On Java 21, 4 were skipped, because they need
-symbolic links or file permissions that this machine does not offer. On Java 25, 9 more were skipped, because Gradle 9.0.0 does not run on it.
+The tests of the project (`./gradlew check --rerun-tasks`) had 2,996 results each on Windows Java 21, Windows Java 25, and Linux Java 21, and none failed. On Windows Java 21, 4 were skipped, because they need
+symbolic links or file permissions that this machine does not offer. On Windows Java 25, 11 more were skipped (15 total), because Gradle 9.0.0 does not run on it. On Linux Java 21, 3 were skipped (2 Windows-only checks and 1 Git LFS check).
 
 | Lane | Spring app | Grails app |
 | --- | --- | --- |
@@ -25,24 +24,24 @@ If the decision is `FULL`, the harness checks only the decision and runs no test
 
 | App | Lane | Set | Mutants | `SCOPED` | of these, broke a test | `FULL` | Escaped | Average share of test classes selected (`SCOPED` only) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| spring-boot-app | `grails8` | catalog | 59 | 31 | 31 | 28 | 0 | 12% |
-| spring-boot-app | `grails9` | catalog | 59 | 31 | 31 | 28 | 0 | 12% |
-| grails-app | `grails8` | catalog | 34 | 23 | 23 | 11 | 0 | 17% |
-| grails-app | `grails9` | catalog | 34 | 23 | 23 | 11 | 0 | 17% |
+| spring-boot-app | `grails8` | catalog | 59 | 33 | 33 | 26 | 0 | 12% |
+| spring-boot-app | `grails9` | catalog | 59 | 33 | 33 | 26 | 0 | 12% |
+| grails-app | `grails8` | catalog | 34 | 25 | 25 | 9 | 0 | 17% |
+| grails-app | `grails9` | catalog | 34 | 25 | 25 | 9 | 0 | 17% |
 | spring-boot-app | `grails8` | generated | 334 | 195 | 165 | 139 | 0 | 11% |
 | spring-boot-app | `grails9` | generated | 334 | 195 | 165 | 139 | 0 | 11% |
 | grails-app | `grails8` | generated | 170 | 110 | 84 | 60 | 0 | 20% |
 | grails-app | `grails9` | generated | 170 | 110 | 84 | 60 | 0 | 20% |
 
-Both lanes run the same mutants. The rows add up to 1,194 mutant runs: 718 `SCOPED`, 476 `FULL`, and 0 escaped.
-Only the 606 `SCOPED` mutants that broke a test are evidence for the selection. The other 112 broke none, so nothing was there to be missed.
+Both lanes run the same mutants. The rows add up to 1,194 mutant runs: 726 `SCOPED`, 468 `FULL`, and 0 escaped.
+Only the 614 `SCOPED` mutants that broke a test are evidence for the selection. The other 112 broke none, so nothing was there to be missed.
 
-Every decision was made at `b89aa17`. Of the 718 complete runs without the gate, 338 ran at this commit, and 380 came from the archive of a run at `f8395c1`
-(`-PproofArchive`): same mutant, same files of the fixture, same Java and Gradle, and no gate in such a run. As a control, 15 archived runs were repeated, and had the same result.
+Every decision was made at `24e9c9b`. Of the 726 complete runs without the gate, 336 ran live in the final pass (30 of them repeating archived runs as controls, all matching), and 390 came from the archive
+(`-PproofArchive`): 294 from earlier attempts at `24e9c9b`, 69 from `65bada1`, and 27 from `1c6023b` (same mutant, same files of the fixture, same Java and Gradle, and no gate in such a run).
 
-The generated set of the Grails app in lane `grails9` needed a second attempt. The first one was stopped by hand after 111 of 170 mutants, because other builds took the whole machine: 8 mutants
-ended without a plan, and one was reported as escaped. In that run, HTTP requests had timed out in a test that does not use the changed method. The run was discarded and repeated,
-and the test passed. 49 other complete runs of the first attempt were kept, and are part of the 338.
+Two generated steps needed a second attempt under concurrent machine load:
+- `spring-boot-app` `grails9` generated: the first attempt passed 333 of 334 mutants with 0 escaped, and failed 1 mutant (`PriceTag.java:15:number`) when a Gradle Test Executor connection timed out after 120 s under heavy load. The attempt was discarded and repeated cleanly (189 complete runs from it were kept in the archive).
+- `grails-app` `grails8` generated: the first attempt passed 168 of 170 mutants with 0 escaped, and failed 2 `UrlMappings` mutants when a Gradle compiler worker daemon exited unexpectedly with exit code 1. The attempt was discarded and repeated cleanly (105 complete runs from it were kept in the archive).
 
 The Spring app has 44 test classes, the Grails app 27. Every generated mutant compiled.
 
@@ -50,7 +49,7 @@ The Spring app has 44 test classes, the Grails app 27. Every generated mutant co
 
 Two more fixtures have an application with the gate, a project that it uses, and one that it does not use. In `spring-boot-projects` the application uses a library with beans, templates, and
 plain classes, in `grails-projects` a Grails plugin with services, a tag library, a controller, a domain class, and pages. The mutants are edits in these other projects, and a few in the application.
-These runs are newer than the rest of this section: commit `24e9c9b`, 2026-12-31, every complete run live.
+All four runs ran at commit `24e9c9b`, 2026-12-31, every complete run live.
 
 | App | Lane | Set | Mutants | `SCOPED` | of these, broke a test | `FULL` | Escaped | Average share of test classes selected (`SCOPED` only) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -89,7 +88,7 @@ Earlier versions of this report had shorter times, taken with smaller suites and
 ## 3. Kill-Switch Drill
 
 `proveKillSwitch` lets the gate miss a failure on purpose, and checks that the switch trips, forces full runs, survives `clean`, and is cleared
-only with a reason. All 49 checks passed in lane `grails8` and in lane `grails9`, at commit `b89aa17`.
+only with a reason. All 49 checks passed in lane `grails8` and in lane `grails9`, at commit `24e9c9b`.
 
 ## 4. What This Does Not Show
 

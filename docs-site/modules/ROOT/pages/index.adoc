@@ -34,7 +34,7 @@ A baseline narrows runs only xref:ci-setup.adoc#reuse[on a system like the one t
 * Many changes are local: the body of a method in a service or a controller, a template, a helper class.
 * The tests share Spring contexts, and one JVM per test class would be too slow.
 
-It helps little if most changes touch build files, configuration, migrations, security code, layouts, or startup code, or add members to Spring beans, because those require all tests on purpose, or for startup code xref:escalations.adoc#startup-code[all tests of the test tasks that ran it]. The same goes for changes in other Gradle projects of the repository.
+It helps little if most changes touch build files, configuration, migrations, security code, layouts, or startup code, or add members to Spring beans, because those require all tests on purpose, or for startup code xref:escalations.adoc#startup-code[all tests of the test tasks that ran it]. Changes in library or plugin projects that the gated application depends on stay scoped; changes in unrelated projects are left out for Java and Groovy sources.
 
 On the two small applications that this project has measured, the gate saved little or no time. See the {repo-url}/docs/PROOF-REPORT.md[proof report] for the numbers and what they do not show.
 
