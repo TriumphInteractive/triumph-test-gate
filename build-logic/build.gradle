@@ -1,0 +1,44 @@
+plugins {
+    id 'java-gradle-plugin'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation platform(libs.junit.bom)
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all' << '-Werror'
+}
+
+def repoRoot = layout.projectDirectory.dir('..').asFile.absolutePath
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    systemProperty 'testgate.repoRoot', repoRoot
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}
+
+gradlePlugin {
+    plugins {
+        repoChecks {
+            id = 'com.triumphinteractive.testgate.repo-checks'
+            implementationClass = 'com.triumphinteractive.testgate.buildchecks.RepoChecksPlugin'
+        }
+    }
+}

@@ -19,24 +19,24 @@ jobs:
   repository-checks:
     name: Repository checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
-        shell: pwsh
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test the dash check
-        run: ./.github/scripts/test-check-dashes.ps1
-      - name: Reject em dashes, en dashes, and HTML dash entities
-        run: ./.github/scripts/check-dashes.ps1
-      - name: Test the language check
-        run: ./.github/scripts/test-check-languages.ps1
-      - name: Reject other languages than Java and Groovy in the modules
-        run: ./.github/scripts/check-languages.ps1
-      - name: Test the Maven Central gate against the published modules
-        run: ./.github/scripts/test-check-central.ps1
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Make the Gradle wrapper executable
+        run: chmod +x gradlew
+      - name: Run repository checks and their unit tests
+        run: ./gradlew checkRepo --configuration-cache --no-daemon --console=plain
 
   check:
     name: Check (${{ matrix.os }}, Java ${{ matrix.java }})

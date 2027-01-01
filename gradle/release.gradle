@@ -210,6 +210,14 @@ def checkPublications = tasks.register('checkPublications', CheckPublications) {
     }
 }
 
+tasks.named('checkCentral') {
+    groupId = project.group.toString()
+    publishedVersion = project.version.toString()
+    modules = published*.name
+    pluginPom = project(':test-gate-gradle-plugin').layout.buildDirectory.file('publications/pluginMaven/pom-default.xml')
+    dependsOn ':test-gate-gradle-plugin:generatePomFileForPluginMavenPublication'
+}
+
 tasks.named('check') {
     dependsOn checkPublications
 }

@@ -48,12 +48,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Reject em dashes, en dashes, and HTML dash entities
-        shell: pwsh
-        run: ./.github/scripts/check-dashes.ps1
-      - name: Test the Maven Central gate against the published modules
-        shell: pwsh
-        run: ./.github/scripts/test-check-central.ps1
+      - name: Run repository checks and their unit tests
+        run: bash ./gradlew checkRepo --no-daemon --console=plain
       - name: Build and test every module
         run: bash ./gradlew build --no-daemon --console=plain
 

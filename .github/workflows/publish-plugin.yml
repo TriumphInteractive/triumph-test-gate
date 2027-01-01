@@ -48,16 +48,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Generate the plugin dependency POM
-        run: bash ./gradlew :test-gate-gradle-plugin:generatePomFileForPluginMavenPublication --no-daemon --console=plain
-      - name: Test the Maven Central gate with mocked responses
-        shell: pwsh
-        run: ./.github/scripts/test-check-central.ps1
-      - name: Require dependencies on Maven Central
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: ./.github/scripts/check-central.ps1 -Version $env:RELEASE_VERSION -PluginPom test-gate-gradle-plugin/build/publications/pluginMaven/pom-default.xml
+      - name: Test and run the Maven Central gate
+        run: bash ./gradlew checkBuildLogic checkCentral --no-daemon --console=plain
       - name: Test the plugins
         run: bash ./gradlew :test-gate-gradle-plugin:check --no-daemon --console=plain
 

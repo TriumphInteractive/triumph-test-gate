@@ -5,7 +5,6 @@ Read [AGENTS.md](AGENTS.md), [the contracts](docs/CONTRACTS.md), [the architectu
 ## Prerequisites
 
 - Git, and a JDK that can run the checked-in Gradle wrapper. Sources compile with a Java 21 toolchain, which Gradle downloads if necessary.
-- PowerShell 7 for the repository checks.
 - Nothing else for the documentation site: Gradle downloads the Node.js version that Antora needs.
 
 ## Propose a Change
@@ -25,12 +24,11 @@ On Windows, use `.\gradlew.bat` in place of `./gradlew`.
 ```bash
 ./gradlew :test-gate-core:check
 ./gradlew check
+./gradlew checkRepo
 ./gradlew :test-gate-fixtures:proveMutations -Plane=grails8 -Papp=spring-boot-app
-pwsh ./.github/scripts/check-dashes.ps1
-pwsh ./.github/scripts/check-languages.ps1
 ```
 
-`check` runs the tests on Java 21; `-PtestJavaVersion=25` selects Java 25. CI runs both, and the proof for every lane and application. Generated mutants run nightly in a workflow of their own.
+`check` runs all module tests, `checkPublications`, and `checkRepo` (`checkDashes`, `checkLanguages`, and the `build-logic` check tests) on Java 21; `-PtestJavaVersion=25` selects Java 25. CI runs both, and the proof for every lane and application. Generated mutants run nightly in a workflow of their own.
 
 The lanes are `grails8` and `grails9`, the proof applications `spring-boot-app`, `grails-app`, `spring-boot-projects`, and `grails-projects`. The last two are builds with a library or a Grails plugin, the project with the gate, and a project that nothing uses. Fixtures are standalone builds that resolve the plugins from `build/test-maven-repo`.
 

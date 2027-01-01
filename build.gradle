@@ -1,5 +1,6 @@
 plugins {
     id 'base'
+    id 'com.triumphinteractive.testgate.repo-checks'
 }
 
 repositories {
