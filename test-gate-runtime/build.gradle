@@ -55,7 +55,7 @@ dependencies {
     // Supplied by the test JVM. This module must not put a library on a user test classpath.
     compileOnly platform(libs.junit.bom)
     compileOnly libs.junit.platform.launcher
-    compileOnly 'org.spockframework:spock-core:2.4-groovy-5.0'
+    compileOnly 'org.spockframework:spock-core:2.5-groovy-5.0'
 
     testImplementation project(':test-gate-core')
     testImplementation libs.junit.platform.launcher
@@ -72,7 +72,7 @@ dependencies {
     samplesImplementation 'org.junit.platform:junit-platform-reporting'
     samplesImplementation 'org.junit.platform:junit-platform-suite'
     samplesCompileOnly sourceSets.main.output
-    samplesImplementation 'org.spockframework:spock-core:2.4-groovy-5.0'
+    samplesImplementation 'org.spockframework:spock-core:2.5-groovy-5.0'
     samplesNextJunitClasspath enforcedPlatform('org.junit:junit-bom:6.1.3')
     jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.16:runtime'
     // Uses its probe variable in another way.
