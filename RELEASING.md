@@ -65,7 +65,7 @@ The upload tasks repeat the checks, so a run by hand has them too. Tasks for Mav
 2. Create a Gradle Plugin Portal account and API key. The first publication needs manual approval.
 3. Create a GPG key and publish its public part on a key server that Central supports.
 4. Create the three environments under **Settings > Environments** before the first run, because GitHub creates a missing environment without protection. Allow only `1.0.x` and, except for snapshots, `v*`. Require a reviewer for `maven-central` and `gradle-plugin-portal`.
-5. Store the secrets only in these environments, never as repository or organization secrets, because any workflow on any branch could read those.
+5. Provide the publishing secrets to these environments (either as environment secrets, or as organization secrets scoped to selected repositories so only approved runs on `1.0.x` / `v*` use them).
 6. Enable private vulnerability reporting in the security settings of the GitHub repository. The links in `SECURITY.md` and `.github/SUPPORT.md` need it.
 7. Protect the branch `1.0.x`: no force pushes, no deletion, and the jobs of `verification.yml` as required checks.
 8. Create the labels `dependencies`, `ci`, and `gradle`, which `.github/dependabot.yml` gives to its pull requests.
