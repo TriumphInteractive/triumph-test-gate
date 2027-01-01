@@ -8,15 +8,44 @@ All five modules (`test-gate-core`, `test-gate-runtime`, `test-gate-spring-boot`
 
 1. Check for new patch releases of every version in [docs/CONTRACTS.md](docs/CONTRACTS.md), section 1, and update the fixture lanes.
 2. Set `version` in `gradle.properties` to a version without `-SNAPSHOT`. Finalize `CHANGELOG.md`, and list in `COMPATIBILITY.md` only combinations with a green CI run.
-3. Get a green `verification.yml` run on the release commit, including all four mutation proof jobs. Let it finish: a newer push cancels it.
-4. Search the repository for private names, hosts, paths, and dependencies.
-5. Build locally and inspect the artifacts: `./gradlew build publishAllPublicationsToTestLocalRepository`. `build` runs `checkPublications` on the bundle for Maven Central (`build/nmcp/zip/aggregation.zip`): the five modules and three plugin markers only, each module with sources, Javadoc, and the POM metadata that Central requires, no reference to the fixtures, and no dependency of `test-gate-runtime`. With the signing key in the environment, `./gradlew checkRelease` makes the checks of a release without uploading anything.
-6. Run `release.yml` on the release commit. Review the staged deployment in the [Central Portal](https://central.sonatype.com/) and release it there.
-7. When all modules resolve from Maven Central, run `publish-plugin.yml` on the same commit. It checks every module and every dependency of the plugin first.
-8. Verify new Java, Spring Boot, and Grails projects that use only the Plugin Portal and Maven Central, without `mavenLocal()` or an included build: record a baseline, run a scoped gate, and run an escalated gate.
-9. Create the tag `v<version>`, and set the next `-SNAPSHOT` version.
+3. For `0.1.0`, remove the wording that nothing is released yet. See [the list of files](#wording-to-remove-for-010).
+4. Get a green `verification.yml` run on the release commit, including all eight mutation proof jobs (two lanes with four applications each). Let it finish: a newer push cancels it.
+5. Search the repository for private names, hosts, paths, and dependencies.
+6. Build locally and inspect the artifacts: `./gradlew build publishAllPublicationsToTestLocalRepository`. `build` runs `checkPublications` on the bundle for Maven Central (`build/nmcp/zip/aggregation.zip`): the five modules and three plugin markers only, each module with sources, Javadoc, and the POM metadata that Central requires, no reference to the fixtures, and no dependency of `test-gate-runtime`. With the signing key in the environment, `./gradlew checkRelease` makes the checks of a release without uploading anything.
+7. Run `release.yml` on the release commit. Review the staged deployment in the [Central Portal](https://central.sonatype.com/) and release it there.
+8. When all modules resolve from Maven Central, run `publish-plugin.yml` on the same commit. It checks every module and every dependency of the plugin first.
+9. Verify new Java, Spring Boot, and Grails projects that use only the Plugin Portal and Maven Central, without `mavenLocal()` or an included build: record a baseline, run a scoped gate, and run an escalated gate.
+10. Create the tag `v<version>`, push it as described in [What to Push](#what-to-push), and set the next `-SNAPSHOT` version.
 
 Published versions are immutable. Correct a mistake with a new version.
+
+### Wording to Remove for 0.1.0
+
+These files say that nothing is released, or explain how to work without a release:
+
+- `README.md`: the status line, the comment `// not released yet` in the setup example, and the end of the sentence about getting started
+- `SECURITY.md`: supported versions
+- `CHANGELOG.md`: the heading `Unreleased`, and the sentence that nothing has been released yet
+- `RELEASING.md`: the first paragraph, and this section
+- `.github/SUPPORT.md`: the first paragraph
+- `docs-site/modules/ROOT/pages/index.adoc`: the note at the top
+- `docs-site/modules/ROOT/pages/changelog.adoc`: the first sentence
+- `docs-site/modules/ROOT/pages/comparison.adoc`: the first item of "What Speaks Against It"
+- `docs-site/modules/ROOT/pages/getting-started.adoc`: the section "Until the Release: Build the Plugin from Source", every link to it, and the version `0.1.0-SNAPSHOT` and the local repository in the example project
+- `skills/triumph-test-gate-setup/SKILL.md`: the status and the steps for a build from source
+
+`COMPATIBILITY.md`, `docs-site/modules/ROOT/pages/compatibility.adoc`, and the same statements in `README.md`, `index.adoc`, and `docs/MARKET-LANDSCAPE.md` say that no version is verified. Change that only with a link to a green CI run.
+
+## What to Push
+
+Push only the branch `0.1.x` and `v*` tags to the public repository, each by name:
+
+```bash
+git push origin 0.1.x
+git push origin v<version>
+```
+
+Never use `git push --all` or `git push --mirror`. A local clone can have work branches and other refs that are not meant to be public, and `--mirror` also deletes remote refs that the clone does not have.
 
 ## Workflows
 
@@ -37,3 +66,6 @@ The upload tasks repeat the checks, so a run by hand has them too. Tasks for Mav
 3. Create a GPG key and publish its public part on a key server that Central supports.
 4. Create the three environments under **Settings > Environments** before the first run, because GitHub creates a missing environment without protection. Allow only `0.1.x` and, except for snapshots, `v*`. Require a reviewer for `maven-central` and `gradle-plugin-portal`.
 5. Store the secrets only in these environments, never as repository or organization secrets, because any workflow on any branch could read those.
+6. Enable private vulnerability reporting in the security settings of the GitHub repository. The links in `SECURITY.md` and `.github/SUPPORT.md` need it.
+7. Protect the branch `0.1.x`: no force pushes, no deletion, and the jobs of `verification.yml` as required checks.
+8. Create the labels `dependencies`, `ci`, and `gradle`, which `.github/dependabot.yml` gives to its pull requests.

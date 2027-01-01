@@ -281,7 +281,7 @@ A class with another content under the same name, in the project and in a projec
 *What to do:* rename one of the two.
 
 Kotlin::
-Kotlin is unverified. The tests here use generated classes. There is no verifier for Kotlin tests, so every edit of an existing Kotlin test requires all tests. With `build testGateVerify`, expect a full run after an edit of a Kotlin library whose test compiler reads its main classes.
+Kotlin is unverified: no fixture application covers it, and the tests here use generated classes. There is no source-level verifier for Kotlin tests, so the gate can't tell an added test from a changed one, and it warns about every edit of an existing Kotlin test file. The edit itself requires all tests only with xref:escalations.adoc#TEST_WEAKENED[`enforceAppendOnlyTestEdits = true`]. With `build testGateVerify`, expect a full run after an edit of a Kotlin library whose test compiler reads its main classes.
 
 Granularity::
 Selection works by test class, not by test method.

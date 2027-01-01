@@ -16,7 +16,7 @@ One release line targets both lanes. Published modules compile for Java 21 and a
 | Gradle | 9.x. The configuration cache is supported, and not required |
 | Java | 21 and 25, for Gradle itself and for the tests: the plugin does not load on an older one. Java 25 needs Gradle 9.1 or later |
 | Operating systems | Linux and Windows |
-| Languages | Java and Groovy. Kotlin classes are mapped like all others, but every edit of a Kotlin test requires all tests, and no fixture application covers Kotlin |
+| Languages | Java and Groovy. Kotlin classes are mapped like all others, but no fixture application covers Kotlin. There is no source-level verifier for Kotlin tests, so the gate warns about every edit of an existing Kotlin test file. The edit itself requires all tests only with `enforceAppendOnlyTestEdits = true` |
 | Test engines | JUnit Jupiter and Spock, on the JUnit Platform |
 | Template engines | Thymeleaf, FreeMarker, and Mustache with Spring Boot, and GSP with Grails |
 

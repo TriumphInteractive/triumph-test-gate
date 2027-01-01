@@ -20,6 +20,7 @@ Start with the last lines of the build output, below `What went wrong`. The gate
 |`Part ... cannot be used: ...`, `No part has ...`, or another message about parts |<<split>>, or <<gate-parts>> for a gate run
 |`... the recorder cannot follow that` |<<uncertain-async>>
 |Another message about the test gate, mostly before any test runs |<<build>>
+|`Warning: could not append to GITHUB_STEP_SUMMARY ...` |<<step-summary>>
 |A report, a receipt, or a plan is gone |<<deleted>>
 |`FULL: <CODE>: ...` although you expected `SCOPED` |xref:escalations.adoc#find[The entry of that code]
 |===
@@ -85,6 +86,9 @@ Lines that begin with `Note:` are no failure. They name what the check accepted 
 |`... did not run in ..., where it ran in the baseline. The other test tasks ran every test that the baseline has of it` |The class moved to another test task. If the line goes on with `and that its sources still have`, an edit also removed tests or rows of it: check those
 |`... was selected for ..., which found no test in it` |The class depends on a library, so the graph could not tell whether it is a test. Nothing to do if it is none
 |===
+
+[#step-summary]
+`Warning: could not append to GITHUB_STEP_SUMMARY (<file>): <cause>` is no failure either, and `testGatePlan` alone can print it too. The gate could not write its report to the job summary of GitHub Actions. The result does not change, and `build/test-gate/summary.md` has the same report. Check that the variable names a file that the job can write.
 
 xref:how-it-works.adoc#verification[Verification] lists what a passed check covers and what it does not.
 
@@ -277,6 +281,7 @@ A controlled task makes this comparison in every run, even if the plan selects n
 |`testGateRun`, `testGateRunId` |The directory or the id of a gate run in parts is wrong. See <<gate-parts>>
 |`policy.canaries`, `policy.sourceReadingTests` with `... is not a test class of this project` |Give the fully qualified name of a top-level test class of a controlled test task
 |`policy.disabledRules` |Use one of the ids that the message lists. See xref:configuration.adoc#rules[built-in rules]
+|`policy.bodyChanges` with `'...' must be 'recorded' or 'graph'` |Set `testGate.policy.bodyChanges` to one of the two values, in lower case, or remove the line for the default `'recorded'`. See xref:configuration.adoc#body-changes[how far a change reaches]
 |`policy.perCallCallbacks` with `Invalid callback` |Write each entry as `a.b.Type.method` or `a.b.Type.*`, without white space. See xref:configuration.adoc#per-call-callbacks[callbacks of libraries]
 |`adapters` |The engine did not find an enabled adapter on its class path. The adapter plugins set `testGate.adapters` themselves. Remove any `testGate.adapters` setting from the build script if it is there. Otherwise report this with your build file
 |`repository` with `is not in a Git working tree` |Run the build in a checkout. A bare repository is not enough. The message ends with the answer of Git, which can name another cause
@@ -428,6 +433,8 @@ These messages are about a xref:split-gate-runs.adoc[gate run in parts]. Failure
 |`Configuration error (testGateRunId): The run in ... is ..., and not ...` |The directory is from another run, or the id is wrong. Use the id that `testGateStartParts` printed for this run
 |`Configuration error (testGatePart): The part file is for ..., and the run in ... is ...` |Put the id of this run into the part file
 |`The plan does not have ... of ...` |The part file has a class that is not in `tests` of `plan.json`
+|`Configuration error (testGatePart): The plan has no selected class in ..., so this part has nothing to run.` |The run is scoped, and the part file has only whole tasks (`"*"`) in which the plan selected nothing. Leave this part out, or give it classes of `tests` in `plan.json`. A scoped run needs no part for a task without a selected class
+|`... is the file of a try that has already started` |The id of this build already belongs to another try in the directory of the run. Each build makes a new random id, so start the part again. Never delete the file that is there. If it happens again, report it
 |`A run in parts needs a clean working tree`, or `The working tree is not clean: ...` |Commit the changes, a temporary commit is enough. Keep the directory of the run and the part files where Git ignores them
 |`The plan is for the commit ..., and HEAD is ...` |Check out the commit of the plan
 |`These files are not in the commit, and not the same as where the plan was made`, or `The files of the source directories have other bytes` |Use the same ignored files and the same Git settings for line endings in all checkouts
@@ -436,6 +443,7 @@ These messages are about a xref:split-gate-runs.adoc[gate run in parts]. Failure
 |`The plan of the run is not the one that this checkout makes now` |Give the last step the same mode, the same `-PtestGateForceFull`, the same commit, and the same baseline as the start
 |`part-... is not finished` |Wait until its build has ended, and copy the file again. If the build broke off, repeat the part and add the option that the message names
 |`-PtestGateUnfinished names ..., which is no unfinished try of this run` |Name only tries that the last step reports as not finished
+|`No part has finished.` |The directory has no usable file of a part whose build has ended. Run the parts, and copy all files `part-*.json` into the directory before the last step. If other lines name files that are not finished or cannot be used, begin with those
 |`part-... is missing. It was there when part-... started` |Copy the files of all tries, also of those that failed
 |`part-... cannot be used: ...` |The file is damaged, locked by another program, or from another run. Copy it again, and never edit it
 |`... does not belong into ...` |Remove everything from the directory that the gate did not write
@@ -443,6 +451,8 @@ These messages are about a xref:split-gate-runs.adoc[gate run in parts]. Failure
 |`No part has ... The gate knows no test in its classes` |Give that task to one part with `"*"`
 |`TASK_NOT_EXECUTED` |A part was given the task or tests of it, and the task did not run or did not finish there. An action that ends the task early (`StopExecutionException`) has the same effect. Repeat the part
 |`TEST_FAILED` although a repeat was green |A `Note` says why the repeat does not count: it ran the failed test less often, or the failure was outside of a test. In the second case, start a new run
+|`Note: ... has no failure and does not make up for ...: ...` |The green repeat does not count, and the end of the line says why. If a method ran less often than in the failed try, repeat the part with the same part file. If a test class `failed outside of its tests`, start a new run
+|`Note: ... did not finish, and nobody knows whether a test failed in it` |Not a failure. You named this try in `-PtestGateUnfinished`. Look for a failed test in the output of the build that broke off before you rely on the receipt. `testGateCheckReceipt` prints the same note
 |===
 
 [#uncertain-async]
@@ -530,6 +540,7 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 |`The test gate supports only the JUnit Platform` |Call `useJUnitPlatform()` on the task, or leave it out of `testGate.testTasks`
 |`The test gate needs the JUnit XML report of ...` |The gate turns the XML report of a controlled task on. Something turned it off again later. Remove that
 |`The test gate needs every result in the JUnit XML report of ...`, or `The value for property 'mergeReruns' is final and cannot be changed any further` |The gate turns `reports.junitXml.mergeReruns` off. Remove the action or the plugin that turns it on again
+|`... ended in the middle of the tests, so tests are missing in the results` |A test JVM stopped with exit code 0 before all its tests had run, for example because a test or the code under test called `System.exit(0)`. Gradle can let such a task pass, so the gate fails it. Remove the call, or keep the test from reaching it
 |`... is a dry run and would not execute any test` |Remove `dryRun = true` from the task
 |`The test gate does not support tests that are not classes. ... has testDefinitionDirs` |Leave that task out of `testGate.testTasks`
 |`An argument provider of ... gives the test JVM '-Djunit...'`, `... has its own value of the environment variable ...`, `The test gate cannot read the argument file ...`, or `The test gate cannot reliably read the JVM options in ...` |The gate must know the `junit.*` options before it plans. Set them with `systemProperty`. See xref:configuration.adoc#junit-options[JUnit options]. A file that a task writes needs xref:configuration.adoc#argument-files[a dependency]
@@ -550,11 +561,13 @@ Some rows suggest to take a task out of `testGate.testTasks`. The gate then neve
 [#deleted]
 == A Report, a Receipt, or a Plan Is Gone
 
-A gate run, which is a build with `testGateVerify`, starts by deleting what the run before it left: `build/test-gate/receipt.json` as soon as its own code starts, and then `selection.json`, the JUnit XML reports (`TEST-*.xml`) of the controlled test tasks, and the working files of the gate. The start of a recording deletes the reports and the working files. Nothing else in the report directories is touched.
+A gate run, which is a build with `testGateVerify`, starts by deleting what the run before it left: `build/test-gate/receipt.json` and `build/test-gate/summary.md` as soon as its own code starts, and then `selection.json`, the JUnit XML reports (`TEST-*.xml`) of the controlled test tasks, and the working files of the gate. The start of a recording deletes the reports and the working files. Nothing else in the report directories is touched.
+
+If the build then fails before the plan, for example because the code does not compile, there is no receipt and no `summary.md`. Look at the output of the build for the cause.
 
 So after a scoped run, the XML reports of the tests that did not run are gone, and a tool that reads them sees only the selected tests. Copy reports and receipts that you need before the next run of the gate.
 
-`testGatePlan` without `testGateVerify` is a preview. It writes a new `selection.json` and deletes nothing else.
+`testGatePlan` without `testGateVerify` is a preview. It replaces both `selection.json` and `summary.md`, and deletes nothing else.
 
 The reverse also happens: if Gradle refuses a call before the gate starts, for example for a wrong option, nothing is deleted. xref:ci-setup.adoc#receipts[An old receipt is still there then], so never read one after a failed build.
 

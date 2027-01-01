@@ -16,7 +16,7 @@ Targets: Grails 8 and 9, Spring Boot 4.1 and 4.2, Gradle 9, Java 21 and 25, on L
 - [ ] Bytecode graph: typed references, `dispatch` and `name` edges, shape and body digests, test detection. No join of Groovy call names with members
 - [ ] Selector over both graphs and the recording, with a reason for every selected test and every escalation
 - [ ] Policy: globs, unmapped and unanalyzable files, ignored files, canaries, `sourceReadingTests`, boot and initializer rules
-- [ ] Append-only verification for Java and Groovy; every other test language escalates
+- [ ] Append-only verification for Java and Groovy. Every edit of an existing test in another language, such as Kotlin, is named in the warning. An edit that is no pure addition escalates only with `enforceAppendOnlyTestEdits = true`
 - [ ] Baselines, content-bound receipts, seal and HMAC, kill-switch, shadow check
 - [ ] Engine command line
 
@@ -63,13 +63,14 @@ JaCoCo is not used: it misses methods that an exception leaves before their firs
 
 ## Milestone 6: Proof
 
-- [ ] `:test-gate-fixtures:proveMutations -Plane=grails8|grails9 -Papp=spring-boot-app|grails-app`
+- [ ] `:test-gate-fixtures:proveMutations -Plane=grails8|grails9 -Papp=spring-boot-app|spring-boot-projects|grails-app|grails-projects`
   - Scoped mutants in at least 8 categories: service, controller, template, tag library, helper, constant, deleted method, async endpoint. The decision is `SCOPED`, and the selected tests fail
-  - Boundary mutants in at least 8 categories: application configuration, migration, security, layout, boot method (when every test task is affected), build script, weakened test, unknown file. The decision is `FULL`
+  - Boundary mutants in at least 8 categories: application configuration, migration, security, layout, boot method (when every test task is affected), build script, static initializer, unknown file. The decision is `FULL`
+  - Edited and deleted tests stay `SCOPED` by default: the affected tests run, and the gate warns about the edit
   - Shadow drill: a deliberately missing edge trips the kill-switch and forces full runs until it is cleared
 - [ ] Results and measurements with commit, machine, and command: recording cost against `forkEvery = 1`, selected share, size of the boot set
 
-**Exit gate:** no scoped mutant escapes and every boundary mutant escalates, in all four combinations.
+**Exit gate:** no scoped mutant escapes and every boundary mutant escalates, in all eight combinations of two lanes and four applications.
 
 ## Milestone 7: Release 0.1.0
 

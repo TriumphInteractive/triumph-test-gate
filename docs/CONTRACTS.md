@@ -2529,7 +2529,7 @@ named as limits in this section.
   of a recording deletes the same, apart from the receipt. For a part it deletes the files of an earlier part, before
   anything else. The run receipt and the files of an earlier part go sooner if they can: when the task graph is ready, and in a
   build from the configuration cache when the first task ends. So a build that fails early leaves none. `testGatePlan` without `testGateVerify` in the task graph is a
-  preview: it writes `selection.json` and deletes nothing else. With `testGateStartParts` or `testGateVerifyParts` it is none (**New**, section 13):
+  preview: it replaces `selection.json` and `summary.md` and deletes nothing else. With `testGateStartParts` or `testGateVerifyParts` it is none (**New**, section 13):
   it writes the state of the run and deletes the receipt, and it leaves the markers and the reports, because no test runs in that build.
   `testGateRunPart` deletes what a gate run deletes, the receipt too.
 - The engine reads copies of the reports, one directory of the gate for each task
@@ -2996,9 +2996,12 @@ named as limits in this section.
 
 - **Languages: what we ship is Java, Groovy, and Gradle (Groovy DSL) only.** That covers the published modules, their tests,
   the fixtures, the proof harness, and the build logic. Documentation, the website, and repository tooling are outside this rule
-  and use the same setup as Triumph Reload (Antora, the Node based site generator, its check scripts).
-  Projects that use the plugin may contain Kotlin: its classes map to `.kt` files like those of any JVM language, and edits to
-  Kotlin tests escalate. We test that without Kotlin code, with generated classes.
+  and use the same setup as Triumph Reload (Antora, the Node based site generator). The repository checks are the Gradle tasks
+  `checkDashes`, `checkLanguages`, and `checkCentral` of `build-logic`.
+  Projects that use the plugin may contain Kotlin: its classes map to `.kt` files like those of any JVM language. Kotlin tests have
+  no source-level verifier, so every edit of an existing Kotlin test file is in `editedTests` and in the warning, and it is
+  `TEST_WEAKENED` only with `enforceAppendOnlyTestEdits = true`. We test the mapping without Kotlin code, with generated classes, and
+  no fixture application covers Kotlin.
 - No em or en dashes anywhere. Published code is Java. Four spaces. Comments only where the code cannot say it.
 - Tests assert behavior with real inputs (compiled classes, real Git repositories), not mocks of our own types.
 - `test-gate-fixtures/` holds standalone builds that resolve the plugins from a local Maven repository in

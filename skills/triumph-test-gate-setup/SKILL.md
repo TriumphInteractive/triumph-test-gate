@@ -95,6 +95,7 @@ Decide with the user whether `.test-gate/baseline/` is committed or ignored by G
 
 The output has `SCOPED: <n> of <m> test classes`, or `FULL: <CODE>: <message>` with up to four `also:` lines. In shadow mode `SHADOW_MODE` is one of the reasons, but others can stand before it: check that `mode` is `shadow` in `build/test-gate/selection.json`. The line `The selector alone would have chosen ...` shows what a scoped run would do. It is there only if the change itself allows one. `selection.json` has everything: `mode`, `decision`, `naturalDecision`, `escalations`, `wouldSelect`, `testReasons`, `ignoredChanges`.
 
+- `build/test-gate/summary.md` has the result as a short Markdown report. On GitHub Actions, the gate also appends it to `$GITHUB_STEP_SUMMARY`, so everybody who can see the workflow run can read it: names of classes and files, and values of compared system properties that differ from the baseline. Use it for people, and `selection.json` or the receipt for decisions.
 - To see a scoped run, use `-PtestGateMode=preflight`. To see only the plan, without running tests, run `./gradlew testGatePlan` alone. It is not needed before `testGateVerify`, which makes its own plan.
 - After a shadow run, the line `Shadow check` says whether the selection would have missed a failed test.
 - Don't use `--tests` with the gate, and don't exclude a task that it needs with `-x`. The build fails then.

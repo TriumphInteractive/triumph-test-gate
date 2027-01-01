@@ -1,6 +1,6 @@
 = Files and Receipts
 
-The gate keeps everything in files of the project. All of them are JSON with sorted keys and repository-relative paths. The baseline and the graph are equal for equal inputs. A plan and a receipt also contain a random id, and the kill-switch file a time, so two runs never write the same bytes.
+The gate keeps everything in files of the project. The artifacts are JSON with sorted keys and repository-relative paths, except for `summary.md`, which is Markdown for people. The baseline and the graph are equal for equal inputs. A plan and a receipt also contain a random id, and the kill-switch file a time, so two runs never write the same bytes.
 
 NOTE: Each format has its own `schemaVersion`, and the formats can change before version 1.0. A script should read only the members that this page names.
 
@@ -16,6 +16,7 @@ NOTE: Each format has its own `schemaVersion`, and the formats can change before
 |`.test-gate/killswitch-audit.log` |One line for each time the kill-switch was cleared |Yes
 |`build/test-gate/selection.json` |The <<selection,plan>> of the last `testGatePlan` |Useful as a CI artifact
 |`build/test-gate/receipt.json` |The <<run-receipt,receipt of the last gate>> |Yes, archive it with the build
+|`build/test-gate/summary.md` |A short Markdown report of the last plan or check: the decision, the number of test classes per task, and up to ten each of the reasons for a full run, the edited tests, and the problems. `testGateVerify`, `testGateVerifyParts`, and `testGatePlan` alone also append it to the job summary of GitHub Actions (`GITHUB_STEP_SUMMARY`). It has no seal and no `schemaVersion`, so a script should read the plan or the receipt |Useful as a CI artifact
 |`build/test-gate/graph.json` |The static graph of the current code |No
 |`build/test-gate/tests.json` |The <<tests-list,list of the tests>> for a xref:split-recordings.adoc[split recording] |Until the parts are merged
 |`build/test-gate/part/coverage.json`, `part.json` |One <<part-receipt,part>> of a split recording. The next recording of a part deletes both |Until the parts are merged
@@ -27,11 +28,11 @@ The paths below `.test-gate/` are defaults and can be xref:configuration.adoc#ba
 
 `graph.json` has `schemaVersion` 5, `coverage.json` has 4, the results in `executions/` have 3, `selection.json` has 3, and the other files have 1. The gate does not read a baseline with older versions: the plan runs everything with xref:escalations.adoc#BASELINE_INVALID[`BASELINE_INVALID`], and the message says to record a new one. Since version 2 of `coverage.json`, the baseline counts the tests by method or Spock feature, and no longer by display name. Since version 3, `bootMethods` maps each test task to its startup classes and methods, with an empty object for a task where none ran. Since version 4, `compilingTests` lists the test classes that xref:escalations.adoc#COMPILES_PROJECT_CLASS[compiled another version of a project class].
 
-WARNING: `coverage.json`, also that of a part, the working files, and `selection.json` after a difference contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
+WARNING: `coverage.json`, also that of a part, the working files, and after a difference `selection.json` and `summary.md` contain xref:configuration.adoc#clear-text[the values of some system properties] as clear text.
 
 The xref:configuration.adoc#rules[rules] do not apply to the baseline, the kill-switch file, and the audit log, wherever they are, and they do not make the working tree count as changed. A committed baseline that differs from the one at the baseline commit still appears in `changedFiles`. The kill-switch file and the audit log never do.
 
-IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt of the run before it, the JUnit XML reports (`TEST-*.xml`) of the test tasks that take part, and the working files, and it writes a new plan. The start of a recording deletes the reports and the working files too. Copy what you want to keep before the next run. The start of a part of a gate run (`testGateRunPart`) deletes the same as a gate run. `testGateStartParts` and `testGateVerifyParts` delete the old receipt and leave the reports. `testGatePlan` alone is a preview: it replaces the plan and deletes nothing else.
+IMPORTANT: Every gate run (`testGateVerify`) first deletes the receipt and the `summary.md` of the run before it, the JUnit XML reports (`TEST-*.xml`) of the test tasks that take part, and the working files, and it writes a new plan. The receipt and `summary.md` go first, so a build that fails before the plan, for example in the compiler, leaves neither of them. The start of a recording deletes the reports and the working files too. Copy what you want to keep before the next run. The start of a part of a gate run (`testGateRunPart`) deletes the same as a gate run. `testGateStartParts` and `testGateVerifyParts` delete the old receipt and `summary.md` and leave the reports. `testGatePlan` alone is a preview: it replaces both `selection.json` and `summary.md`, and deletes nothing else.
 
 [#selection]
 == The Plan: `selection.json`

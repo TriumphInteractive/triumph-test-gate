@@ -318,9 +318,9 @@ These options control the xref:how-it-works.adoc#kill-switch[kill-switch].
 |`testGateMergeParts` |With `-PtestGateTests=<file>` and `-PtestGateParts=<directory>`: writes a new baseline from all parts. Runs no test
 |`testGateStartParts` |With `-PtestGateRun=<directory>`: plans a xref:split-gate-runs.adoc[gate run in parts] and prints its id. Runs no test
 |`testGateRunPart` |With `-PtestGateRun=<directory>` and `-PtestGatePart=<file>`: runs the tests of one part. Its result is no verdict
-|`testGateVerifyParts` |With `-PtestGateRun=<directory>` and `-PtestGateRunId=<id>`: checks all parts like `testGateVerify` and writes the receipt. Runs no test
-|`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `build/test-gate/receipt.json`
-|`testGatePlan` |Writes `build/test-gate/selection.json` and prints the decision. Alone it is a preview: it runs no test and deletes nothing else. As a part of `testGateVerify` it first xref:troubleshooting.adoc#deleted[deletes the receipt and the JUnit XML reports] of the run before it
+|`testGateVerifyParts` |With `-PtestGateRun=<directory>` and `-PtestGateRunId=<id>`: checks all parts like `testGateVerify` and writes the receipt and `summary.md`. Runs no test
+|`testGateVerify` |Plans, runs the tests, xref:how-it-works.adoc#verification[checks the run against the plan], and writes `receipt.json` and the Markdown report `summary.md` in `build/test-gate/`
+|`testGatePlan` |Writes `selection.json` and `summary.md` in `build/test-gate/` and prints the decision. Alone it is a preview: it runs no test, replaces these two files, and deletes nothing else. In a build with `testGateVerify`, the xref:troubleshooting.adoc#deleted[receipt, the summary, and the JUnit XML reports] of the run before it are deleted first
 |`testGateGraph` |Writes the static graph of the compiled project to `build/test-gate/graph.json`. The other tasks depend on it
 |`testGateExplain` |xref:troubleshooting.adoc#explain[Explains a connection]. Needs `--file`, `--test`, or both
 |`testGateCheckReceipt` |xref:ci-setup.adoc#receipts[Checks that a receipt covers a release]: passed, for this commit, in an accepted mode, with an intact seal, and with every test task of this build. It reads two files, and the checked-out commit if `--commit` is left out, and runs nothing
@@ -441,7 +441,7 @@ testGate {
 [WARNING]
 .Values are stored as clear text
 ====
-The gate stores the value of every `+junit.*+` option and of every property in `comparedSystemProperties` as clear text: in `coverage.json` of the baseline, and in working files below `build/test-gate/` and `build/tmp/`. If a value differs from the baseline, the old and the new one are also in `selection.json` and in the log of the build. Never use these settings for a secret, and look at the values before you xref:ci-setup.adoc#storage[share a baseline], a log, or an artifact.
+The gate stores the value of every `+junit.*+` option and of every property in `comparedSystemProperties` as clear text: in `coverage.json` of the baseline, and in working files below `build/test-gate/` and `build/tmp/`. If a value differs from the baseline, the old and the new one are also in `selection.json`, in the log of the build, and in the reasons that `build/test-gate/summary.md` lists. On GitHub Actions the gate appends the text of `summary.md` to the job summary (`GITHUB_STEP_SUMMARY`), which everybody who can see the workflow run can read. Apart from the values, it names test tasks, test classes, files, and short commit ids. Never use these settings for a secret, and look at the values before you xref:ci-setup.adoc#storage[share a baseline], a log, or an artifact.
 ====
 
 [#project-jar]

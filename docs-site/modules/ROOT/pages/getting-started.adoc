@@ -213,7 +213,7 @@ Only `PriceCalculatorTest` ran. `testGateVerify` then xref:how-it-works.adoc#ver
 
 If the first line says `FULL` instead, a code and the reason follow it, for example `FULL: UNMAPPED_FILE: Nothing is known about what depends on notes.txt.` A changed build file, a configuration file, or a file that the gate knows nothing about are typical. xref:escalations.adoc[Escalations] has the remedy for every code. A change that requires all tests keeps doing so until a newer baseline contains it, so commit the change and record again (step 2) to continue.
 
-`./gradlew testGatePlan` alone is a preview: it prints the same decision and writes the plan, and it runs no test and deletes nothing. You don't need it before `testGateVerify`, which makes its own plan. The preview compiles the project and all tests first, so it can take minutes in a large project.
+`./gradlew testGatePlan` alone is a preview: it prints the same decision, replaces the plan and the Markdown report `build/test-gate/summary.md`, runs no test, and deletes nothing else. You don't need it before `testGateVerify`, which makes its own plan. The preview compiles the project and all tests first, so it can take minutes in a large project.
 
 [#why]
 == 5. Ask Why

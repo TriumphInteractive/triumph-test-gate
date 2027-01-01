@@ -45,6 +45,8 @@ A receipt contains the digest of the change set that was tested. A step that tak
 
 ### File Contents
 
-`graph.json`, `coverage.json`, `selection.json`, `receipt.json`, and `killswitch.json` contain class, method, test, and file names and the toolchain. They contain no source code, but treat them as internal if your names are.
+`graph.json`, `coverage.json`, `selection.json`, `receipt.json`, and `killswitch.json` contain class, method, test, and file names and the toolchain. They contain no source code, but treat them as internal if your names are. The Markdown report `summary.md` has names of test tasks, test classes, and files, short commit ids, and the messages of the escalations.
 
-Some contain values as clear text: `coverage.json` in the baseline and the working files below `build/` have the value of every `junit.*` option and of every system property in `testGate.comparedSystemProperties`. If a value differs from the baseline, `selection.json` and the build log show both. Never name a property that has a secret, and look at these files before you share them, cache them, or attach them to an issue. [Files and receipts](docs-site/modules/ROOT/pages/files.adoc) describes them. The tool sends nothing to any service.
+Some contain values as clear text: `coverage.json` in the baseline and the working files below `build/` have the value of every `junit.*` option and of every system property in `testGate.comparedSystemProperties`. If a value differs from the baseline, `selection.json`, the build log, and the escalation messages in `summary.md` show both. Never name a property that has a secret, and look at these files before you share them, cache them, or attach them to an issue. [Files and receipts](docs-site/modules/ROOT/pages/files.adoc) describes them.
+
+The tool itself sends nothing to any service. On GitHub Actions, it appends the text of `summary.md` to the file that `GITHUB_STEP_SUMMARY` names, and GitHub publishes that file as the job summary of the workflow run. Everybody who can see the run can read it, which for a public repository is everybody.

@@ -152,8 +152,8 @@ Every full run also computes what a selection would have chosen. If a test outsi
 | Task | Purpose |
 | --- | --- |
 | `testGateGraph` | Writes the dependency graph of the compiled project |
-| `testGatePlan` | Writes `selection.json` and prints a summary |
-| `testGateVerify` | Runs the planned tests, checks them, and writes `receipt.json` |
+| `testGatePlan` | Writes `selection.json` and `summary.md`, and prints a summary |
+| `testGateVerify` | Runs the planned tests, checks them, and writes `receipt.json` and `summary.md` |
 | `testGateMergeCoverage` | Creates a baseline from a complete run with `-PtestGateCollect=true` |
 | `testGateListTests` | Lists the test classes of a recording that is split over several builds |
 | `testGateRecordPart` | Records one part of it, with `-PtestGateCollect=true` and `-PtestGatePart=<file>` |
