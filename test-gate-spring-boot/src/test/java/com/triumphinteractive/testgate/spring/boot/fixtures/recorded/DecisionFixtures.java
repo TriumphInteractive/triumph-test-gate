@@ -208,10 +208,10 @@ class DecisionFirstRecorded {
         assertEquals("put", decisions.put("p"));
         assertEquals("both", decisions.both("b"));
         assertEquals("synced", decisions.synced("s"));
+        decisions.evict("e");
         CompletableFuture<String> later = decisions.later("l");
         OwnDecisions.RETURNED.countDown();
         assertEquals("later", later.get(1, TimeUnit.MINUTES));
-        decisions.evict("e");
     }
 }
 
