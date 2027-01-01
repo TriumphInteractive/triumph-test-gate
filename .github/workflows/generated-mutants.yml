@@ -1,5 +1,6 @@
 name: Generated mutants
 
+# Runs on a daily schedule on 1.0.x or on demand via workflow_dispatch.
 on:
   schedule:
     - cron: '17 2 * * *'

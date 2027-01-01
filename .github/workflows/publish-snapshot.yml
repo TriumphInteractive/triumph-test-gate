@@ -53,7 +53,7 @@ jobs:
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Allowed branches and the publishing credentials are configured on this environment. See RELEASING.md.
+    # Allowed branches are configured on this environment; secrets come from org/environment settings. See RELEASING.md.
     environment: maven-central-snapshots
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
