@@ -2,7 +2,7 @@
 
 Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot, and Grails projects. It runs the tests that a Git diff can affect, and the complete suite whenever it can't be sure.
 
-> **Status:** in development. Nothing is released, and no version combination is verified yet. See [COMPATIBILITY.md](COMPATIBILITY.md).
+> **Status:** stable `1.0.0` is not released yet; `1.0.0-SNAPSHOT` is published to Maven Central Snapshots. All 13 hosted CI verification jobs (Linux and Windows on Java 21 and 25, plus both `grails8` and `grails9` fixture proof lanes) passed at commit `0837cab` ([CI run](https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53197516717)). See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## What It Does
 
@@ -41,6 +41,10 @@ At commit `24e9c9b`, recording a baseline took 16% (Spring) and 20% (Grails) lon
 
 ## Setup
 
+### Release versions
+
+Once `1.0.0` is published to the Gradle Plugin Portal and Maven Central:
+
 ```groovy
 plugins {
     id 'com.triumphinteractive.test-gate' version '1.0.0' // not released yet
@@ -48,6 +52,42 @@ plugins {
     // id 'com.triumphinteractive.test-gate.grails' version '1.0.0' // Grails, instead of spring-boot
 }
 ```
+
+### Snapshot versions
+
+`1.0.0-SNAPSHOT` is published to Maven Central Snapshots from `1.0.x`. Add the snapshots repository in two places so Gradle can resolve both the plugin markers and the engine/recorder modules:
+
+```groovy
+// settings.gradle
+pluginManagement {
+    repositories {
+        maven {
+            url = 'https://central.sonatype.com/repository/maven-snapshots/'
+            mavenContent { snapshotsOnly() }
+        }
+        gradlePluginPortal()
+    }
+}
+```
+
+```groovy
+// build.gradle (or dependencyResolutionManagement.repositories in settings.gradle)
+plugins {
+    id 'com.triumphinteractive.test-gate' version '1.0.0-SNAPSHOT'
+    id 'com.triumphinteractive.test-gate.spring-boot' version '1.0.0-SNAPSHOT' // only for Spring Boot
+    // id 'com.triumphinteractive.test-gate.grails' version '1.0.0-SNAPSHOT' // Grails, instead of spring-boot
+}
+
+repositories {
+    maven {
+        url = 'https://central.sonatype.com/repository/maven-snapshots/'
+        mavenContent { snapshotsOnly() }
+    }
+    mavenCentral()
+}
+```
+
+Pass `--refresh-dependencies` to pick up a newer snapshot build. Snapshots can change behavior or baseline formats between commits; record a fresh baseline after updating.
 
 No `testGate` block is needed. The project needs Gradle 9 that runs on Java 21 or 25, a Git repository with the `git` command on the `PATH`, `mavenCentral()` in its repositories, `useJUnitPlatform()` on its test tasks, and `.gradle/` and `build/` in `.gitignore`. All options have defaults; see [configuration](docs-site/modules/ROOT/pages/configuration.adoc).
 
@@ -68,7 +108,7 @@ No `testGate` block is needed. The project needs Gradle 9 that runs on Java 21 o
 ./gradlew testGateExplain --file src/main/java/com/example/OrderService.java --test com.example.OrderSpec
 ```
 
-[Getting started](docs-site/modules/ROOT/pages/getting-started.adoc) has every step with the output to expect, and how to try a build from source while nothing is published.
+[Getting started](docs-site/modules/ROOT/pages/getting-started.adoc) has every step with the output to expect, including snapshot usage and building from source.
 
 - A plain `./gradlew test` is not changed by the plugin.
 - The mode is the Gradle property `testGateMode`: `shadow`, `preflight`, or `authoritative`, which is the default. Start in `shadow` mode, which runs everything and reports what a selection would have missed.

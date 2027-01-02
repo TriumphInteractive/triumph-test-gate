@@ -2,7 +2,7 @@
 
 This page takes one Gradle project from nothing to a first scoped run. It needs two complete runs of your test suite: one to record a baseline and one in shadow mode.
 
-No project at hand? <<unreleased,Build the plugin>>, create <<example,the tiny example project>>, and continue with <<record,step 2>>. The outputs on this page come from it.
+No project at hand? Set up <<unreleased,snapshot resolution>>, create <<example,the tiny example project>>, and continue with <<record,step 2>>. The outputs on this page come from it.
 
 == Before You Start
 
@@ -25,23 +25,21 @@ Spring Boot 4.1 or 4.2 and Grails 8 or 9 are the xref:compatibility.adoc[targets
 Apply it to the Gradle project that contains the tests. One gate covers one project, together with xref:configuration.adoc#projects[the projects of the build that its tests use].
 
 [#unreleased]
-=== Until the Release: Build the Plugin from Source
+=== Using Snapshot Versions (or Building from Source)
 
-Version `1.0.0` is the first planned release and is *not published yet*. Until it is, no build can resolve it. Build the plugin from a checkout of {repo-url}/README.md[the repository] first:
+Stable release `1.0.0` is *not published yet*. Until it is, `1.0.0-SNAPSHOT` is published to Maven Central Snapshots from `1.0.x`.
 
-[source,bash]
-----
-./gradlew publishToTestMavenRepo
-----
-
-This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. In your project, add that directory as a repository in two places, and write `1.0.0-SNAPSHOT` wherever this page says `1.0.0`. On Windows, the address looks like `+file:///C:/work/triumph-test-gate/build/test-maven-repo+`:
+To use a snapshot version (either before `1.0.0` is released, or later to test unreleased fixes), add the Maven Central Snapshots repository in two places and write `1.0.0-SNAPSHOT` wherever this page shows a release version such as `1.0.0`:
 
 [source,groovy]
 ----
 // settings.gradle
 pluginManagement {
     repositories {
-        maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+        maven {
+            url = 'https://central.sonatype.com/repository/maven-snapshots/'
+            mavenContent { snapshotsOnly() }
+        }
         gradlePluginPortal()
     }
 }
@@ -49,14 +47,28 @@ pluginManagement {
 
 [source,groovy]
 ----
-// build.gradle
+// build.gradle (or dependencyResolutionManagement.repositories in settings.gradle)
 repositories {
-    maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+    maven {
+        url = 'https://central.sonatype.com/repository/maven-snapshots/'
+        mavenContent { snapshotsOnly() }
+    }
     mavenCentral()
 }
 ----
 
-A snapshot build is not a release. Its behavior and its file formats can change with every commit.
+Run Gradle with `--refresh-dependencies` when you want to pick up a newer snapshot. A snapshot is not a release: its behavior and its file formats can change between commits, so record a fresh baseline after updating.
+
+==== Building from Source Instead
+
+If you are testing local changes to Triumph Test Gate, you can publish to a local directory from a checkout of {repo-url}/README.md[the repository]:
+
+[source,bash]
+----
+./gradlew publishToTestMavenRepo
+----
+
+This writes all modules to `build/test-maven-repo` of that checkout and publishes nothing anywhere else. Point both `pluginManagement.repositories` in `settings.gradle` and `repositories` in `build.gradle` at that directory (`+file:///path/to/triumph-test-gate/build/test-maven-repo+`, or `+file:///C:/work/triumph-test-gate/build/test-maven-repo+` on Windows) and use version `1.0.0-SNAPSHOT`.
 
 [#java]
 === Java or Groovy
@@ -255,14 +267,17 @@ With only `--file`, it lists every test class that the file can affect. With onl
 
 Two classes that don't know each other, each with one test. Use it if you have no project at hand, or if your own project answers `FULL` and you want to see a scoped run first.
 
-Do <<unreleased>> first. Then create an empty directory with these seven files, and write the path of your checkout into the first two.
+Create an empty directory with these seven files. They use `1.0.0-SNAPSHOT` from Maven Central Snapshots (see <<unreleased>> if you prefer a local build from source).
 
 [source,groovy]
 ----
 // settings.gradle
 pluginManagement {
     repositories {
-        maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+        maven {
+            url = 'https://central.sonatype.com/repository/maven-snapshots/'
+            mavenContent { snapshotsOnly() }
+        }
         gradlePluginPortal()
     }
 }
@@ -279,7 +294,10 @@ plugins {
 }
 
 repositories {
-    maven { url = 'file:///path/to/triumph-test-gate/build/test-maven-repo' }
+    maven {
+        url = 'https://central.sonatype.com/repository/maven-snapshots/'
+        mavenContent { snapshotsOnly() }
+    }
     mavenCentral()
 }
 
@@ -381,7 +399,7 @@ The setup is packaged as an Agent Skill at {repo-url}/skills/triumph-test-gate-s
 [source,text]
 ----
 Set up Triumph Test Gate in this Gradle project:
-0. The plugin is not released. It was built from source with ./gradlew publishToTestMavenRepo in <checkout>. Add <checkout>/build/test-maven-repo to pluginManagement.repositories in settings.gradle and to repositories in build.gradle, and use version 1.0.0-SNAPSHOT.
+0. Stable release 1.0.0 is not published yet. Add https://central.sonatype.com/repository/maven-snapshots/ (with mavenContent { snapshotsOnly() }) to pluginManagement.repositories in settings.gradle and to repositories in build.gradle (or dependencyResolutionManagement.repositories in settings.gradle), and use version 1.0.0-SNAPSHOT.
 1. Apply com.triumphinteractive.test-gate to the project that has the tests. Add com.triumphinteractive.test-gate.spring-boot for Spring Boot 4.1/4.2, or com.triumphinteractive.test-gate.grails for Grails 8/9.
 2. Add no testGate block and do not set testGate.mode. Choose the mode on the command line: -PtestGateMode=shadow. Only if a test reads the text of project files, declare it in policy.sourceReadingTests.
 3. Do not disable rules and do not ignore files to get fewer full runs. Ask me before you change policy.ignored.

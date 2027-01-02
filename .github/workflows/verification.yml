@@ -102,8 +102,9 @@ jobs:
       - name: Make the Gradle wrapper executable
         run: chmod +x gradlew
       # testJavaVersion selects the Java version of the test JVMs.
+      # Windows runners have 4 vCPUs; cap Gradle workers to avoid thrashing nested TestKit JVMs.
       - name: Run all checks
-        run: ./gradlew check -PtestJavaVersion=${{ matrix.java }} --configuration-cache --no-daemon --console=plain
+        run: ./gradlew check -PtestJavaVersion=${{ matrix.java }} ${{ matrix.os == 'windows-2025' && '--max-workers=2' || '' }} --configuration-cache --no-daemon --console=plain
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

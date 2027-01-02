@@ -6,7 +6,7 @@ Tools that select tests for JVM projects, checked against public sources on **20
 
 - Test selection for Gradle is not an empty field. Several open-source plugins that select tests from coverage or bytecode appeared or were very active in 2026.
 - Falling back to a full run when uncertain is common among them, so it is no distinguishing feature by itself.
-- None of the tools below documents all of the following together: attribution of a shared Spring context while recording, a graph of server-side views and routes, and a gate that checks the executed inventory against a sealed plan. That combination is what Triumph Test Gate is built for. The mutation proofs of the fixture applications passed locally at commit `24e9c9b`, with no escaped mutant: see the [proof report](PROOF-REPORT.md) for the method and the limits. No hosted CI run has verified that yet.
+- None of the tools below documents all of the following together: attribution of a shared Spring context while recording, a graph of server-side views and routes, and a gate that checks the executed inventory against a sealed plan. That combination is what Triumph Test Gate is built for. The full check matrix (Linux and Windows, Java 21 and 25), all eight hand-written fixture mutation catalogs, and both kill-switch drills passed in hosted CI at commit `0837cab` ([Verification run 53197516717](https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53197516717)). Cross-checked catalogs, generated mutants, and build-time measurements ran locally at commit `24e9c9b`, with no escaped mutant: see the [proof report](PROOF-REPORT.md) for the method and the limits.
 
 ## 2. Open Source: Test Selection
 

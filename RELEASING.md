@@ -1,6 +1,6 @@
 # Releasing Triumph Test Gate
 
-This is the maintainer procedure. Nothing has been released yet, and the accounts, environments, and secrets below don't exist yet. `build` publishes nothing.
+This is the maintainer procedure. Stable release `1.0.0` is not published yet; `1.0.0-SNAPSHOT` is published to Maven Central Snapshots. `build` publishes nothing.
 
 All five modules (`test-gate-core`, `test-gate-runtime`, `test-gate-spring-boot`, `test-gate-grails`, `test-gate-gradle-plugin`) and the three plugin markers share the version in `gradle.properties`.
 
@@ -23,7 +23,7 @@ Published versions are immutable. Correct a mistake with a new version.
 
 These files say that nothing is released, or explain how to work without a release:
 
-- `README.md`: the status line, the comment `// not released yet` in the setup example, and the end of the sentence about getting started
+- `README.md`: the status line and the comment `// not released yet` in the release setup example (keep the snapshot versions subsection)
 - `SECURITY.md`: supported versions
 - `CHANGELOG.md`: the heading `Unreleased`, and the sentence that nothing has been released yet
 - `RELEASING.md`: the first paragraph, and this section
@@ -31,10 +31,10 @@ These files say that nothing is released, or explain how to work without a relea
 - `docs-site/modules/ROOT/pages/index.adoc`: the note at the top
 - `docs-site/modules/ROOT/pages/changelog.adoc`: the first sentence
 - `docs-site/modules/ROOT/pages/comparison.adoc`: the first item of "What Speaks Against It"
-- `docs-site/modules/ROOT/pages/getting-started.adoc`: the section "Until the Release: Build the Plugin from Source", every link to it, and the version `1.0.0-SNAPSHOT` and the local repository in the example project
-- `skills/triumph-test-gate-setup/SKILL.md`: the status and the steps for a build from source
+- `docs-site/modules/ROOT/pages/getting-started.adoc`: the "not published yet" wording in "Using Snapshot Versions", and switch the example project from `1.0.0-SNAPSHOT` to `1.0.0` (keep the snapshot versions subsection)
+- `skills/triumph-test-gate-setup/SKILL.md`: the "not published yet" status wording (keep snapshot instructions as optional)
 
-`COMPATIBILITY.md`, `docs-site/modules/ROOT/pages/compatibility.adoc`, and the same statements in `README.md`, `index.adoc`, and `docs/MARKET-LANDSCAPE.md` say that no version is verified. Change that only with a link to a green CI run.
+Update the verified hosted CI run links in `COMPATIBILITY.md`, `docs-site/modules/ROOT/pages/compatibility.adoc`, `README.md`, `docs-site/modules/ROOT/pages/index.adoc`, and `docs/MARKET-LANDSCAPE.md` to point to the green CI run on the release commit.
 
 ## What to Push
 

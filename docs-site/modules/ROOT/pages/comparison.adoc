@@ -24,6 +24,6 @@ Several open-source and commercial tools select tests for JVM projects. This pag
 
 == What Speaks Against It
 
-* It is not released, and has only been measured on two small applications. There it saved little or no time: see the {repo-url}/docs/PROOF-REPORT.md[proof report].
+* No stable release is published yet (`1.0.0-SNAPSHOT` is published on Maven Central Snapshots), and it has only been measured on two small applications. There it saved little or no time: see the {repo-url}/docs/PROOF-REPORT.md[proof report].
 * It supports only Gradle 9 and recent framework versions, and a gate for each project whose tests are selected, not one for the whole repository.
 * Many kinds of change require all tests on purpose: build files, configuration, migrations, security code, layouts, and files that it knows nothing about. Startup code requires xref:escalations.adoc#startup-code[all tests of the test tasks that ran it]. xref:known-limitations.adoc#full-runs[Known limitations] has the list.

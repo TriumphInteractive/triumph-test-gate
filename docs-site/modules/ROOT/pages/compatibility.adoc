@@ -1,6 +1,6 @@
 = Compatibility
 
-A _target_ is a version that the project is built for. A version is _verified_ only when a test of this project has passed with it in hosted CI, on a revision that you can look up. *Nothing is verified yet.* {repo-url}/COMPATIBILITY.md[COMPATIBILITY.md] holds the authoritative list.
+A _target_ is a version that the project is built for. A version is _verified_ only when a test of this project has passed with it in hosted CI, on a revision that you can look up. {repo-url}/COMPATIBILITY.md[COMPATIBILITY.md] holds the authoritative list.
 
 == Targets
 
@@ -27,9 +27,17 @@ Grails 9.0.0-M1 is a milestone, so its API can still change.
 |Coverage tools |The recorder does not use JaCoCo and does not need it. The `jacoco` plugin can stay enabled. Its probes are tested with JaCoCo 0.8.13 and 0.8.16
 |===
 
+== Verified in Hosted CI
+
+All 13 jobs of the verification workflow passed on commit `0837cab` (https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53197516717[Verification run 53197516717]):
+
+* `check` with `--configuration-cache` on `ubuntu-24.04` (Java 21 and Java 25) and `windows-2025` (Java 21 and Java 25)
+* Lane `grails8` (Spring Boot 4.1.4; Grails 8.1.1 with Spring Boot 4.1.3; Groovy 5.1.4; Spock 2.4; JUnit 6.0.3): all four fixture catalogs (`spring-boot-app`, `spring-boot-projects`, `grails-app`, `grails-projects`) and `proveKillSwitch` on `ubuntu-24.04`, Java 21
+* Lane `grails9` (Spring Boot 4.2.1; Grails 9.0.0-M1 with Spring Boot 4.2.0; Groovy 6.0.1; Spock 2.5; JUnit 6.1.3): all four fixture catalogs (`spring-boot-app`, `spring-boot-projects`, `grails-app`, `grails-projects`) and `proveKillSwitch` on `ubuntu-24.04`, Java 21
+
 == Tried Locally
 
-The local runs of the {repo-url}/docs/PROOF-REPORT.md[proof report] used Windows 11, Gradle 9.9.4, and Java 21.0.11, with the framework versions that the report names. A local run is not a verification.
+The local runs of the {repo-url}/docs/PROOF-REPORT.md[proof report] (cross-checked catalogs, generated mutants, and build-time measurements at `24e9c9b`) used Windows 11, Gradle 9.9.4, and Java 21.0.11, with the framework versions that the report names. A local run is not a hosted CI verification.
 
 == Not Supported
 

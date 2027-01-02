@@ -4,7 +4,7 @@ Triumph Test Gate runs the tests that a Git diff can affect, xref:how-it-works.a
 
 [IMPORTANT]
 ====
-Nothing is released yet, and no version combination is verified. These pages describe the behavior that the first release is built for. See xref:compatibility.adoc[compatibility], and xref:getting-started.adoc#unreleased[how to try a build from source].
+Stable release `1.0.0` is not published yet; `1.0.0-SNAPSHOT` is published to Maven Central Snapshots. Hosted CI verification passed on Linux and Windows (Java 21 and 25) and both framework lanes at commit `0837cab`. See xref:compatibility.adoc[compatibility] and xref:getting-started.adoc#unreleased[how to use snapshot versions or build from source].
 ====
 
 == How It Works in Short

@@ -8,13 +8,21 @@ license: Apache-2.0
 
 Use this skill to add [Triumph Test Gate](https://github.com/TriumphInteractive/triumph-test-gate) to a Gradle project, or to find out why it runs all tests.
 
-**Status:** version `1.0.0` is not released yet, so the version in step 1 does not resolve. Until the release, use a build from source:
+**Status:** stable release `1.0.0` is not published yet, so the release version in step 1 does not resolve. Until the release (or when testing unreleased snapshot fixes), use `1.0.0-SNAPSHOT` from Maven Central Snapshots:
 
-1. In a checkout of the repository, run `./gradlew publishToTestMavenRepo`. Ask the user for the checkout, or before you clone one.
-2. In the project, add `maven { url = 'file:///<checkout>/build/test-maven-repo' }` to `pluginManagement.repositories` in `settings.gradle`, next to `gradlePluginPortal()`, and to `repositories` in `build.gradle`.
-3. Use the version `1.0.0-SNAPSHOT`.
+1. In `settings.gradle`, add the Maven Central Snapshots repository to `pluginManagement.repositories`, next to `gradlePluginPortal()`:
 
-On Windows the address looks like `file:///C:/work/triumph-test-gate/build/test-maven-repo`. Tell the user that this works only on this machine. Stop if the plugin still doesn't resolve.
+   ```groovy
+   maven {
+       url = 'https://central.sonatype.com/repository/maven-snapshots/'
+       mavenContent { snapshotsOnly() }
+   }
+   ```
+
+2. Add the same `maven { ... }` repository to `repositories` in `build.gradle` (or `dependencyResolutionManagement.repositories` in `settings.gradle`), next to `mavenCentral()`.
+3. Use the version `1.0.0-SNAPSHOT`. Pass `--refresh-dependencies` to pick up a newer snapshot.
+
+If you are testing a local source checkout instead of Maven Central Snapshots, run `./gradlew publishToTestMavenRepo` in that checkout and point both repositories at `file:///<checkout>/build/test-maven-repo` (on Windows: `file:///C:/work/triumph-test-gate/build/test-maven-repo`). Tell the user that a local file repository works only on that machine. Stop if the plugin still doesn't resolve.
 
 ## Requirements
 
