@@ -4,7 +4,7 @@ Triumph Test Gate runs the tests that a Git diff can affect, xref:how-it-works.a
 
 [IMPORTANT]
 ====
-Stable release `1.0.0` is not published yet; `1.0.0-SNAPSHOT` is published to Maven Central Snapshots. Hosted CI verification passed on Linux and Windows (Java 21 and 25) and both framework lanes at commit `0837cab`. See xref:compatibility.adoc[compatibility] and xref:getting-started.adoc#unreleased[how to use snapshot versions or build from source].
+Milestone `1.0.0-M1` is cut for Maven Central (`1.0.0-SNAPSHOT` is published to Maven Central Snapshots); final `1.0.0` is not released yet. Hosted CI verification and generated-mutant proofs passed on Linux and Windows (Java 21 and 25) and both framework lanes at commit `adb1f9f`. See xref:compatibility.adoc[compatibility] and xref:getting-started.adoc#unreleased[how to use snapshot versions or build from source].
 ====
 
 == How It Works in Short

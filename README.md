@@ -2,7 +2,7 @@
 
 Test selection and release gating for Gradle builds of Java, Groovy, Spring Boot, and Grails projects. It runs the tests that a Git diff can affect, and the complete suite whenever it can't be sure.
 
-> **Status:** stable `1.0.0` is not released yet; `1.0.0-SNAPSHOT` is published to Maven Central Snapshots. All 13 hosted CI verification jobs (Linux and Windows on Java 21 and 25, plus both `grails8` and `grails9` fixture proof lanes) passed at commit `0837cab` ([CI run](https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53197516717)). See [COMPATIBILITY.md](COMPATIBILITY.md).
+> **Status:** milestone `1.0.0-M1` is cut for Maven Central (and `1.0.0-SNAPSHOT` is published to Maven Central Snapshots); final `1.0.0` is not released yet. All 13 hosted CI verification jobs and all 16 hosted generated-mutant shards passed at commit `adb1f9f` ([Verification](https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53221649348), [Generated mutants](https://github.com/TriumphInteractive/triumph-test-gate/actions/runs/53235548468)). See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## What It Does
 

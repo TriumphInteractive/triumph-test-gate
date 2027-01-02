@@ -1,10 +1,12 @@
 # Changelog
 
-This project follows [Semantic Versioning](https://semver.org/). Before the first release (`1.0.0`), the DSL and file formats can still change.
+This project follows [Semantic Versioning](https://semver.org/). Before the final `1.0.0` release, the DSL and file formats can still change.
 
 ## Unreleased
 
-Nothing has been released yet. The first planned version is `1.0.0`:
+## 1.0.0-M1 (2027-01-02)
+
+First milestone release of Triumph Test Gate:
 
 - Test selection from a static bytecode graph and method-entry recordings per test class. `policy.bodyChanges` chooses how far a change reaches: with `'recorded'` the recording alone decides about changed method bodies and pages, and the walk from other changes ends at the first classes and pages that ran in the recording. With `'graph'` every connection counts.
 - Spring Boot adapter: method-level boot isolation with shared contexts, observed by the recorder without a Spring test listener or context customizer, and view graphs.
